@@ -625,6 +625,13 @@
             {#each sentence.sub as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
               >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
           </div>
+          {#if canaries.length === 0}
+            <!-- The empty install's intro takes the sub's place, under the headline (round-19 ap-empty). -->
+            <div class="sub lede">
+              The cage is empty, not quiet: nothing is being watched. Three commands on the machine running birdcage put
+              the first canary on the trace.
+            </div>
+          {/if}
         </div>
         <Band {trace} />
       </div>
@@ -854,7 +861,7 @@
   }
 
   .deck {
-    position: absolute;
+    position: fixed;
     right: 8px;
     top: 50%;
     transform: translateY(-50%);

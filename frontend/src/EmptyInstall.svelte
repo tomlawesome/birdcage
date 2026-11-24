@@ -6,10 +6,6 @@
   // BIRDCAGE_ADVERTISE_HOST environment variable, `birdcage agent enrol`.
 </script>
 
-<p class="lede">
-  The cage is empty, not quiet: nothing is being watched. Three commands on the machine running birdcage put the
-  first canary on the trace.
-</p>
 <ol class="steps" aria-label="First three steps">
   <li>
     <span class="k">once</span>
@@ -38,14 +34,6 @@
 </ol>
 
 <style>
-  /* Below 1600x1000 the intro and the steps flow (ADR-0018); the canvas
-     query at the end puts them at the coordinates they were drawn at. */
-  .lede {
-    max-width: 900px;
-    margin: 150px 0 0;
-    font: 13px/1.55 var(--sans);
-    color: var(--ink-2);
-  }
   .steps {
     max-width: 980px;
     margin: 28px 0 0;
@@ -87,24 +75,8 @@
     color: var(--ink-3);
     margin-top: 2px;
   }
-  .why code {
-    display: inline;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-    font-size: 11.5px;
-  }
 
   @media (min-width: 1600px) and (min-height: 1000px) {
-    .lede {
-      position: absolute;
-      left: 54px;
-      top: 134px;
-      width: 900px;
-      max-width: none;
-      margin: 0;
-    }
     .steps {
       position: absolute;
       left: 54px;

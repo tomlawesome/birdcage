@@ -155,6 +155,38 @@
   // and the facts start together, the thread sits under the ledger.
   const LOWER = 420
   const THREAD_TOP = LOWER + 190
+  // At the canvas size the columns are absolute, so their heights are
+  // measured: the legend sits at its drawn place (912) unless a column
+  // reaches past it, and the spacer after it lets the footer follow.
+  let ledgerEl: HTMLDivElement | undefined = $state()
+  let threadEl: HTMLDivElement | undefined = $state()
+  let factsEl: HTMLDivElement | undefined = $state()
+  let scanEl: HTMLDivElement | undefined = $state()
+  let ledgerH = $state(0)
+  let threadH = $state(0)
+  let factsH = $state(0)
+  let scanH = $state(0)
+  // jsdom has no ResizeObserver: the heights stay 0 there, which is the 912 default.
+  $effect(() => {
+    if (typeof ResizeObserver === 'undefined') return
+    const pairs: Array<[HTMLDivElement | undefined, (h: number) => void]> = [
+      [ledgerEl, (h) => (ledgerH = h)],
+      [threadEl, (h) => (threadH = h)],
+      [factsEl, (h) => (factsH = h)],
+      [scanEl, (h) => (scanH = h)],
+    ]
+    const obs = pairs.map(([el, set]) => {
+      if (!el) return null
+      const o = new ResizeObserver(() => set(el.offsetHeight))
+      o.observe(el)
+      return o
+    })
+    return () => obs.forEach((o) => o?.disconnect())
+  })
+  const LEGEND_H = 40
+  let legendTop = $derived(
+    Math.max(912, LOWER + ledgerH, THREAD_TOP + threadH, LOWER + factsH, THREAD_TOP + 260 + scanH) + 28,
+  )
 
   // Every mention of this canary -- its name in the crumb and the hero,
   // its lane in the facts -- carries its own lane colour, the same one
@@ -191,7 +223,7 @@
 
 <div class="lower">
 <!-- The self-test as a ledger (ADR-0004 rule 3). -->
-<div class="col ledger" style:top="{LOWER}px">
+<div class="col ledger" style:top="{LOWER}px" bind:this={ledgerEl}>
   <h3>
     {heading.lead}{#if heading.verdict}<span class={heading.verdict.cls}>{heading.verdict.text}</span
       >{/if}{heading.tail}{#if heading.note}{' · '}<b>{heading.note}</b>{/if}
@@ -215,7 +247,7 @@
 </div>
 
 <!-- The history as a thread (ADR-0004 rule 4). -->
-<div class="col thread-col" style:top="{THREAD_TOP}px">
+<div class="col thread-col" style:top="{THREAD_TOP}px" bind:this={threadEl}>
   <h3>history &middot; every state this agent has been in &middot; newest first</h3>
   <div class="thread">
     {#each rows as row (row.key)}
@@ -231,7 +263,7 @@
 </div>
 
 <!-- The facts, and the actions the state earns (ADR-0004 rule 5). -->
-<div class="col facts-col" style:top="{LOWER}px">
+<div class="col facts-col" style:top="{LOWER}px" bind:this={factsEl}>
   <h3>this agent</h3>
   <div class="facts">
     {#each facts as row (row.label)}
@@ -278,7 +310,7 @@
      open run's stage timeline and the Runs list, beside the history
      thread and the self-test ledger every canary page already has. -->
 {#if isScanner}
-  <div class="col scan-col" style:top="{THREAD_TOP + 260}px">
+  <div class="col scan-col" style:top="{THREAD_TOP + 260}px" bind:this={scanEl}>
     <h3>scan stage</h3>
     {#if stageSteps.length > 0}
       <div class="stages" role="list" aria-label="Scan stage">
@@ -315,7 +347,7 @@
 
 </div>
 
-<div class="legend" style:top="912px">
+<div class="legend" style:top="{legendTop}px">
   <span><span class="ln"></span>the line is this agent's heartbeat, unbroken</span>
   <span><span class="gap"></span>a drop is silence</span>
   <span
@@ -331,6 +363,7 @@
   >
   <span class="nw">— the brink &middot; now</span>
 </div>
+<div class="pgend" aria-hidden="true" style:--end="{legendTop + LEGEND_H}px"></div>
 </div>
 
 <style>
@@ -719,6 +752,9 @@
     color: var(--ink-3);
   }
 
+  .pgend {
+    display: none;
+  }
   .legend {
     margin-top: 26px;
     font: 11px var(--sans);
@@ -766,6 +802,10 @@
   }
 
   @media (min-width: 1600px) and (min-height: 1000px) {
+    .pgend {
+      display: block;
+      height: calc(var(--end) - 60px);
+    }
     .top,
     .head,
     .lower {

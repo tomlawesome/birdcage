@@ -142,8 +142,8 @@
     fill: var(--ink);
   }
   :global(.band-svg .bl.it) {
+    font: italic 11px var(--sans);
     fill: var(--ink-3);
-    font-style: italic;
   }
   :global(.band-svg .bl.dim) {
     fill: var(--ink-3);

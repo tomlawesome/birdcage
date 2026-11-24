@@ -84,7 +84,12 @@
     })
   })
 
-  let heading = $derived(computeEventsHeading(canaries, visitors, range))
+  // Nothing enrolled: the section says so (round-19 ap-empty) rather than
+  // calling a flat trace the cage working.
+  const EMPTY_QUIET =
+    "Nothing yet. The cage has heard no heartbeat and no visitor; the first event here will be a canary's first heartbeat."
+  let noneEnrolled = $derived(canaries.length === 0)
+  let heading = $derived(noneEnrolled ? { segments: [{ text: 'events · none yet' }], showQuietLine: true } : computeEventsHeading(canaries, visitors, range))
   // Same test as buildEventRows uses, so the heading and rows move down
   // for a dropped-out canary whatever state won its headline status.
   let silentCanaries = $derived(canaries.filter(isSilent))
@@ -109,13 +114,14 @@
   const ROWS_TOP = 749
   const ROW_H = 70
   let silentOnly = $derived(visitors.length === 0 && silentCanaries.length > 0)
-  let headingTop = $derived(silentOnly ? ROWS_TOP + 10 : ROWS_TOP - 26)
+  let headingTop = $derived(noneEnrolled ? 736 : silentOnly ? ROWS_TOP + 10 : ROWS_TOP - 26)
   let rowsTop = $derived(silentOnly ? ROWS_TOP + 36 : ROWS_TOP)
   // At the canvas size the legend sits at its drawn place (1057) unless the
   // rows and any open raw-lines blocks reach past it; then it follows them.
   // `end` is where the in-flow spacer stops, so the footer comes after it.
   const LEGEND_H = 40
   let legendTop = $derived.by(() => {
+    if (noneEnrolled) return 912
     const bottom = heading.showQuietLine ? ROWS_TOP + 30 : rowsTop + rows.length * ROW_H + rows.reduce((a, r) => a + rawHeight(r.key), 0)
     return Math.max(1057, bottom + 28)
   })
@@ -126,7 +132,7 @@
 </div>
 
 {#if heading.showQuietLine}
-  <div class="quiet-line" style:top="{ROWS_TOP - 2}px">{QUIET_LINE}</div>
+  <div class="quiet-line" style:top="{noneEnrolled ? 760 : ROWS_TOP - 2}px">{noneEnrolled ? EMPTY_QUIET : QUIET_LINE}</div>
 {:else}
   {#each rows as row, i (row.key)}
     <div class="row {row.cls}" style:--top="{rowsTop + i * ROW_H + offsets[i]}px">
