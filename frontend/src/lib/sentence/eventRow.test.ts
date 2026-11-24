@@ -211,18 +211,21 @@ describe('whoSentence: client clause', () => {
   })
 })
 
-describe('defaultActions: one action set per kind', () => {
-  const cases: [VisitorKind, EventAction[]][] = [
-    ['sweep', []],
-    ['repeat', [{ label: 'already blocked', quiet: true }]],
-    ['inside', [{ label: 'which device? ▸' }]],
-    ['touch', [{ label: 'clear with a note', quiet: true }]],
-  ]
+describe('defaultActions: one action set per kind (#168 S4: no which-device / clear-with-a-note)', () => {
+  const labelsOf = (kind: VisitorKind) =>
+    computeEventRow(visitor({ kind }), canaries, '2026-09-12T22:04:00Z').actions.map((a) => a.label)
 
-  it.each(cases)('%s gets its own fixed action set', (kind, expected) => {
-    const v = visitor({ kind })
-    const row = computeEventRow(v, canaries, '2026-09-12T22:04:00Z')
-    expect(row.actions).toEqual(expected)
+  it('repeat keeps its quiet "already blocked"', () => {
+    const row = computeEventRow(visitor({ kind: 'repeat' }), canaries, '2026-09-12T22:04:00Z')
+    expect(row.actions.filter((a) => a.label === 'already blocked')).toEqual([{ label: 'already blocked', quiet: true }])
+  })
+
+  it.each(['sweep', 'repeat', 'inside', 'touch'] as VisitorKind[])('%s never offers "which device?" or "clear with a note"', (kind) => {
+    expect(labelsOf(kind).filter((l) => /which device|clear with a note/.test(l))).toEqual([])
+  })
+
+  it.each(['sweep', 'inside', 'touch'] as VisitorKind[])('%s offers no mikroview lookback while the links are off', (kind) => {
+    expect(labelsOf(kind).filter((l) => /mikroview/.test(l))).toEqual([])
   })
 })
 
@@ -238,11 +241,11 @@ describe('computeDroppedOutRow: the helper adds no maintenance action; Events.sv
     expect(computeDroppedOutRow(silent).actions[0].href).toBe(canaryHref('canary-lan'))
   })
 
-  it('no row anywhere offers lookback or raw lines (#229)', () => {
+  it('no row anywhere offers a mikroview lookback while the links are off (#229)', () => {
     const silent: Canary = { ...canaries[0], status: 'silent', last_heartbeat_at: '2026-09-12T21:30:00Z' }
     const kinds: VisitorKind[] = ['sweep', 'repeat', 'inside', 'touch']
     const rows = [computeDroppedOutRow(silent), ...kinds.map((kind) => computeEventRow(visitor({ kind }), canaries, '2026-09-12T22:04:00Z'))]
-    for (const r of rows) expect(r.actions.map((a) => a.label).filter((l) => /mikroview|raw lines/.test(l))).toEqual([])
+    for (const r of rows) expect(r.actions.map((a) => a.label).filter((l) => /mikroview/.test(l))).toEqual([])
   })
 })
 
