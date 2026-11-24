@@ -115,3 +115,32 @@ describe('the page is a flow, not a 1600x1000 canvas, below 1600 wide (#168 S1)'
     expect(cols).not.toMatch(/repeat\(\s*4\s*,/)
   })
 })
+
+// #168 review fixes. A canvas that is 1600 wide AND 1000 tall: a window that is
+// wide but short (1920x950, 1600x900) must reflow, so every query that turns the
+// canvas on needs the height condition too.
+describe('the 1600 canvas needs a 1000-tall window too (#168 review fix 1)', () => {
+  const files = ['app.css', 'App.svelte', 'Tiles.svelte', 'History.svelte', 'Events.svelte', 'CanaryPage.svelte', 'lib/band/Band.svelte', 'lib/band/CanaryLine.svelte']
+  for (const f of files) {
+    it(`${f}: every min-width: 1600px query also says min-height: 1000px`, () => {
+      const src = readFileSync(join(SRC, f), 'utf8')
+      const queries = [...src.matchAll(/@media([^{]*)\{/g)].map((m) => m[1]).filter((q) => /min-width:\s*1600px/.test(q))
+      for (const q of queries) expect(q, q).toMatch(/min-height:\s*1000px/)
+    })
+  }
+})
+
+// Review fix 5: App.svelte's about-sheet backdrop was a bare `.dim` rule
+// (position: absolute; inset: 0), which also matched the strip's "no data yet"
+// and "mail off" text and laid it over the range chips.
+describe('nothing in the status strip matches the about sheet backdrop rule (#168 review fix 5)', () => {
+  it('no bare .dim rule positions anything', () => {
+    const rs = rules(styleOf('App.svelte'))
+    const bare = rs.filter((r) => r.selector === '.dim' && /position:|inset:/.test(r.body))
+    expect(bare).toEqual([])
+  })
+  it('the strip text items are not absolutely positioned', () => {
+    const rs = rules(styleOf('App.svelte'))
+    for (const sel of ['.status .dim', '.status span']) expect(lastValue(rs, sel, 'position') ?? 'static').not.toMatch(/absolute|fixed/)
+  })
+})

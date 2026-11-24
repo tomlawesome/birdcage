@@ -94,6 +94,16 @@ describe('the empty install (#168 S3): nothing enrolled', () => {
     expect(screen.getByRole('contentinfo', { name: 'Summary' }).textContent).toContain('the cage is empty, not quiet')
   })
 
+  it('reads "0 visitors" in the status strip with no glyph (#168 review fix 6)', async () => {
+    stub('empty')
+    render(App)
+    const strip = await screen.findByRole('status', { name: 'Status' })
+    await screen.findByText(/the trace runs here once a canary phones home/)
+    expect(strip.textContent).toMatch(/(^|\D)0 visitors/)
+    expect(strip.textContent).not.toContain('\u25ce')
+    expect(document.body.textContent).not.toContain('\u25ce')
+  })
+
   it('never says an empty history is the cage working', async () => {
     stub('empty')
     render(App)

@@ -13,6 +13,14 @@
 //   - the band is drawn at its container's width and "now" is in view
 //   - text keeps its size (hero and body font sizes equal the 1600 ones)
 //   - tiles are two columns below 1600 wide and four at 1600
+// Review fixes (#168): the 1600 canvas needs 1600x1000, so 1920x950 and
+// 1600x900 reflow; at 1600x1000 and above nothing overlaps either (rows,
+// legend, footer); raw lines opened on every row stay clear, capped at 20
+// lines plus an "and N earlier in this range" line; the empty install, the
+// "mail off" item, the range chips (also while loading) and a 12-canary
+// rail are measured too. Those scenes answer from page.route stubs (the
+// same /api shapes the dev fixtures have) so no app code is needed to draw
+// a state no fixture scene has.
 // Pixel fidelity at 1600x1000 stays with compare:band / compare:door.
 //
 // Usage: npm run check:reflow   (from frontend/). Exit 0 when every check
@@ -23,6 +31,8 @@
 // bar is e2e/browser.mjs's concern.
 import { createServer } from 'vite'
 import { chromium } from 'playwright'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -43,7 +53,21 @@ const EPS = 1.5
 const server = await createServer({ root, server: { port: 0 }, logLevel: 'error' })
 await server.listen()
 const base = `http://localhost:${server.httpServer.address().port}`
-const browser = await chromium.launch()
+// This host's Playwright can want a Chromium build that is not installed
+// while another revision is. Only when the expected binary is missing, fall
+// back to the newest installed full Chromium; otherwise launch as usual.
+function launchOptions() {
+  if (existsSync(chromium.executablePath())) return {}
+  const dir = process.env.PLAYWRIGHT_BROWSERS_PATH || join(homedir(), '.cache', 'ms-playwright')
+  if (!existsSync(dir)) return {}
+  const found = readdirSync(dir)
+    .filter((d) => /^chromium-\d+$/.test(d))
+    .sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)))
+    .map((d) => join(dir, d, 'chrome-linux64', 'chrome'))
+    .find((p) => existsSync(p))
+  return found ? { executablePath: found } : {}
+}
+const browser = await chromium.launch(launchOptions())
 const failures = []
 const fail = (ctx, msg) => failures.push(`${ctx}: ${msg}`)
 
@@ -114,6 +138,122 @@ function noOverlap(ctx, named) {
   for (let i = 0; i < named.length; i++)
     for (let j = i + 1; j < named.length; j++)
       if (hit(named[i][1], named[j][1])) fail(ctx, `${named[i][0]} overlaps ${named[j][0]}`)
+}
+
+// ---- review-fix scenes (page.route stubs) ---------------------------------
+const fixture = (name) => JSON.parse(readFileSync(join(root, 'src', 'dev', 'fixtures', `${name}.json`), 'utf8'))
+const SESSION = {
+  setupRequired: false, ssoAvailable: false, authenticated: true, hasLocalPassword: true, ssoConnected: false,
+  mustChangePassword: false, mustEnrolSecondFactor: false, mustEnrolPasskey: false, hasTOTP: true, username: 'avery', role: 'admin',
+}
+const MAIL_OFF = { configured: false, last_sent_at: null, failing_since: null, last_error: null, pending: 0, suppressed: 0 }
+
+function emptyData() {
+  const now = '2026-08-10T09:12:04Z'
+  return {
+    canaries: { canaries: [] },
+    visitors: { visitors: [], next_before: null },
+    trace: { now, range: '14d', canaries: [], last_hit: null },
+  }
+}
+// The night fleet with one address that hit 45 more times than the fixture shows.
+const EXTRA_HITS = 45
+function busyData() {
+  const d = fixture('night')
+  const ip = d.visitors.visitors[0].source_ip
+  const iot = d.trace.canaries.find((c) => c.id === 'canary-iot')
+  for (let i = 0; i < EXTRA_HITS; i++) {
+    const at = new Date(Date.UTC(2026, 8, 12, 20, 0, 0) + i * 60000).toISOString().replace('.000Z', 'Z')
+    iot.hits.push({ at, visitor: ip, kind: 'sweep', service: 'telnet', tried: `root / pw${i}`, client: '' })
+  }
+  const total = d.trace.canaries.reduce((n, c) => n + c.hits.filter((h) => h.visitor === ip).length, 0)
+  return { data: d, total }
+}
+function twelveData() {
+  const d = fixture('quiet')
+  const base = d.canaries.canaries
+  const tbase = d.trace.canaries
+  const canaries = []
+  const traces = []
+  for (let i = 0; i < 12; i++) {
+    const id = `canary-${base[i % 4].lane}-${i + 1}`
+    canaries.push({ ...base[i % 4], id, name: id })
+    traces.push({ ...tbase[i % 4], id })
+  }
+  return { ...d, canaries: { canaries }, trace: { ...d.trace, canaries: traces } }
+}
+
+/** Answers every /api read from `data`. With `hang`, the three data reads never answer (the loading state). */
+async function stub(page, data, { hang = false } = {}) {
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    const ok = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    if (path === '/api/auth/session') return ok(SESSION)
+    if (path === '/api/mail') return ok(MAIL_OFF)
+    if (path === '/api/stream') return route.fulfill({ status: 204 })
+    if (hang) return // never answered: nothing has loaded yet
+    if (path.startsWith('/api/canaries')) return ok(data.canaries)
+    if (path.startsWith('/api/visitors')) return ok(data.visitors)
+    if (path.startsWith('/api/trace')) return ok(data.trace)
+    if (path.startsWith('/api/history'))
+      return ok(data.history ?? { range: '14d', since: data.trace.now, until: data.trace.now, periods: [], summary: [] })
+    return route.fulfill({ status: 404, body: '{}' })
+  })
+}
+
+/** Runs in the page: visible boxes (document coordinates) for each named selector. */
+function boxesOf(spec) {
+  const out = {}
+  for (const [name, sel] of Object.entries(spec)) {
+    out[name] = [...document.querySelectorAll(sel)]
+      .filter((el) => {
+        const r = el.getBoundingClientRect()
+        return r.width > 0 && r.height > 0
+      })
+      .filter((el) => !(name === 'rows' && el.closest('.history, [aria-label="State history"]')))
+      .filter((el) => name !== 'eventsHeading' || /^events/i.test(el.textContent.trim()))
+      .map((el) => {
+        const r = el.getBoundingClientRect()
+        return { l: r.left + scrollX, t: r.top + scrollY, r: r.right + scrollX, b: r.bottom + scrollY, text: el.textContent.trim().slice(0, 40) }
+      })
+  }
+  const doc = document.documentElement
+  out.page = { w: innerWidth, h: innerHeight, sw: doc.scrollWidth, cw: doc.clientWidth, sh: Math.max(doc.scrollHeight, document.body.scrollHeight) }
+  out.clip = ['html', 'body', '#app'].filter((s) => /hidden|clip/.test(getComputedStyle(document.querySelector(s)).overflowX + getComputedStyle(document.querySelector(s)).overflowY))
+  return out
+}
+const labelled = (b, names) => names.flatMap((n) => (b[n] ?? []).map((r, i) => [`${n} ${i}`, r]))
+
+function checkFlowBasics(ctx, b) {
+  if (b.page.sw > b.page.cw + 1) fail(ctx, `horizontal scrollbar: scrollWidth ${b.page.sw} > ${b.page.cw}`)
+  if (b.clip.length) fail(ctx, `${b.clip.join(', ')} clip overflow`)
+  if (b.footer.length === 0) fail(ctx, 'no footer found')
+  for (const f of b.footer) if (f.b > b.page.sh + 1) fail(ctx, `footer bottom ${Math.round(f.b)} is past the scrollable height ${b.page.sh}`)
+}
+
+const EVENT_SPEC = { rows: '.row', raw: '.raw', legend: '.legend', footer: 'footer' }
+
+async function openScene(page, vp, data, opts) {
+  await page.setViewportSize(vp)
+  await stub(page, data, opts)
+  await page.goto(`${base}/`, { waitUntil: 'domcontentloaded' })
+}
+
+async function ready(page, sel) {
+  await page.waitForSelector(sel, { timeout: 8000 })
+  await page.waitForTimeout(250)
+}
+
+async function checkChips(ctx, page) {
+  const bad = await page.evaluate(() =>
+    [...document.querySelectorAll('.ranges button')].map((btn) => {
+      const r = btn.getBoundingClientRect()
+      const el = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return { label: btn.textContent.trim(), ok: !!el && (el === btn || btn.contains(el)), cover: el ? `${el.tagName}.${el.className}`.slice(0, 40) : 'nothing' }
+    }),
+  )
+  if (bad.length === 0) fail(ctx, 'no range chips found')
+  for (const c of bad) if (!c.ok) fail(ctx, `range chip "${c.label}" is covered by ${c.cover}`)
 }
 
 try {
@@ -200,6 +340,107 @@ try {
   if (wcols !== 4) fail('night @1600x1000', `tiles sit in ${wcols} columns, want 4`)
   if (w.scrollWidth > w.clientWidth + 1) fail('night @1600x1000', 'horizontal scrollbar')
   if (w.bodyFont !== '13.5px' || w.heroFont !== '26px') fail('night @1600x1000', `text sizes ${w.bodyFont}/${w.heroFont}`)
+  // ---- #168 review fixes -------------------------------------------------
+  // 1 + 2: big windows. 1920x950 and 1600x900 reflow; 1600x1000 keeps the
+  // canvas but nothing overlaps (footer after, not over, the events).
+  for (const vp of [{ width: 1920, height: 950 }, { width: 1600, height: 900 }, { width: 1600, height: 1000 }]) {
+    const page = await browser.newPage({ viewport: vp })
+    for (const scene of FLEET_SCENES) {
+      const ctx = `${scene} @${vp.width}x${vp.height}`
+      await page.goto(`${base}/?scene=${scene}`, { waitUntil: 'networkidle' })
+      await page.waitForSelector('.tiles .tile', { timeout: 8000 })
+      await page.waitForTimeout(250)
+      const b = await page.evaluate(boxesOf, EVENT_SPEC)
+      checkFlowBasics(ctx, b)
+      noOverlap(ctx, labelled(b, ['rows', 'legend', 'footer']))
+    }
+    await page.close()
+  }
+
+  // 2 + 3: raw lines opened on every visitor row.
+  const busy = busyData()
+  for (const vp of [{ width: 1600, height: 1000 }, { width: 1280, height: 800 }]) {
+    for (const [name, data] of [['night', fixture('night')], ['night+45 hits', busy.data]]) {
+      const ctx = `raw lines, ${name} @${vp.width}x${vp.height}`
+      const page = await browser.newPage({ viewport: vp })
+      await openScene(page, vp, data)
+      await ready(page, '.row')
+      const buttons = page.locator('button.pill[aria-expanded="false"]')
+      for (let n = await buttons.count(); n > 0; n = await buttons.count()) await buttons.first().click()
+      await page.waitForTimeout(150)
+      const b = await page.evaluate(boxesOf, EVENT_SPEC)
+      if (b.raw.length === 0) fail(ctx, 'no raw-lines block opened')
+      checkFlowBasics(ctx, b)
+      noOverlap(ctx, labelled(b, ['rows', 'raw', 'legend', 'footer']))
+      for (const [n, r] of labelled(b, ['rows', 'raw'])) if (r.t < -1) fail(ctx, `${n} moved above the top of the page (${Math.round(r.t)})`)
+      const blocks = await page.evaluate(() => [...document.querySelectorAll('.raw')].map((el) => ({ lines: el.querySelectorAll('.l').length, text: el.textContent })))
+      for (const [i, blk] of blocks.entries()) if (blk.lines > 20) fail(ctx, `raw block ${i} shows ${blk.lines} lines, want at most 20`)
+      if (name !== 'night') {
+        const want = busy.total - 20
+        if (!blocks.some((blk) => blk.lines === 20 && new RegExp(`and ${want} earlier in this range`).test(blk.text)))
+          fail(ctx, `no block with 20 lines and "and ${want} earlier in this range" (${busy.total} hits)`)
+      }
+      await page.close()
+    }
+  }
+
+  // 4: the empty install, nothing enrolled.
+  for (const vp of [{ width: 1280, height: 800 }, { width: 1280, height: 600 }]) {
+    const ctx = `empty install @${vp.width}x${vp.height}`
+    const page = await browser.newPage({ viewport: vp })
+    await openScene(page, vp, emptyData())
+    await ready(page, '.steps')
+    const b = await page.evaluate(boxesOf, { intro: '.lede', steps: '.steps', eventsHeading: 'main .grp', quiet: '.quiet-line', legend: '.legend', footer: 'footer' })
+    checkFlowBasics(ctx, b)
+    if (b.intro.length === 0) fail(ctx, 'no intro found')
+    noOverlap(ctx, labelled(b, ['intro', 'steps', 'eventsHeading', 'quiet', 'legend', 'footer']))
+    await page.close()
+  }
+
+  // 5 + 7: "mail off" clear of the chips, and the chips clickable, loaded and loading.
+  for (const vp of [{ width: 1280, height: 800 }, { width: 1600, height: 1000 }]) {
+    for (const loading of [false, true]) {
+      const ctx = `status strip, ${loading ? 'loading' : 'loaded'} @${vp.width}x${vp.height}`
+      const page = await browser.newPage({ viewport: vp })
+      await openScene(page, vp, fixture('night'), { hang: loading })
+      await ready(page, '.ranges button')
+      if (loading) await page.waitForSelector('.status .dim', { timeout: 8000 })
+      await checkChips(ctx, page)
+      if (!loading) {
+        const mail = await page.evaluate(() => {
+          const el = [...document.querySelectorAll('.status span')].find((s) => s.textContent.trim() === 'mail off')
+          const r = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom } }
+          return el ? { mail: r(el), chips: [...document.querySelectorAll('.ranges button')].map((c) => [c.textContent.trim(), r(c)]) } : null
+        })
+        if (!mail) fail(ctx, 'no "mail off" item in the strip')
+        else for (const [label, c] of mail.chips) if (hit(mail.mail, c)) fail(ctx, `"mail off" overlaps the "${label}" chip`)
+      }
+      await page.close()
+    }
+  }
+
+  // 8: twelve canaries, every rail entry reachable.
+  for (const vp of [{ width: 1600, height: 1000 }, { width: 1280, height: 800 }]) {
+    const ctx = `12 canaries @${vp.width}x${vp.height}`
+    const page = await browser.newPage({ viewport: vp })
+    await openScene(page, vp, twelveData())
+    await ready(page, '.deck a:nth-child(13)')
+    const n = await page.locator('.deck a').count()
+    if (n !== 13) fail(ctx, `rail has ${n} entries, want 13 (the cage and 12 canaries)`)
+    for (let i = 0; i < n; i++) {
+      const link = page.locator('.deck a').nth(i)
+      await link.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }))
+      const seen = await link.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+        return { name: el.textContent.trim(), t: r.top, b: r.bottom, l: r.left, r: r.right, ok: !!at && (at === el || el.contains(at)), w: innerWidth, h: innerHeight }
+      })
+      if (seen.t < -1 || seen.b > seen.h + 1 || seen.l < -1 || seen.r > seen.w + 1)
+        fail(ctx, `rail entry "${seen.name}" cannot be brought into view (${Math.round(seen.t)}..${Math.round(seen.b)} of ${seen.h})`)
+      else if (!seen.ok) fail(ctx, `rail entry "${seen.name}" is covered by something else`)
+    }
+    await page.close()
+  }
 } finally {
   await browser.close()
   await server.close()
