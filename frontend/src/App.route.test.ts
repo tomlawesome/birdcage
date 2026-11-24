@@ -48,15 +48,15 @@ describe('the hash decides which page fills main', () => {
     stubFetch()
     render(App)
     await waitFor(() => expect(screen.getByRole('main', { name: 'the cage' })).toBeTruthy())
-    expect(document.querySelector('.tabs .crumb')).toBeNull()
+    expect(location.hash).toBe('')
   })
 
-  it('#/canaries/<id> is that canary\'s own page, with its crumb after the cage tab', async () => {
+  it('#/canaries/<id> is that canary\'s own page, and the main landmark names it', async () => {
     location.hash = '#/canaries/canary-iot'
     stubFetch()
     const { container } = render(App)
     await waitFor(() => expect(container.querySelector('.strip .svc')).toBeTruthy())
-    expect(container.querySelector('.tabs .crumb')?.textContent).toContain('canary-iot')
+    expect(screen.getByRole('main', { name: 'canary-iot' })).toBeTruthy()
     expect(container.querySelector('.hero')?.textContent).toBe('canary-iot is quiet, and answers when tested.')
     // The cage's own blocks are gone, not merely hidden.
     expect(container.querySelector('.tiles')).toBeNull()
