@@ -765,7 +765,7 @@
     color: var(--now);
   }
 
-  @media (min-width: 1600px) {
+  @media (min-width: 1600px) and (min-height: 1000px) {
     .top,
     .head,
     .lower {

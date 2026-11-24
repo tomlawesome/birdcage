@@ -51,6 +51,9 @@
   function toggleRaw(key: string) {
     open = open.includes(key) ? open.filter((k) => k !== key) : [...open, key]
   }
+  // At most this many of an address's newest hits are drawn; the rest are
+  // counted in one "and N earlier in this range" line.
+  const RAW_MAX = 20
   const RAW_LINE_H = 19
   const RAW_PAD = 20
   function ipOf(key: string): string | undefined {
@@ -66,7 +69,11 @@
   // A row's top is ROW_H per row above it plus the height of every open
   // raw-lines block above it.
   function rawHeight(key: string): number {
-    return open.includes(key) ? RAW_PAD + (rawLinesOf(key).length + 1) * RAW_LINE_H : 0
+    if (!open.includes(key)) return 0
+    const n = rawLinesOf(key).length
+    // padding + border, the lines, and each .more line (its 4px margin too)
+    const more = n > RAW_MAX ? 2 : 1
+    return RAW_PAD + 1 + Math.min(n, RAW_MAX) * RAW_LINE_H + more * (RAW_LINE_H + 4)
   }
   let offsets = $derived.by(() => {
     let acc = 0
@@ -104,6 +111,14 @@
   let silentOnly = $derived(visitors.length === 0 && silentCanaries.length > 0)
   let headingTop = $derived(silentOnly ? ROWS_TOP + 10 : ROWS_TOP - 26)
   let rowsTop = $derived(silentOnly ? ROWS_TOP + 36 : ROWS_TOP)
+  // At the canvas size the legend sits at its drawn place (1057) unless the
+  // rows and any open raw-lines blocks reach past it; then it follows them.
+  // `end` is where the in-flow spacer stops, so the footer comes after it.
+  const LEGEND_H = 40
+  let legendTop = $derived.by(() => {
+    const bottom = heading.showQuietLine ? ROWS_TOP + 30 : rowsTop + rows.length * ROW_H + rows.reduce((a, r) => a + rawHeight(r.key), 0)
+    return Math.max(1057, bottom + 28)
+  })
 </script>
 
 <div class="grp" style:top="{headingTop}px">
@@ -128,16 +143,18 @@
       {/if}
     </div>
     {#if open.includes(row.key)}
-      {@const lines = rawLinesOf(row.key)}
+      {@const all = rawLinesOf(row.key)}
+      {@const lines = all.slice(0, RAW_MAX)}
       <div class="raw" style:--top="{rowsTop + (i + 1) * ROW_H + offsets[i]}px">
         {#each lines as l, n (n)}<div class="l"><span>{formatClock(l.hit.at)}</span><span class="c-{l.from.replace(/^canary-/, '')}">{l.from}</span><span class="g">{l.hit.service}{l.port ? ` :${l.port}` : ''}</span><b>{l.hit.tried}</b></div>{/each}
-        <div class="more">{lines.length} {lines.length === 1 ? 'line' : 'lines'} · every hit this address made, newest first · what the canary logged, verbatim</div>
+        {#if all.length > RAW_MAX}<div class="more">and {all.length - RAW_MAX} earlier in this range</div>{/if}
+        <div class="more">{lines.length} {lines.length === 1 ? 'line' : 'lines'} · this address's hits in the chosen range, newest first · what the canary logged, verbatim</div>
       </div>
     {/if}
   {/each}
 {/if}
 
-<div class="legend" style:top="1057px">
+<div class="legend" style:top="{legendTop}px">
   <span><span class="ln"></span>a line is an agent's heartbeat, unbroken</span>
   <span><span class="gap"></span>a drop is silence</span>
   <span
@@ -148,6 +165,7 @@
   <span>dim marks are single heartbeats where the axis is stretched</span>
   <span class="nw">&mdash; the brink &middot; now</span>
 </div>
+<div class="evend" aria-hidden="true" style:--end="{legendTop + LEGEND_H}px"></div>
 
 <style>
   .grp {
@@ -355,7 +373,17 @@
     color: var(--now);
   }
 
-  @media (min-width: 1600px) {
+  /* Only the canvas needs it: its blocks are absolute, so this in-flow
+     spacer is what lets the page (and the footer after it) reach them. */
+  .evend {
+    display: none;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .evend {
+      display: block;
+      height: calc(var(--end) - 60px);
+    }
     .grp {
       position: absolute;
       left: 54px;

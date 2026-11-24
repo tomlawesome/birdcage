@@ -203,7 +203,7 @@
     color: var(--ink-3);
   }
 
-  @media (min-width: 1600px) {
+  @media (min-width: 1600px) and (min-height: 1000px) {
     .history {
       position: absolute;
       left: 54px;

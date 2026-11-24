@@ -38,21 +38,17 @@
 </ol>
 
 <style>
+  /* Below 1600x1000 the intro and the steps flow (ADR-0018); the canvas
+     query at the end puts them at the coordinates they were drawn at. */
   .lede {
-    position: absolute;
-    left: 54px;
-    top: 134px;
-    width: 900px;
-    margin: 0;
+    max-width: 900px;
+    margin: 150px 0 0;
     font: 13px/1.55 var(--sans);
     color: var(--ink-2);
   }
   .steps {
-    position: absolute;
-    left: 54px;
-    top: 420px;
-    width: 980px;
-    margin: 0;
+    max-width: 980px;
+    margin: 28px 0 0;
     padding: 0;
     list-style: none;
     display: grid;
@@ -98,5 +94,24 @@
     border: 0;
     background: none;
     font-size: 11.5px;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .lede {
+      position: absolute;
+      left: 54px;
+      top: 134px;
+      width: 900px;
+      max-width: none;
+      margin: 0;
+    }
+    .steps {
+      position: absolute;
+      left: 54px;
+      top: 420px;
+      width: 980px;
+      max-width: none;
+      margin: 0;
+    }
   }
 </style>

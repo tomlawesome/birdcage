@@ -150,7 +150,7 @@
     font-size: 9.5px;
   }
 
-  @media (min-width: 1600px) {
+  @media (min-width: 1600px) and (min-height: 1000px) {
     .band {
       position: absolute;
       top: 0;

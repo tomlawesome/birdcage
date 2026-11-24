@@ -528,7 +528,7 @@
       <span class="dim">no data yet</span>
     {:else if canaries.length === 0}
       <span><span class="dot off" aria-hidden="true"></span>NOTHING ENROLLED</span>
-      <span>&#9678; 0 visitors</span>
+      <span>0 visitors</span>
     {:else if status.kind === 'silent'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
@@ -656,7 +656,7 @@
   <button type="button" class="ibtn" aria-label="About birdcage" aria-haspopup="dialog" bind:this={ibtnEl} onclick={openAbout}>i</button>
 
   {#if aboutOpen}
-    <div class="dim" role="presentation" onclick={closeAbout}></div>
+    <div class="about-dim" role="presentation" onclick={closeAbout}></div>
     <div
       class="sheet"
       role="dialog"
@@ -862,8 +862,13 @@
     flex-direction: column;
     gap: 30px;
     align-items: center;
+    /* Many canaries: stay inside the window and scroll, never run off it. */
+    max-height: calc(100vh - 140px);
+    overflow-y: auto;
+    scrollbar-width: none;
   }
   .deck a {
+    flex: none;
     writing-mode: sideways-lr;
     color: var(--ink-3);
     text-decoration: none;
@@ -920,9 +925,10 @@
     min-width: 0;
   }
 
-  /* The sentence (issue #38): positioned like gen.py's .grp/.hero/.sub,
-     absolute within .scene -- same coordinate system as the wordmark and
-     status above, so source order here doesn't have to match the band's. */
+  /* The sentence (issue #38): in the flow below 1600x1000; at the canvas
+     size the media query at the end of this block puts .grp/.hero/.sub at
+     gen.py's coordinates, absolute within .scene (same coordinate system as
+     the wordmark and status above). */
   .grp {
     font: 600 9.5px var(--mono);
     letter-spacing: 0.16em;
@@ -1010,7 +1016,7 @@
   }
 
   /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
-  @media (min-width: 1600px) {
+  @media (min-width: 1600px) and (min-height: 1000px) {
     .top,
     .head {
       display: contents;
@@ -1035,17 +1041,12 @@
       max-width: none;
       margin: 0;
     }
-    .foot {
-      position: absolute;
-      left: 0;
-      right: 40px;
-      bottom: 14px;
-      padding: 0;
-    }
+    /* The footer stays in the flow, after the events (it used to be
+       pinned at the bottom of the canvas, over the fourth row). */
   }
 
   /* The about sheet (round 19, direction AP). */
-  .dim {
+  .about-dim {
     position: absolute;
     inset: 0;
     background: rgba(6, 8, 14, 0.72);

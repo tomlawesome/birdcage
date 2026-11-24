@@ -319,7 +319,7 @@
     color: var(--ink-3);
   }
 
-  @media (min-width: 1600px) {
+  @media (min-width: 1600px) and (min-height: 1000px) {
     .tiles {
       position: absolute;
       top: 430px;

@@ -108,16 +108,6 @@ select {
 }
 
 /* ADR-0018: below 1600x1000 the page is a fluid column and the window
-   scrolls. The fixed 1600x1000 canvas (absolute blocks, clipped shell)
-   applies only at 1600 wide and above, exactly as it was drawn. */
-@media (min-width: 1600px) {
-  html,
-  body {
-    height: 100%;
-    overflow: hidden;
-  }
-  #app {
-    height: 100vh;
-    overflow: hidden;
-  }
-}
+   scrolls. At 1600x1000 and above the blocks keep the coordinates they were
+   drawn at (absolute within .scene), and the window still scrolls: the
+   footer comes after the events instead of over them. */
