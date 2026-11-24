@@ -169,3 +169,6 @@ under the facts.
 ## Owner verdicts
 
 - 2026-11-24, answer 84 (small windows): "Reflow". The dashboard reflows and scrolls on windows under 1600x1000 (AP's layout). AO's scale-to-fit is dropped for this call. The rail-pages call (85) and the shared proposals (86) are still open.
+- 2026-11-24, answer 85 (rail and tabs): "85a". Visitors, Audit log and Settings leave the rail and tabs until each has a read API; Visitors returns first, with its own round. AP accepted for this call; AO's three pages are dropped and stay as feature ideas for those rounds.
+- 2026-11-24, answer 86 (the shared proposals): "86a". The empty install, the pills and the naming are accepted as drawn.
+- Round 19 is ratified as AP: reflow, the cage pruned, plus the shared proposals. The build ports from `direction-ap-reflow-pruned.html`. Recorded in `docs/adr/0018-dashboard-reflow-and-pruned-chrome.md`.
