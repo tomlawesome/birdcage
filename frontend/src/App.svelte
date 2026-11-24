@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Issue #36: the chrome -- wordmark, tabs, range chips, status, the
-  // sideways deck, the footer sentence slot, the "i" button. Issue #38
+  // Issue #36: the chrome -- wordmark, range chips, status, the
+  // sideways rail (#168 S2: the cage, then one entry per canary), the footer sentence slot, the "i" button. Issue #38
   // fills the status pill, the footer sentence and the hero/sub sentence
   // with the real rules (frontend/src/lib/sentence), and adds the tiles
   // and events that render below the chrome. Issue #39: this is the one
@@ -31,7 +31,7 @@
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
-  import { cageHref, parseRoute, type Route } from './lib/route'
+  import { cageHref, canaryHref, parseRoute, type Route } from './lib/route'
   import { canaryFooter } from './lib/canary/sentence'
   import Band from './lib/band/Band.svelte'
   import Tiles from './Tiles.svelte'
@@ -49,12 +49,6 @@
     '90d': '90 d',
   }
   let activeRange: RangeKey = $state('14d')
-
-  const TABS = ['the cage', 'visitors', 'audit log']
-  let activeTab = $state(0)
-
-  const DECK = ['THE TRACE', 'VISITORS', 'AUDIT LOG', 'SETTINGS']
-  let activeDeck = $state(0)
 
   const REFRESH_MS = 30_000
 
@@ -429,10 +423,43 @@
     return () => source.close()
   })
 
+  // The about sheet (#168 S2): a modal dialog from the (i) button. It
+  // takes focus when it opens, keeps Tab inside, and hands focus back to
+  // the button when it closes. The version is the stamp every canary read
+  // already carries; an image cannot know its own digest, so none is shown.
+  let aboutOpen = $state(false)
+  let ibtnEl: HTMLButtonElement | undefined = $state()
+  let sheetEl: HTMLElement | undefined = $state()
+  let closeEl: HTMLButtonElement | undefined = $state()
+  async function openAbout() {
+    aboutOpen = true
+    await tick()
+    closeEl?.focus()
+  }
+  function closeAbout() {
+    aboutOpen = false
+    ibtnEl?.focus()
+  }
+  function aboutKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      closeAbout()
+    } else if (e.key === 'Tab' && sheetEl) {
+      const items = Array.from(sheetEl.querySelectorAll<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])'))
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const at = document.activeElement
+      if (e.shiftKey && (at === first || at === sheetEl)) (e.preventDefault(), last.focus())
+      else if (!e.shiftKey && at === last) (e.preventDefault(), first.focus())
+    }
+  }
+
   let data = $derived(loaderState.data)
   let canaries = $derived(data?.canaries ?? [])
   let visitors = $derived(data?.visitors ?? [])
   let trace = $derived(data?.trace ?? null)
+  let aboutVersion = $derived(canaries.find((c) => c.birdcage_version)?.birdcage_version)
 
   let status = $derived(data ? computeStatus(canaries, visitors, activeRange) : null)
   let sentence = $derived(
@@ -483,29 +510,6 @@
 <div class="scene">
   <div class="wordmark" aria-label="Birdcage">BIRD<em>CAGE</em></div>
 
-  <nav class="tabs" aria-label="Sections">
-    {#each TABS as tab, i (tab)}
-      <button
-        type="button"
-        class:on={i === activeTab && route.name === 'cage'}
-        aria-current={i === activeTab && route.name === 'cage'}
-        onclick={() => {
-          activeTab = i
-          // The cage tab is also the way back from a canary page.
-          if (i === 0 && route.name === 'canary') location.hash = cageHref
-        }}
-      >
-        {tab}
-      </button>
-      <!-- The crumb sits directly after "the cage", the way the concept
-           puts it: this page is a place inside that tab, not a fifth
-           tab of its own. -->
-      {#if i === 0 && route.name === 'canary'}
-        <span class="crumb">&rsaquo; <b>{route.id}</b></span>
-      {/if}
-    {/each}
-  </nav>
-
   <div class="status" aria-label="Status" role="status">
     <div class="ranges" role="group" aria-label="Time range">
       {#each RANGES as range (range)}
@@ -526,26 +530,26 @@
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="mute">{status.silentName} silent {status.silentFor}</span></span
       >
-      <span>&#9678; {status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
     {:else if status.kind === 'critical'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="crit">{status.label}</span></span
       >
-      <span>&#9678; {status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
     {:else if status.kind === 'degraded'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="degr">{status.label}</span></span
       >
-      <span>&#9678; {status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
     {:else if status.kind === 'live'}
       <span><span class="dot" aria-hidden="true"></span>LIVE &middot; {status.total} agents</span>
       {#if status.flagCount > 0}<span class="flag">&#9873; <b>{status.flagCount}</b></span>{/if}
-      <span>&#9678; {status.visitorCount} visitors</span>
+      <span>{status.visitorCount} visitors</span>
     {:else}
       <span><span class="dot" aria-hidden="true"></span>QUIET &middot; {status.okCount} of {status.total} phoning home</span>
-      <span>&#9678; {status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
     {/if}
     <!-- issue #55: after the visitors count, in the strip's own voice
          and its existing classes -- muted for "off" and "ok", the alarm
@@ -575,15 +579,19 @@
     {/if}
   </div>
 
-  <nav class="deck" aria-label="Views">
-    {#each DECK as item, i (item)}
-      <button type="button" class:on={i === activeDeck} aria-current={i === activeDeck} onclick={() => (activeDeck = i)}>
-        {item}
-      </button>
+  <nav class="deck" aria-label="Pages">
+    <a href={cageHref} class:on={route.name === 'cage'} aria-current={route.name === 'cage' ? 'page' : undefined}>the cage</a>
+    {#each canaries as c (c.id)}
+      <a
+        href={canaryHref(c.id)}
+        class="lane-{c.lane}"
+        class:on={route.name === 'canary' && route.id === c.id}
+        aria-current={route.name === 'canary' && route.id === c.id ? 'page' : undefined}>{c.id}</a
+      >
     {/each}
   </nav>
 
-  <main aria-label={route.name === 'canary' ? route.id : TABS[activeTab]}>
+  <main aria-label={route.name === 'canary' ? route.id : 'the cage'}>
     <!-- The sentence (#38), the band (#37), the tiles and the events
          (#38) -- but only once the first fetch has landed (issue #39):
          no data yet draws only this state line, in the concept's voice,
@@ -631,7 +639,45 @@
     {/if}
   </footer>
 
-  <button type="button" class="ibtn" aria-label="About birdcage">i</button>
+  <button type="button" class="ibtn" aria-label="About birdcage" aria-haspopup="dialog" bind:this={ibtnEl} onclick={openAbout}>i</button>
+
+  {#if aboutOpen}
+    <div class="dim" role="presentation" onclick={closeAbout}></div>
+    <div
+      class="sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label="About birdcage"
+      tabindex="-1"
+      bind:this={sheetEl}
+      onkeydown={aboutKey}
+    >
+      <button type="button" class="x" bind:this={closeEl} onclick={closeAbout}>esc &middot; close</button>
+      <h2>BIRD<em>CAGE</em></h2>
+      <div class="v">{aboutVersion ? `birdcage ${aboutVersion}` : 'birdcage'}</div>
+      <p>
+        A cage of canaries that report what touches them. Birdcage reports; blocking is mikroview's.
+        {#if session?.username}Signed in as <b>{session.username}</b>{#if session.role}, {session.role}{/if}.{/if}
+      </p>
+      <h3>how to read the page</h3>
+      <p>
+        The band is time, newest at the right, one line per canary in its lane colour. A rise on a line is a visitor
+        touching that canary; the sentence above it says what the cage makes of the range chosen at the top right.
+      </p>
+      <h3>what is not on the dashboard yet</h3>
+      <p>
+        <b>Visitors</b> &mdash; every address that touched a canary is in the events, newest first, with its raw lines.
+      </p>
+      <p>
+        <b>Audit log</b> &mdash; every admin action is written, append-only, to the database. Nothing reads it back
+        yet.
+      </p>
+      <p>
+        <b>Settings</b> &mdash; set on the host with <code>birdcage settings set</code> and the environment
+        (docs/configuration.md). The dashboard writes only a self-test and a maintenance window.
+      </p>
+    </div>
+  {/if}
 </div>
 {/if}
 
@@ -658,43 +704,6 @@
   .wordmark em {
     font-style: normal;
     color: var(--accent);
-  }
-
-  .tabs {
-    position: absolute;
-    top: 21px;
-    left: 150px;
-    display: flex;
-    gap: 20px;
-    font: 12px var(--sans);
-  }
-  .tabs button {
-    background: none;
-    border: none;
-    padding: 0;
-    color: var(--ink-3);
-    font: inherit;
-  }
-  .tabs button.on {
-    color: var(--ink);
-    position: relative;
-  }
-  .tabs .crumb {
-    color: var(--ink-3);
-    align-self: center;
-  }
-  .tabs .crumb b {
-    color: var(--iot);
-    font: 700 12px var(--mono);
-  }
-  .tabs button.on::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: -4px;
-    height: 1px;
-    background: var(--accent);
   }
 
   .status {
@@ -840,18 +849,40 @@
     gap: 30px;
     align-items: center;
   }
-  .deck button {
-    background: none;
-    border: none;
+  .deck a {
     writing-mode: sideways-lr;
     color: var(--ink-3);
+    text-decoration: none;
     font: 500 9.5px var(--mono);
     letter-spacing: 0.22em;
   }
-  .deck button.on {
+  .deck a:first-child {
+    text-transform: uppercase;
+  }
+  .deck a.lane-lan {
+    color: var(--lan);
+  }
+  .deck a.lane-srv {
+    color: var(--srv);
+  }
+  .deck a.lane-iot {
+    color: var(--iot);
+  }
+  .deck a.lane-guest {
+    color: var(--guest);
+  }
+  .deck a:first-child.on {
     color: var(--ink);
+  }
+  .deck a.on {
     font-size: 12px;
     letter-spacing: 0.26em;
+  }
+  .deck a:focus-visible,
+  .ibtn:focus-visible,
+  .sheet .x:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
   }
 
   main {
@@ -956,5 +987,71 @@
     text-align: center;
     line-height: 16px;
     padding: 0;
+  }
+
+  /* The about sheet (round 19, direction AP). */
+  .dim {
+    position: absolute;
+    inset: 0;
+    background: rgba(6, 8, 14, 0.72);
+    z-index: 20;
+  }
+  .sheet {
+    position: absolute;
+    left: 54px;
+    bottom: 110px;
+    width: 640px;
+    max-width: calc(100% - 108px);
+    box-sizing: border-box;
+    padding: 22px 26px 20px;
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 10px;
+    z-index: 21;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .sheet h2 {
+    margin: 0 0 2px;
+    font: 800 15px var(--sans);
+    color: var(--ink);
+    letter-spacing: 0.04em;
+  }
+  .sheet h2 em {
+    font-style: normal;
+    color: var(--accent);
+  }
+  .sheet .v {
+    font: 11px var(--mono);
+    color: var(--ink-3);
+    margin-bottom: 14px;
+  }
+  .sheet h3 {
+    margin: 14px 0 4px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .sheet p {
+    margin: 0 0 6px;
+  }
+  .sheet b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .sheet code {
+    font-size: 11.5px;
+  }
+  .sheet .x {
+    position: absolute;
+    right: 14px;
+    top: 12px;
+    background: none;
+    border: none;
+    padding: 0;
+    font: 11px var(--mono);
+    color: var(--ink-3);
+    cursor: pointer;
   }
 </style>
