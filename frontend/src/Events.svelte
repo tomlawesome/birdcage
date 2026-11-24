@@ -114,7 +114,7 @@
   <div class="quiet-line" style:top="{ROWS_TOP - 2}px">{QUIET_LINE}</div>
 {:else}
   {#each rows as row, i (row.key)}
-    <div class="row {row.cls}" style:top="{rowsTop + i * ROW_H + offsets[i]}px">
+    <div class="row {row.cls}" style:--top="{rowsTop + i * ROW_H + offsets[i]}px">
       <div class="t">{row.time.primary}<small>{row.time.small}</small></div>
       <div class="kind">{row.kind.symbol} {row.kind.label}<small>{row.kind.small}</small></div>
       <div class="who">
@@ -129,7 +129,7 @@
     </div>
     {#if open.includes(row.key)}
       {@const lines = rawLinesOf(row.key)}
-      <div class="raw" style:top="{rowsTop + (i + 1) * ROW_H + offsets[i]}px">
+      <div class="raw" style:--top="{rowsTop + (i + 1) * ROW_H + offsets[i]}px">
         {#each lines as l, n (n)}<div class="l"><span>{formatClock(l.hit.at)}</span><span class="c-{l.from.replace(/^canary-/, '')}">{l.from}</span><span class="g">{l.hit.service}{l.port ? ` :${l.port}` : ''}</span><b>{l.hit.tried}</b></div>{/each}
         <div class="more">{lines.length} {lines.length === 1 ? 'line' : 'lines'} · every hit this address made, newest first · what the canary logged, verbatim</div>
       </div>
@@ -282,9 +282,6 @@
     color: var(--ink-3);
   }
   .raw {
-    position: absolute;
-    left: 54px;
-    right: 80px;
     box-sizing: border-box;
     padding: 10px 0 10px 146px;
     border-bottom: 1px solid var(--hair);
@@ -370,11 +367,18 @@
     }
     .row {
       position: absolute;
+      top: var(--top);
       left: 40px;
       right: 80px;
       height: 70px;
       min-height: 0;
       margin-left: 0;
+    }
+    .raw {
+      position: absolute;
+      top: var(--top);
+      left: 54px;
+      right: 80px;
     }
     .legend {
       position: absolute;
