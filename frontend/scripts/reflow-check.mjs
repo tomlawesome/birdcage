@@ -425,6 +425,13 @@ try {
       const b = await page.evaluate(boxesOf, { ledger: '.ledger', thread: '.thread-col', facts: '.facts-col', scan: '.scan-col', legend: '.legend', footer: 'footer' })
       checkFlowBasics(ctx, b)
       noOverlap(ctx, labelled(b, ['ledger', 'thread', 'facts', 'scan', 'legend', 'footer']))
+      // When no column reaches 884 (912 minus the 28px gap) the legend keeps its
+      // drawn place, y=912, and the page does not scroll.
+      const ends = ['ledger', 'thread', 'facts', 'scan'].flatMap((n) => b[n].map((r) => r.b))
+      if (b.legend.length && ends.every((e) => e <= 884)) {
+        if (Math.abs(b.legend[0].t - 912) > 2) fail(ctx, `legend sits at y=${Math.round(b.legend[0].t)}, drawn at 912`)
+        if (b.page.sh > 1000) fail(ctx, `page is ${b.page.sh} tall, want at most 1000`)
+      }
     }
     await page.close()
   }
