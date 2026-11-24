@@ -165,3 +165,7 @@ overlapped the state-history row and moved into the left margin,
 sideways; the about sheet shared a baseline with the legend; the raw
 lines block ran into the next event row; the settings page had a gap
 under the facts.
+
+## Owner verdicts
+
+- 2026-11-24, answer 84 (small windows): "Reflow". The dashboard reflows and scrolls on windows under 1600x1000 (AP's layout). AO's scale-to-fit is dropped for this call. The rail-pages call (85) and the shared proposals (86) are still open.
