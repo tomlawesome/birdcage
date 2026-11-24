@@ -104,6 +104,36 @@ describe('the empty install (#168 S3): nothing enrolled', () => {
     expect(document.body.textContent).not.toContain('\u25ce')
   })
 
+  it('the events section reads "EVENTS · NONE YET" with the first-heartbeat line, never "a flat trace" (#168 round 2)', async () => {
+    stub('empty')
+    render(App)
+    await screen.findByText(/the trace runs here once a canary phones home/)
+    const main = screen.getByRole('main')
+    expect(main.textContent).toMatch(/events · none yet/i)
+    expect(main.textContent).toContain("Nothing yet. The cage has heard no heartbeat and no visitor; the first event here will be a canary's first heartbeat.")
+    expect(document.body.textContent).not.toMatch(/flat trace/i)
+  })
+
+  it('release_address and docker run in the step notes are code elements (#168 round 2)', async () => {
+    stub('empty')
+    render(App)
+    await screen.findByText(/the trace runs here once a canary phones home/)
+    const codes = Array.from(document.querySelectorAll('.steps code')).map((c) => c.textContent)
+    expect(codes).toContain('release_address')
+    expect(codes).toContain('docker run')
+  })
+
+  it('the lede sits after the headline and before the band in document order (#168 round 2)', async () => {
+    stub('empty')
+    render(App)
+    await screen.findByText(/the trace runs here once a canary phones home/)
+    const lede = document.querySelector('.lede')!
+    const sub = document.querySelector('main .sub')!
+    const band = screen.getByRole('img', { name: /The trace/ })
+    expect(sub.compareDocumentPosition(lede) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(lede.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('never says an empty history is the cage working', async () => {
     stub('empty')
     render(App)

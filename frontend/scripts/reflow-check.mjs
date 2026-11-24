@@ -48,6 +48,10 @@ const CANARY_SCENES = [
   ['canary-failed', 'canary-iot'],
   ['canary-night', 'canary-iot'],
 ]
+const CANARY_SCENE_NAMES = [
+  'canary-quiet', 'canary-failed', 'canary-silent', 'canary-night', 'canary-silent-maintenance',
+  'canary-pending', 'canary-agent-out-of-date', 'canary-upgrade-in-progress',
+]
 const EPS = 1.5
 
 const server = await createServer({ root, server: { port: 0 }, logLevel: 'error' })
@@ -244,6 +248,74 @@ async function ready(page, sel) {
   await page.waitForTimeout(250)
 }
 
+/** The rail's first entry sits inside the first screen on arrival (page scrolled to the top). */
+async function checkRailFirst(ctx, page) {
+  await page.evaluate(() => scrollTo(0, 0))
+  const r = await page.evaluate(() => {
+    const a = document.querySelector('.deck a')
+    if (!a) return null
+    const b = a.getBoundingClientRect()
+    return { t: b.top, b: b.bottom, l: b.left, r: b.right, h: innerHeight, w: innerWidth }
+  })
+  if (!r) fail(ctx, 'no rail')
+  else if (r.t < -1 || r.b > r.h + 1 || r.l < -1 || r.r > r.w + 1)
+    fail(ctx, `the rail's first entry is not on the first screen (${Math.round(r.t)}..${Math.round(r.b)} of ${r.h})`)
+}
+
+const EMPTY_QUIET = "Nothing yet. The cage has heard no heartbeat and no visitor; the first event here will be a canary's first heartbeat."
+
+/** Round 2 item 3: the empty install as the mock-up draws it. */
+async function checkEmptyDetails(ctx, page, checkGap) {
+  const f = await page.evaluate(() => {
+    const r = (el) => { const b = el.getBoundingClientRect(); return { t: b.top + scrollY, b: b.bottom + scrollY } }
+    const lede = document.querySelector('.lede')
+    const sub = document.querySelector('main .sub')
+    const first = document.querySelector('.steps li')
+    const bandEls = [...document.querySelectorAll('main svg line, main svg text')].filter((e) => e.getBoundingClientRect().width > 0 || e.getBoundingClientRect().height > 0)
+    const note = [...document.querySelectorAll('main svg text')].find((e) => /the trace runs here/.test(e.textContent))
+    const axis = document.querySelector('main svg text.ax')
+    const chip = (el) => (el ? { bl: getComputedStyle(el).borderLeftWidth, bg: getComputedStyle(el).backgroundColor, disp: getComputedStyle(el).display } : null)
+    const codes = [...document.querySelectorAll('.steps code')]
+    const cmd = codes.find((c) => /birdcage settings set/.test(c.textContent))
+    const find = (re) => codes.find((c) => re.test(c.textContent))
+    const evHeading = [...document.querySelectorAll('main .grp')].find((e) => /^events/i.test(e.textContent.trim()))
+    return {
+      lede: lede && r(lede),
+      sub: sub && r(sub),
+      firstStep: first && r(first),
+      bandTop: bandEls.length ? Math.min(...bandEls.map((e) => e.getBoundingClientRect().top + scrollY)) : null,
+      bandBottom: bandEls.length ? Math.max(...bandEls.map((e) => e.getBoundingClientRect().bottom + scrollY)) : null,
+      note: note && { style: getComputedStyle(note).fontStyle, family: getComputedStyle(note).fontFamily },
+      axisFamily: axis && getComputedStyle(axis).fontFamily,
+      cmd: chip(cmd),
+      release: chip(find(/^release_address$/)),
+      dockerRun: chip(find(/^docker run$/)),
+      heading: evHeading ? evHeading.textContent.trim() : null,
+      quiet: document.querySelector('.quiet-line')?.textContent.trim() ?? null,
+      body: document.body.textContent,
+    }
+  })
+  if (!f.lede || !f.sub || f.bandTop === null) return fail(ctx, 'lede, headline or band not found')
+  if (f.lede.t < f.sub.b - 1) fail(ctx, 'the lede sits above the end of the headline')
+  if (f.lede.b > f.bandTop + 1) fail(ctx, `the lede (to ${Math.round(f.lede.b)}) is not above the band (from ${Math.round(f.bandTop)})`)
+  if (checkGap && f.firstStep) {
+    const gap = f.firstStep.t - f.bandBottom
+    if (gap > 120) fail(ctx, `${Math.round(gap)}px between the band's bottom and the first step, want under 120`)
+  }
+  if (!f.heading || !/^events · none yet$/i.test(f.heading)) fail(ctx, `events heading reads "${f.heading}", want "EVENTS · NONE YET"`)
+  if (f.quiet !== EMPTY_QUIET) fail(ctx, `quiet line reads "${f.quiet}"`)
+  if (/flat trace/i.test(f.body)) fail(ctx, '"A flat trace is the cage working" shows on an empty install')
+  for (const [name, c] of [['release_address', f.release], ['docker run', f.dockerRun]]) {
+    if (!c) fail(ctx, `no code chip for ${name}`)
+    else if (!f.cmd || c.bl !== f.cmd.bl || c.bg !== f.cmd.bg || c.disp !== f.cmd.disp) fail(ctx, `${name} is not drawn as a code chip like the commands`)
+  }
+  if (!f.note) fail(ctx, 'no band note')
+  else {
+    if (f.note.style !== 'italic') fail(ctx, `band note is ${f.note.style}, want italic`)
+    if (f.note.family === f.axisFamily) fail(ctx, "band note is set in the axis's mono, want the sans")
+  }
+}
+
 async function checkChips(ctx, page) {
   const bad = await page.evaluate(() =>
     [...document.querySelectorAll('.ranges button')].map((btn) => {
@@ -341,6 +413,22 @@ try {
   if (w.scrollWidth > w.clientWidth + 1) fail('night @1600x1000', 'horizontal scrollbar')
   if (w.bodyFont !== '13.5px' || w.heroFont !== '26px') fail('night @1600x1000', `text sizes ${w.bodyFont}/${w.heroFont}`)
   // ---- #168 review fixes -------------------------------------------------
+  // Round 2 item 1: canary pages at 1600x1000 and above overlap nothing.
+  {
+    const vp = { width: 1600, height: 1000 }
+    const page = await browser.newPage({ viewport: vp })
+    for (const scene of CANARY_SCENE_NAMES) {
+      const ctx = `${scene} @${vp.width}x${vp.height}`
+      await page.goto(`${base}/?scene=${scene}#/canaries/canary-iot`, { waitUntil: 'networkidle' })
+      await page.waitForSelector('.facts', { timeout: 8000 })
+      await page.waitForTimeout(250)
+      const b = await page.evaluate(boxesOf, { ledger: '.ledger', thread: '.thread-col', facts: '.facts-col', scan: '.scan-col', legend: '.legend', footer: 'footer' })
+      checkFlowBasics(ctx, b)
+      noOverlap(ctx, labelled(b, ['ledger', 'thread', 'facts', 'scan', 'legend', 'footer']))
+    }
+    await page.close()
+  }
+
   // 1 + 2: big windows. 1920x950 and 1600x900 reflow; 1600x1000 keeps the
   // canvas but nothing overlaps (footer after, not over, the events).
   for (const vp of [{ width: 1920, height: 950 }, { width: 1600, height: 900 }, { width: 1600, height: 1000 }]) {
@@ -371,6 +459,7 @@ try {
       const b = await page.evaluate(boxesOf, EVENT_SPEC)
       if (b.raw.length === 0) fail(ctx, 'no raw-lines block opened')
       checkFlowBasics(ctx, b)
+      await checkRailFirst(ctx, page)
       noOverlap(ctx, labelled(b, ['rows', 'raw', 'legend', 'footer']))
       for (const [n, r] of labelled(b, ['rows', 'raw'])) if (r.t < -1) fail(ctx, `${n} moved above the top of the page (${Math.round(r.t)})`)
       const blocks = await page.evaluate(() => [...document.querySelectorAll('.raw')].map((el) => ({ lines: el.querySelectorAll('.l').length, text: el.textContent })))
@@ -394,6 +483,15 @@ try {
     checkFlowBasics(ctx, b)
     if (b.intro.length === 0) fail(ctx, 'no intro found')
     noOverlap(ctx, labelled(b, ['intro', 'steps', 'eventsHeading', 'quiet', 'legend', 'footer']))
+    await checkEmptyDetails(ctx, page, vp.width === 1280 && vp.height === 800)
+    await page.close()
+  }
+  {
+    const vp = { width: 1600, height: 1000 }
+    const page = await browser.newPage({ viewport: vp })
+    await openScene(page, vp, emptyData())
+    await ready(page, '.steps')
+    await checkEmptyDetails(`empty install @${vp.width}x${vp.height}`, page, false)
     await page.close()
   }
 
@@ -426,6 +524,7 @@ try {
     await openScene(page, vp, twelveData())
     await ready(page, '.deck a:nth-child(13)')
     const n = await page.locator('.deck a').count()
+    await checkRailFirst(ctx, page)
     if (n !== 13) fail(ctx, `rail has ${n} entries, want 13 (the cage and 12 canaries)`)
     for (let i = 0; i < n; i++) {
       const link = page.locator('.deck a').nth(i)
