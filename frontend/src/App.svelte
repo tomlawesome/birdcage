@@ -37,6 +37,7 @@
   import Tiles from './Tiles.svelte'
   import Events from './Events.svelte'
   import History from './History.svelte'
+  import EmptyInstall from './EmptyInstall.svelte'
   import CanaryPage from './CanaryPage.svelte'
 
   const RANGES = ['15m', '1h', '24h', '14d', '90d'] as const
@@ -525,6 +526,9 @@
     </div>
     {#if status === null}
       <span class="dim">no data yet</span>
+    {:else if canaries.length === 0}
+      <span><span class="dot off" aria-hidden="true"></span>NOTHING ENROLLED</span>
+      <span>&#9678; 0 visitors</span>
     {:else if status.kind === 'silent'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
@@ -624,8 +628,12 @@
         </div>
         <Band {trace} />
       </div>
+      {#if canaries.length === 0}
+        <EmptyInstall />
+      {:else}
       <Tiles {canaries} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
       <History {history} failed={historyFailed} range={activeRange} />
+      {/if}
       <Events {canaries} {visitors} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
     {/if}
   </main>
@@ -633,6 +641,8 @@
   <footer class="foot" aria-label="Summary">
     {#if data && loaderState.phase === 'stale'}
       <span>the cage is not answering</span>
+    {:else if data && route.name === 'cage' && canaries.length === 0}
+      <span><b>nothing enrolled</b> · nothing watched yet — the cage is empty, not quiet</span>
     {:else if footer}
       <!-- One span, like gen.py: .foot is a flex row, and flex items drop
            the spaces between the segments. -->
