@@ -602,16 +602,20 @@
         </div>
       {/if}
     {:else if sentence && trace}
-      <div class="grp">{grpLine.lead}{#if grpLine.flagged}<span class="r">{grpLine.flagged}</span>{grpLine.tail}{/if}</div>
-      <div class="hero">
-        {#each sentence.hero as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
-          >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
+      <div class="top">
+        <div class="head">
+          <div class="grp">{grpLine.lead}{#if grpLine.flagged}<span class="r">{grpLine.flagged}</span>{grpLine.tail}{/if}</div>
+          <div class="hero">
+            {#each sentence.hero as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
+              >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
+          </div>
+          <div class="sub">
+            {#each sentence.sub as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
+              >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
+          </div>
+        </div>
+        <Band {trace} />
       </div>
-      <div class="sub">
-        {#each sentence.sub as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
-          >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
-      </div>
-      <Band {trace} />
       <Tiles {canaries} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
       <History {history} failed={historyFailed} range={activeRange} />
       <Events {canaries} {visitors} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
@@ -854,18 +858,31 @@
     letter-spacing: 0.26em;
   }
 
+  /* Below 1600 wide the page is a flow (ADR-0018): the left and right
+     rails keep the canvas's 54px and 80px, the sentence and the band
+     share one grid cell (the band is drawn over the sentence's rows, as
+     on the canvas), and the rest follows in order. */
   main {
-    padding-top: 60px;
+    padding: 60px 80px 0 54px;
     min-height: calc(100vh - 60px - 40px);
+  }
+  .top {
+    display: grid;
+    margin: -60px -80px 0 -54px;
+  }
+  .top > :global(*) {
+    grid-area: 1 / 1;
+  }
+  .head {
+    padding: 70px 80px 0 54px;
+    align-self: start;
+    min-width: 0;
   }
 
   /* The sentence (issue #38): positioned like gen.py's .grp/.hero/.sub,
      absolute within .scene -- same coordinate system as the wordmark and
      status above, so source order here doesn't have to match the band's. */
   .grp {
-    position: absolute;
-    left: 54px;
-    top: 70px;
     font: 600 9.5px var(--mono);
     letter-spacing: 0.16em;
     color: var(--ink-3);
@@ -875,9 +892,7 @@
     color: var(--alarm);
   }
   .hero {
-    position: absolute;
-    left: 54px;
-    top: 94px;
+    margin-top: 10px;
     font: 500 26px/1.2 var(--sans);
     color: var(--ink);
     letter-spacing: -0.01em;
@@ -886,10 +901,8 @@
     font-weight: 700;
   }
   .sub {
-    position: absolute;
-    left: 54px;
-    top: 134px;
-    width: 900px;
+    margin-top: 9px;
+    max-width: 900px;
     font: 13px/1.55 var(--sans);
     color: var(--ink-2);
   }
@@ -928,11 +941,8 @@
   }
 
   .foot {
-    position: absolute;
-    left: 0;
-    right: 40px;
-    bottom: 14px;
     display: flex;
+    padding: 22px 40px 14px 0;
     justify-content: center;
     font: 12.5px var(--sans);
     color: var(--ink-2);
@@ -956,5 +966,40 @@
     text-align: center;
     line-height: 16px;
     padding: 0;
+  }
+
+  /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
+  @media (min-width: 1600px) {
+    .top,
+    .head {
+      display: contents;
+    }
+    .grp {
+      position: absolute;
+      left: 54px;
+      top: 70px;
+      margin: 0;
+    }
+    .hero {
+      position: absolute;
+      left: 54px;
+      top: 94px;
+      margin: 0;
+    }
+    .sub {
+      position: absolute;
+      left: 54px;
+      top: 134px;
+      width: 900px;
+      max-width: none;
+      margin: 0;
+    }
+    .foot {
+      position: absolute;
+      left: 0;
+      right: 40px;
+      bottom: 14px;
+      padding: 0;
+    }
   }
 </style>

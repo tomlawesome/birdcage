@@ -169,6 +169,8 @@
 </script>
 
 <div class="page" style:--c={laneColor}>
+<div class="top">
+<div class="head">
 <div class="grp" style:top="70px">
   {#each crumb as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b>{:else}<span class={seg.cls}>{seg.text}</span
     >{/if}{/each}
@@ -183,9 +185,11 @@
       >{seg.text}</span
     >{/if}{/each}
 </div>
-
+</div>
 <CanaryLine input={lineInput} />
+</div>
 
+<div class="lower">
 <!-- The self-test as a ledger (ADR-0004 rule 3). -->
 <div class="col ledger" style:top="{LOWER}px">
   <h3>
@@ -309,6 +313,8 @@
   </div>
 {/if}
 
+</div>
+
 <div class="legend" style:top="912px">
   <span><span class="ln"></span>the line is this agent's heartbeat, unbroken</span>
   <span><span class="gap"></span>a drop is silence</span>
@@ -339,8 +345,6 @@
      left rail and the same three sizes App.svelte uses for the cage, so
      moving between the two pages does not move the type. */
   .grp {
-    position: absolute;
-    left: 54px;
     font: 600 9.5px var(--mono);
     letter-spacing: 0.16em;
     color: var(--ink-3);
@@ -358,8 +362,7 @@
     color: var(--c);
   }
   .hero {
-    position: absolute;
-    left: 54px;
+    margin-top: 10px;
     font: 500 26px/1.2 var(--sans);
     color: var(--ink);
     letter-spacing: -0.01em;
@@ -374,9 +377,8 @@
     color: var(--alarm);
   }
   .sub {
-    position: absolute;
-    left: 54px;
-    width: 900px;
+    margin-top: 9px;
+    max-width: 900px;
     font: 13px/1.55 var(--sans);
     color: var(--ink-2);
   }
@@ -393,26 +395,49 @@
     color: var(--ink-2);
   }
 
-  .col {
-    position: absolute;
+  /* Below 1600 wide (ADR-0018) the sentence and the line share one grid
+     cell, as App.svelte's do, and the lower half is a two-column flow:
+     ledger, thread and scan on the left, THIS AGENT on the right. */
+  .top {
+    display: grid;
+    margin: -60px -80px 0 -54px;
+  }
+  .top > :global(*) {
+    grid-area: 1 / 1;
+  }
+  .head {
+    padding: 70px 80px 0 54px;
+    align-self: start;
+    min-width: 0;
+  }
+  .lower {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    column-gap: 40px;
+    align-items: start;
+    margin-top: 30px;
+  }
+  .ledger,
+  .thread-col,
+  .scan-col {
+    grid-column: 1;
+    min-width: 0;
   }
   .ledger {
-    left: 54px;
-    width: 1000px;
+    grid-row: 1;
   }
   .thread-col {
-    left: 54px;
-    width: 860px;
+    grid-row: 2;
+    margin-top: 28px;
+  }
+  .scan-col {
+    grid-row: 3;
+    margin-top: 28px;
   }
   .facts-col {
-    left: 1100px;
-    width: 400px;
-  }
-  /* ADR-0012 (issue #116): a scanner's own stage timeline and Runs
-     list, beside the thread and the facts columns above. */
-  .scan-col {
-    left: 54px;
-    width: 1440px;
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    min-width: 0;
   }
   .runs-h {
     margin-top: 16px;
@@ -490,6 +515,7 @@
      fault, so it never borrows the alarm colour. */
   .strip {
     display: flex;
+    flex-wrap: wrap;
     gap: 12px;
   }
   .svc {
@@ -694,9 +720,7 @@
   }
 
   .legend {
-    position: absolute;
-    left: 54px;
-    right: 80px;
+    margin-top: 26px;
     font: 11px var(--sans);
     color: var(--ink-3);
     display: flex;
@@ -739,5 +763,56 @@
   }
   .legend .nw {
     color: var(--now);
+  }
+
+  @media (min-width: 1600px) {
+    .top,
+    .head,
+    .lower {
+      display: contents;
+    }
+    .grp {
+      position: absolute;
+      left: 54px;
+    }
+    .hero {
+      position: absolute;
+      left: 54px;
+      margin: 0;
+    }
+    .sub {
+      position: absolute;
+      left: 54px;
+      width: 900px;
+      max-width: none;
+      margin: 0;
+    }
+    .col {
+      position: absolute;
+    }
+    .ledger {
+      left: 54px;
+      width: 1000px;
+    }
+    .thread-col {
+      left: 54px;
+      width: 860px;
+      margin: 0;
+    }
+    .facts-col {
+      left: 1100px;
+      width: 400px;
+    }
+    .scan-col {
+      left: 54px;
+      width: 1440px;
+      margin: 0;
+    }
+    .legend {
+      position: absolute;
+      left: 54px;
+      right: 80px;
+      margin: 0;
+    }
   }
 </style>

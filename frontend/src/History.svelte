@@ -80,9 +80,7 @@
 
 <style>
   .history {
-    position: absolute;
-    left: 54px;
-    right: 80px;
+    margin-top: 26px;
   }
   /* The events heading's style exactly -- this is a second section of the
      same page, not a new kind of thing. */
@@ -203,5 +201,14 @@
     white-space: nowrap;
     font: 9px var(--mono);
     color: var(--ink-3);
+  }
+
+  @media (min-width: 1600px) {
+    .history {
+      position: absolute;
+      left: 54px;
+      right: 80px;
+      margin-top: 0;
+    }
   }
 </style>

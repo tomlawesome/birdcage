@@ -97,11 +97,10 @@
      BAND_TOP from the top of the scene whatever the labels above them
      climb to, so a quiet band does not float up into the sentence. */
   .band {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
+    position: relative;
     pointer-events: none;
+    min-width: 0;
+    overflow: hidden;
   }
   .band-svg {
     display: block;
@@ -139,5 +138,15 @@
   :global(.band-svg .bl.dim) {
     fill: var(--ink-3);
     font-size: 9.5px;
+  }
+
+  @media (min-width: 1600px) {
+    .band {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      overflow: visible;
+    }
   }
 </style>

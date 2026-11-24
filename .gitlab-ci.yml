@@ -943,6 +943,7 @@ test:frontend:
     - npx playwright install --with-deps chromium
     - mkdir -p ~/.config/fontconfig && cp scripts/compare-fonts.conf ~/.config/fontconfig/fonts.conf && fc-cache -f
     - fc-match sans-serif && fc-match monospace
+    - npm run check:reflow
     - npm run compare:band
     - npm run compare:below-band
     # Issue #118's canary page, gated the same way the band is: the four

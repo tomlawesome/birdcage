@@ -63,8 +63,6 @@
 html,
 body {
   margin: 0;
-  height: 100%;
-  overflow: hidden;
 }
 
 body {
@@ -78,10 +76,6 @@ body {
     var(--void);
 }
 
-#app {
-  height: 100vh;
-  overflow: hidden;
-}
 
 button {
   font-family: inherit;
@@ -110,5 +104,20 @@ select {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
+  }
+}
+
+/* ADR-0018: below 1600x1000 the page is a fluid column and the window
+   scrolls. The fixed 1600x1000 canvas (absolute blocks, clipped shell)
+   applies only at 1600 wide and above, exactly as it was drawn. */
+@media (min-width: 1600px) {
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+  }
+  #app {
+    height: 100vh;
+    overflow: hidden;
   }
 }

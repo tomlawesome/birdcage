@@ -112,8 +112,8 @@
 
 <style>
   .grp {
-    position: absolute;
-    left: 54px;
+    margin-top: 26px;
+    margin-bottom: 8px;
     font: 600 9.5px var(--mono);
     letter-spacing: 0.16em;
     color: var(--ink-3);
@@ -124,16 +124,13 @@
     font-weight: 600;
   }
   .quiet-line {
-    position: absolute;
-    left: 54px;
     font: italic 13px/1.5 var(--sans);
     color: var(--ink-3);
   }
   .row {
-    position: absolute;
-    left: 40px;
-    right: 80px;
-    height: 70px;
+    position: relative;
+    margin-left: -14px;
+    min-height: 70px;
     display: grid;
     grid-template-columns: 92px 132px 1fr auto;
     column-gap: 16px;
@@ -246,9 +243,7 @@
     color: var(--ink-3);
   }
   .legend {
-    position: absolute;
-    left: 54px;
-    right: 80px;
+    margin-top: 26px;
     font: 11px var(--sans);
     color: var(--ink-3);
     display: flex;
@@ -282,5 +277,31 @@
   }
   .legend .nw {
     color: var(--now);
+  }
+
+  @media (min-width: 1600px) {
+    .grp {
+      position: absolute;
+      left: 54px;
+      margin: 0;
+    }
+    .quiet-line {
+      position: absolute;
+      left: 54px;
+    }
+    .row {
+      position: absolute;
+      left: 40px;
+      right: 80px;
+      height: 70px;
+      min-height: 0;
+      margin-left: 0;
+    }
+    .legend {
+      position: absolute;
+      left: 54px;
+      right: 80px;
+      margin: 0;
+    }
   }
 </style>
