@@ -183,9 +183,9 @@
     })
     return () => obs.forEach((o) => o?.disconnect())
   })
-  const LEGEND_H = 40
+  const LEGEND_H = 30
   let legendTop = $derived(
-    Math.max(912, LOWER + ledgerH, THREAD_TOP + threadH, LOWER + factsH, THREAD_TOP + 260 + scanH) + 28,
+    Math.max(912, LOWER + ledgerH + 28, THREAD_TOP + threadH + 28, LOWER + factsH + 28, THREAD_TOP + 260 + scanH + 28),
   )
 
   // Every mention of this canary -- its name in the crumb and the hero,
