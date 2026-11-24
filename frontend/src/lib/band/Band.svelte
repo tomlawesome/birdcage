@@ -70,6 +70,12 @@
         <text x={label.x} y={label.y - 4} class="bl dim" text-anchor={label.anchor}>{label.l2}</text>
       {/each}
 
+      {#if trace.canaries.length === 0}
+        <text x={(model.x0 + model.x1) / 2} y={306} class="bl it" text-anchor="middle"
+          >the trace runs here once a canary phones home — one line per canary, its visitors rising from it</text
+        >
+      {/if}
+
       {#each model.axisTicks as tick (tick.label)}
         <text x={tick.x} y={model.axisY} class="ax">{tick.label}</text>
         <line x1={tick.x} y1={model.axisY - 16} x2={tick.x} y2={model.axisY - 10} class="axt" />
@@ -135,6 +141,10 @@
   :global(.band-svg .bl) {
     font: 10.5px var(--mono);
     fill: var(--ink);
+  }
+  :global(.band-svg .bl.it) {
+    fill: var(--ink-3);
+    font-style: italic;
   }
   :global(.band-svg .bl.dim) {
     fill: var(--ink-3);
