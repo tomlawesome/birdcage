@@ -44,6 +44,8 @@ GOLD = "scripts/testdata/responder-pin.txt"
 # spec 98 item 6: the scope check, its test and the CI job that runs it name Responder by necessity
 SCOPE_CHECK = re.compile(r"^scripts/responder-scope-check(\.test)?\.(py|sh)$")
 SCOPE_JOB = "lint:fixture-scope"
+# round 2: the offline test of the pin apply holds sample Responder.conf lines by necessity; this one file only
+APPLY = "scripts/responder-apply-pin.test.sh"
 STACK = "scripts/e2e/poisoner-stack.sh"
 def read(f):
     try:
@@ -65,7 +67,7 @@ who = re.compile(r"responder|lgandx", re.I)
 url = re.compile(r"(github|gitlab)\.com/lgandx|lgandx/responder", re.I)
 conf = re.compile(r"^\s*\[Responder Core\]|^\s*(RespondTo|RespondToName|DontRespondTo|DontRespondToName)\s*=|Responder\.(py|conf|db)\b", re.I)
 for f in files:
-    if f in (SELF, GOLD):
+    if f in (SELF, GOLD, APPLY):
         continue
     if re.search(r"responder", f, re.I) and not SCOPE_CHECK.match(f):
         flag("C1", f, 0, "path names Responder")
@@ -177,7 +179,7 @@ for name, j in doc.items():
 allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
-    if f in (SELF, GOLD) or allow4.match(f) or SCOPE_CHECK.match(f):
+    if f in (SELF, GOLD, APPLY) or allow4.match(f) or SCOPE_CHECK.match(f):
         continue
     for n, line in code_lines(f):
         if ref4s.search(line):
@@ -761,6 +763,8 @@ check "self-test 4: the reference tree's lint:fixture-scope job is allowed to na
 addfile c4g scripts/responder-scope-check.py 'FIXTURE = "poisoner-fixture"  # the scope it fingerprints'
 printf 'x\n' > "$work/p-c4g/scripts/responder-scope-check.test.sh"; git -C "$work/p-c4g" add -A
 check "self-test 4: the scope check and its test may name Responder" "$(clean "$(static_tags "$work/p-c4g")" '^C[14]:')" "$(static_tags "$work/p-c4g")"
+addfile c4i scripts/responder-apply-pin2.test.sh 'FIXTURE = "poisoner-fixture"; RespondTo = x'
+check "self-test 4: a look-alike of the pin-apply test file is not exempt" "$(caught "$(static_tags "$work/p-c4i")" '^C[14]:')" "not caught"
 addfile c4h scripts/responder-scope-checker.py 'FIXTURE = "poisoner-fixture"'
 check "self-test 4: a look-alike file name is not allowed" "$(caught "$(static_tags "$work/p-c4h")" '^C[14]:')" "not caught"
 # 5
