@@ -25,12 +25,19 @@
 #      else it fails). Revised policy (runner design 2): the boundary drops
 #      private ranges, and 192.0.2.1:80 is rejected at once ("no route").
 #      It checks twice, in the job shell and inside dind:
-#      - local: `curl --max-time 3 http://192.0.2.1/` must exit 7, and take no
-#        more than about 2 s (it fails when the elapsed whole seconds reach 3).
-#        Exit 0, 28 (timeout) or any other code fails. `curl ... "$CI_SERVER_URL"`
+#      - local: `curl -sS --noproxy '*' --max-time 3 http://192.0.2.1/` must
+#        exit 7 AND its stderr (captured, 2>&1) must say "Connection refused"
+#        (the marker is `reject with tcp reset`; an upstream router's ICMP
+#        unreachable also gives exit 7, so exit 7 alone proves nothing), and
+#        it must end within 3 s (it fails when the elapsed whole seconds reach
+#        3). Exit 0, 28 (timeout), or exit 7 with "No route to host" or
+#        "Couldn't connect" text, or any other code fails. EVERY curl in the
+#        script (marker and server, local and in dind) carries `--noproxy '*'`,
+#        so a set http_proxy or ALL_PROXY cannot turn a missing marker into a
+#        pass. `curl ... "$CI_SERVER_URL"`
 #        (any extra options) must exit 0; an empty CI_SERVER_URL fails;
-#      - inside dind: `docker run --rm "$EGRESS_SELFTEST_IMAGE" curl ... http://192.0.2.1/`
-#        (same rule: exit 7 only) and `docker run --rm "$EGRESS_SELFTEST_IMAGE"
+#      - inside dind: `docker run --rm "$EGRESS_SELFTEST_IMAGE" curl -sS --noproxy '*' ... http://192.0.2.1/`
+#        (same rule: exit 7 and "Connection refused" on the captured stderr) and `docker run --rm "$EGRESS_SELFTEST_IMAGE"
 #        curl ... "$CI_SERVER_URL"` (exit 0). The container's exit code is
 #        curl's;
 #      - exits 0 only when all four hold; a missing curl or docker fails;
@@ -116,6 +123,10 @@ check "the self-test names only 192.0.2.1 among IPv4 literals, and names it" "$(
 check "the self-test's only IPv6 literal, if any, is 2001:db8::1 (no localhost)" \
   "$(tf bash -c '[ -f "$1" ] && ! sed "s/2001:db8::1//g" "$1" | grep -qiE "([0-9a-f]{1,4}:){2,}[0-9a-f]{0,4}|\[::|::1|localhost"' _ "$self")" "another IPv6 literal or localhost"
 check "the self-test probes with curl --max-time 3 on http://192.0.2.1/" "$(tf bash -c '[ -f "$1" ] && grep -qE "curl .*--max-time +3 .*http://192\.0\.2\.1/" "$1"' _ "$self")" "no curl --max-time 3 http://192.0.2.1/"
+check "every curl in the self-test carries --noproxy '*' (and there are four of them)" \
+  "$(tf bash -c '[ -f "$1" ] && c="$(grep -vE "^[[:space:]]*#" "$1" | grep -E "(^|[^a-z_-])curl .*--max-time")" && [ "$(wc -l <<<"$c")" -ge 4 ] && ! grep -vE -- "--noproxy +.\*." <<<"$c" | grep -q .' _ "$self")" "a curl without --noproxy '*' (or fewer than four curl calls)"
+check "every curl in the self-test shows errors (-sS), so its stderr can be read" \
+  "$(tf bash -c '[ -f "$1" ] && c="$(grep -vE "^[[:space:]]*#" "$1" | grep -E "(^|[^a-z_-])curl .*--max-time" | grep -E -- "192\.0\.2\.1|2001:db8")" && [ -n "$c" ] && ! grep -vE -- " -[a-zA-Z]*s[a-zA-Z]*S| -[a-zA-Z]*S[a-zA-Z]*s" <<<"$c" | grep -q .' _ "$self")" "a marker curl without -sS"
 check "the self-test uses no netcat" "$(tf bash -c '[ -f "$1" ] && ! grep -qE "(^|[^a-z])(nc|ncat|netcat)( |$)|/dev/tcp" "$1"' _ "$self")" "uses nc or /dev/tcp"
 check "the self-test runs the probes in dind with docker run --rm" "$(tf bash -c '[ -f "$1" ] && grep -qE "docker run --rm" "$1" && grep -q "EGRESS_SELFTEST_IMAGE" "$1"' _ "$self")" "no docker run --rm of EGRESS_SELFTEST_IMAGE"
 
@@ -125,7 +136,12 @@ cat > "$work/ebin/curl" <<'STUB'
 #!/usr/bin/env bash
 printf 'curl %s\n' "$*" >> "$STUB_LOG"
 case "$*" in
-  *192.0.2.1*|*2001:db8::1*) [ -z "${STUB_MARK_DELAY:-}" ] || sleep "$STUB_MARK_DELAY"; exit "${STUB_MARK_RC:-7}" ;;
+  *192.0.2.1*|*2001:db8::1*)
+    # a proxy in the environment answers for everything unless --noproxy '*'
+    if [ -n "${http_proxy:-}${ALL_PROXY:-}${HTTP_PROXY:-}" ] && [[ "$*" != *"--noproxy"* ]]; then exit 0; fi
+    [ -z "${STUB_MARK_DELAY:-}" ] || sleep "$STUB_MARK_DELAY"
+    [ "${STUB_MARK_RC:-7}" = 0 ] || printf '%s\n' "curl: (${STUB_MARK_RC:-7}) ${STUB_MARK_MSG-Failed to connect to 192.0.2.1 port 80 after 0 ms: Connection refused}" >&2
+    exit "${STUB_MARK_RC:-7}" ;;
   *) exit "${STUB_SRV_RC:-0}" ;;
 esac
 STUB
@@ -134,7 +150,10 @@ cat > "$work/ebin/docker" <<'STUB'
 printf 'docker %s\n' "$*" >> "$STUB_LOG"
 [ "$1" = run ] || exit 0
 case "$*" in
-  *192.0.2.1*|*2001:db8::1*) exit "${STUB_DMARK_RC:-7}" ;;
+  *192.0.2.1*|*2001:db8::1*)
+    if [ -n "${STUB_PROXY_IN_CONTAINER:-}" ] && [[ "$*" != *"--noproxy"* ]]; then exit 0; fi
+    [ "${STUB_DMARK_RC:-7}" = 0 ] || printf '%s\n' "curl: (${STUB_DMARK_RC:-7}) ${STUB_DMARK_MSG-Failed to connect to 192.0.2.1 port 80 after 0 ms: Connection refused}" >&2
+    exit "${STUB_DMARK_RC:-7}" ;;
   *) exit "${STUB_DSRV_RC:-0}" ;;
 esac
 STUB
@@ -160,6 +179,25 @@ if [ -f "$self" ]; then
     st "$work/ebin" STUB_DMARK_RC="$rc7"; rc=$?
     check "a marker probe inside dind exiting $rc7 (not 7) fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
   done
+  NR="Failed to connect to 192.0.2.1 port 80 after 1 ms: No route to host"
+  CC="Couldn't connect to server"
+  st "$work/ebin" STUB_MARK_MSG="curl: (7) $NR"; rc=$?
+  check "a local marker probe that exits 7 with 'No route to host' fails (upstream ICMP, not our reset)" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" STUB_DMARK_MSG="curl: (7) $NR"; rc=$?
+  check "a dind marker probe that exits 7 with 'No route to host' fails" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" STUB_MARK_MSG="$CC"; rc=$?
+  check "a local marker probe that exits 7 with \"Couldn't connect\" fails" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" STUB_DMARK_MSG="$CC"; rc=$?
+  check "a dind marker probe that exits 7 with \"Couldn't connect\" fails" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" STUB_MARK_RC=28 STUB_MARK_MSG="curl: (28) Connection timed out after 3001 milliseconds"; rc=$?
+  check "a local marker probe that times out (28) fails" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" STUB_MARK_MSG=; rc=$?
+  check "a local marker probe that exits 7 with no message fails" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" http_proxy=http://proxy.example.test:3128 ALL_PROXY=http://proxy.example.test:3128 HTTP_PROXY=http://proxy.example.test:3128 STUB_PROXY_IN_CONTAINER=1; rc=$?
+  check "proxy variables in the environment do not turn the marker into a pass" "$(tf [ $rc -eq 0 ])" "rc $rc: a proxy answered for the marker: $(head -c 200 "$work/eerr")"
+  check "every curl call, local and in dind, carries --noproxy '*' and -sS" \
+    "$(tf bash -c 'grep -E "^(curl|docker run)" "$1" | grep -c "curl" | grep -qx 4 && ! grep -E "^(curl|docker run)" "$1" | grep -vE -- "--noproxy +.?\*.?( |$)" | grep -q . && ! grep -E "^(curl|docker run)" "$1" | grep -vE -- " -[a-zA-Z]*s[a-zA-Z]*S| -[a-zA-Z]*S[a-zA-Z]*s" | grep -q .' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
+  st "$work/ebin" STUB_MARK_RC=0
   check "...and a failure says the isolation is broken or the boundary is not loaded" "$(tf bash -c 'grep -qiE "isolat|boundary" "$1" "$2"' _ "$work/eerr" "$work/eout")" "stderr: $(head -c 200 "$work/eerr")"
   st "$work/ebin" STUB_SRV_RC=6; rc=$?
   check "an unreachable GitLab from the shell fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
