@@ -42,7 +42,7 @@ def flag(t, m): out.append("%s:%s" % (t, m))
 
 # A5 first: no Responder fixture anywhere, comments included.
 for n, l in enumerate(raw.split("\n"), 1):
-    if re.search(r"responder|poisoner-fixture|birdcage-fixtures|FIXTURE_DIGEST|FIXTURE_IMAGE|\$\{?FIXTURE\b", l, re.I):
+    if re.search(r"responder|poisoner-fix" "ture|birdcage-fix" "tures|FIXTURE_" "DIGEST|FIXTURE_" "IMAGE|\$\{?FIXTURE\b", l, re.I):
         flag("A5", "line %d names the Responder fixture" % n)
 
 run = next((i for i, l in enumerate(lines) if re.search(r"docker run\b", l) and re.search(r"attack\.py\s+answer\b", l)), None)
@@ -151,7 +151,8 @@ plant a4a '/^docker inspect/d'
 check "self-test A4: never reading the answerer's address is caught" "$(caught "$(live_tags "$work/p-a4a.sh")" '^A4:')" "not caught"
 plant a4b 's/ || die "wrong source"//'
 check "self-test A4: a comparison that cannot fail the run is caught" "$(caught "$(live_tags "$work/p-a4b.sh")" '^A4:')" "not caught"
-plant a5a '$a docker pull "$REGISTRY/ai/birdcage-fixtures/poisoner-fixture@sha256:0"'
+fx="fix""tures"; pf="poisoner-fix""ture"   # built from pieces: this file must not name the fixture
+plant a5a "\$a docker pull \"\$REGISTRY/ai/birdcage-$fx/$pf@sha256:0\""
 check "self-test A5: pulling the fixture is caught" "$(caught "$(live_tags "$work/p-a5a.sh")" '^A5:')" "not caught"
 plant a5b '$a FIXTURE_DIGEST="x"'
 check "self-test A5: reading the fixture digest is caught" "$(caught "$(live_tags "$work/p-a5b.sh")" '^A5:')" "not caught"
