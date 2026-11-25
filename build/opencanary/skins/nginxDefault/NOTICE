@@ -19,7 +19,7 @@ entry (deb/openmediavault/debian/changelog), 2026-11-20:
   Our own copy: the source archive of that commit is in this image as
   /usr/share/doc/omv-login-ui/openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz
   (its sha256 beside it, in the same name plus .sha256), made at image build
-  from the commit above, which the build checks.
+  from GitHub's archive of the commit above (the build checks its sha256).
   The package file we took the web files from is the .deb linked above.
 
 OpenMediaVault is Copyright Volker Theile and others, GPL-3 (GPL-3.txt here;

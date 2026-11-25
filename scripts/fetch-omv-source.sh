@@ -52,7 +52,7 @@ want="${sha:-$PIN_TAR_SHA256}"
 mismatch() { echo "fetch-omv-source.sh: sha256 of $1 is $2, want $3" >&2; exit 1; }
 
 if [ -n "$url" ]; then
-  curl -fsS --max-time 300 --max-filesize $((512 * 1024 * 1024)) -o "$work/$name" "$url" \
+  curl -fsSL --max-time 300 --max-filesize $((512 * 1024 * 1024)) -o "$work/$name" "$url" \
     || { echo "fetch-omv-source.sh: fetching $url failed" >&2; exit 1; }
   got="$(sha256sum "$work/$name" | cut -d' ' -f1)"
   [ "$got" = "$want" ] || mismatch "$url" "$got" "$want"

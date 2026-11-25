@@ -63,16 +63,23 @@
 # unchanged from before this split (same file, same pins, same licence
 # gate: scripts/licence-check-python.sh).
 # The GPL source of the OpenMediaVault commit the nas persona's login page comes
-# from (#141, owner 94a) is made in its own stage: scripts/fetch-omv-source.sh
-# fetches that exact commit, checks it is the commit and the tar's sha256, and
-# the build fails otherwise. The archive and its .sha256 are copied into the
-# final image's /usr/share/doc/omv-login-ui/ below.
+# from (#141, owner 94a) is fetched in its own stage by
+# scripts/fetch-omv-source.sh: GitHub's archive of that exact commit, pinned by
+# sha256 (the bytes are the same from codeload.github.com and from
+# github.com/.../archive/<sha>.tar.gz). The build fails on any other bytes, so
+# if GitHub ever changes how it makes the archive the build stops rather than
+# ships something unchecked. No git here (scripts/go-fetch-guard.py). The
+# archive and its .sha256 are copied into the final image's
+# /usr/share/doc/omv-login-ui/ below.
 FROM python:3.13-slim-trixie AS omv-source
+ARG OMV_SOURCE_SHA256=87f55e088845d350ba0aa180761faa91caf116db659bd24199927022732a7534
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends bash git curl ca-certificates \
+    && apt-get install -y --no-install-recommends bash curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/fetch-omv-source.sh /tmp/fetch-omv-source.sh
-RUN bash /tmp/fetch-omv-source.sh --out /omv-source
+RUN bash /tmp/fetch-omv-source.sh --out /omv-source \
+      --url https://github.com/openmediavault/openmediavault/archive/a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz \
+      --sha256 "$OMV_SOURCE_SHA256"
 
 FROM python:3.13-slim-trixie AS honeypot
 COPY build/opencanary/requirements.txt /tmp/requirements.txt
