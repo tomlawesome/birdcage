@@ -1,0 +1,1 @@
+{"name": "nas", "conf": {}, "modelled_on": {"distro": "debian", "suite": "sarge", "checked": "2026-11-25", "packages": [{"package": "openssh", "version": "1:10.0p1-7+deb13u4", "source_url": "https://example.invalid/openssh"}]}}
