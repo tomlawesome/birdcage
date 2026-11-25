@@ -222,6 +222,26 @@ non-UTF-8 bytes|printf '\\377\\376\\200\\300{"service":"Session"'
 100 KB password|printf '{"service":"Session","method":"login","params":{"username":"$bigpw_user","password":"'; head -c 102400 /dev/zero | tr '\\0' A; printf '"}}'
 EOF
 
+# Round 5 (#141): /rpc.php reads at most 64 KiB of a body; a longer one is a
+# plain visit answered with OMV's 400, and cannot take the canary down.
+step "a 2 MiB body to /rpc.php is one alert, OMV's 400, and the canary stays up"
+base="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -r '[.alerts[].id] | max // 0'")" \
+  || fail "could not read the http alerts before the 2 MiB body" "$E2E_BIRDCAGE"
+out="$(helper "hostname -i | cut -d' ' -f1; head -c 2097152 /dev/zero | tr '\\0' 'A' | curl -sS -w '\n%{http_code}' --max-time 30 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://$E2E_CANARY/rpc.php'")" \
+  || fail "the 2 MiB body could not be sent (did the canary drop the connection?)" "$E2E_OPENCANARY"
+src="$(printf '%s\n' "$out" | head -n 1)"
+[ "$(printf '%s\n' "$out" | tail -n 1)" = 400 ] || fail "the 2 MiB body answered $(printf '%s\n' "$out" | tail -n 1), want OMV's 400" "$E2E_OPENCANARY"
+printf '%s' "$out" | grep -q 'Incorrect username or password.' || fail "the 2 MiB body's answer lacks OMV's failure text" "$E2E_OPENCANARY"
+poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length > 0'" \
+  || fail "the 2 MiB body left no http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+sleep 3
+helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length == 1'" >/dev/null \
+  || fail "the 2 MiB body did not leave exactly one http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+[ "$(docker inspect -f '{{.State.Running}}' "$E2E_OPENCANARY")" = true ] || fail "OpenCanary is no longer running after the 2 MiB body" "$E2E_OPENCANARY"
+helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 'http://$E2E_CANARY/'" | grep -q '^200$' \
+  || fail "GET / no longer answers 200 after the 2 MiB body" "$E2E_OPENCANARY"
+ok "2 MiB body: 400, one alert, canary still serving"
+
 step "the login page loads no script OMV itself does not ship"
 page="$(helper "curl -sS --max-time 10 'http://$E2E_CANARY/'")" || fail "could not fetch /" "$E2E_OPENCANARY"
 case "$page" in *omv-login-shim*) fail "the page still loads omv-login-shim.js (a script OMV does not ship)" "$E2E_OPENCANARY" ;; esac

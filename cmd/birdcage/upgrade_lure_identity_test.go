@@ -235,3 +235,27 @@ func TestAgentUpgradeCommandNeverOverwritesARecordedIdentity(t *testing.T) {
 		t.Errorf("%d upgrade tokens minted by the losing run, want 0", tokens)
 	}
 }
+
+// Round 5: the audit row says which lure identity the run recorded, so who
+// set it and when can be read later.
+func TestAgentUpgradeCommandAuditRowNamesTheRecordedIdentity(t *testing.T) {
+	id := preLureCanary(t)
+	var out, errs strings.Builder
+	if err := runAgentUpgradeCommand([]string{id, "--hostname", "office-nas", "--address", "192.0.2.30"}, upgradeEnv(), &out, &errs); err != nil {
+		t.Fatalf("runAgentUpgradeCommand: %v", err)
+	}
+	database, err := openCanaryDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeCanaryDB(database)
+	var reason string
+	if err := database.QueryRow(`SELECT reason FROM audit_log WHERE action = 'canary.upgrade_token_minted' AND target = ?`, id).Scan(&reason); err != nil {
+		t.Fatalf("read the audit row: %v", err)
+	}
+	for _, want := range []string{"office-nas", "192.0.2.30"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("audit reason %q does not name the recorded %s", reason, want)
+		}
+	}
+}
