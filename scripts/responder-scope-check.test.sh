@@ -10,7 +10,8 @@
 #       prints the 64-hex sha256 over WHOLE files and blocks under DIR:
 #         scripts/e2e/poisoner-stack.sh, scripts/e2e/poisoner.sh,
 #         scripts/testdata/responder-pin.txt, scripts/responder-scope-check.py,
-#         scripts/responder-constraints.test.sh (every byte), and the
+#         scripts/responder-constraints.test.sh, scripts/e2e/egress-selftest.sh and
+#         scripts/e2e/fixture-pull.sh (every byte), and the
 #         .gitlab-ci.yml blocks for e2e:poisoner, lint:fixture-scope, .dind
 #         and .gate (every line, comments included). A block ends at the next
 #         top-level key -- a column-0 comment inside it does not end it. Any
@@ -75,7 +76,7 @@ check "the lint:fixture-scope job reads the members from the API" \
   "$(tf bash -c 'sed -n "/^lint:fixture-scope:/,/^[^ #]/p" "$1/.gitlab-ci.yml" | grep -q -e "--members-url"' _ "$repo_root")" "no --members-url in the job"
 
 # ---- a scoped tree: the real covered files ------------------------------------
-FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh"
+FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh scripts/e2e/egress-selftest.sh scripts/e2e/fixture-pull.sh"
 base="$work/base"
 mkdir -p "$base/scripts/e2e" "$base/scripts/testdata"
 cp "$repo_root/.gitlab-ci.yml" "$base/"
