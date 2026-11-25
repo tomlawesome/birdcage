@@ -116,6 +116,7 @@ moved "a comment in poisoner-stack.sh" "$(mutate stkcom scripts/e2e/poisoner-sta
 moved "a line of the e2e:poisoner job" "$(mutate job .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|')"
 stays "a comment inside the e2e:poisoner job" "$(mutate jobcom .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|dotenv names the tags|dotenv names the tag|')"
 moved "the image digest in the pin" "$(mutate digest scripts/testdata/responder-pin.txt 's|^\(digest = sha256:\)[0-9a-f]|\1X|; s|sha256:X|sha256:0|')"
+moved "the e2e:poisoner runner tag" "$(mutate runnertag .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|tags: \[responder-isolated\]|tags: [light]|')"
 moved "the lint:fixture-scope job" "$(mutate lintjob .gitlab-ci.yml '/^lint:fixture-scope:/,/^[^ #]/ s|GIT_DEPTH: "1"|GIT_DEPTH: "2"|')"
 moved "the .dind block" "$(mutate dind .gitlab-ci.yml '/^\.dind:/,/^[^ #]/ s|pull_policy: if-not-present|pull_policy: always|')"
 moved "the .gate block" "$(mutate gate .gitlab-ci.yml '/^\.gate:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"

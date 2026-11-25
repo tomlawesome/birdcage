@@ -48,6 +48,8 @@ SCOPE_JOB = "lint:fixture-scope"
 APPLY = "scripts/responder-apply-pin.test.sh"
 # round 4: the digest-pin test names the fixture and holds sample pin lines by necessity; this one file only
 DIGEST_TEST = "scripts/responder-digest-pin.test.sh"
+# round 5 (owner 99b): the isolated-runner test names the tag and the fetch tools it stubs; this one file only
+RUNNER_TEST = "scripts/isolated-runner.test.sh"
 STACK = "scripts/e2e/poisoner-stack.sh"
 def read(f):
     try:
@@ -69,7 +71,7 @@ who = re.compile(r"responder|lgandx", re.I)
 url = re.compile(r"(github|gitlab)\.com/lgandx|lgandx/responder", re.I)
 conf = re.compile(r"^\s*\[Responder Core\]|^\s*(RespondTo|RespondToName|DontRespondTo|DontRespondToName)\s*=|Responder\.(py|conf|db)\b", re.I)
 for f in files:
-    if f in (SELF, GOLD, APPLY, DIGEST_TEST):
+    if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST):
         continue
     if re.search(r"responder", f, re.I) and not SCOPE_CHECK.match(f):
         flag("C1", f, 0, "path names Responder")
@@ -119,8 +121,8 @@ if not isinstance(job, dict):
     flag("C4", ".gitlab-ci.yml", 0, "no e2e:poisoner job")
 else:
     lines = [l for l in job.get("script") or [] if isinstance(l, str)]
-    if not any("ci-ensure-image.sh" in l and "E2E_POISONER_FIXTURE_IMAGE" in l and "pinned-ref" in l for l in lines):
-        flag("C2", ".gitlab-ci.yml", 0, "e2e:poisoner does not pull the fixture by the pin's reference (poisoner-stack.sh pinned-ref)")
+    if not any("fixture-pull.sh" in l and "E2E_POISONER_FIXTURE_IMAGE" in l and "pinned-ref" in l for l in lines):
+        flag("C2", ".gitlab-ci.yml", 0, "e2e:poisoner does not pull the fixture with fixture-pull.sh and the pin's reference (poisoner-stack.sh pinned-ref)")
     # item 6: the job calls `poisoner-stack.sh run` (up, journey, down under one
     # EXIT trap); after_script still calls `down` as a backstop.
     if not any(re.search(r"poisoner-stack\.sh\s+run\b", l) for l in lines):
@@ -187,7 +189,7 @@ for name, j in doc.items():
 allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
-    if f in (SELF, GOLD, APPLY, DIGEST_TEST) or allow4.match(f) or SCOPE_CHECK.match(f):
+    if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST) or allow4.match(f) or SCOPE_CHECK.match(f):
         continue
     for n, line in code_lines(f):
         if ref4s.search(line):
