@@ -569,7 +569,11 @@ def cmd_answer(address, names):
             data, peer = sock.recvfrom(1500)
             reply = handlers[sock](data, bait, address)
             if reply is not None:
-                sock.sendto(reply, peer)
+                try:
+                    sock.sendto(reply, peer)
+                except OSError as e:
+                    print("answer: could not reply to %s: %s" % (peer[0], e.strerror), flush=True)
+                    continue
                 print("answer: answered a bait query from %s" % peer[0], flush=True)
 
 

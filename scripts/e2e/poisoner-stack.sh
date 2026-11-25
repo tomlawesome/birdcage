@@ -33,10 +33,11 @@
 # registry.
 #
 #   eval "$(scripts/e2e/stack.sh up)"
-#   eval "$(scripts/e2e/poisoner-stack.sh up)"
-#   scripts/e2e/poisoner.sh
-#   scripts/e2e/poisoner-stack.sh down
+#   scripts/e2e/poisoner-stack.sh run     # up, poisoner.sh, agent-settings.sh, down
 #   scripts/e2e/stack.sh down
+#
+# `up` and `down` alone are for debugging; `run` removes the container and
+# the network when it ends, however it ends.
 set -eu
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -119,7 +120,7 @@ enrol() { # enrol <name> <lane> <work-file>
 # own (stack.sh's own comment on this has the reproduction).
 start_holder() {
   docker run --detach --name "$HOLDER" \
-    --network "$E2E_NET" \
+    --network "$NET" \
     --network-alias "$CANARY" \
     --read-only \
     --cap-drop ALL \
@@ -147,7 +148,7 @@ start_holder() {
 # mount and its variable are deleted: this stack deploys no lure, and
 # left in, the audit mount creates an unprefixed `smb-audit` volume that
 # no `down` removes.
-run() { # run <work-file> <container> <holder> <state-vol> <log-vol>
+run_canary() { # run_canary <work-file> <container> <holder> <state-vol> <log-vol>
   local work_file="$1" container="$2" holder="$3" state_vol="$4" log_vol="$5"
   local command pacing
   command="$(helper "sed -n '/^docker run -d --name mockingbird /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work/$work_file")" \
@@ -200,7 +201,7 @@ run() { # run <work-file> <container> <holder> <state-vol> <log-vol>
 # canary's own holder rather than the literal name `holder`, and sharing
 # this canary's own log volume read-write (the agent mounts the same
 # volume read-only on its side, already substituted above by run). Run
-# after run(), so the agent's webhook receiver is already listening
+# after run_canary(), so the agent's webhook receiver is already listening
 # before OpenCanary's first attempt to reach it (stack.sh's own
 # run_opencanary_command has the reproduction of what happens the other
 # way round).
@@ -226,7 +227,7 @@ run_opencanary() { # run_opencanary <work-file> <container> <holder> <log-vol>
   esac
 
   # Second use of the opencanary build tag in this job, the same #112
-  # concurrent-prune risk run()'s own comment names for mockingbird --
+  # concurrent-prune risk run_canary()'s own comment names for mockingbird --
   # stack.sh's own `up` already used this tag once, to start the base
   # stack's own OpenCanary container.
   if [ -n "${OPENCANARY_BUILD_IMAGE:-}" ] && [ -n "${OPENCANARY_BUILD_DIGEST:-}" ]; then
@@ -316,37 +317,41 @@ seal_network() {
     || die "$NET is not an --internal network; refusing to start the fixture on a routable one"
 }
 
-# write_conf writes the pinned Responder config to a host file mounted
-# read-only into the container. It is the [config] section of
-# scripts/testdata/responder-pin.txt, byte for byte what
-# scripts/responder-constraints.test.sh compares (#187 item 7); changing any
-# line is a scope change that needs the owner's note on #187.
-write_conf() {
-  CONF="$(mktemp)" || die "could not create the fixture config file"
-  chmod 0644 "$CONF"
-  cat >"$CONF" <<'CONFEOF'
-[Responder Core]
-SQL = Off
-SMB = On
-RDP = Off
-Kerberos = Off
-FTP = Off
-POP = Off
-SMTP = Off
-IMAP = Off
-HTTP = On
-HTTPS = Off
-DNS = Off
-LDAP = Off
-DCERPC = Off
-WINRM = Off
-SNMP = Off
-MQTT = Off
-RespondTo = 192.0.2.20
-RespondToName =
-DontRespondTo =
-DontRespondToName =
-CONFEOF
+# apply_pin edits the image's own Responder.conf, copied out of the created
+# container, with the [config] keys of scripts/testdata/responder-pin.txt and
+# nothing else, so every other key Responder 3.x reads stays as the image has
+# it. @HOLDER_IP@ becomes the holder's Docker-assigned address on the sealed
+# network: RespondTo is that address alone, never the enrolment address. A key
+# the image's file lacks is appended. Changing the pin is a scope change that
+# needs a project Owner's approval line on #187 (97a).
+apply_pin() { # apply_pin <conf-file> <holder-ip>
+  local file="$1" ip="$2" line key val
+  while IFS= read -r line; do
+    case "$line" in ""|"#"*|";"*|"["*) continue ;; esac
+    key="${line%%=*}"; val="${line#*=}"
+    key="$(printf '%s' "$key" | sed 's/[[:space:]]*$//')"
+    val="$(printf '%s' "$val" | sed 's/^[[:space:]]*//')"
+    val="${val//@HOLDER_IP@/$ip}"
+    if grep -q "^$key[[:space:]]*=" "$file"; then
+      sed -i "s|^$key[[:space:]]*=.*|$key = $val|" "$file"
+    else
+      printf '%s = %s\n' "$key" "$val" >>"$file"
+    fi
+  done < <(sed '1,/^\[config\]$/d' "$REPO_ROOT/scripts/testdata/responder-pin.txt")
+}
+
+# start_fixture: create the container on the sealed network with no mount,
+# copy the image's own config out, change only the pinned keys, copy it back
+# in, then start it (a bind mount of a host path does not work under dind).
+# The exact create is pinned in scripts/testdata/responder-pin.txt.
+start_fixture() { # start_fixture <holder-ip>
+  CONF="$(mktemp)" || die "could not create a scratch file for the fixture config"
+  docker create --name "$FIXTURE" --network "$NET" --init --memory 512m --cpus 1.0 --entrypoint sh "$FIXTURE_IMAGE" -c 'cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v' >/dev/null \
+    || die "creating $FIXTURE failed"
+  docker cp "$FIXTURE:/opt/responder/Responder.conf" "$CONF" >/dev/null || die "could not copy the image's Responder.conf out of $FIXTURE"
+  apply_pin "$CONF" "$1"
+  docker cp "$CONF" "$FIXTURE:/opt/responder/Responder.conf" >/dev/null || die "could not copy the config into $FIXTURE"
+  docker start "$FIXTURE" >/dev/null || die "starting $FIXTURE failed"
 }
 
 up() {
@@ -360,7 +365,6 @@ up() {
 
   ensure_fixture
   seal_network
-  write_conf
 
   HOLDER_IMAGE="$(docker inspect --format '{{.Config.Image}}' "$E2E_HOLDER")" \
     || die "could not read the image $E2E_HOLDER is running"
@@ -370,20 +374,25 @@ up() {
     docker volume create "$vol" >/dev/null || die "creating volume $vol failed"
   done
 
-  # The fixture first, and listening, before the canary can ask anything:
+  # The holder first, on the sealed network: Responder answers only the
+  # canary's real address, which Docker assigns here and nowhere earlier. It
+  # then joins the base network so the canary can reach birdcage; the canary
+  # shares its namespace.
+  start_holder
+  local holder_ip
+  holder_ip="$(docker inspect --format '{{(index .NetworkSettings.Networks "'"$NET"'").IPAddress}}' "$HOLDER")" \
+    || die "could not read $HOLDER's address on $NET"
+  [ -n "$holder_ip" ] || die "$HOLDER has no address on $NET"
+  docker network connect "$E2E_NET" "$HOLDER" >/dev/null || die "joining $HOLDER to $E2E_NET failed"
+
+  # The fixture next, and listening, before the canary can ask anything:
   # a bait query that goes out before the poisoner is up gets the silence
   # a clean segment gives, which is the pass this journey is not testing.
-  # The exact invocation is pinned in scripts/testdata/responder-pin.txt.
-  docker run --detach --name "$FIXTURE" --network "$NET" --init --memory 512m --cpus 1.0 -v "$CONF:/opt/responder/Responder.conf:ro" --entrypoint sh "$FIXTURE_IMAGE" -c 'cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v' >/dev/null \
-    || die "starting $FIXTURE failed"
+  start_fixture "$holder_ip"
   wait_for_line "$FIXTURE" "Listening for events..."
 
-  start_holder
-  # The canary shares this holder's network namespace; joining the sealed
-  # network is how its bait reaches the fixture and nothing else does.
-  docker network connect "$NET" "$HOLDER" >/dev/null || die "joining $HOLDER to $NET failed"
   enrol "$CANARY_NAME" "$CANARY_LANE" poisoner-enrol-output.txt
-  run poisoner-enrol-output.txt "$CANARY" "$HOLDER" "$STATE_VOL" "$LOG_VOL"
+  run_canary poisoner-enrol-output.txt "$CANARY" "$HOLDER" "$STATE_VOL" "$LOG_VOL"
   run_opencanary poisoner-enrol-output.txt "$OPENCANARY" "$HOLDER" "$LOG_VOL"
   CANARY_ID="$(wait_for_provision "$CANARY_NAME" "$CANARY")"
   wait_for_line "$CANARY" "poisoner detection active"
@@ -419,11 +428,23 @@ down() {
   docker network rm "$NET" >/dev/null 2>&1 || true
 }
 
+# run is the whole journey under one EXIT trap (#187): nothing outlives it,
+# locally or in CI, whether it passes, fails or is interrupted.
+run_journey() {
+  trap 'down >/dev/null 2>&1 || true' EXIT
+  local exports
+  exports="$(up)" || die "bringing up the poisoner stack failed"
+  eval "$exports"
+  "$REPO_ROOT/scripts/e2e/poisoner.sh" || die "poisoner.sh failed"
+  "$REPO_ROOT/scripts/e2e/agent-settings.sh" || die "agent-settings.sh failed"
+}
+
 case "${1:-}" in
   up) up ;;
+  run) run_journey ;;
   down) down ;;
   *)
-    echo "usage: $0 up|down" >&2
+    echo "usage: $0 up|run|down" >&2
     exit 2
     ;;
 esac

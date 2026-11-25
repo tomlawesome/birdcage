@@ -274,8 +274,10 @@ docker logs "$ANSWERER" > "$OUT/answerer-log.txt" 2>&1 || true
   echo "answerer_address_matches_alert_source=$(jq -r --arg ip "$ANSWER_IP" '[.alerts[].source_ip] | map(. == $ip) | any' "$OUT/poisoner.poll.json")"
 } > "$OUT/poisoner.meta.txt"
 # The step passes only when an alert arrived from the answerer's own address.
-jq -e --arg ip "$ANSWER_IP" '[.alerts[].source_ip] | any(. == $ip)' "$OUT/poisoner.poll.json" >/dev/null \
-  || die "no poisoner alert whose source_ip is the answerer's address"
+# A miss is remembered, not fatal here: the rest of the run and its report are
+# the evidence, and the run fails after the report is written.
+POIS_FAIL=0
+jq -e --arg ip "$ANSWER_IP" '[.alerts[].source_ip] | any(. == $ip)' "$OUT/poisoner.poll.json" >/dev/null || POIS_FAIL=1
 
 # ---- 8. health and self-test after, then the screenshots ------------------
 sleep 5
@@ -299,3 +301,4 @@ docker logs "$SMB_LURE_CANARY" 2>&1 | tail -60 > "$OUT/agent.log" || true
 docker logs "$E2E_BIRDCAGE" 2>&1 | sed -E 's/with (setup|unlock) code [A-Za-z0-9-]+/with \1 code <redacted>/g' | tail -80 > "$OUT/birdcage.log" || true
 python3 -I "$ATTACK_DIR/report.py" "$OUT"
 log "raw results are in $OUT"
+[ "$POIS_FAIL" = 0 ] || die "no poisoner alert whose source_ip is the answerer address"

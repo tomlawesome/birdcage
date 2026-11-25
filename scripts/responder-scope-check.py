@@ -1,137 +1,159 @@
 #!/usr/bin/env python3
-"""Hold the pinned fixture scope to the owner's approval (#187, owner 97a).
+"""Hold the pinned fixture scope to a project Owner's approval (#187, 97a).
 
   responder-scope-check.py fingerprint --root DIR
-  responder-scope-check.py check --root DIR --owner-id ID --notes-file F.json
-  responder-scope-check.py check --root DIR --owner-id ID --api-url URL
+  responder-scope-check.py check --root DIR --notes-file N.json --members-file M.json
+  responder-scope-check.py check --root DIR --api-url URL --members-url URL
 
-The fingerprint is a sha256 over the pinned scope: the pin file
-scripts/testdata/responder-pin.txt, the e2e:poisoner job block of
-.gitlab-ci.yml (which holds the image digest), and the network lines of
-scripts/e2e/poisoner-stack.sh. Comments and blank lines are left out, so only
-a change of substance moves it.
+The fingerprint is a sha256 over whole files (poisoner-stack.sh, poisoner.sh,
+the pin, this script and responder-constraints.test.sh) and the .gitlab-ci.yml
+blocks e2e:poisoner, lint:fixture-scope, .dind and .gate, comments included.
+A block ends at the next top-level key. A missing file or block is an error.
 
-`check` passes only when a note on the issue written by the user whose
-numeric id is --owner-id carries that fingerprint. The author is matched by
-id, never by name. Live mode reads the token from the file named by
-$RESPONDER_SCOPE_TOKEN. Everything else, including every error, fails closed.
-Standard library only; run with python3 -I.
+`check` passes only when a note on the issue carries a line reading exactly
+`Approve responder scope <fingerprint>`, written by a user whose id is in the
+members list with access level 50 (Owner). No user id is kept in the
+repository. Live mode reads the token from the file named by
+$RESPONDER_SCOPE_TOKEN and refuses any reply over 1 MiB. Everything else,
+including every error, fails closed. Standard library only; python3 -I.
 """
 import argparse
 import hashlib
 import json
 import os
-import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 
-PIN = "scripts/testdata/responder-pin.txt"
+
+FILES = (
+    "scripts/e2e/poisoner-stack.sh",
+    "scripts/e2e/poisoner.sh",
+    "scripts/testdata/responder-pin.txt",
+    "scripts/responder-scope-check.py",
+    "scripts/responder-constraints.test.sh",
+)
 CI = ".gitlab-ci.yml"
-STACK = "scripts/e2e/poisoner-stack.sh"
-JOB = "e2e:poisoner:"
-NET_LINE = re.compile(r"network|--internal|\bNET=", re.I)
+BLOCKS = ("e2e:poisoner:", "lint:fixture-scope:", ".dind:", ".gate:")
+OWNER_LEVEL = 50
+MAX_REPLY = 1024 * 1024
 
 
 class Refuse(Exception):
     pass
 
 
-def read_lines(root, rel):
+def read_bytes(root, rel):
     try:
-        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
+        with open(os.path.join(root, rel), "rb") as fh:
+            return fh.read()
     except OSError as e:
         raise Refuse("cannot read %s: %s" % (rel, e.strerror))
-    return [ln.rstrip() for ln in text.replace("\r\n", "\n").split("\n")]
 
 
-def substantive(lines):
-    return [ln for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
-
-
-def job_block(lines):
+def block(lines, key):
     out, inside = [], False
     for ln in lines:
-        if ln == JOB:
+        if ln == key or ln.startswith(key + " "):
             inside = True
-        elif inside and ln and not ln[0].isspace():
+        elif inside and ln and ln[0] not in " \t#":
             break
         if inside:
             out.append(ln)
     if not out:
-        raise Refuse("no %s job in %s" % (JOB.rstrip(":"), CI))
-    return out
+        raise Refuse("no %s block in %s" % (key.rstrip(":"), CI))
+    while out and (not out[-1].strip() or out[-1][0] == "#"):
+        out.pop()  # trailing comments belong to the next key
+    return "\n".join(out).encode() + b"\n"
 
 
 def fingerprint(root):
     digest = hashlib.sha256()
-    sections = [
-        ("pin", substantive(read_lines(root, PIN))),
-        ("job", substantive(job_block(read_lines(root, CI)))),
-        ("network", [ln for ln in substantive(read_lines(root, STACK)) if NET_LINE.search(ln)]),
-    ]
-    for name, lines in sections:
-        if not lines:
-            raise Refuse("nothing to fingerprint in the %s section" % name)
-        digest.update(("[%s]\n" % name).encode())
-        digest.update(("\n".join(lines) + "\n").encode())
+    for rel in FILES:
+        data = read_bytes(root, rel)
+        digest.update(("[file %s %d]\n" % (rel, len(data))).encode())
+        digest.update(data)
+    lines = read_bytes(root, CI).decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+    for key in BLOCKS:
+        data = block(lines, key)
+        digest.update(("[block %s %d]\n" % (key, len(data))).encode())
+        digest.update(data)
     return digest.hexdigest()
 
 
-def fetch_notes(url):
-    token_path = os.environ.get("RESPONDER_SCOPE_TOKEN", "")
-    if not token_path:
+def token():
+    path = os.environ.get("RESPONDER_SCOPE_TOKEN", "")
+    if not path:
         raise Refuse("RESPONDER_SCOPE_TOKEN names no token file; failing closed")
     try:
-        with open(token_path, encoding="utf-8") as fh:
-            token = fh.read().strip()
+        with open(path, encoding="utf-8") as fh:
+            tok = fh.read().strip()
     except OSError as e:
         raise Refuse("cannot read the token file: %s" % e.strerror)
-    if not token:
+    if not tok:
         raise Refuse("the token file is empty; failing closed")
+    return tok
+
+
+def fetch_list(url, tok):
     parts = urllib.parse.urlsplit(url)
     if parts.scheme not in ("http", "https"):
-        raise Refuse("--api-url must be http or https")
-    notes, page = [], 1
-    while page:
+        raise Refuse("API URLs must be http or https")
+    items, page = [], 1
+    while page and page <= 50:
         query = urllib.parse.parse_qsl(parts.query) + [("per_page", "100"), ("page", str(page))]
         full = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
-        req = urllib.request.Request(full, headers={"PRIVATE-TOKEN": token})
+        req = urllib.request.Request(full, headers={"PRIVATE-TOKEN": tok})
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
+                raw = resp.read(MAX_REPLY + 1)
                 nxt = resp.headers.get("X-Next-Page", "")
         except (urllib.error.URLError, OSError, ValueError) as e:
-            raise Refuse("could not read the issue notes: %s" % type(e).__name__)
+            raise Refuse("could not read %s: %s" % (parts.path, type(e).__name__))
+        if len(raw) > MAX_REPLY:
+            raise Refuse("a reply from %s is over 1 MiB" % parts.path)
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            raise Refuse("the reply from %s is not JSON" % parts.path)
         if not isinstance(body, list):
-            raise Refuse("the notes reply is not a list")
-        notes.extend(body)
-        page = int(nxt) if nxt.isdigit() and len(notes) < 5000 else 0
-    return notes
+            raise Refuse("the reply from %s is not a list" % parts.path)
+        items.extend(body)
+        page = int(nxt) if nxt.isdigit() else 0
+    return items
 
 
-def load_notes_file(path):
+def load_list(path):
     try:
-        with open(path, encoding="utf-8") as fh:
-            body = json.load(fh)
+        with open(path, "rb") as fh:
+            raw = fh.read(MAX_REPLY + 1)
+        if len(raw) > MAX_REPLY:
+            raise Refuse("%s is over 1 MiB" % os.path.basename(path))
+        body = json.loads(raw.decode("utf-8"))
     except (OSError, ValueError) as e:
-        raise Refuse("cannot read the notes file: %s" % type(e).__name__)
+        raise Refuse("cannot read %s: %s" % (os.path.basename(path), type(e).__name__))
     if not isinstance(body, list):
-        raise Refuse("the notes file is not a list")
+        raise Refuse("%s is not a list" % os.path.basename(path))
     return body
 
 
-def approved(notes, owner_id, fp):
-    pat = re.compile(r"(?<![0-9a-fA-F])%s(?![0-9a-fA-F])" % re.escape(fp), re.I)
+def owners_of(members):
+    return {m["id"] for m in members
+            if isinstance(m, dict) and type(m.get("id")) is int and m.get("access_level") == OWNER_LEVEL}
+
+
+def approved(notes, owners, fp):
+    want = "Approve responder scope " + fp
     for n in notes:
         if not isinstance(n, dict):
             continue
         author = n.get("author")
         uid = author.get("id") if isinstance(author, dict) else None
         body = n.get("body")
-        if type(uid) is int and uid == owner_id and isinstance(body, str) and pat.search(body):
+        if type(uid) is not int or uid not in owners or not isinstance(body, str):
+            continue
+        if any(ln.strip() == want for ln in body.split("\n")):
             return True
     return False
 
@@ -143,23 +165,36 @@ def main(argv):
     f.add_argument("--root", required=True)
     c = sub.add_parser("check")
     c.add_argument("--root", required=True)
-    c.add_argument("--owner-id", required=True, type=int)
-    src = c.add_mutually_exclusive_group(required=True)
-    src.add_argument("--notes-file")
-    src.add_argument("--api-url")
+    n = c.add_mutually_exclusive_group(required=True)
+    n.add_argument("--notes-file")
+    n.add_argument("--api-url")
+    m = c.add_mutually_exclusive_group(required=True)
+    m.add_argument("--members-file")
+    m.add_argument("--members-url")
     args = ap.parse_args(argv)
     try:
         fp = fingerprint(args.root)
         if args.cmd == "fingerprint":
             print(fp)
             return 0
-        notes = load_notes_file(args.notes_file) if args.notes_file else fetch_notes(args.api_url)
-        if approved(notes, args.owner_id, fp):
-            print("scope fingerprint %s is approved by the owner" % fp)
+        if args.notes_file and args.members_url or args.api_url and args.members_file:
+            raise Refuse("give both lists as files or both as URLs")
+        if args.api_url:
+            tok = token()
+            notes = fetch_list(args.api_url, tok)
+            members = fetch_list(args.members_url, tok)
+        else:
+            notes = load_list(args.notes_file)
+            members = load_list(args.members_file)
+        owners = owners_of(members)
+        if not owners:
+            raise Refuse("the members list names no Owner; failing closed")
+        if approved(notes, owners, fp):
+            print("scope fingerprint %s is approved by a project Owner" % fp)
             return 0
-        print("scope fingerprint %s has no note from the owner (user id %d) on the issue.\n"
-              "The pinned fixture scope changed: it needs the owner's own note carrying this "
-              "fingerprint." % (fp, args.owner_id), file=sys.stderr)
+        print("scope fingerprint %s has no approval from a project Owner on the issue.\n"
+              "The pinned fixture scope changed: an Owner must post a line reading exactly\n"
+              "  Approve responder scope %s" % (fp, fp), file=sys.stderr)
         return 1
     except Refuse as e:
         print("responder-scope-check: %s" % e, file=sys.stderr)

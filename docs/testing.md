@@ -53,7 +53,7 @@ prevent.
 
 ## Attack-tool fixtures
 
-Owner, 2026-09-24: attack tooling used by the live checks -- Responder for
+Owner, 2026-09-24: attack tooling used by the e2e journeys -- Responder for
 #86, and anything like it later -- is never built in this repository. Its
 mirror is public, and a ready-to-run recipe for a poisoner is not something
 this project publishes. Such a fixture is built, scanned and kept current in
@@ -72,24 +72,34 @@ constraint is a check that fails the pipeline
 - It is pulled only by digest from the private fixtures registry: no tag, no
   other registry, no build here.
 - It runs only on an internal network the journey creates for it (no route
-  out), with no host network, no published ports and no extra capabilities.
-  `scripts/e2e/poisoner-stack.sh` refuses to start it otherwise.
-- Only `e2e:poisoner` references it.
-- The container and the network are removed on exit, on success and on failure.
+  out), with no host network, no published ports, no host path mounted and no
+  extra capabilities. `scripts/e2e/poisoner-stack.sh` refuses to start it
+  otherwise.
+- Only `e2e:poisoner` references it. The live check (`live-check.sh`) uses a
+  synthetic answerer instead of Responder.
+- The container and the network are removed on exit, on success and on failure:
+  the job runs `poisoner-stack.sh run`, which does up, the journey and down
+  under one EXIT trap.
 - Only the SMB and HTTP servers are on, `RespondTo` is the test canary's
-  address alone, and it binds one named interface. Its command line and config
+  address alone (the canary holder's Docker-assigned address on the sealed
+  network, written into the image's own config with `docker cp` before it
+  starts), and it binds one named interface. Its command line and config
   are pinned in `scripts/testdata/responder-pin.txt`; any difference fails CI.
 
 The approval covers this version; moving the digest to another version is a
 reviewed change. Anything that widens what Responder does or where it runs
 (command line, config, network, job, digest or version) is a scope change and
-needs the owner's own note on #187 (97a) carrying the sha256 fingerprint of the
-pinned scope. `lint:fixture-scope` (`scripts/responder-scope-check.py`)
-computes the fingerprint and fails the pipeline unless a note by the owner's
-GitLab account, matched by numeric user id, carries it. Agents post as Claude,
-so none can approve a scope change. The check reads #187 with a read-only
-project access token held as a masked, file-type CI variable, and fails closed
-without it.
+a project Owner's own note on #187 (97a) with a line reading exactly
+`Approve responder scope <fingerprint>`. `lint:fixture-scope`
+(`scripts/responder-scope-check.py`) computes the sha256 fingerprint over whole
+files (the stack and journey scripts, the pin, the check and its test) and the
+`e2e:poisoner`, `lint:fixture-scope`, `.dind` and `.gate` blocks of
+`.gitlab-ci.yml`, reads the project's members from the API, and fails the
+pipeline unless an author with access level 50 wrote that line. No user id is
+kept in the repository. Agents post as Claude, so none can approve a scope
+change. The check reads #187 and the members with a read-only project access
+token held as a masked, file-type CI variable (each reply capped at 1 MiB), and
+fails closed without it.
 
 ## Coverage is a ratchet, not a target
 

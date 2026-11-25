@@ -469,11 +469,13 @@ lint:ci:
     - python3 scripts/go-fetch-guard.py
     - scripts/go-fetch-guard.test.sh
 
-# The pinned fixture scope needs the owner's own note (#187, owner 97a): the
-# check hashes the pin file, the e2e:poisoner job and the network lines of its
-# stack script, and fails unless a note on #187 by the owner's GitLab account
-# (matched by numeric user id, never by name) carries that fingerprint. Agents
-# post as Claude, so none can approve a scope change. RESPONDER_SCOPE_TOKEN is
+# The pinned fixture scope needs a project Owner's own note (#187, owner 97a):
+# the check hashes the stack and journey scripts, the pin, the check itself and
+# its test, and the e2e:poisoner, lint:fixture-scope, .dind and .gate blocks,
+# and fails unless a note on #187 by a member with access level 50 (read from
+# the members API at check time, matched by numeric id, no id kept in this
+# repository) has a line reading exactly `Approve responder scope <fingerprint>`.
+# Agents post as Claude, so none can approve a scope change. RESPONDER_SCOPE_TOKEN is
 # a masked, file-type CI variable holding a read-only project access token
 # (Reporter, read_api, with an expiry); without it the check fails closed.
 lint:fixture-scope:
@@ -484,7 +486,7 @@ lint:fixture-scope:
   variables:
     GIT_DEPTH: "1"
   script:
-    - python3 -I scripts/responder-scope-check.py check --root . --owner-id 2 --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes"
+    - python3 -I scripts/responder-scope-check.py check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all"
 
 # ---------------------------------------------------------------------------
 # Every scripts/*.test.sh, in one job (#100). Before this, three of the
@@ -2620,14 +2622,14 @@ e2e:poisoner:
     # and tagged for the harness -- the same recovery pull the two build
     # images get above, which also does the registry login.
     - scripts/ci-ensure-image.sh "$E2E_POISONER_FIXTURE_IMAGE" "$E2E_POISONER_FIXTURE_DIGEST"
-    - eval "$(scripts/e2e/poisoner-stack.sh up)"
-    - scripts/e2e/poisoner.sh
-    # Issue #124: reuses this same canary and fixture -- poisoner.sh has
-    # already proved the canary is baiting; this pushes a live settings
-    # change to it and proves the change reaches the running container,
-    # with no restart, rather than standing up a second four-container
-    # stack to prove the same push in isolation.
-    - scripts/e2e/agent-settings.sh
+    # One command, one EXIT trap (#187): up, poisoner.sh, then
+    # agent-settings.sh (issue #124: it reuses this same canary and fixture --
+    # poisoner.sh has already proved the canary is baiting; this pushes a live
+    # settings change to it and proves the change reaches the running
+    # container, with no restart, rather than standing up a second
+    # four-container stack for the same push), then down. The container and
+    # its network are removed however it ends.
+    - scripts/e2e/poisoner-stack.sh run
   after_script:
     # poisoner-stack.sh down first: it removes containers attached to the
     # network stack.sh down is about to remove, the same ordering
