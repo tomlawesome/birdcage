@@ -110,3 +110,31 @@ func TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit(t *testing.
 		t.Errorf("first refusal at %s, before the %s idle limit: a session in use must not be cut short", refusedAt.Round(time.Millisecond), testIdleLimit)
 	}
 }
+
+// TestStreamReconnectsDoNotMoveTheIdleExpiry: an EventSource cannot send the
+// mark and reconnects by itself whenever a proxy drops the quiet stream, so
+// GET /api/stream is served as background whether marked or not. Several
+// unmarked opens at intervals inside the idle limit, on an otherwise untouched
+// session, leave the expiry where it was: an ordinary request just past the
+// limit, counted from sign-in, is refused 401. (Issue #190 fix 1.)
+func TestStreamReconnectsDoNotMoveTheIdleExpiry(t *testing.T) {
+	auth.SetSessionIdle(t, testIdleLimit)
+	database := openDatabase(t)
+	sys := startSystem(t, database, testKey('a'))
+	admin := sys.signInFirstAdmin(t)
+	base := sys.server.URL
+	signed := time.Now()
+
+	for _, quarter := range []time.Duration{1, 2, 3} {
+		sleepUntil(signed.Add(quarter * testIdleLimit / 4))
+		// No mark; openEventStream fails the test unless the open answers 200.
+		_ = openEventStream(t, admin, base, nil)
+	}
+
+	sleepUntil(signed.Add(testIdleLimit + time.Second))
+	status, body := call(t, admin, http.MethodGet, base+"/api/stats", nil, unmarked)
+	if status != http.StatusUnauthorized {
+		t.Errorf("unmarked GET /api/stats %s after sign-in, past the %s idle limit, with only unmarked stream opens between: status %d, want 401 (a stream reconnect must not extend the session); body=%s",
+			time.Since(signed).Round(time.Millisecond), testIdleLimit, status, body)
+	}
+}
