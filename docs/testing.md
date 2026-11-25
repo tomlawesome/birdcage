@@ -62,19 +62,25 @@ pulled here by digest; the digest in `scripts/testdata/responder-pin.txt` (`[ima
 in this repository, and moving it is the version check. Never a Dockerfile,
 entrypoint or run recipe for such a tool here, not even under `build/e2e-*`.
 
-**Where it runs (owner 99b, #187).** `e2e:poisoner` runs only on a dedicated,
-network-isolated runner, tagged `responder-isolated`; no other job carries the
-tag. That runner does nothing else, sends traffic only to the GitLab host and
-its DNS resolver (default-deny, IPv4 and IPv6, on the output and forward
-hooks), and is a protected project runner, so only protected branches reach
-it. It holds a read-only deploy token for the fixtures project in its own
-`config.toml` (`FIXTURE_REG_USER`, `FIXTURE_REG_TOKEN`), never as a CI
-variable, and `scripts/e2e/fixture-pull.sh` logs in with it and fails closed
-without it; the job token is never a fallback. The job's first step,
-`scripts/e2e/egress-selftest.sh`, proves the boundary each run: a connection
-to the TEST-NET address 192.0.2.1 must fail and GitLab must answer, or the job
-stops before Responder starts. The firewall is kept by hand, so that check
-catches drift.
+**Where it runs (owner 99b, #187).** `e2e:poisoner` runs only on a dedicated
+runner VM, tagged `responder-isolated`; no other job carries the tag. The VM
+does nothing else. Its firewall (one `nft -f` file, on the output and forward
+hooks, so dind's containers are covered) lets GitLab and the DNS resolver
+through, drops the private, link-local, shared and multicast ranges (IPv4 and
+IPv6), and allows the public internet, which the job's image and package
+pulls need. Responder poisons only the local segment, so the owner's network
+is what the boundary protects. The runner is a protected project runner, so
+only protected branches reach it. It holds a read-only deploy token for the
+fixtures project in its own `config.toml`, never as a CI variable;
+`scripts/e2e/fixture-pull.sh` logs in with it and fails closed without it, and
+the job token is never a fallback. The job runs on its own `.dind_isolated`
+template: plain docker.io names, no cache mirror (the cache is on the owner's
+network). Its first step, `scripts/e2e/egress-selftest.sh`, proves the rules
+are loaded each run, in the shell and inside dind: a marker rule rejects
+192.0.2.1:80 at once, so curl must exit 7 (not time out), and GitLab must
+answer. Otherwise the job stops before any fixture is pulled. The marker
+proves the rules are loaded, not that every line is right; the owner reads
+`nft list ruleset` once at setup.
 
 **Responder v3.2.2.0 is approved by the owner (96a, 2026-11-25, #187) for
 defensive testing only**: the `e2e:poisoner` journey, which checks that

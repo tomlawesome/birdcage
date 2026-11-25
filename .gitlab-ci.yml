@@ -246,6 +246,23 @@ workflow:
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
 
+# The poisoner job's own Docker-in-Docker (#187, owner 99b). Same image tags
+# and digests as .dind and .dind_service, but plain docker.io names and no
+# CI_IMAGE_CACHE_* mirror (the cache sits on the owner's network, which the
+# isolated runner cannot reach). It extends neither template, and it is not
+# on the shared `docker` runner tag.
+.dind_isolated:
+  image:
+    name: docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144
+    pull_policy: if-not-present
+  services:
+    - name: docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659
+      alias: docker
+      pull_policy: if-not-present
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+
 .dind:
   extends: .dind_service
   image:
@@ -2584,10 +2601,12 @@ e2e:portscan:
 e2e:poisoner:
   <<: *gate
   stage: e2e
-  extends: .dind
+  extends: .dind_isolated
   # Responder runs only on the dedicated, network-isolated runner (owner
-  # 99b): default-deny egress to GitLab alone, holding the fixture's
-  # read-only deploy token in its own config. No other job carries this tag.
+  # 99b): its VM firewall drops every private, link-local, shared and
+  # multicast range, so nothing on the owner's network is reachable, and it
+  # holds the fixture's read-only deploy token in its own config. No other
+  # job carries this tag.
   tags: [responder-isolated]
   # build:images' dotenv names the tags this job points stack.sh at
   # (#98), so the journey tests the bytes that would ship, not a second
@@ -2613,15 +2632,18 @@ e2e:poisoner:
     # (held in that runner's own config, never
     # a CI variable); the job token is not used and has no access.
     E2E_POISONER_FIXTURE_IMAGE: poisoner-fixture:pinned
+    # The self-test's probe image: plain docker.io, pinned by digest, has
+    # curl. It is the golang image the repo already pins (GOLANG_IMAGE).
+    EGRESS_SELFTEST_IMAGE: golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d
   before_script:
     - *dind_ready
     # The scripts are bash (arrays, and `set -u` around optional
     # variables); docker:29-cli ships busybox ash only.
-    # netcat-openbsd: the self-test needs nc -z, which busybox's nc lacks.
-    - apk add --no-cache bash netcat-openbsd >/dev/null
+    - apk add --no-cache bash curl >/dev/null
   script:
-    # First: prove this runner is isolated (a TEST-NET connect must fail and
-    # GitLab must answer) before any fixture is pulled or started.
+    # First: prove the runner's boundary is loaded (the TEST-NET marker is
+    # refused at once, and GitLab answers), in the shell and in dind, before
+    # any fixture is pulled or started.
     - scripts/e2e/egress-selftest.sh
     # This job's own daemon starts empty, so this pulls the images
     # build:images pushed, by digest (#112).

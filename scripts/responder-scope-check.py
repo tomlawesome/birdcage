@@ -38,7 +38,7 @@ FILES = (
     "scripts/responder-constraints.test.sh",
 )
 CI = ".gitlab-ci.yml"
-BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".gate", ".dind_ready", "include")
+BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".dind_isolated", ".gate", ".dind_ready", "include")
 # Pipeline-wide keys: each can change what a job runs (BASH_ENV, hooks, rule
 # variables). default and workflow may be absent (hashed as null); variables
 # must be there.
