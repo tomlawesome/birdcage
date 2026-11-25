@@ -43,7 +43,11 @@ set -eu
 # joins its holder's network namespace and has no address of its own
 # in docker inspect, so the address is read from the holder.
 [ -n "${POISONER_HOLDER:-}" ] || fail "POISONER_HOLDER unset -- run: eval \"\$(scripts/e2e/poisoner-stack.sh up)\"" "$POISONER_CANARY"
-POISONER_CANARY_ADDR="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$POISONER_HOLDER")"
+# The holder is on two networks (the shared one and the poisoner's sealed one);
+# ranging over all of them joins both addresses into one string. Only the sealed
+# network's address is the canary's address the fixture sees (#187 round 2).
+POISONER_NET="${POISONER_NET:-${E2E_PREFIX:-}-poisoner-net}"
+POISONER_CANARY_ADDR="$(docker inspect --format '{{(index .NetworkSettings.Networks "'"$POISONER_NET"'").IPAddress}}' "$POISONER_HOLDER")"
 [ -n "$POISONER_CANARY_ADDR" ] || fail "could not read the address of $POISONER_CANARY's holder $POISONER_HOLDER" "$POISONER_CANARY"
 
 # poisoned_answer_count reads the fixture's own log for how many times it

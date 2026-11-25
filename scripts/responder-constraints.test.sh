@@ -149,6 +149,18 @@ for f in files:
             if mountre.search(line):
                 flag("C3", f, n, "fixture start mounts a host path")
 
+# 9 (round 2, item 2). agent-settings.sh reads the holder's address on the
+# poisoner's sealed network only, never every network joined into one string.
+AS = "scripts/e2e/agent-settings.sh"
+for n, line in code_lines(AS):
+    if "docker inspect" in line and ".NetworkSettings.Networks" in line:
+        if re.search(r"range\s+\.NetworkSettings\.Networks", line):
+            flag("C9", AS, n, "reads every network's address, joined")
+        elif not (re.search(r"index\s+\.NetworkSettings\.Networks", line) and re.search(r"POISONER_NET|poisoner-net", line)):
+            flag("C9", AS, n, "does not read the sealed network's address by name")
+if not any("docker inspect" in l and "IPAddress" in l for _, l in code_lines(AS)):
+    flag("C9", AS, 0, "never reads the holder's address")
+
 # 8 (round 1, item 3). no user id is kept in the repository.
 for f in (".gitlab-ci.yml", "scripts/responder-scope-check.py"):
     for n, line in enumerate(read(f).split("\n"), 1):
@@ -611,7 +623,7 @@ for l in ls:
     out.append(l)
 open(p, "w").write("\n".join(out))
 PY2
-cp "$repo_root/scripts/e2e/poisoner.sh" "$ref/scripts/e2e/"
+cp "$repo_root/scripts/e2e/poisoner.sh" "$repo_root/scripts/e2e/agent-settings.sh" "$ref/scripts/e2e/"
 cp "$repo_root/scripts/testdata/responder-pin.txt" "$ref/scripts/testdata/"
 cat > "$ref/docs/testing.md" <<'EOF'
 ## Attack-tool fixtures
@@ -846,6 +858,12 @@ plant r6c .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|poisoner-stack.sh down|ech
 check "self-test 6: an after_script that no longer calls down is caught" "$(caught "$(static_tags "$work/p-r6c")" '^C5:.*after_script')" "not caught"
 plant r6d "$S_" '/^  run) ;;$/d'
 check "self-test 6: a stack script with no run mode is caught" "$(caught "$(static_tags "$work/p-r6d")" '^C5:.*run')" "not caught"
+# round 2 item 2: agent-settings.sh takes the sealed network's address only
+plant r2f scripts/e2e/agent-settings.sh 's|{{(index .NetworkSettings.Networks "'"'"'"$POISONER_NET"'"'"'").IPAddress}}|{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}|'
+check "self-test 2: ranging over every network's address in agent-settings.sh is caught" "$(caught "$(static_tags "$work/p-r2f")" '^C9:.*joined')" "not caught"
+plant r2g scripts/e2e/agent-settings.sh 's|index .NetworkSettings.Networks "|index .NetworkSettings.Networks "shared-|;s|POISONER_NET|SHARED_NET|g'
+check "self-test 2: an address read from some other network is caught" "$(caught "$(static_tags "$work/p-r2g")" '^C9:')" "not caught"
+check "self-test 2: the reference agent-settings.sh passes" "$(clean "$(static_tags "$ref")" '^C9:')" "flagged"
 # 7: the live check no longer uses Responder, and no text says it does
 plant r7a docs/testing.md 's/^changing its scope is a reviewed change\./&\nThe live check uses Responder to answer the bait./'
 check "self-test 7: docs saying a live check uses Responder is caught" "$(caught "$(static_tags "$work/p-r7a")" '^C6:.*live check')" "not caught"

@@ -28,6 +28,11 @@
 #       live mode: token from the file named by $RESPONDER_SCOPE_TOKEN. No
 #       token, an empty token, any HTTP or network error, a non-list reply or
 #       a reply over 1 MiB (either URL) all exit non-zero (fail closed).
+#   Round 2: `.dind_ready` is a fifth hashed block. A hashed key that appears
+#   more than once in .gitlab-ci.yml (quoted or not: e2e:poisoner,
+#   "e2e:poisoner" and 'e2e:poisoner' are one key) makes `fingerprint` and
+#   `check` exit non-zero. With GITLAB_CI=true, `check` refuses --notes-file
+#   and --members-file (only the live API is trusted in CI).
 #   There is no --owner-id and no user id anywhere in the repository.
 # Runs in lint:scripts (every scripts/*.test.sh).
 set -uo pipefail
@@ -58,6 +63,7 @@ chk() { # chk <root> <notes> <members> [env...]
   tool "$@" python3 -I "$tool" check --root "$root" --notes-file "$notes" --members-file "$members" >/dev/null 2>&1
 }
 
+nomembers() { tool python3 -I "$tool" check --root "$base" --notes-file "$1" >/dev/null 2>&1; }
 check "the scope check script exists" "$(tf [ -f "$tool" ])" "scripts/responder-scope-check.py is missing"
 
 # ---- no hard-coded owner id (item 3) ------------------------------------------
@@ -121,6 +127,23 @@ rm -rf "$work/m-colzero2"; cp -a "$work/colzero" "$work/m-colzero2"
 sed -i '/^e2e:poisoner:/,/^[^ #]/ s|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|' "$work/m-colzero2/.gitlab-ci.yml"
 check "a column-0 comment inside the e2e:poisoner job does not end the block" \
   "$(tf bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] && [ "$1" != "$3" ]' _ "$FZ" "$(fp "$work/m-colzero2")" "$F0")" "edit after the comment did not move the fingerprint (block cut short?)"
+moved "the .dind_ready block" "$(mutate dindready .gitlab-ci.yml '/^\.dind_ready:/,/^[^ #]/ s|seq 1 60|seq 1 61|')"
+# A duplicate key cannot hide a change: the last one wins in YAML, so the check refuses.
+dup() { # dup <name> <text...>: base tree with text appended to .gitlab-ci.yml
+  local n="$1"; shift
+  rm -rf "$work/d-$n"; cp -a "$base" "$work/d-$n"; printf '\n%s\n' "$*" >> "$work/d-$n/.gitlab-ci.yml"
+}
+chkd() { tool python3 -I "$tool" check --root "$1" --notes-file "$work/dnotes.json" --members-file "$work/dmembers.json" >/dev/null 2>&1; }
+printf '[{"id":4242,"username":"o","access_level":50}]\n' > "$work/dmembers.json"
+for key in 'e2e:poisoner:' '"e2e:poisoner":' "'e2e:poisoner':" 'lint:fixture-scope:' '"lint:fixture-scope":' '.dind:' '".dind":' '.gate:' '".gate":' '.dind_ready:' "'.dind_ready':"; do
+  dup "k" "$key"$'\n  script:\n    - echo second'
+  check "a second $key makes the fingerprint fail" "$(tf fails fpq "$work/d-k")" "still printed a fingerprint"
+  Fd="$(fp "$work/d-k")"; [ -n "$Fd" ] || Fd="$F0"   # an Owner approves whatever fingerprint is printed
+  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$Fd" > "$work/dnotes.json"
+  check "a second $key makes check fail even with an Owner's approval" "$(tf fails chkd "$work/d-k")" "check passed"
+done
+dup "unhashed" '.higher_bar:'$'\n  rules: []'
+check "a second unhashed key does not stop the fingerprint" "$(tf fpq "$work/d-unhashed")" "refused"
 # Other blocks do not matter.
 stays "a block outside the four" "$(mutate other .gitlab-ci.yml '/^\.higher_bar:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"
 rm -rf "$work/unrelated"; cp -a "$base" "$work/unrelated"
@@ -156,6 +179,16 @@ check "an Owner's exact line inside a longer note passes" \
   "$(tf chk "$base" "$(notes "$(note 2 $'Reviewed the diff.\n\n'"$line"$'\n\nThanks.' "$owner")")" "$M")" "should pass"
 check "an Owner's exact line with CRLF line ends passes" \
   "$(tf chk "$base" "$(notes "$(note 2 $'Reviewed.\r\n'"$line"$'\r\n' "$owner")")" "$M")" "should pass"
+printf 'glpat-example-not-real\n' > "$work/token0"
+check "with GITLAB_CI unset, files are accepted (control)" \
+  "$(tf chk "$base" "$(notes "$(note 2 "$line" "$owner")")" "$M" GITLAB_CI=)" "should pass"
+check "with GITLAB_CI=true, an Owner's approval from files is refused" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$owner")")" "$M" GITLAB_CI=true)" "passed: files are trusted in CI"
+ci_mix() { tool GITLAB_CI=true RESPONDER_SCOPE_TOKEN="$work/token0" python3 -I "$tool" check --root "$base" "$@" >/dev/null 2>&1; }
+check "with GITLAB_CI=true, --notes-file with --members-url is refused" \
+  "$(tf fails ci_mix --notes-file "$work/notes.json" --members-url http://127.0.0.1:9/m)" "passed"
+check "with GITLAB_CI=true, --api-url with --members-file is refused" \
+  "$(tf fails ci_mix --api-url http://127.0.0.1:9/n --members-file "$M")" "passed"
 check "a Developer's exact approval line fails" \
   "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$dev")")" "$M")" "passed"
 check "a Maintainer's exact approval line fails" \
@@ -208,7 +241,6 @@ check "a missing members file fails" "$(tf fails chk "$base" "$(notes "$(note 2 
 check "a check with no members source fails" \
   "$(tf fails nomembers "$(notes "$(note 2 "$line" "$owner")")")" "passed"
 
-nomembers() { tool python3 -I "$tool" check --root "$base" --notes-file "$1" >/dev/null 2>&1; }
 live() { # live <notes-url> <members-url> [env...]
   local n="$1" m="$2"; shift 2
   tool "$@" python3 -I "$tool" check --root "$base" --api-url "$n" --members-url "$m" >"$work/live.out" 2>&1
@@ -253,6 +285,8 @@ if [ -s "$work/port" ]; then
   u="http://127.0.0.1:$(cat "$work/port")"
   check "live mode reads notes and members and accepts an Owner's approval" \
     "$(tf live "$u/notes" "$u/members" "RESPONDER_SCOPE_TOKEN=$work/token")" "should pass: $(head -c 200 "$work/live.out")"
+  check "live mode still works under GITLAB_CI=true" \
+    "$(tf live "$u/notes" "$u/members" "RESPONDER_SCOPE_TOKEN=$work/token" GITLAB_CI=true)" "should pass: $(head -c 200 "$work/live.out")"
   check "live mode refuses a notes reply over 1 MiB" "$(tf fails live "$u/bignotes" "$u/members" "RESPONDER_SCOPE_TOKEN=$work/token")" "passed"
   check "live mode refuses a members reply over 1 MiB" "$(tf fails live "$u/notes" "$u/bigmembers" "RESPONDER_SCOPE_TOKEN=$work/token")" "passed"
 else
