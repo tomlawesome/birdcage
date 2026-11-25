@@ -306,7 +306,10 @@
     const current = () => range === activeRange && gen === epoch
     let inFlight = false
     let again = false
-    const load = async () => {
+    // `background`: the poll and a pushed event's refresh mark their reads so
+    // the server does not count them as activity (#190); the first load, a
+    // range change, a write's refetch and the return to the tab do not.
+    const load = async (background = false) => {
       if (inFlight) return
       inFlight = true
       // Same tick, same in-flight guard and the same "drop a response for
@@ -316,7 +319,7 @@
       // Narrowed to one canary on its own page: the section there is a
       // thread of that canary's states, not the fleet's.
       const historyCanary = currentRoute.name === 'canary' ? currentRoute.id : undefined
-      const historyLoad = fetchHistory(range, historyCanary)
+      const historyLoad = fetchHistory(range, historyCanary, background)
         .then((h) => {
           if (!current()) return
           history = h
@@ -327,7 +330,7 @@
         })
       const canaryLoad =
         currentRoute.name === 'canary'
-          ? fetchCanary(currentRoute.id, range)
+          ? fetchCanary(currentRoute.id, range, background)
               .then((p) => {
                 if (!current()) return
                 canaryPage = p
@@ -345,7 +348,7 @@
       // canary page, the same reasoning historyLoad already follows.
       const runsLoad =
         currentRoute.name === 'canary'
-          ? fetchCanaryRuns(currentRoute.id)
+          ? fetchCanaryRuns(currentRoute.id, background)
               .then((r) => {
                 if (current()) canaryRuns = r
               })
@@ -359,7 +362,7 @@
       // check. Range-free itself -- "is mail working" is not a question
       // about a window -- but still guarded, so a slow response landing
       // after the operator changed range cannot overwrite a newer one.
-      const mailLoad = fetchMail()
+      const mailLoad = fetchMail(background)
         .then((m) => {
           if (current()) mail = m
         })
@@ -369,7 +372,7 @@
           // every time a poll blips would be noise.
         })
       try {
-        const [c, v, t] = await Promise.all([fetchCanaries(range), fetchVisitors(range), fetchTrace(range)])
+        const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
         if (current()) loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
       } catch {
         if (current()) loaderState = onFetchError(loaderState)
@@ -385,13 +388,13 @@
         }
       }
     }
-    triggerRefresh = load
+    triggerRefresh = () => void load(true)
     triggerWriteRefresh = () => {
       if (inFlight) again = true
       else void load()
     }
     load()
-    const interval = setInterval(load, REFRESH_MS)
+    const interval = setInterval(() => void load(true), REFRESH_MS)
     return () => clearInterval(interval)
   })
 
