@@ -116,7 +116,11 @@ def parse_capped(raw, limit, label):
 
 
 def fetch(url, label, limit):
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "birdcage-banner-currency-check"})
+    if not url.startswith("https://"):
+        raise ValueError(f"{label}: refusing a non-https URL")
+    # S310 is ruff's blanket warning on urllib with a variable URL; the scheme
+    # is checked above and the hosts are the fixed ones in the suites file.
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "birdcage-banner-currency-check"})  # noqa: S310  # https only, checked above
     try:
         # Fixed https URLs built above, not user input.
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # noqa: S310  # https only, fixed hosts
