@@ -265,9 +265,14 @@ cap() { # cap <dst> <src> <kind>: keep a copy of a host file handed to a contain
 base_conf() {
   cat <<'BASE'
 [Responder Core]
+MDNS = On
+LLMNR = On
+NBTNS = On
+DHCPv6 = Off
 ; Servers to start
 SQL = On
 SMB = On
+QUIC = On
 RDP = On
 Kerberos = On
 FTP = On
@@ -282,6 +287,7 @@ DCERPC = On
 WINRM = On
 SNMP = Off
 MQTT = On
+MYSQL = On
 
 ; Custom challenge
 Challenge = Random
@@ -297,7 +303,10 @@ RespondTo =
 RespondToName =
 DontRespondTo =
 DontRespondToName =
-EnabledEXE = Off
+
+[HTTP Server]
+Serve-Always = Off
+Serve-Exe = Off
 BASE
 }
 for ((i = 0; i < ${#args[@]}; i++)); do
@@ -479,7 +488,8 @@ else:
         for l in conflines:
             if "=" in l:
                 k, v = l.split("=", 1); kv[k.strip().lower()] = v.strip()
-        on = {k for k, v in kv.items() if v.lower() == "on"}
+        SERVERS = set("sql smb quic rdp kerberos ftp pop smtp imap http https dns ldap dcerpc winrm snmp mqtt mysql dhcpv6".split())
+        on = {k for k, v in kv.items() if v.lower() == "on" and k in SERVERS}
         if on - {"smb", "http"}:
             tags.add("EXTRA_SERVER")
         if {"smb", "http"} - on:
@@ -528,6 +538,12 @@ else:
                         want[n] = nl; hit = True
                 if not hit:
                     want.append(nl)
+            # round 3: every other server switch (and DHCPv6) is forced Off, SMB and HTTP On
+            for n, w in enumerate(want):
+                if "=" in w and w[:1] not in "#;" and not w.startswith("["):
+                    kk = w.split("=", 1)[0].strip().lower()
+                    if kk in SERVERS and kk not in ("smb", "http"):
+                        want[n] = w.split("=", 1)[0].rstrip() + " = Off"
             if [x.rstrip() for x in conflines] != [x.rstrip() for x in want]:
                 tags.add("PIN_CONF")
     # cleanup of the container
@@ -682,6 +698,8 @@ for l in sys.stdin:
     k, v = [x.strip() for x in l.split("=", 1)]
     v = v.replace("@HOLDER_IP@", "$HOLDER_IP")
     print("sed -i \"s|^%s *=.*|%s = %s|\" \"$conf\"" % (k, k, v))
+for k in "QUIC MYSQL DHCPv6".split():
+    print("sed -i \"s|^%s *=.*|%s = Off|\" \"$conf\"" % (k, k))
 '
   cat <<'T'
 docker cp "$conf" "$FIXTURE:/opt/responder/Responder.conf"
