@@ -1,0 +1,37 @@
+# The pinned Responder invocation for e2e:poisoner (#187, constraint 7).
+# scripts/responder-constraints.test.sh compares the journey's real
+# `docker run` for the fixture, and the config it hands the container,
+# against this file. Any difference fails CI. Changing this file widens or
+# narrows what the tool does: it is a scope change and needs the owner's
+# recorded approval on #187 before it merges (constraint 8).
+#
+# [command]: the argument vector after `docker`, one line. @NAME@ is the
+# container name, @NET@ the network it joins, @IMAGE@ the fixture image
+# reference, @CONF@ the host-side config file mounted into the container.
+# [config]: the config the container receives, comments and blank lines
+# ignored. Only the SMB and HTTP servers are on; RespondTo is the test
+# canary's address alone.
+[command]
+run --detach --name @NAME@ --network @NET@ --init --memory 512m --cpus 1.0 -v @CONF@:/opt/responder/Responder.conf:ro --entrypoint sh @IMAGE@ -c cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v
+[config]
+[Responder Core]
+SQL = Off
+SMB = On
+RDP = Off
+Kerberos = Off
+FTP = Off
+POP = Off
+SMTP = Off
+IMAP = Off
+HTTP = On
+HTTPS = Off
+DNS = Off
+LDAP = Off
+DCERPC = Off
+WINRM = Off
+SNMP = Off
+MQTT = Off
+RespondTo = 192.0.2.20
+RespondToName =
+DontRespondTo =
+DontRespondToName =

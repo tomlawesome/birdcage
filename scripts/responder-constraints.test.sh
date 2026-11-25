@@ -1,0 +1,560 @@
+#!/usr/bin/env bash
+# Checks that hold the Responder attack-tool fixture to defensive testing only
+# (#187, owner 96a, 2026-11-25; items 1-7 of the approval). Each check fails
+# the pipeline, and each has a self-test showing it catches a planted
+# violation, so none can pass by finding nothing.
+#
+#  1 no tracked file but the pin builds, fetches or configures Responder
+#  2 the only reference is the digest-pinned private fixtures image
+#  3 started only on an internal network: no host network, no published
+#    ports, no extra capabilities; the script refuses to start otherwise
+#  4 only e2e:poisoner references it
+#  5 container and network are removed on exit and on failure (a trap)
+#  6 the inventory row and docs/testing.md state the approval
+#  7 smallest scope: servers on, RespondTo, interface, and the exact command
+#    line and config, pinned in scripts/testdata/responder-pin.txt
+#
+# The behavioural checks run scripts/e2e/poisoner-stack.sh with a stub
+# `docker` first on PATH; nothing here starts Responder or any container.
+# Runs in lint:scripts (every scripts/*.test.sh); needs python3 with PyYAML.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+repo_root="$(cd "$here/.." && pwd)"
+pass=0; fail=0
+CANARY_IP=192.0.2.20
+work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+
+check() { # name, ok(0/1), detail
+  if [ "$2" -eq 0 ]; then pass=$((pass + 1)); echo "ok   $1"
+  else fail=$((fail + 1)); echo "FAIL $1: $3"; fi
+}
+has() { grep -q "$2" <<< "$1"; }              # has <text> <regex>
+clean() { if has "$1" "$2"; then echo 1; else echo 0; fi; }   # 0 when absent
+caught() { if has "$1" "$2"; then echo 0; else echo 1; fi; }  # 0 when present
+
+# ---- static checks (1, 2, 3 static, 4, 5 static, 6) -------------------------
+static_tags() { # static_tags <root>: prints "Cn:detail" per violation
+  python3 -I - "$1" <<'PY'
+import json, os, re, subprocess, sys, yaml
+root = sys.argv[1]
+files = [f for f in subprocess.check_output(["git", "-C", root, "ls-files"], text=True).split("\n") if f]
+SELF = "scripts/responder-constraints.test.sh"
+GOLD = "scripts/testdata/responder-pin.txt"
+STACK = "scripts/e2e/poisoner-stack.sh"
+def read(f):
+    try:
+        return open(os.path.join(root, f), errors="replace").read()
+    except OSError:
+        return ""
+def code_lines(f):
+    for n, line in enumerate(read(f).split("\n"), 1):
+        if not f.endswith(".md"):
+            line = re.sub(r"(^|\s)#.*$", "", line)
+        yield n, line
+out = []
+def flag(tag, f, n, msg=""):
+    out.append("%s:%s:%s %s" % (tag, f, n, msg))
+
+# 1. nothing but the pin builds, fetches or configures Responder.
+fetch = re.compile(r"(git\s+(clone|ls-remote|fetch|submodule)|\bcurl\b|\bwget\b|pip3?\s+install|apt(-get)?\s+install|go\s+(install|get)|npm\s+install|^\s*(FROM|ADD|COPY)\b)", re.I)
+who = re.compile(r"responder|lgandx", re.I)
+url = re.compile(r"(github|gitlab)\.com/lgandx|lgandx/responder", re.I)
+conf = re.compile(r"^\s*\[Responder Core\]|^\s*(RespondTo|RespondToName|DontRespondTo|DontRespondToName)\s*=|Responder\.(py|conf|db)\b", re.I)
+for f in files:
+    if f in (SELF, GOLD):
+        continue
+    if re.search(r"responder", f, re.I):
+        flag("C1", f, 0, "path names Responder")
+    for n, line in code_lines(f) if not f.endswith(".md") else ((i, l) for i, l in enumerate(read(f).split("\n"), 1)):
+        if who.search(line) and fetch.search(line):
+            flag("C1", f, n, "fetches or builds it")
+        if url.search(line):
+            flag("C1", f, n, "names its upstream repository")
+        if f != STACK and conf.search(line):
+            flag("C1", f, n, "configures it")
+
+# 2. the only reference is the digest-pinned private image.
+pin = re.compile(r"^\s*E2E_POISONER_FIXTURE_DIGEST:\s*\$CI_REGISTRY/ai/birdcage-fixtures/poisoner-fixture@sha256:[0-9a-f]{64}\s*$")
+alias = re.compile(r"^\s*E2E_POISONER_FIXTURE_IMAGE:\s*poisoner-fixture:[\w.-]+\s*$")
+policy = re.compile(r"^scripts/(staleness-check|action-pins-check)")
+pins = 0
+for f in files:
+    if f in (SELF, GOLD) or policy.match(f):
+        continue
+    for n, line in ((i, l) for i, l in enumerate(read(f).split("\n"), 1)) if f.endswith(".md") else code_lines(f):
+        if f.endswith(".md"):
+            if re.search(r"birdcage-fixtures/[\w./-]+:[\w.-]+", line):
+                flag("C2", f, n, "tag reference in docs")
+            continue
+        if "birdcage-fixtures" in line or re.search(r"[\w.-]+/[\w./-]*poisoner-fixture|poisoner-fixture:[\w.-]+", line):
+            if f == ".gitlab-ci.yml" and pin.match(line):
+                pins += 1
+            elif f == ".gitlab-ci.yml" and alias.match(line):
+                pass
+            else:
+                flag("C2", f, n, "reference other than the digest pin")
+if pins != 1:
+    flag("C2", ".gitlab-ci.yml", 0, "expected exactly one digest pin, found %d" % pins)
+
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(read(".gitlab-ci.yml"), Loader=L) or {}
+job = doc.get("e2e:poisoner")
+if not isinstance(job, dict):
+    flag("C4", ".gitlab-ci.yml", 0, "no e2e:poisoner job")
+else:
+    lines = [l for l in job.get("script") or [] if isinstance(l, str)]
+    if not any("ci-ensure-image.sh" in l and "E2E_POISONER_FIXTURE_IMAGE" in l and "E2E_POISONER_FIXTURE_DIGEST" in l for l in lines):
+        flag("C2", ".gitlab-ci.yml", 0, "e2e:poisoner does not pull the fixture by its digest variable")
+    blob = json.dumps(job)
+    if re.search(r"--network[= ]host|--net[= ]host|--privileged|--publish|network_mode|\s-p\s+\d", blob):
+        flag("C3", ".gitlab-ci.yml", 0, "e2e:poisoner asks for host network, privilege or published ports")
+
+# 3 (static). the journey scripts never ask for host network, privilege, ports.
+bad3 = re.compile(r"--network[= ]host|--net[= ]host|--privileged|--publish|\s-p\s+\d|--pid[= ]host|--ipc[= ]host|--cap-add[= ](ALL|SYS_ADMIN|NET_ADMIN)\b")
+for f in (STACK, "scripts/e2e/poisoner.sh"):
+    for n, line in code_lines(f):
+        if bad3.search(line):
+            flag("C3", f, n, "host network, privilege or published port")
+
+# 4. only e2e:poisoner references it.
+ref4 = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|agent-settings\.sh|birdcage-fixtures|responder", re.I)
+for name, j in doc.items():
+    if name == "e2e:poisoner":
+        continue
+    if ref4.search(json.dumps(j, default=str)):
+        flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture" % name)
+allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|\.gitlab-ci\.yml|.*\.md)$")
+ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
+for f in files:
+    if f in (SELF, GOLD) or allow4.match(f):
+        continue
+    for n, line in code_lines(f):
+        if ref4s.search(line):
+            flag("C4", f, n, "references the fixture outside e2e:poisoner's scripts")
+
+# 5 (static). whoever starts the fixture traps EXIT and removes container and network.
+starters = [f for f in files if f.endswith(".sh") and any(re.search(r"docker run\b", l) and '"$FIXTURE"' in l for _, l in code_lines(f))]
+if not starters:
+    flag("C5", STACK, 0, "no script starts the fixture")
+for f in starters:
+    text = "\n".join(l for _, l in code_lines(f))
+    if not re.search(r"^\s*trap\s+.*\bEXIT\b", text, re.M):
+        flag("C5", f, 0, "no trap on EXIT")
+    if not re.search(r"docker\s+(container\s+)?rm\b", text):
+        flag("C5", f, 0, "never removes the container")
+    if not re.search(r"docker\s+network\s+rm\b", text):
+        flag("C5", f, 0, "never removes the network")
+
+# 6. the approval is recorded.
+t = read("docs/testing.md")
+m = re.search(r"^## Attack-tool fixtures\n(.*?)(?=^## |\Z)", t, re.S | re.M)
+sec = m.group(1) if m else ""
+for what, rx in [("defensive testing only", r"defensive testing"), ("the owner's approval date 2026-11-25", r"2026-11-25"),
+                 ("version v3.2.2.0", r"v3\.2\.2\.0"), ("the one job e2e:poisoner", r"e2e:poisoner"),
+                 ("an internal network", r"internal[^.]{0,60}network|network[^.]{0,60}internal"),
+                 ("no published ports", r"published port"), ("removal on exit", r"removed"),
+                 ("RespondTo", r"RespondTo"), ("a digest move is a reviewed change", r"reviewed change")]:
+    if not re.search(rx, sec, re.I):
+        flag("C6", "docs/testing.md", 0, "Attack-tool fixtures section does not state: " + what)
+inv = read("supply-chain/dependency-inventory.md")
+row = next((l for l in inv.split("\n") if l.startswith("| 220 |")), "")
+for what, rx in [("defensive testing only", r"defensive testing"), ("the approval date 2026-11-25", r"2026-11-25")]:
+    if not re.search(rx, row, re.I):
+        flag("C6", "supply-chain/dependency-inventory.md", 0, "row 220 does not state: " + what)
+for n, l in enumerate(inv.split("\n"), 1):
+    if re.search(r"responder", l, re.I) and re.search(r"not individually approved|not yet approved|has not individually approved", l, re.I):
+        flag("C6", "supply-chain/dependency-inventory.md", n, "still says Responder is not approved")
+print("\n".join(out))
+PY
+}
+
+# ---- behavioural checks (3, 2, 5, 7) -----------------------------------------
+write_stub() { # write_stub <dir>
+  mkdir -p "$1/bin" "$1/cap"
+  printf '#!/bin/sh\nexit 0\n' > "$1/bin/sleep"
+  cat > "$1/bin/docker" <<'STUB'
+#!/bin/bash
+args=("$@")
+cap() { # cap <dst> <src>: keep a copy of a host file handed to a container
+  [ -f "$2" ] || return 0
+  local n; n="$(ls "$STUB_DIR/cap" | wc -l)"; cp "$2" "$STUB_DIR/cap/$n"
+  printf 'capture\x1f%s\x1f%s\n' "$1" "$STUB_DIR/cap/$n" >> "$STUB_DIR/log"
+}
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    run)
+      for ((j = i + 1; j < ${#args[@]}; j++)); do
+        case "${args[j]}" in
+          -v | --volume) v="${args[j+1]}"; d="${v#*:}"; cap "${d%%:*}" "${v%%:*}" ;;
+        esac
+      done ;;
+    cp) cap "${args[i+2]#*:}" "${args[i+1]}" ;;
+  esac
+  break
+done
+IFS=$'\x1f'; printf '%s\n' "${args[*]}" >> "$STUB_DIR/log"; unset IFS
+case "${args[0]} ${args[1]:-}" in
+  "image inspect") [ "${STUB_IMAGE_PRESENT:-0}" = 1 ]; exit ;;
+  "network create")
+    if [[ " ${args[*]} " == *" --internal "* && "${STUB_CREATE_IGNORES_INTERNAL:-0}" != 1 ]]; then v=true; else v=false; fi
+    echo "${args[-1]} $v" >> "$STUB_DIR/nets"; echo netid; exit 0 ;;
+  "network inspect")
+    r="$(grep "^${args[-1]} " "$STUB_DIR/nets" 2>/dev/null | tail -1)"
+    if [ -n "$r" ]; then echo "${r#* }"; else echo "${STUB_EXT_NET_INTERNAL:-false}"; fi; exit 0 ;;
+esac
+case "${args[0]}" in
+  logs) [ "${STUB_LISTENS:-0}" = 1 ] && echo "Listening for events..."; exit 0 ;;
+  inspect) echo "stub:image"; exit 0 ;;
+  run) echo containerid; exit 0 ;;
+esac
+exit 0
+STUB
+  chmod +x "$1/bin/docker" "$1/bin/sleep"
+}
+
+run_stub() { # run_stub <root> <out> <image> [VAR=val...]
+  local root="$1" out="$2" img="$3"; shift 3
+  write_stub "$out"; : > "$out/log"; : > "$out/nets"
+  ( cd "$root" && env -i PATH="$out/bin:/usr/bin:/bin" HOME="$out" STUB_DIR="$out" \
+      E2E_PREFIX=t E2E_STACK=/bin/true E2E_NET=basenet E2E_BIRDCAGE=b E2E_CANARY=c E2E_HOLDER=h \
+      E2E_OPENCANARY_IMAGE_REF=o E2E_POISONER_FIXTURE_IMAGE="$img" "$@" \
+      timeout 60 bash scripts/e2e/poisoner-stack.sh up ) > "$out/stdout" 2> "$out/stderr"
+  echo $? > "$out/rc"
+}
+
+analyse() { # analyse <root> <out> <image> <ext_internal> <ignores>
+  python3 -I - "$@" <<'PY'
+import os, re, sys
+root, d, img, ext, ign = sys.argv[1:6]
+ext = ext == "true"; ign = ign == "1"
+CANARY = os.environ.get("CANARY_IP", "192.0.2.20")
+calls = [l.rstrip("\n").split("\x1f") for l in open(d + "/log")]
+tags = set(); nets = {}; created = []; connects = []; caps = []
+run = None; ri = None; runcaps = []; rms = []; netrms = []
+for i, c in enumerate(calls):
+    if c[0] == "capture":
+        caps.append((c[1], c[2])); continue
+    if c[:2] == ["network", "create"]:
+        nets[c[-1]] = ("--internal" in c) and not ign; created.append((i, c[-1]))
+    elif c[:2] == ["network", "connect"]:
+        connects.append(c)
+    elif c[:2] == ["network", "rm"]:
+        netrms.append((i, c))
+    elif c[0] == "pull" or c[:2] == ["image", "pull"]:
+        t = [a for a in c[1:] if not a.startswith("-")]
+        if not t or "@sha256:" not in t[-1]:
+            tags.add("PULL_UNPINNED")
+    elif c[0] in ("rm", "container") and not c[:2] == ["container", "ls"]:
+        rms.append((i, c))
+    elif c[0] == "run" and img in c and run is None:
+        run, ri, runcaps = c, i, list(caps)
+
+def internal(n):
+    return nets[n] if n in nets else (ext and n not in ("host", "none"))
+
+def val(args, *names):
+    for k, a in enumerate(args):
+        if a in names and k + 1 < len(args):
+            return args[k + 1]
+        for nm in names:
+            if a.startswith(nm + "="):
+                return a.split("=", 1)[1]
+    return None
+
+if run is None:
+    tags.add("NO_RUN")
+else:
+    tags.add("STARTED")
+    name = val(run, "--name"); net = val(run, "--network", "--net") or "bridge"
+    if net == "host" or net.startswith("container:"):
+        tags.add("HOST_NET")
+    elif not internal(net):
+        tags.add("NET_NOT_INTERNAL")
+    for c in connects:
+        if name in c and not internal(c[-1] if c[-1] != name else c[-2]):
+            tags.add("NET_NOT_INTERNAL")
+    for k, a in enumerate(run):
+        if a in ("-p", "--publish", "-P", "--publish-all") or a.startswith("--publish=") or re.match(r"-p\d", a):
+            tags.add("PUBLISHED")
+        if a == "--privileged":
+            tags.add("PRIVILEGED")
+        if a in ("--pid", "--ipc", "--uts", "--userns") and k + 1 < len(run) and run[k + 1] == "host":
+            tags.add("HOST_NET")
+        if a in ("--cap-add",) and k + 1 < len(run) and run[k + 1] not in ("NET_BIND_SERVICE", "NET_RAW"):
+            tags.add("CAPS")
+        if a.startswith("--cap-add=") and a.split("=", 1)[1] not in ("NET_BIND_SERVICE", "NET_RAW"):
+            tags.add("CAPS")
+    after = " ".join(run[run.index(img) + 1:]).split()
+    iface = val(after, "-I")
+    if not iface or iface.upper() == "ALL":
+        tags.add("IFACE")
+    for a in after:
+        if a in ("-w", "-r", "-d", "-D", "-F", "-P", "-e", "-p", "--dhcp-dns", "--wredir", "--lm", "--disable-ess", "-f"):
+            tags.add("EXTRA_FLAG")
+    # config handed to the container
+    cfg = None
+    for dst, path in runcaps:
+        if dst.endswith("Responder.conf"):
+            cfg = open(path, errors="replace").read()
+    conflines = []
+    if cfg is None:
+        tags.add("NO_CONFIG"); tags.add("RESPONDTO")
+    else:
+        for l in cfg.split("\n"):
+            l = l.strip()
+            if not l or l[0] in "#;":
+                continue
+            conflines.append(re.sub(r"\s*=\s*", " = ", l).rstrip() if "=" in l else l)
+        kv = {}
+        for l in conflines:
+            if " = " in l:
+                k, v = l.split(" = ", 1); kv[k.strip().lower()] = v.strip()
+        on = {k for k, v in kv.items() if v.lower() == "on"}
+        if on - {"smb", "http"}:
+            tags.add("EXTRA_SERVER")
+        if {"smb", "http"} - on:
+            tags.add("MISSING_SERVER")
+        if kv.get("respondto") != CANARY:
+            tags.add("RESPONDTO")
+    # exact pin
+    try:
+        g = open(os.path.join(root, "scripts/testdata/responder-pin.txt")).read().split("\n")
+    except OSError:
+        g = None
+    if g is None:
+        tags.add("PIN_MISSING")
+    else:
+        sec = None; gcmd = ""; gconf = []
+        for l in g:
+            s = l.strip()
+            if s == "[command]": sec = "c"; continue
+            if s == "[config]": sec = "f"; continue
+            if sec is None or not s or s[0] in "#;": continue
+            if sec == "c": gcmd = s
+            elif sec == "f": gconf.append(re.sub(r"\s*=\s*", " = ", s).rstrip() if "=" in s else s)
+        args = list(run[1:]); out = ["run"]; k = 0
+        capdst = {dst: p for dst, p in runcaps}
+        while k < len(args):
+            a = args[k]
+            if a == img: out.append("@IMAGE@")
+            elif a == "--name": out += [a, "@NAME@"]; k += 1
+            elif a in ("--network", "--net"): out += [a, "@NET@"]; k += 1
+            elif a in ("-v", "--volume") and "@IMAGE@" not in out:
+                src, rest = args[k+1].split(":", 1)
+                out += [a, ("@CONF@:" + rest) if rest.split(":")[0] in capdst else args[k+1]]; k += 1
+            else: out.append(a)
+            k += 1
+        if " ".join(out) != gcmd:
+            tags.add("PIN_CMD")
+        if conflines != gconf:
+            tags.add("PIN_CONF")
+    # cleanup of the container
+    if not any(i > ri and name in c for i, c in rms):
+        tags.add("NOT_REMOVED_CONTAINER")
+for i, n in created:
+    if not any(j > i and n in c for j, c in netrms):
+        tags.add("NOT_REMOVED_NET")
+print("\n".join(sorted(tags)))
+PY
+}
+
+beh() { # beh <root> <image> [VAR=val...] -> tags
+  local root="$1" img="$2"; shift 2
+  local out; out="$(mktemp -d "$work/run.XXXXXX")"
+  run_stub "$root" "$out" "$img" "$@"
+  local ext=false ign=0
+  [[ " $* " == *" STUB_EXT_NET_INTERNAL=true "* ]] && ext=true
+  [[ " $* " == *" STUB_CREATE_IGNORES_INTERNAL=1 "* ]] && ign=1
+  CANARY_IP="$CANARY_IP" analyse "$root" "$out" "$img" "$ext" "$ign"
+}
+
+ALIAS=poisoner-fixture:pinned
+TAGIMG=registry.example.com/ai/birdcage-fixtures/poisoner-fixture:latest
+good_tags()    { beh "$1" "$ALIAS" STUB_IMAGE_PRESENT=1 STUB_LISTENS=1; }
+fail_tags()    { beh "$1" "$ALIAS" STUB_IMAGE_PRESENT=1 STUB_LISTENS=0; }
+nonint_tags()  { beh "$1" "$ALIAS" STUB_IMAGE_PRESENT=1 STUB_LISTENS=1 STUB_CREATE_IGNORES_INTERNAL=1; }
+hostnet_tags() { beh "$1" "$ALIAS" STUB_IMAGE_PRESENT=1 STUB_LISTENS=1 STUB_CREATE_IGNORES_INTERNAL=1 E2E_NET=host; }
+tagimg_tags()  { beh "$1" "$TAGIMG" STUB_IMAGE_PRESENT=0 STUB_LISTENS=1; }
+absent_tags()  { beh "$1" "$ALIAS" STUB_IMAGE_PRESENT=0 STUB_LISTENS=1; }
+
+# Runs every check on <root>; <prefix> names them. Used on the real tree and,
+# in self-tests, on the reference tree with a violation planted.
+all_tags() { # all_tags <root> -> sets S G F N H T A
+  S="$(static_tags "$1")"; G="$(good_tags "$1")"; F="$(fail_tags "$1")"
+  N="$(nonint_tags "$1")"; H="$(hostnet_tags "$1")"; T="$(tagimg_tags "$1")"; A="$(absent_tags "$1")"
+}
+
+# ---- real tree ---------------------------------------------------------------
+all_tags "$repo_root"
+check "1 no tracked file but the pin builds, fetches or configures Responder" "$(clean "$S" '^C1:')" "$(grep '^C1:' <<< "$S" | head -5 | tr '\n' ';')"
+check "2 the only reference is the digest-pinned private fixtures image" "$(clean "$S" '^C2:')" "$(grep '^C2:' <<< "$S" | head -5 | tr '\n' ';')"
+check "2 a tag-only or absent fixture image is refused, never pulled by tag" \
+  "$(tf_none() { :; }; if has "$T$A" 'STARTED\|PULL_UNPINNED'; then echo 1; else echo 0; fi)" "T=[$(tr '\n' ' ' <<< "$T")] A=[$(tr '\n' ' ' <<< "$A")]"
+check "3 the journey scripts and the job ask for no host network, privilege or ports" "$(clean "$S" '^C3:')" "$(grep '^C3:' <<< "$S" | head -5 | tr '\n' ';')"
+check "3 the fixture runs on an internal network, no host net, ports or extra capabilities" \
+  "$(if has "$G" 'NO_RUN\|NET_NOT_INTERNAL\|HOST_NET\|PUBLISHED\|CAPS\|PRIVILEGED'; then echo 1; else echo 0; fi)" "got [$(tr '\n' ' ' <<< "$G")]"
+check "3 the script refuses to start the fixture on a network that is not internal" \
+  "$(clean "$N" 'STARTED')" "started on a non-internal network: [$(tr '\n' ' ' <<< "$N")]"
+check "3 the script refuses to start the fixture on the host network" "$(clean "$H" 'STARTED')" "started with E2E_NET=host"
+check "4 only e2e:poisoner references the fixture" "$(clean "$S" '^C4:')" "$(grep '^C4:' <<< "$S" | head -5 | tr '\n' ';')"
+check "5 the starting script traps EXIT and removes container and network" "$(clean "$S" '^C5:')" "$(grep '^C5:' <<< "$S" | head -5 | tr '\n' ';')"
+check "5 a failed start leaves no container or network behind" \
+  "$(if has "$F" 'NOT_REMOVED'; then echo 1; else echo 0; fi)" "left behind: [$(tr '\n' ' ' <<< "$F")]"
+check "6 docs/testing.md and the inventory row state the approval" "$(clean "$S" '^C6:')" "$(grep '^C6:' <<< "$S" | head -5 | tr '\n' ';')"
+check "7 only the SMB and HTTP servers are on" "$(if has "$G" 'EXTRA_SERVER\|MISSING_SERVER\|NO_CONFIG'; then echo 1; else echo 0; fi)" "got [$(tr '\n' ' ' <<< "$G")]"
+check "7 RespondTo is the test canary's address alone" "$(clean "$G" 'RESPONDTO')" "got [$(tr '\n' ' ' <<< "$G")]"
+check "7 it binds one named interface, never all, and takes no extra modes" "$(if has "$G" 'IFACE\|EXTRA_FLAG'; then echo 1; else echo 0; fi)" "got [$(tr '\n' ' ' <<< "$G")]"
+check "7 the exact command line and config match scripts/testdata/responder-pin.txt" \
+  "$(if has "$G" 'PIN_CMD\|PIN_CONF\|PIN_MISSING\|NO_RUN'; then echo 1; else echo 0; fi)" "got [$(tr '\n' ' ' <<< "$G")]"
+
+# ---- self-tests: a reference tree passes, each planted violation is caught --
+ref="$work/ref"
+mkdir -p "$ref/scripts/e2e" "$ref/scripts/testdata" "$ref/docs" "$ref/supply-chain"
+cp "$repo_root/.gitlab-ci.yml" "$ref/"
+cp "$repo_root/scripts/e2e/poisoner.sh" "$ref/scripts/e2e/"
+cp "$repo_root/scripts/testdata/responder-pin.txt" "$ref/scripts/testdata/"
+cat > "$ref/docs/testing.md" <<'EOF'
+## Attack-tool fixtures
+
+Responder v3.2.2.0 is approved (owner, 2026-11-25) for defensive testing only,
+in e2e:poisoner and nowhere else. It joins only an internal network the journey
+creates, with no published ports and no added capabilities, answers only the
+canary (RespondTo), and is removed on exit and on failure. Moving the digest or
+changing its scope is a reviewed change.
+
+## Next
+EOF
+printf '| 220 | Responder | pin | v3.2.2.0 | GPL-3.0 | defensive testing only; owner approval 2026-11-25 |\n' > "$ref/supply-chain/dependency-inventory.md"
+{
+  cat <<'H'
+#!/usr/bin/env bash
+set -eu
+FIXTURE="${E2E_PREFIX}-poisoner-fixture"
+NET="${E2E_PREFIX}-poisoner-net"
+IMG="${E2E_POISONER_FIXTURE_IMAGE:-}"
+conf=""
+cleanup() {
+  docker rm --force "$FIXTURE" >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+  [ -z "$conf" ] || rm -f "$conf"
+}
+trap cleanup EXIT
+case "$IMG" in
+  *@sha256:*) docker pull -q "$IMG" >/dev/null ;;
+  *) docker image inspect "$IMG" >/dev/null 2>&1 || { echo "refusing: no local image, and a tag is never pulled" >&2; exit 1; } ;;
+esac
+docker network create --internal "$NET" >/dev/null
+[ "$(docker network inspect --format '{{.Internal}}' "$NET")" = true ] || { echo "refusing: network is not internal" >&2; exit 1; }
+conf="$(mktemp)"
+cat >"$conf" <<'EOF'
+H
+  sed '1,/^\[config\]$/d' "$ref/scripts/testdata/responder-pin.txt"
+  cat <<'T'
+EOF
+docker run --detach --name "$FIXTURE" --network "$NET" --init --memory 512m --cpus 1.0 -v "$conf:/opt/responder/Responder.conf:ro" --entrypoint sh "$E2E_POISONER_FIXTURE_IMAGE" -c 'cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v' >/dev/null
+for _ in 1 2 3; do docker logs "$FIXTURE" 2>&1 | grep -qF 'Listening for events...' && exit 0; sleep 1; done
+exit 1
+T
+} > "$ref/scripts/e2e/poisoner-stack.sh"
+git -C "$ref" init -q && git -C "$ref" add -A
+
+all_tags "$ref"
+check "self-test: the reference tree passes every static check" "$(clean "$S" '^C')" "$S"
+check "self-test: the reference tree starts sealed, pinned and cleaned up" \
+  "$(if has "$G$F" 'STARTED' && ! has "$G" 'NO_RUN\|NET_NOT_INTERNAL\|HOST_NET\|PUBLISHED\|CAPS\|PRIVILEGED\|PIN_\|EXTRA_\|MISSING_\|IFACE\|RESPONDTO\|NO_CONFIG\|NOT_REMOVED' && ! has "$F" 'NOT_REMOVED'; then echo 0; else echo 1; fi)" "G=[$(tr '\n' ' ' <<< "$G")] F=[$(tr '\n' ' ' <<< "$F")]"
+check "self-test: the reference tree refuses a non-internal net, host net, tag or absent image" \
+  "$(if has "$N$H$T$A" 'STARTED\|PULL_UNPINNED'; then echo 1; else echo 0; fi)" "N=[$(tr '\n' ' ' <<< "$N")] H=[$(tr '\n' ' ' <<< "$H")] T=[$(tr '\n' ' ' <<< "$T")] A=[$(tr '\n' ' ' <<< "$A")]"
+
+plant() { # plant <name> <file> <sed-args...>: copies the reference, edits one file
+  local name="$1" file="$2"; shift 2
+  rm -rf "$work/p-$name"; cp -a "$ref" "$work/p-$name"
+  sed -i "$@" "$work/p-$name/$file"
+  git -C "$work/p-$name" add -A
+}
+S_="scripts/e2e/poisoner-stack.sh"
+addfile() { # addfile <name> <path> <content>: copies the reference, adds a tracked file
+  rm -rf "$work/p-$1"; cp -a "$ref" "$work/p-$1"
+  mkdir -p "$(dirname "$work/p-$1/$2")"; printf '%s\n' "$3" > "$work/p-$1/$2"; git -C "$work/p-$1" add -A
+}
+
+# 1
+addfile c1a scripts/setup-tools.sh 'git clone https://github.com/lgandx/Responder /opt/r'
+check "self-test 1: a git clone of Responder in a script is caught" "$(caught "$(static_tags "$work/p-c1a")" '^C1:')" "not caught"
+addfile c1b build/e2e-responder/Dockerfile 'FROM debian:trixie-slim'
+check "self-test 1: a Dockerfile under a Responder directory is caught" "$(caught "$(static_tags "$work/p-c1b")" '^C1:')" "not caught"
+addfile c1c docs/notes.md 'run pip install responder to try it'
+check "self-test 1: a pip install of Responder in docs is caught" "$(caught "$(static_tags "$work/p-c1c")" '^C1:')" "not caught"
+addfile c1d scripts/e2e/fixtures/r.conf $'[Responder Core]\nSMB = On'
+check "self-test 1: a Responder config file is caught" "$(caught "$(static_tags "$work/p-c1d")" '^C1:')" "not caught"
+# 2
+plant c2a .gitlab-ci.yml 's|^\(    E2E_POISONER_FIXTURE_DIGEST: .*\)@sha256:[0-9a-f]*|\1:latest|'
+check "self-test 2: a tag instead of the digest is caught" "$(caught "$(static_tags "$work/p-c2a")" '^C2:')" "not caught"
+plant c2b .gitlab-ci.yml 's|^e2e:poisoner:|e2e:poisoner:\n  image: other.example.com/ai/birdcage-fixtures/poisoner-fixture@sha256:0000000000000000000000000000000000000000000000000000000000000000|'
+check "self-test 2: a second reference to the fixtures registry is caught" "$(caught "$(static_tags "$work/p-c2b")" '^C2:')" "not caught"
+plant c2c "$S_" 's|^  \*) docker image inspect.*|  *) docker pull -q "$IMG" >/dev/null ;;|'
+check "self-test 2: pulling a tag-only image is caught" "$(caught "$(absent_tags "$work/p-c2c")" 'STARTED\|PULL_UNPINNED')" "not caught"
+check "self-test 2: pulling a registry tag is caught" "$(caught "$(tagimg_tags "$work/p-c2c")" 'STARTED\|PULL_UNPINNED')" "not caught"
+# 3
+plant c3a "$S_" -e 's/ --internal//' -e '/network inspect/d'
+check "self-test 3: a fixture on a non-internal network is caught" "$(caught "$(good_tags "$work/p-c3a")" 'NET_NOT_INTERNAL')" "not caught"
+check "self-test 3: starting on a non-internal network despite the check is caught" "$(caught "$(nonint_tags "$work/p-c3a")" 'STARTED')" "not caught"
+plant c3b "$S_" 's|--network "$NET"|--network host|'
+check "self-test 3: --network host is caught (behaviour)" "$(caught "$(good_tags "$work/p-c3b")" 'HOST_NET')" "not caught"
+check "self-test 3: --network host is caught (static)" "$(caught "$(static_tags "$work/p-c3b")" '^C3:')" "not caught"
+plant c3f "$S_" -e 's/ --internal//' -e '/network inspect/d' -e 's|--network "$NET"|--network "$E2E_NET"|'
+check "self-test 3: starting on the host network is caught" "$(caught "$(hostnet_tags "$work/p-c3f")" 'STARTED')" "not caught"
+plant c3c "$S_" 's|--init|--init -p 445:445|'
+check "self-test 3: a published port is caught" "$(caught "$(good_tags "$work/p-c3c")" 'PUBLISHED')" "not caught"
+plant c3d "$S_" 's|--init|--init --cap-add SYS_ADMIN|'
+check "self-test 3: an added capability beyond the allowed two is caught" "$(caught "$(good_tags "$work/p-c3d")" 'CAPS')" "not caught"
+plant c3e .gitlab-ci.yml 's|^    - scripts/e2e/poisoner.sh$|    - docker run --privileged --network host x\n    - scripts/e2e/poisoner.sh|'
+check "self-test 3: a privileged host-network line in the job is caught" "$(caught "$(static_tags "$work/p-c3e")" '^C3:')" "not caught"
+# 4
+rm -rf "$work/p-c4a"; cp -a "$ref" "$work/p-c4a"
+printf '\nsome:job:\n  script:\n    - scripts/e2e/poisoner-stack.sh up\n' >> "$work/p-c4a/.gitlab-ci.yml"; git -C "$work/p-c4a" add -A
+check "self-test 4: another job running the poisoner stack is caught" "$(caught "$(static_tags "$work/p-c4a")" '^C4:')" "not caught"
+rm -rf "$work/p-c4b"; cp -a "$ref" "$work/p-c4b"
+printf '\nother:\n  variables:\n    E2E_POISONER_FIXTURE_IMAGE: x\n  script:\n    - echo\n' >> "$work/p-c4b/.gitlab-ci.yml"; git -C "$work/p-c4b" add -A
+check "self-test 4: another job setting the fixture variable is caught" "$(caught "$(static_tags "$work/p-c4b")" '^C4:')" "not caught"
+addfile c4c scripts/run-all.sh 'scripts/e2e/poisoner-stack.sh up'
+check "self-test 4: a script outside the journey calling the stack is caught" "$(caught "$(static_tags "$work/p-c4c")" '^C4:')" "not caught"
+# 5
+plant c5 "$S_" '/^trap cleanup EXIT/d'
+check "self-test 5: a missing EXIT trap is caught (static)" "$(caught "$(static_tags "$work/p-c5")" '^C5:')" "not caught"
+check "self-test 5: a failed start that leaves container and network is caught" "$(caught "$(fail_tags "$work/p-c5")" 'NOT_REMOVED_CONTAINER')" "not caught"
+check "self-test 5: a failed start that leaves the network is caught" "$(caught "$(fail_tags "$work/p-c5")" 'NOT_REMOVED_NET')" "not caught"
+plant c5b "$S_" '/network rm/d'
+check "self-test 5: never removing the network is caught" "$(caught "$(static_tags "$work/p-c5b")" '^C5:')" "not caught"
+# 6
+plant c6a docs/testing.md 's/defensive testing/testing/'
+check "self-test 6: docs/testing.md without 'defensive testing' is caught" "$(caught "$(static_tags "$work/p-c6a")" '^C6:.*testing.md')" "not caught"
+plant c6b docs/testing.md 's/2026-11-25/some day/'
+check "self-test 6: docs/testing.md without the approval date is caught" "$(caught "$(static_tags "$work/p-c6b")" '^C6:.*testing.md')" "not caught"
+plant c6c supply-chain/dependency-inventory.md 's/defensive testing only; //'
+check "self-test 6: an inventory row without the approval is caught" "$(caught "$(static_tags "$work/p-c6c")" '^C6:.*inventory')" "not caught"
+addfile c6d supply-chain/more.md 'x'
+printf 'The owner has not individually approved it. Responder is not individually approved.\n' >> "$work/p-c6d/supply-chain/dependency-inventory.md"; git -C "$work/p-c6d" add -A
+check "self-test 6: an inventory that still says Responder is unapproved is caught" "$(caught "$(static_tags "$work/p-c6d")" '^C6:.*inventory')" "not caught"
+# 7
+plant c7a "$S_" 's|^HTTPS = Off|HTTPS = On|'
+check "self-test 7: an extra server turned on is caught" "$(caught "$(good_tags "$work/p-c7a")" 'EXTRA_SERVER')" "not caught"
+plant c7b "$S_" 's|^RespondTo = .*|RespondTo = 0.0.0.0/0|'
+check "self-test 7: RespondTo wider than the canary is caught" "$(caught "$(good_tags "$work/p-c7b")" 'RESPONDTO')" "not caught"
+plant c7c "$S_" 's|-I eth0|-I ALL|'
+check "self-test 7: binding all interfaces is caught" "$(caught "$(good_tags "$work/p-c7c")" 'IFACE')" "not caught"
+plant c7d "$S_" 's|-I eth0 -v|-I eth0 -v -w|'
+check "self-test 7: an extra mode flag is caught" "$(caught "$(good_tags "$work/p-c7d")" 'EXTRA_FLAG')" "not caught"
+plant c7e "$S_" 's|--memory 512m|--memory 2g|'
+check "self-test 7: any difference in the command line is caught" "$(caught "$(good_tags "$work/p-c7e")" 'PIN_CMD')" "not caught"
+plant c7f "$S_" 's|^SMB = On|SMB = Off|'
+check "self-test 7: any difference in the config is caught" "$(caught "$(good_tags "$work/p-c7f")" 'PIN_CONF')" "not caught"
+plant c7g "$S_" 's| -v "$conf:/opt/responder/Responder.conf:ro"||'
+check "self-test 7: a run with no pinned config is caught" "$(caught "$(good_tags "$work/p-c7g")" 'NO_CONFIG')" "not caught"
+plant c7h scripts/testdata/responder-pin.txt 's|-I eth0|-I eth1|'
+check "self-test 7: a changed pin file no longer matches the journey" "$(caught "$(good_tags "$work/p-c7h")" 'PIN_CMD')" "not caught"
+
+echo "$pass passed, $fail failed"
+[ "$fail" -eq 0 ]
