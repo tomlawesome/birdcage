@@ -10,11 +10,15 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/tomlawesome/birdcage/build/opencanary/personas"
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/audit"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/persona"
 )
 
 // provisionCanaryIDBytes is the random byte length behind a provisioned
@@ -164,9 +168,14 @@ func Provision(ctx context.Context, database *db.DB, secretHash string, now time
 	// Fail loudly rather than silently falling back to any one kind's
 	// profile -- the same stance the nil window_deadline check above
 	// takes.
-	profile, ok := agentkind.Lookup(found.Kind)
+	_, ok := agentkind.Lookup(found.Kind)
 	if !ok {
 		return ProvisionResult{}, UnknownSecret, fmt.Errorf("store: Provision: session %s carries unregistered kind %q", found.ID, found.Kind)
+	}
+
+	ports, err := personaPorts(found)
+	if err != nil {
+		return ProvisionResult{}, UnknownSecret, err
 	}
 
 	canaryID, err := randomHex(provisionCanaryIDBytes)
@@ -179,7 +188,8 @@ func Provision(ctx context.Context, database *db.DB, secretHash string, now time
 		Name:               found.Name,
 		Lane:               found.Lane,
 		Kind:               found.Kind,
-		Ports:              profile.Ports,
+		Persona:            found.Persona,
+		Ports:              ports,
 		HeartbeatIntervalS: DefaultHeartbeatIntervalS,
 		EnrolledAt:         now,
 		// Issue #47 steps 7-9, widened to every kind by issue #116
@@ -267,6 +277,30 @@ func Provision(ctx context.Context, database *db.DB, secretHash string, now time
 		ClientCertPEM:      string(certPEM),
 		HeartbeatIntervalS: DefaultHeartbeatIntervalS,
 	}, Provisioned, nil
+}
+
+// personaPorts is the comma-joined port list a session's canary registers
+// (#141, ADR-0019): its persona's own list, ascending, so readiness and
+// the self-test dial what the persona serves rather than a fixed profile
+// list. A honeypot enrolled with the SMB lure off does not serve 445, so
+// it is left out. Scanners have no persona ports; their profile's apply.
+func personaPorts(s EnrolmentSession) (string, error) {
+	profile, _ := agentkind.Lookup(s.Kind)
+	if s.Kind != agentkind.Honeypot {
+		return profile.Ports, nil
+	}
+	p, err := persona.Load(personas.FS, s.Persona)
+	if err != nil {
+		return "", fmt.Errorf("store: Provision: session %s: %w", s.ID, err)
+	}
+	var parts []string
+	for _, n := range p.Ports {
+		if n == 445 && s.SMBLure != nil && !*s.SMBLure {
+			continue
+		}
+		parts = append(parts, strconv.Itoa(n))
+	}
+	return strings.Join(parts, ","), nil
 }
 
 // completeContactedSession claims sessionID for canaryID, but only if it

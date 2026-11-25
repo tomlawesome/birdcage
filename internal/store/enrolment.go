@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tomlawesome/birdcage/build/opencanary/personas"
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/persona"
 )
 
 // enrolmentSessionIDBytes and enrolmentTokenBytes are the random byte
@@ -60,10 +62,13 @@ const (
 // return values, at the moment each is minted, matching CanaryToken's
 // stance on the raw bearer token.
 type EnrolmentSession struct {
-	ID                   string
-	Name                 string
-	Lane                 string
-	Kind                 agentkind.Kind
+	ID   string
+	Name string
+	Lane string
+	Kind agentkind.Kind
+	// Persona (#141) is the lure persona the operator chose at enrol,
+	// carried to Provision and to the agent's own enrol.
+	Persona              string
 	CreatedAt            time.Time
 	FirstContactDeadline time.Time
 	BurnedAt             *time.Time
@@ -130,6 +135,20 @@ var ErrEnrolmentSessionNotFound = errors.New("store: enrolment session not found
 // lure at all (a scanner); smbWorkgroup/smbShares must be empty whenever
 // smbLure is nil or false.
 func MintEnrolmentSession(ctx context.Context, database db.Conn, name, lane string, kind agentkind.Kind, baitNames, segmentProfile string, smbLure *bool, smbWorkgroup, smbShares string, now time.Time) (raw string, session EnrolmentSession, err error) {
+	return MintEnrolmentSessionWithPersona(ctx, database, name, lane, kind, DefaultPersona, baitNames, segmentProfile, smbLure, smbWorkgroup, smbShares, now)
+}
+
+// MintEnrolmentSessionWithPersona is MintEnrolmentSession with the lure
+// persona (#141, ADR-0019) after kind. persona must name a file in
+// build/opencanary/personas/ (empty means DefaultPersona); an unknown one
+// is refused before anything is written.
+func MintEnrolmentSessionWithPersona(ctx context.Context, database db.Conn, name, lane string, kind agentkind.Kind, personaName, baitNames, segmentProfile string, smbLure *bool, smbWorkgroup, smbShares string, now time.Time) (raw string, session EnrolmentSession, err error) {
+	if personaName == "" {
+		personaName = DefaultPersona
+	}
+	if _, err := persona.Load(personas.FS, personaName); err != nil {
+		return "", EnrolmentSession{}, fmt.Errorf("store: MintEnrolmentSession: %w", err)
+	}
 	if now.IsZero() {
 		return "", EnrolmentSession{}, fmt.Errorf("store: MintEnrolmentSession: now is zero; callers must set it")
 	}
@@ -173,9 +192,9 @@ func MintEnrolmentSession(ctx context.Context, database db.Conn, name, lane stri
 		storedSMBShares = smbShares
 	}
 	_, err = database.ExecContext(ctx, `
-		INSERT INTO enrolment_sessions (id, token_hash, agent_name, lane, kind, created_at, first_contact_deadline, state, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, HashToken(raw), name, lane, string(kind), createdAt.Format(receivedAtLayout), deadline.Format(receivedAtLayout), string(EnrolmentStateMinted),
+		INSERT INTO enrolment_sessions (id, token_hash, agent_name, lane, kind, persona, created_at, first_contact_deadline, state, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, HashToken(raw), name, lane, string(kind), personaName, createdAt.Format(receivedAtLayout), deadline.Format(receivedAtLayout), string(EnrolmentStateMinted),
 		storedBaitNames, storedSegmentProfile, storedSMBLure, storedSMBWorkgroup, storedSMBShares)
 	if err != nil {
 		return "", EnrolmentSession{}, fmt.Errorf("insert enrolment session: %w", err)
@@ -185,6 +204,7 @@ func MintEnrolmentSession(ctx context.Context, database db.Conn, name, lane stri
 		Name:                 name,
 		Lane:                 lane,
 		Kind:                 kind,
+		Persona:              personaName,
 		CreatedAt:            createdAt,
 		FirstContactDeadline: deadline,
 		State:                EnrolmentStateMinted,
@@ -366,7 +386,7 @@ func FirstContact(ctx context.Context, database *db.DB, tokenHash string, now ti
 // by mistake.
 func ListEnrolmentSessions(ctx context.Context, database *db.DB) ([]EnrolmentSession, error) {
 	rows, err := database.QueryContext(ctx, `
-		SELECT id, agent_name, lane, kind, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
 		FROM enrolment_sessions
 		ORDER BY created_at`)
 	if err != nil {
@@ -392,7 +412,7 @@ func ListEnrolmentSessions(ctx context.Context, database *db.DB) ([]EnrolmentSes
 // row via conn, so FirstContact can run it inside its own transaction.
 func scanEnrolmentSessionByHash(ctx context.Context, conn db.Conn, tokenHash string) (EnrolmentSession, error) {
 	row := conn.QueryRowContext(ctx, `
-		SELECT id, agent_name, lane, kind, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
 		FROM enrolment_sessions
 		WHERE token_hash = ?`, tokenHash)
 	return scanEnrolmentSession(row)
@@ -410,7 +430,7 @@ func scanEnrolmentSessionByHash(ctx context.Context, conn db.Conn, tokenHash str
 // case wants.
 func scanEnrolmentSessionBySecretHash(ctx context.Context, conn db.Conn, secretHash string) (EnrolmentSession, error) {
 	row := conn.QueryRowContext(ctx, `
-		SELECT id, agent_name, lane, kind, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
 		FROM enrolment_sessions
 		WHERE enrolment_secret_hash = ? AND state = ?`, secretHash, string(EnrolmentStateContacted))
 	return scanEnrolmentSession(row)
@@ -435,7 +455,7 @@ func scanEnrolmentSession(row rowScanner) (EnrolmentSession, error) {
 		smbWorkgroup          *string
 		smbShares             *string
 	)
-	if err := row.Scan(&s.ID, &s.Name, &s.Lane, &kind, &createdAt, &firstContactDeadline, &burnedAt, &windowDeadl, &state, &canaryID, &baitNames, &segmentProfile, &smbLure, &smbWorkgroup, &smbShares); err != nil {
+	if err := row.Scan(&s.ID, &s.Name, &s.Lane, &kind, &s.Persona, &createdAt, &firstContactDeadline, &burnedAt, &windowDeadl, &state, &canaryID, &baitNames, &segmentProfile, &smbLure, &smbWorkgroup, &smbShares); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return EnrolmentSession{}, ErrEnrolmentSessionNotFound
 		}

@@ -323,7 +323,9 @@ func (s *Scheduler) mintHoneypotSelfTest(ctx context.Context, c store.SelfTestCa
 	if c.SNMPUp != nil {
 		targets = append(targets, store.SelfTestTarget{Service: "snmp", DestPort: 161})
 	}
-	if c.SMBLureUp != nil {
+	// A persona's own port list names 445 (#141), so the smb target may
+	// already be there from the loop above: one target, not two.
+	if c.SMBLureUp != nil && !hasTargetPort(targets, 445) {
 		targets = append(targets, store.SelfTestTarget{Service: "smb", DestPort: 445})
 	}
 	// portscan is the agent's own detector (#65), not an OpenCanary
@@ -494,4 +496,14 @@ func (s *Scheduler) RotationSucceeded(ctx context.Context, canaryID string, at t
 		return
 	}
 	s.mintLogged(ctx, "rotation", c, at.UTC(), doubleMintGuard)
+}
+
+// hasTargetPort reports whether targets already probes port.
+func hasTargetPort(targets []store.SelfTestTarget, port int) bool {
+	for _, t := range targets {
+		if t.DestPort == port {
+			return true
+		}
+	}
+	return false
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/store"
@@ -22,6 +23,7 @@ import (
 // rather than filled with something that only looks like an answer.
 type canaryFacts struct {
 	Kind               string  `json:"kind"`
+	Persona            string  `json:"persona"`
 	Lane               string  `json:"lane"`
 	Ports              string  `json:"ports"`
 	Address            *string `json:"address,omitempty"`
@@ -200,6 +202,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 func (h *handler) canaryFacts(r *http.Request, c store.Canary, now time.Time) (canaryFacts, error) {
 	facts := canaryFacts{
 		Kind:               string(c.Kind),
+		Persona:            c.Persona,
 		Lane:               c.Lane,
 		Ports:              c.Ports,
 		Address:            c.LastSeenAddr,
@@ -216,7 +219,8 @@ func (h *handler) canaryFacts(r *http.Request, c store.Canary, now time.Time) (c
 	if c.AgentSNMPUp != nil && *c.AgentSNMPUp {
 		facts.Ports = joinListening(facts.Ports, "snmp 161")
 	}
-	if c.AgentSMBLureUp != nil && *c.AgentSMBLureUp {
+	// A persona's own port list already names 445 (#141); not twice.
+	if c.AgentSMBLureUp != nil && *c.AgentSMBLureUp && !strings.Contains(facts.Ports, "smb 445") {
 		facts.Ports = joinListening(facts.Ports, "smb 445")
 	}
 
