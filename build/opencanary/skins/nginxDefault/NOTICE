@@ -39,7 +39,7 @@ Changes made to the OpenMediaVault files (GPL-3 section 5a), 2026-11-25:
     byte for byte as the package has them. The login attempt is read by the
     server (patch_http.py, in the image's OpenCanary), not by script in the page.
 
-404.html is nginx 1.26.3's stock "404 Not Found" page with server_tokens off
+404.html and 413.html are nginx 1.26.3's stock "404 Not Found" and "413 Request Entity Too Large" pages with server_tokens off
 (OpenMediaVault sets it), CRLF line ends as nginx sends it: the
 ngx_http_error_404_page text plus ngx_http_error_tail from
 src/http/ngx_http_special_response.c. nginx is BSD-2-Clause; this is a few

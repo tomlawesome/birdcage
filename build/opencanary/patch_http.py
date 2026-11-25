@@ -21,6 +21,11 @@ the build instead of silently skipping it:
      attempt (OpenCanary's own logtype and fields, with the username and
      password), any other request an http visit.
 
+  6. A skin with 413.html refuses a request body past 8 MiB with that page
+     (HTTP 413, one http visit alert), while the body arrives (Content-Length
+     or chunked), and keeps no more than 64 KiB of any body: nothing large is
+     written to the read-only canary's 8 MiB tmpfs.
+
 Shrike (#178), the OpenCanary fork, takes both over; this file goes then.
 
   patch_http.py <path to opencanary/modules/http.py>
@@ -28,7 +33,130 @@ Shrike (#178), the OpenCanary fork, takes both over; this file goes then.
 import sys
 
 EDITS = [
-    ("import os\nimport re\n", "import json\nimport os\nimport re\n"),
+    (
+        """class CanaryRequest(Request):
+""",
+        """class BoundedBody(io.BytesIO):
+    \"\"\"A request body that keeps only its first KEEP bytes.
+
+    Twisted spools any body over 100 kB to a temp file, and the canary runs
+    read-only with an 8 MiB tmpfs: a big POST would fail mid-upload with no
+    reply and no alert. Nothing reads more than KEEP bytes (a login is parsed
+    from at most 64 KiB), so the rest is counted and dropped, never written.
+    \"\"\"
+
+    KEEP = 65537
+
+    def write(self, data):
+        room = self.KEEP - self.seek(0, 2)
+        if room > 0:
+            io.BytesIO.write(self, data[:room])
+        return len(data)
+
+
+class CanaryRequest(Request):
+    # The modelled server's limit (nginx client_max_body_size, Apache
+    # LimitRequestBody), enforced while the body arrives (refuse_big_body).
+    BODY_LIMIT = 8 * 1024 * 1024
+
+    def _limited(self):
+        service = getattr(self.channel.site, "canary_service", None)
+        return service is not None and service.body_refusal is not None
+
+    def gotLength(self, length):
+        self.content = BoundedBody()
+        self._body_seen = 0
+        self._body_refused = False
+        if self._limited() and length is not None and length > self.BODY_LIMIT:
+            from twisted.internet import reactor
+
+            reactor.callLater(0, self.refuse_big_body)
+
+    def handleContentChunk(self, data):
+        self._body_seen += len(data)
+        if self._body_refused:
+            return
+        if self._limited() and self._body_seen > self.BODY_LIMIT:
+            self.refuse_big_body()
+            return
+        self.content.write(data)
+
+    def refuse_big_body(self):
+        \"\"\"Answer as the modelled server does (413), log one http alert, stop
+        taking the body. What is still coming is read and dropped for a few
+        seconds, as nginx's lingering close does, so the client sees the reply
+        and not a reset.\"\"\"
+        if self._body_refused:
+            return
+        self._body_refused = True
+        channel = self.channel
+        if channel.transport is None:
+            return
+        service = channel.site.canary_service
+        path = getattr(channel, "_path", b"/").split(b"?", 1)[0]
+        useragent = (self.getHeader(b"user-agent") or "<not supplied>")[:512]
+        service.log(
+            {
+                "SKIN": service.skin,
+                "HOSTNAME": self.getRequestHostname(),
+                "PATH": path,
+                "USERAGENT": useragent,
+            },
+            transport=channel.transport,
+            logtype=service.logger.LOG_HTTP_GET,
+        )
+        host = self.getRequestHostname().decode("utf-8", "replace")
+        host = (host.replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace('"', "&quot;"))
+        shown = path.replace(b"<", b"&lt;").replace(b">", b"&gt;").decode("utf-8", "replace")
+        body = (
+            service.body_refusal.replace("[[URL]]", shown)
+            .replace("[[BANNER]]", service.banner.decode("utf-8"))
+            .replace("[[HOST]]", host)
+        ).encode("utf-8")
+        from twisted.internet import reactor
+        from twisted.web.http import datetimeToString
+
+        head = (
+            b"HTTP/1.1 413 Request Entity Too Large\\r\\n"
+            b"Server: " + service.banner + b"\\r\\n"
+            b"Date: " + datetimeToString() + b"\\r\\n"
+            b"Content-Type: " + service.body_refusal_type + b"\\r\\n"
+            b"Content-Length: " + str(len(body)).encode("ascii") + b"\\r\\n"
+            b"Connection: close\\r\\n\\r\\n"
+        )
+        channel.transport.write(head + body)
+        # Never process this request; read and drop the rest of the body.
+        channel.dataReceived = channel.rawDataReceived = lambda data: None
+        channel.allContentReceived = lambda: None
+        reactor.callLater(10, channel.transport.loseConnection)
+
+""",
+    ),
+    (
+        """        self.listen_addr = config.getVal("device.listen_addr", default="")
+""",
+        """        self.listen_addr = config.getVal("device.listen_addr", default="")
+        # A skin with 413.html refuses a body past CanaryRequest.BODY_LIMIT
+        # with that page, as the modelled server does.
+        self.body_refusal = None
+        refusal = os.path.join(self.skindir, "413.html")
+        if os.path.isfile(refusal):
+            with open(refusal, encoding="utf-8", newline="") as f:
+                self.body_refusal = f.read()
+        self.body_refusal_type = (
+            b"text/html; charset=iso-8859-1" if b"Apache" in self.banner else b"text/html"
+        )
+""",
+    ),
+    (
+        """        site = CanaryHttpServiceSite(wrapped)
+""",
+        """        site = CanaryHttpServiceSite(wrapped)
+        site.canary_service = self
+""",
+    ),
+    ("import os\nimport re\n", "import io\nimport json\nimport os\nimport re\n"),
     (
         'with open(os.path.join(self.skindir, error_code + ".html")) as f:',
         'with open(os.path.join(self.skindir, error_code + ".html"), newline="") as f:',
