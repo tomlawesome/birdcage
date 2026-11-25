@@ -2,11 +2,14 @@
 # Fetch OpenMediaVault 8's prebuilt login page for the nas persona (#141,
 # owner decision 92b) and unpack the parts the image needs.
 #
-#   fetch-omv-ui.sh --sha256 HEX --out DIR [--deb FILE]
+#   fetch-omv-ui.sh --sha256 HEX --out DIR [--deb FILE] [--url URL]
 #
 # With --deb FILE that local .deb is used; without it the pinned package,
 # openmediavault_8.7.1-1_all.deb, is downloaded from
-# packages.openmediavault.org (a redirect to its .io mirror is followed). The
+# packages.openmediavault.org (a redirect to its .io mirror is followed); --url
+# names another address instead. The download is cut off at 256 MiB (the real
+# package is tens of MB), before the checksum step, so a server that never
+# stops cannot fill the disk. The
 # sha256 of the file is checked BEFORE anything is unpacked: a mismatch, a
 # malformed hash or a missing file exits non-zero, says "sha256" on stderr
 # and leaves DIR untouched. On success:
@@ -21,6 +24,7 @@ URL="https://packages.openmediavault.org/public/pool/main/o/openmediavault/openm
 deb="" sha="" out=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --url) URL="${2:-}"; shift 2 ;;
     --deb) deb="${2:-}"; shift 2 ;;
     --sha256) sha="${2:-}"; shift 2 ;;
     --out) out="${2:-}"; shift 2 ;;
@@ -28,7 +32,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ -z "$sha" ] || [ -z "$out" ]; then
-  echo "usage: fetch-omv-ui.sh --sha256 HEX --out DIR [--deb FILE]" >&2; exit 2
+  echo "usage: fetch-omv-ui.sh --sha256 HEX --out DIR [--deb FILE] [--url URL]" >&2; exit 2
 fi
 if ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then
   echo "fetch-omv-ui.sh: --sha256 must be 64 lowercase hex digits" >&2; exit 2
@@ -40,9 +44,18 @@ trap 'rm -rf "$work"' EXIT
 if [ -z "$deb" ]; then
   deb="$work/openmediavault.deb"
   python3 -I -c '
-import shutil, sys, urllib.request
-with urllib.request.urlopen(sys.argv[1], timeout=60) as r, open(sys.argv[2], "wb") as f:  # noqa: S310  # fixed https URL
-    shutil.copyfileobj(r, f)
+import sys, urllib.request
+LIMIT = 256 * 1024 * 1024  # bytes; the real package is tens of MB
+got = 0
+with urllib.request.urlopen(sys.argv[1], timeout=60) as r, open(sys.argv[2], "wb") as f:  # noqa: S310  # operator-supplied or pinned URL
+    while True:
+        chunk = r.read(1 << 20)
+        if not chunk:
+            break
+        got += len(chunk)
+        if got > LIMIT:
+            sys.exit("fetch-omv-ui.sh: download is too large: over the %d MiB size limit, stopped" % (LIMIT >> 20))
+        f.write(chunk)
 ' "$URL" "$deb"
 fi
 [ -f "$deb" ] || { echo "fetch-omv-ui.sh: $deb not found" >&2; exit 1; }
