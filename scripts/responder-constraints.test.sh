@@ -41,6 +41,9 @@ root = sys.argv[1]
 files = [f for f in subprocess.check_output(["git", "-C", root, "ls-files"], text=True).split("\n") if f]
 SELF = "scripts/responder-constraints.test.sh"
 GOLD = "scripts/testdata/responder-pin.txt"
+# spec 98 item 6: the scope check, its test and the CI job that runs it name Responder by necessity
+SCOPE_CHECK = re.compile(r"^scripts/responder-scope-check(\.test)?\.(py|sh)$")
+SCOPE_JOB = "lint:fixture-scope"
 STACK = "scripts/e2e/poisoner-stack.sh"
 def read(f):
     try:
@@ -64,7 +67,7 @@ conf = re.compile(r"^\s*\[Responder Core\]|^\s*(RespondTo|RespondToName|DontResp
 for f in files:
     if f in (SELF, GOLD):
         continue
-    if re.search(r"responder", f, re.I):
+    if re.search(r"responder", f, re.I) and not SCOPE_CHECK.match(f):
         flag("C1", f, 0, "path names Responder")
     for n, line in code_lines(f) if not f.endswith(".md") else ((i, l) for i, l in enumerate(read(f).split("\n"), 1)):
         if who.search(line) and fetch.search(line):
@@ -122,18 +125,23 @@ for f in (STACK, "scripts/e2e/poisoner.sh"):
 # 4. only e2e:poisoner references it.
 ref4 = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|agent-settings\.sh|birdcage-fixtures|responder", re.I)
 for name, j in doc.items():
-    if name == "e2e:poisoner":
+    if name in ("e2e:poisoner", SCOPE_JOB):
         continue
     if ref4.search(json.dumps(j, default=str)):
         flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture" % name)
-allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|\.gitlab-ci\.yml|.*\.md)$")
+allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
-    if f in (SELF, GOLD) or allow4.match(f):
+    if f in (SELF, GOLD) or allow4.match(f) or SCOPE_CHECK.match(f):
         continue
     for n, line in code_lines(f):
         if ref4s.search(line):
             flag("C4", f, n, "references the fixture outside e2e:poisoner's scripts")
+
+# 4b (spec 98 item 5). the live check runs, pulls and names no Responder fixture.
+for n, line in enumerate(read("scripts/e2e/live-check.sh").split("\n"), 1):
+    if re.search(r"responder|poisoner-fixture|birdcage-fixtures|FIXTURE_DIGEST|FIXTURE_IMAGE|\$\{?FIXTURE\b", line, re.I):
+        flag("C4", "scripts/e2e/live-check.sh", n, "the live check names the Responder fixture")
 
 # 5 (static). whoever starts the fixture traps EXIT and removes container and network.
 starters = [f for f in files if f.endswith(".sh") and any(re.search(r"docker run\b", l) and '"$FIXTURE"' in l for _, l in code_lines(f))]
@@ -521,6 +529,19 @@ printf '\nother:\n  variables:\n    E2E_POISONER_FIXTURE_IMAGE: x\n  script:\n  
 check "self-test 4: another job setting the fixture variable is caught" "$(caught "$(static_tags "$work/p-c4b")" '^C4:')" "not caught"
 addfile c4c scripts/run-all.sh 'scripts/e2e/poisoner-stack.sh up'
 check "self-test 4: a script outside the journey calling the stack is caught" "$(caught "$(static_tags "$work/p-c4c")" '^C4:')" "not caught"
+addfile c4d scripts/e2e/live-check.sh 'FIXTURE_DIGEST="$(sed -n x .gitlab-ci.yml)"'
+check "self-test 4: live-check.sh reading the fixture digest is caught" "$(caught "$(static_tags "$work/p-c4d")" '^C4:.*live-check.sh')" "not caught"
+addfile c4e scripts/e2e/live-check.sh 'docker run -d --name "$X" "$IMG" python3 Responder.py -I eth0'
+check "self-test 4: live-check.sh running Responder is caught" "$(caught "$(static_tags "$work/p-c4e")" '^C4:.*live-check.sh')" "not caught"
+addfile c4f scripts/e2e/live-check.sh '# the answerer is a stand-in for the tool, not the tool'
+check "self-test 4: a live-check.sh that names no fixture passes" "$(clean "$(static_tags "$work/p-c4f")" '^C[14]:.*live-check.sh')" "flagged"
+# spec 98 item 6: the scope check's own files and its CI job may name Responder
+check "self-test 4: the reference tree's lint:fixture-scope job is allowed to name it" "$(clean "$(static_tags "$ref")" 'lint:fixture-scope')" "flagged"
+addfile c4g scripts/responder-scope-check.py 'FIXTURE = "poisoner-fixture"  # the scope it fingerprints'
+printf 'x\n' > "$work/p-c4g/scripts/responder-scope-check.test.sh"; git -C "$work/p-c4g" add -A
+check "self-test 4: the scope check and its test may name Responder" "$(clean "$(static_tags "$work/p-c4g")" '^C[14]:')" "$(static_tags "$work/p-c4g")"
+addfile c4h scripts/responder-scope-checker.py 'FIXTURE = "poisoner-fixture"'
+check "self-test 4: a look-alike file name is not allowed" "$(caught "$(static_tags "$work/p-c4h")" '^C[14]:')" "not caught"
 # 5
 plant c5 "$S_" '/^trap cleanup EXIT/d'
 check "self-test 5: a missing EXIT trap is caught (static)" "$(caught "$(static_tags "$work/p-c5")" '^C5:')" "not caught"
