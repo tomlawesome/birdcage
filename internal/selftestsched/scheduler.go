@@ -306,6 +306,12 @@ func (s *Scheduler) mintHoneypotSelfTest(ctx context.Context, c store.SelfTestCa
 
 	var targets []store.SelfTestTarget
 	for _, port := range c.Ports {
+		// 445 is in a persona's port list (#141) but is the SMB lure, not an
+		// OpenCanary module: it is probed below only while the agent reports
+		// the lure configured, so a stopped lure leaves the self-test.
+		if port == 445 {
+			continue
+		}
 		service, ok := store.WellKnownServiceForPort(port)
 		if !ok {
 			s.log.Warn("self-test: port maps to no known service, skipping", "canary", c.ID, "port", port)
@@ -323,9 +329,7 @@ func (s *Scheduler) mintHoneypotSelfTest(ctx context.Context, c store.SelfTestCa
 	if c.SNMPUp != nil {
 		targets = append(targets, store.SelfTestTarget{Service: "snmp", DestPort: 161})
 	}
-	// A persona's own port list names 445 (#141), so the smb target may
-	// already be there from the loop above: one target, not two.
-	if c.SMBLureUp != nil && !hasTargetPort(targets, 445) {
+	if c.SMBLureUp != nil {
 		targets = append(targets, store.SelfTestTarget{Service: "smb", DestPort: 445})
 	}
 	// portscan is the agent's own detector (#65), not an OpenCanary
@@ -496,14 +500,4 @@ func (s *Scheduler) RotationSucceeded(ctx context.Context, canaryID string, at t
 		return
 	}
 	s.mintLogged(ctx, "rotation", c, at.UTC(), doubleMintGuard)
-}
-
-// hasTargetPort reports whether targets already probes port.
-func hasTargetPort(targets []store.SelfTestTarget, port int) bool {
-	for _, t := range targets {
-		if t.DestPort == port {
-			return true
-		}
-	}
-	return false
 }

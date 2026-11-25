@@ -219,8 +219,11 @@ func (h *handler) canaryFacts(r *http.Request, c store.Canary, now time.Time) (c
 	if c.AgentSNMPUp != nil && *c.AgentSNMPUp {
 		facts.Ports = joinListening(facts.Ports, "snmp 161")
 	}
-	// A persona's own port list already names 445 (#141); not twice.
-	if c.AgentSMBLureUp != nil && *c.AgentSMBLureUp && !strings.Contains(facts.Ports, "smb 445") {
+	// A persona's own port list names 445 (#141), but smb is listening only
+	// while the lure answers: drop it from the registered list, then add it
+	// back from the heartbeat flag.
+	facts.Ports = dropListening(facts.Ports, "smb 445")
+	if c.AgentSMBLureUp != nil && *c.AgentSMBLureUp {
 		facts.Ports = joinListening(facts.Ports, "smb 445")
 	}
 
@@ -349,4 +352,15 @@ func joinListening(ports, entry string) string {
 		return entry
 	}
 	return ports + " · " + entry
+}
+
+// dropListening removes one "service port" entry from a display list.
+func dropListening(ports, entry string) string {
+	var kept []string
+	for _, p := range strings.Split(ports, " · ") {
+		if p != entry && p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, " · ")
 }
