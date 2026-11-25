@@ -11,6 +11,15 @@
 #      Ubuntu-3ubuntu13.20` on 22, answers on 6379, and has no listener
 #      on 23 or 3306.
 #
+#   3. (#141, owner decision 92b) The nas canary serves OpenMediaVault 8's own
+#      login page: GET / and GET /index.html answer 200 with the title
+#      "openmediavault Workbench" and OMV's nginx headers, the two files OMV
+#      generates at install answer 200, a headless browser logs in and the
+#      attempt becomes an http login alert carrying the typed username while
+#      the page shows "Incorrect username or password.", and the licence
+#      texts are in the image. The server persona's GET / answers 200 with
+#      its Apache page (no redirect).
+#
 # Everything talks inside the compose network (E2E_NET) between this
 # stack's own containers, never a real host. The server conf is rendered
 # by the stack's birdcage container, `birdcage persona render --persona
@@ -68,6 +77,84 @@ if docker logs "$E2E_CANARY" 2>&1 | grep -q 'readiness: module'; then
 fi
 ok "no readiness warning"
 
+# --- the nas persona's OpenMediaVault login page (#141, 92b) ---------------
+# Header values are OMV's own nginx config, site-webgui.j2 and
+# headers.conf.j2 (openmediavault repo, deb/openmediavault/srv/salt/omv/
+# deploy/nginx/files/): server_tokens off, and on /index.html and *.json
+# (which GET / reaches by try_files) the no-cache pair and the security set.
+hdr() { # hdr <url> <header>: that response header's value, CR stripped
+  helper "curl -sS -D - -o /dev/null --max-time 10 '$1'" | tr -d '\r' \
+    | sed -n "s/^$2: *//Ip" | head -n 1
+}
+want_hdr() { # want_hdr <url> <header> <value>
+  local got
+  got="$(hdr "$1" "$2")"
+  [ "$got" = "$3" ] || fail "$1: $2 was [$got], want [$3]" "$E2E_OPENCANARY"
+}
+
+step "GET / and GET /index.html serve OMV's login page with OMV's nginx headers"
+for path in / /index.html; do
+  url="http://$E2E_CANARY$path"
+  code="$(helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 '$url'")" || fail "could not fetch $url" "$E2E_OPENCANARY"
+  [ "$code" = 200 ] || fail "GET $path answered $code, want 200 (OMV's nginx serves the page, no redirect)" "$E2E_OPENCANARY"
+  helper "curl -sS --max-time 10 '$url'" | grep -q '<title>openmediavault Workbench</title>' \
+    || fail "GET $path has no <title>openmediavault Workbench</title>" "$E2E_OPENCANARY"
+  want_hdr "$url" server "nginx"
+  want_hdr "$url" cache-control "no-cache, must-revalidate"
+  want_hdr "$url" pragma "no-cache"
+  want_hdr "$url" content-security-policy "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+  want_hdr "$url" x-frame-options "SAMEORIGIN"
+  want_hdr "$url" x-content-type-options "nosniff"
+  want_hdr "$url" x-xss-protection "1; mode=block"
+  want_hdr "$url" permissions-policy "microphone=(), camera=(), geolocation=(), payment=()"
+  ok "GET $path: 200, OMV title and headers"
+done
+
+step "the two files OMV generates at install answer 200"
+for path in /assets/route-config.json /assets/i18n/en_GB.json; do
+  code="$(helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 'http://$E2E_CANARY$path'")" || fail "could not fetch $path" "$E2E_OPENCANARY"
+  [ "$code" = 200 ] || fail "GET $path answered $code, want 200" "$E2E_OPENCANARY"
+  want_hdr "http://$E2E_CANARY$path" cache-control "no-cache, must-revalidate"
+done
+ok "route-config.json and en_GB.json answer 200 with the .json headers"
+
+step "a login through the page is an http login alert with the typed username, and the page says it failed"
+# The page is OMV's Angular app, so this needs a real browser: Playwright's
+# image on the compose network, with the playwright npm modules mounted the
+# way scripts/e2e/live-check.sh does it.
+PW_IMAGE="${E2E_PW_IMAGE:-mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27}"
+PW_MODULES="${E2E_PLAYWRIGHT:-$(cd "$(dirname "$0")/../.." && pwd)/frontend/node_modules}"
+[ -d "$PW_MODULES/playwright" ] || PW_MODULES="$HOME/projects/birdcage/frontend/node_modules"
+[ -d "$PW_MODULES/playwright" ] || fail "playwright is not installed at $PW_MODULES (set E2E_PLAYWRIGHT to a node_modules holding playwright and playwright-core)"
+omv_user="omv-e2e-$$"
+docker run --rm --network "$E2E_NET" --user root \
+  -v "$(cd "$(dirname "$0")" && pwd):/shot:ro" \
+  -v "$PW_MODULES/playwright:/pw/node_modules/playwright:ro" \
+  -v "$PW_MODULES/playwright-core:/pw/node_modules/playwright-core:ro" \
+  -e NODE_PATH=/pw/node_modules "$PW_IMAGE" \
+  node /shot/persona-omv-login.cjs "http://$E2E_CANARY" "$omv_user" 'hunter2-e2e' \
+  || fail "the browser journey on the nas login page failed" "$E2E_OPENCANARY"
+ok "the page showed the failed-login message with no failing request"
+poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.synthetic == false and (tojson | contains(\"$omv_user\")) and (tojson | contains(\"hunter2-e2e\")))] | length > 0'" \
+  || fail "/api/alerts never held a non-synthetic http alert carrying the typed username and password" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+ok "the login attempt is an http alert naming $omv_user"
+
+step "the OMV licence texts and a NOTICE are in the image"
+# Names for the builder: /usr/share/doc/omv-login-ui/{copyright,
+# 3rdpartylicenses.txt,GPL-3.txt,OFL-1.1.txt,NOTICE}; NOTICE names the
+# source package and the pinned sha256.
+licences="$(docker run --rm --entrypoint /usr/bin/python3 "$E2E_OPENCANARY_IMAGE_REF" -c '
+import os
+d = "/usr/share/doc/omv-login-ui"
+for n in ("copyright", "3rdpartylicenses.txt", "GPL-3.txt", "OFL-1.1.txt", "NOTICE"):
+    p = os.path.join(d, n)
+    print(n, os.path.getsize(p) if os.path.isfile(p) else "MISSING")
+print(open(os.path.join(d, "NOTICE")).read() if os.path.isfile(os.path.join(d, "NOTICE")) else "")
+')" || fail "could not read the licence directory from the image"
+case "$licences" in *MISSING*) fail "licence files missing from the image: $(printf '%s' "$licences" | grep MISSING | tr '\n' ' ')" ;; esac
+case "$licences" in *"50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d"*"openmediavault"*|*"openmediavault"*"50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d"*) ;; *) fail "NOTICE does not name the openmediavault package and its pinned sha256" ;; esac
+ok "licence files and NOTICE present"
+
 step "the server persona conf renders"
 conf="$(mktemp)"
 docker exec "$E2E_BIRDCAGE" /birdcage persona render --persona server \
@@ -111,6 +198,13 @@ got="$(banner "$SERVER" 22 '')"
 [ "$got" = "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20" ] \
   || fail "SSH version line was [$got], want [SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20]" "$SERVER"
 ok "$got"
+
+step "the server persona's GET / answers 200 with its own page, no redirect"
+code="$(helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 'http://$SERVER/'")" || fail "could not fetch http://$SERVER/" "$SERVER"
+[ "$code" = 200 ] || fail "GET / on the server persona answered $code, want 200" "$SERVER"
+helper "curl -sS --max-time 10 'http://$SERVER/'" | grep -q 'Apache2 Ubuntu Default Page' \
+  || fail "GET / on the server persona does not carry the Apache2 Ubuntu default page" "$SERVER"
+ok "GET / is 200 with the Apache default page"
 
 step "the server persona serves redis on 6379"
 poll 30 helper "nc -z -w 2 $SERVER 6379" \
