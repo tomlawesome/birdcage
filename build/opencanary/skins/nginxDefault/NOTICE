@@ -8,12 +8,17 @@ openmediavault_8.7.1-1_all.deb
 sha256 50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d.
 The build fails on any other bytes. Nothing from it is committed to git.
 
-Corresponding source (GPL-3 section 6), at the exact version shipped:
-  upstream repository, tag 8.7.1:
-  https://github.com/openmediavault/openmediavault/tree/8.7.1
-  Debian source package: openmediavault_8.7.1-1.dsc with
-  openmediavault_8.7.1.orig.tar.xz (and its debian tarball), in the
-  openmediavault archive at https://packages.openmediavault.org/public/pool/main/o/openmediavault/
+Corresponding source (GPL-3 section 6), at the exact version shipped.
+Upstream has no git tags; 8.7.1-1 is the commit that added its changelog
+entry (deb/openmediavault/debian/changelog), 2026-11-20:
+  https://github.com/openmediavault/openmediavault/commit/a627dac7ad3a6f0240403755f0f7ed9d3968af90
+  The tree at that commit holds the source and its debian/ packaging.
+  Source package: openmediavault_8.7.1-1.dsc (orig tarball
+  openmediavault_8.7.1.orig.tar.xz) is the Debian name of that same source;
+  the package archive hosts no source files, so the commit above is where it is.
+  The binary package we took the web files from is in the archive's
+  8.7.1-1 package directory:
+  https://packages.openmediavault.org/public/pool/main/o/openmediavault/openmediavault_8.7.1-1_all.deb
 
 OpenMediaVault is Copyright Volker Theile and others, GPL-3 (GPL-3.txt here;
 the package's own copyright file is copyright). The fonts and icons are

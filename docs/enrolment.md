@@ -924,6 +924,18 @@ the birdcage host; it prints the agent's upgrade command:
 birdcage agent upgrade-command <agent-id>
 ```
 
+A canary enrolled before lure personas has no lure hostname and address
+recorded, and the command refuses until you give them, the name and
+address its lure should show:
+
+```
+birdcage agent upgrade-command <agent-id> --hostname office-nas --address 192.0.2.30
+```
+
+They are recorded only when the command succeeds (and only if none are
+recorded yet), so after a failed run you can run it again with corrected
+values. A canary enrolled since needs neither flag.
+
 Run it the way you run `birdcage agent enrol` (with `docker exec` into
 the birdcage container). It prints one block: copy all of it, and paste
 it on the agent's host in one go. The block is one grouped shell

@@ -87,16 +87,21 @@ func GetCanaryUpgradeFacts(ctx context.Context, database *db.DB, canaryID string
 	return facts, nil
 }
 
+// ErrLureIdentityRecorded: the canary already has a lure identity (or the
+// write matched no row), so nothing was written.
+var ErrLureIdentityRecorded = errors.New("store: the canary already has a recorded lure identity")
+
 // SetCanaryLureIdentity records the hostname and address a canary's lure
-// conf is rendered with (#141). Used to fill in a canary enrolled before
-// they were recorded; returns ErrCanaryNotFound for an unknown id.
-func SetCanaryLureIdentity(ctx context.Context, database *db.DB, canaryID, hostname, address string) error {
-	res, err := database.ExecContext(ctx, `UPDATE agents SET lure_hostname = ?, lure_address = ? WHERE id = ?`, hostname, address, canaryID)
+// conf is rendered with (#141), only when none is recorded yet, so an
+// identity is never overwritten. Call it in the transaction that mints the
+// upgrade token. Returns ErrLureIdentityRecorded when no row was changed.
+func SetCanaryLureIdentity(ctx context.Context, database db.Conn, canaryID, hostname, address string) error {
+	res, err := database.ExecContext(ctx, `UPDATE agents SET lure_hostname = ?, lure_address = ? WHERE id = ? AND lure_hostname IS NULL`, hostname, address, canaryID)
 	if err != nil {
 		return fmt.Errorf("record lure identity: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrCanaryNotFound
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrLureIdentityRecorded
 	}
 	return nil
 }

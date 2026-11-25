@@ -100,7 +100,7 @@ EDITS = [
         Resource.__init__(self)
 
     def render(self, request):
-        useragent = request.getHeader(b"user-agent") or "<not supplied>"
+        useragent = (request.getHeader(b"user-agent") or "<not supplied>")[:512]
         logdata = {
             "SKIN": self.factory.skin,
             "HOSTNAME": request.getRequestHostname(),
@@ -133,8 +133,9 @@ EDITS = [
             if call["service"] != "Session" or call["method"] != "login":
                 return None
             params = call["params"]
-            return str(params["username"]), str(params["password"])
-        except (ValueError, KeyError, TypeError, AttributeError):
+            # Capped, so a huge password cannot bloat the alert.
+            return str(params["username"])[:256], str(params["password"])[:256]
+        except Exception:  # noqa: BLE001  any parse failure (nesting, UTF-8, shape) is just a visit
             return None
 
 
