@@ -50,6 +50,8 @@ check "the e2e:poisoner job runs poisoner-stack.sh run" "$(tf [ -n "$line" ])" "
 check "...under env -i" "$(tf grep -qE '(^|[ -])env -i( |$)' <<<"$line")" "line: $line"
 check "...with an explicit VAR=value list before bash" "$(tf bash -c 'echo "$1" | grep -qE "env -i( +[A-Za-z_][A-Za-z0-9_]*=[^ ]*)+ +(/bin/|/usr/bin/)?bash +(\./)?scripts/e2e/poisoner-stack\.sh run"' _ "$line")" "line: $line"
 check "...and neither BASH_ENV nor ENV is in the list" "$(tf bash -c '! echo "$1" | grep -qE "(^|[^A-Za-z_])(BASH_ENV|ENV)="' _ "$line")" "line: $line"
+check "...and no token or password is in the list (the pull happens before run)" \
+  "$(tf bash -c '! echo "$1" | grep -qE "(^|[^A-Za-z_])[A-Za-z0-9_]*(TOKEN|PASSWORD|PASSWD|SECRET)[A-Za-z0-9_]*="' _ "$line")" "line: $line"
 check "...and the job does not export BASH_ENV or ENV itself" \
   "$(tf bash -c '! echo "$1" | grep -qE "^[[:space:]]*(BASH_ENV|ENV):|export +(BASH_ENV|ENV)\b"' _ "$joined")" "the job sets one"
 

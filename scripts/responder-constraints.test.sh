@@ -46,6 +46,8 @@ SCOPE_CHECK = re.compile(r"^scripts/responder-scope-check(\.test)?\.(py|sh)$")
 SCOPE_JOB = "lint:fixture-scope"
 # round 2: the offline test of the pin apply holds sample Responder.conf lines by necessity; this one file only
 APPLY = "scripts/responder-apply-pin.test.sh"
+# round 4: the digest-pin test names the fixture and holds sample pin lines by necessity; this one file only
+DIGEST_TEST = "scripts/responder-digest-pin.test.sh"
 STACK = "scripts/e2e/poisoner-stack.sh"
 def read(f):
     try:
@@ -67,7 +69,7 @@ who = re.compile(r"responder|lgandx", re.I)
 url = re.compile(r"(github|gitlab)\.com/lgandx|lgandx/responder", re.I)
 conf = re.compile(r"^\s*\[Responder Core\]|^\s*(RespondTo|RespondToName|DontRespondTo|DontRespondToName)\s*=|Responder\.(py|conf|db)\b", re.I)
 for f in files:
-    if f in (SELF, GOLD, APPLY):
+    if f in (SELF, GOLD, APPLY, DIGEST_TEST):
         continue
     if re.search(r"responder", f, re.I) and not SCOPE_CHECK.match(f):
         flag("C1", f, 0, "path names Responder")
@@ -80,27 +82,33 @@ for f in files:
             flag("C1", f, n, "configures it")
 
 # 2. the only reference is the digest-pinned private image.
-pin = re.compile(r"^\s*E2E_POISONER_FIXTURE_DIGEST:\s*\$CI_REGISTRY/ai/birdcage-fixtures/poisoner-fixture@sha256:[0-9a-f]{64}\s*$")
+# round 4: the digest lives in the pin's [image] section and nowhere else; CI holds
+# the image alias only, and the stack builds the pull reference from the pin.
 alias = re.compile(r"^\s*E2E_POISONER_FIXTURE_IMAGE:\s*poisoner-fixture:[\w.-]+\s*$")
+pinref = re.compile(r"printf '%s/ai/birdcage-fixtures/poisoner-fixture@%s\\n'")
 policy = re.compile(r"^scripts/(staleness-check|action-pins-check)")
-pins = 0
 for f in files:
-    if f in (SELF, GOLD) or policy.match(f):
+    if f in (SELF, GOLD, DIGEST_TEST) or policy.match(f):
         continue
     for n, line in ((i, l) for i, l in enumerate(read(f).split("\n"), 1)) if f.endswith(".md") else code_lines(f):
         if f.endswith(".md"):
             if re.search(r"birdcage-fixtures/[\w./-]+:[\w.-]+", line):
                 flag("C2", f, n, "tag reference in docs")
             continue
-        if "birdcage-fixtures" in line or re.search(r"[\w.-]+/[\w./-]*poisoner-fixture|poisoner-fixture:[\w.-]+", line):
-            if f == ".gitlab-ci.yml" and pin.match(line):
-                pins += 1
-            elif f == ".gitlab-ci.yml" and alias.match(line):
+        if "FIXTURE_DIGEST" in line and not f.endswith(".test.sh") and f != "scripts/responder-scope-check.py":
+            flag("C2", f, n, "reference other than the digest pin (a digest variable)")
+        elif "birdcage-fixtures" in line or re.search(r"[\w.-]+/[\w./-]*poisoner-fixture|poisoner-fixture:[\w.-]+", line):
+            if f == ".gitlab-ci.yml" and alias.match(line):
+                pass
+            elif f == STACK and pinref.search(line):
                 pass
             else:
                 flag("C2", f, n, "reference other than the digest pin")
-if pins != 1:
-    flag("C2", ".gitlab-ci.yml", 0, "expected exactly one digest pin, found %d" % pins)
+gold = read(GOLD).split("\n")
+digs = [l for l in gold if re.match(r"^digest = sha256:[0-9a-f]{64}$", l)]
+img = "[image]" in gold and gold.index("[image]") < (gold.index("[command]") if "[command]" in gold else 10**9)
+if len(digs) != 1 or not img:
+    flag("C2", GOLD, 0, "expected exactly one digest in the pin's [image] section, found %d" % len(digs))
 
 class L(yaml.SafeLoader):
     pass
@@ -111,8 +119,8 @@ if not isinstance(job, dict):
     flag("C4", ".gitlab-ci.yml", 0, "no e2e:poisoner job")
 else:
     lines = [l for l in job.get("script") or [] if isinstance(l, str)]
-    if not any("ci-ensure-image.sh" in l and "E2E_POISONER_FIXTURE_IMAGE" in l and "E2E_POISONER_FIXTURE_DIGEST" in l for l in lines):
-        flag("C2", ".gitlab-ci.yml", 0, "e2e:poisoner does not pull the fixture by its digest variable")
+    if not any("ci-ensure-image.sh" in l and "E2E_POISONER_FIXTURE_IMAGE" in l and "pinned-ref" in l for l in lines):
+        flag("C2", ".gitlab-ci.yml", 0, "e2e:poisoner does not pull the fixture by the pin's reference (poisoner-stack.sh pinned-ref)")
     # item 6: the job calls `poisoner-stack.sh run` (up, journey, down under one
     # EXIT trap); after_script still calls `down` as a backstop.
     if not any(re.search(r"poisoner-stack\.sh\s+run\b", l) for l in lines):
@@ -179,7 +187,7 @@ for name, j in doc.items():
 allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
-    if f in (SELF, GOLD, APPLY) or allow4.match(f) or SCOPE_CHECK.match(f):
+    if f in (SELF, GOLD, APPLY, DIGEST_TEST) or allow4.match(f) or SCOPE_CHECK.match(f):
         continue
     for n, line in code_lines(f):
         if ref4s.search(line):
@@ -327,7 +335,11 @@ for ((i = 0; i < ${#args[@]}; i++)); do
 done
 IFS=$'\x1f'; printf '%s\n' "${args[*]}" >> "$STUB_DIR/log"; unset IFS
 case "${args[0]} ${args[1]:-}" in
-  "image inspect") [ "${STUB_IMAGE_PRESENT:-0}" = 1 ]; exit ;;
+  "image inspect")
+    case "${args[*]}" in
+      *--format*) [ -n "${STUB_NO_REPODIGEST:-}" ] || printf 'example.test/fix@%s\n' "$STUB_PIN_DIGEST"; exit 0 ;;
+    esac
+    [ "${STUB_IMAGE_PRESENT:-0}" = 1 ]; exit ;;
   "network create")
     if [[ " ${args[*]} " == *" --internal "* && "${STUB_CREATE_IGNORES_INTERNAL:-0}" != 1 ]]; then v=true; else v=false; fi
     echo "${args[-1]} $v" >> "$STUB_DIR/nets"; echo netid; exit 0 ;;
@@ -351,6 +363,7 @@ run_stub() { # run_stub <root> <out> <image> [VAR=val...]
   for a in "$@"; do case "$a" in SUBCMD=*) sub="${a#SUBCMD=}" ;; esac; done
   write_stub "$out"; : > "$out/log"; : > "$out/nets"
   ( cd "$root" && env -i PATH="$out/bin:/usr/bin:/bin" HOME="$out" STUB_DIR="$out" \
+      STUB_PIN_DIGEST="$(sed -n 's/^digest = //p' "$root/scripts/testdata/responder-pin.txt" | head -1)" \
       E2E_PREFIX=t E2E_STACK=/bin/true E2E_NET=basenet E2E_BIRDCAGE=b E2E_CANARY=c E2E_HOLDER=h \
       E2E_OPENCANARY_IMAGE_REF=o E2E_POISONER_FIXTURE_IMAGE="$img" "$@" \
       timeout 60 bash scripts/e2e/poisoner-stack.sh "$sub" ) > "$out/stdout" 2> "$out/stderr"
@@ -739,9 +752,11 @@ check "self-test 1: a pip install of Responder in docs is caught" "$(caught "$(s
 addfile c1d scripts/e2e/fixtures/r.conf $'[Responder Core]\nSMB = On'
 check "self-test 1: a Responder config file is caught" "$(caught "$(static_tags "$work/p-c1d")" '^C1:')" "not caught"
 # 2
-plant c2a .gitlab-ci.yml 's|^\(    E2E_POISONER_FIXTURE_DIGEST: .*\)@sha256:[0-9a-f]*|\1:latest|'
-check "self-test 2: a tag instead of the digest is caught" "$(caught "$(static_tags "$work/p-c2a")" '^C2:')" "not caught"
+plant c2a scripts/testdata/responder-pin.txt 's|^digest = sha256:[0-9a-f]*|digest = latest|'
+check "self-test 2: a pin digest that is not a sha256 is caught" "$(caught "$(static_tags "$work/p-c2a")" '^C2:')" "not caught"
 plant c2b .gitlab-ci.yml 's|^e2e:poisoner:|e2e:poisoner:\n  image: other.example.com/ai/birdcage-fixtures/poisoner-fixture@sha256:0000000000000000000000000000000000000000000000000000000000000000|'
+plant c2d .gitlab-ci.yml 's|^    E2E_POISONER_FIXTURE_IMAGE: .*|&\n    E2E_POISONER_FIXTURE_DIGEST: x|'
+check "self-test 2: a digest variable back in CI is caught" "$(caught "$(static_tags "$work/p-c2d")" '^C2:')" "not caught"
 check "self-test 2: a second reference to the fixtures registry is caught" "$(caught "$(static_tags "$work/p-c2b")" '^C2:')" "not caught"
 plant c2c "$S_" 's|^  \*) docker image inspect.*|  *) docker pull -q "$IMG" >/dev/null ;;|'
 check "self-test 2: pulling a tag-only image is caught" "$(caught "$(absent_tags "$work/p-c2c")" 'STARTED\|PULL_UNPINNED')" "not caught"
@@ -874,7 +889,7 @@ check "self-test 6: the reference tree's run removes the fixture and network aft
 check "self-test 6: a run with no EXIT trap leaves things behind and is caught" "$(caught "$(run_tags "$work/p-c5")" 'NOT_REMOVED')" "not caught"
 plant r6a .gitlab-ci.yml 's|poisoner-stack.sh run|poisoner-stack.sh up|'
 check "self-test 6: CI calling up instead of run is caught" "$(caught "$(static_tags "$work/p-r6a")" '^C5:.*run')" "not caught"
-plant r6b .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|^    - scripts/e2e/poisoner-stack.sh run$|&\n    - scripts/e2e/poisoner.sh|'
+plant r6b .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|^        bash scripts/e2e/poisoner-stack.sh run$|&\n    - scripts/e2e/poisoner.sh|'
 check "self-test 6: CI also running the journey outside run is caught" "$(caught "$(static_tags "$work/p-r6b")" '^C5:.*outside')" "not caught"
 plant r6c .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|poisoner-stack.sh down|echo down|'
 check "self-test 6: an after_script that no longer calls down is caught" "$(caught "$(static_tags "$work/p-r6c")" '^C5:.*after_script')" "not caught"
