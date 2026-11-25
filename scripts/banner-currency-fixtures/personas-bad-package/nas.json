@@ -1,1 +1,21 @@
-{"name": "nas", "conf": {}, "modelled_on": {"distro": "debian", "suite": "trixie", "checked": "2026-11-25", "packages": [{"package": "nosuchpkg", "version": "1.0-1", "source_url": "https://example.invalid/nosuchpkg"}]}}
+{
+ "name": "nas",
+ "conf": {},
+ "modelled_on": {
+  "distro": "debian",
+  "suite": "trixie",
+  "checked": "2026-11-25",
+  "banners": {
+   "misc.banner": {
+    "package": "nosuchpkg",
+    "version": "1.0-1",
+    "url": "https://example.invalid/nosuchpkg"
+   }
+  }
+ },
+ "ports": [
+  21,
+  22,
+  80
+ ]
+}

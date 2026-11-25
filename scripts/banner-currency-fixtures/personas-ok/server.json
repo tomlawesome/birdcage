@@ -1,1 +1,31 @@
-{"name": "server", "conf": {}, "modelled_on": {"distro": "ubuntu", "suite": "noble", "checked": "2026-11-25", "packages": [{"package": "openssh", "version": "1:9.6p1-3ubuntu13.20", "source_url": "https://example.invalid/openssh"}, {"package": "apache2", "version": "2.4.58-1ubuntu8.10", "source_url": "https://example.invalid/apache2"}, {"package": "vsftpd", "version": "3.0.5-0ubuntu3", "source_url": "https://example.invalid/vsftpd"}]}}
+{
+ "name": "server",
+ "conf": {},
+ "modelled_on": {
+  "distro": "ubuntu",
+  "suite": "noble",
+  "checked": "2026-11-25",
+  "banners": {
+   "ssh.version": {
+    "package": "openssh",
+    "version": "1:9.6p1-3ubuntu13.20",
+    "url": "https://example.invalid/openssh"
+   },
+   "http.banner": {
+    "package": "apache2",
+    "version": "2.4.58-1ubuntu8.10",
+    "url": "https://example.invalid/apache2"
+   },
+   "ftp.banner": {
+    "package": "vsftpd",
+    "version": "3.0.5-0ubuntu3",
+    "url": "https://example.invalid/vsftpd"
+   }
+  }
+ },
+ "ports": [
+  21,
+  22,
+  80
+ ]
+}

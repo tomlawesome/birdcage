@@ -4,8 +4,9 @@
 #
 # Interface under test:
 #   banner-currency-check.py --personas DIR --suites FILE --fixtures DIR
-#     DIR/*.json   persona files; each has modelled_on = {distro, suite,
-#                  checked, packages: [{package, version, source_url}]}
+#     DIR/*.json   persona files (base.json is not a persona, skipped); each
+#                  has modelled_on = {distro, suite, checked, banners:
+#                  {conf key: {package, version, url}}}; also ports, conf.
 #     --suites     JSON {"debian": [supported suites], "ubuntu": [...]}
 #     --fixtures   canned API responses used instead of the network:
 #                    DIR/debian/<pkg>.json            sources.debian.org /api/src/<pkg>/
