@@ -13,8 +13,16 @@ func TestNoticeSaysWhereTheSourceIsAndWhatWeChanged(t *testing.T) {
 	notice := read(t, "build/opencanary/skins/nginxDefault/NOTICE")
 	low := strings.ToLower(notice)
 
-	if !regexp.MustCompile(`https://github\.com/openmediavault/openmediavault\S*8\.7\.1`).MatchString(notice) {
-		t.Errorf("NOTICE does not give the upstream openmediavault repository at the exact shipped version (a github.com/openmediavault/openmediavault URL naming 8.7.1)")
+	// Upstream has no git tags, so tree/8.7.1 is a 404: the link must be the
+	// commit that released 8.7.1-1.
+	if regexp.MustCompile(`github\.com/openmediavault/openmediavault/tree/8\.7\.1`).MatchString(notice) {
+		t.Errorf("NOTICE links tree/8.7.1, which does not exist upstream (no tags)")
+	}
+	if !regexp.MustCompile(`https://github\.com/openmediavault/openmediavault/(tree|commit)/[0-9a-f]{40}\b`).MatchString(notice) {
+		t.Errorf("NOTICE does not link the upstream commit that released 8.7.1-1 (github.com/openmediavault/openmediavault/tree/<40-hex sha> or /commit/<sha>)")
+	}
+	if !strings.Contains(notice, "packages.openmediavault.org/public/pool/main/o/openmediavault/") || !strings.Contains(notice, "8.7.1-1") {
+		t.Errorf("NOTICE does not point at the 8.7.1-1 package directory on packages.openmediavault.org")
 	}
 	if !strings.Contains(low, "source package") || !regexp.MustCompile(`openmediavault_8\.7\.1[-._]\S*(\.dsc|orig\.tar)`).MatchString(notice) {
 		t.Errorf("NOTICE does not name the Debian source package (a \"source package\" line naming openmediavault_8.7.1...dsc or ...orig.tar)")

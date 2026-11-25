@@ -7,9 +7,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tomlawesome/birdcage/build/opencanary/personas"
 	"github.com/tomlawesome/birdcage/internal/persona"
+	"github.com/tomlawesome/birdcage/internal/store"
 )
 
 // A canary enrolled before #141 has no recorded lure hostname or address
@@ -115,5 +117,121 @@ func TestAgentUpgradeCommandRefusesHalfTheLureIdentity(t *testing.T) {
 	var stdout, stderr strings.Builder
 	if err := runAgentUpgradeCommand([]string{id, "--hostname", "office-nas"}, upgradeEnv(), &stdout, &stderr); err == nil || !strings.Contains(err.Error(), "--address") {
 		t.Errorf("--hostname alone: err = %v, want a refusal naming --address (output %q)", err, stdout.String())
+	}
+}
+
+// Round 4: the identity given with the flags is written together with the
+// upgrade token, only when none is recorded. A run that fails, or loses to
+// another run, leaves the canary as it was, and a rerun with corrected
+// flags works.
+
+func recordedLureIdentity(t *testing.T, id string) (host, addr *string) {
+	t.Helper()
+	database, err := openCanaryDB()
+	if err != nil {
+		t.Fatalf("openCanaryDB: %v", err)
+	}
+	defer closeCanaryDB(database)
+	if err := database.QueryRowContext(context.Background(), `SELECT lure_hostname, lure_address FROM agents WHERE id = ?`, id).Scan(&host, &addr); err != nil {
+		t.Fatalf("read the lure identity: %v", err)
+	}
+	return host, addr
+}
+
+func wantNoIdentity(t *testing.T, id, why string) {
+	t.Helper()
+	if h, a := recordedLureIdentity(t, id); h != nil || a != nil {
+		t.Errorf("%s, but an identity was written: %v / %v", why, deref(h), deref(a))
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return "<null>"
+	}
+	return *s
+}
+
+func TestAgentUpgradeCommandThatFailsToMintRecordsNoIdentity(t *testing.T) {
+	id := preLureCanary(t)
+	var out, errs strings.Builder
+
+	// The agent is already on this version: nothing to upgrade, no token.
+	database, err := openCanaryDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordCanaryAgentHeartbeat(context.Background(), database, id, time.Now().UTC(), store.AgentHeartbeat{LogReadOK: true, AgentVersion: version}); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	closeCanaryDB(database)
+
+	err = runAgentUpgradeCommand([]string{id, "--hostname", "typo-host", "--address", "192.0.2.31"}, upgradeEnv(), &out, &errs)
+	if err == nil || !strings.Contains(err.Error(), "not behind") {
+		t.Fatalf("err = %v, want a 'not behind' refusal", err)
+	}
+	wantNoIdentity(t, id, "the mint failed (agent not behind)")
+
+	// Behind again: a rerun with corrected flags succeeds and records those.
+	database, err = openCanaryDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordCanaryAgentHeartbeat(context.Background(), database, id, time.Now().UTC(), store.AgentHeartbeat{LogReadOK: true, AgentVersion: "1.0.0"}); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	closeCanaryDB(database)
+	out.Reset()
+	if err := runAgentUpgradeCommand([]string{id, "--hostname", "office-nas", "--address", "192.0.2.32"}, upgradeEnv(), &out, &errs); err != nil {
+		t.Fatalf("rerun with corrected flags: %v", err)
+	}
+	h, a := recordedLureIdentity(t, id)
+	if deref(h) != "office-nas" || deref(a) != "192.0.2.32" {
+		t.Errorf("recorded %s / %s, want office-nas / 192.0.2.32 (the corrected flags)", deref(h), deref(a))
+	}
+}
+
+func TestAgentUpgradeCommandThatFailsBeforeTheMintRecordsNoIdentity(t *testing.T) {
+	id := preLureCanary(t)
+	noHost := func(k string) string {
+		if k == envAdvertiseHost {
+			return ""
+		}
+		return upgradeEnv()(k)
+	}
+	var out, errs strings.Builder
+	if err := runAgentUpgradeCommand([]string{id, "--hostname", "typo-host", "--address", "192.0.2.31"}, noHost, &out, &errs); err == nil {
+		t.Fatal("expected a refusal with no advertise host")
+	}
+	wantNoIdentity(t, id, "the command failed for want of an advertise host")
+}
+
+func TestAgentUpgradeCommandNeverOverwritesARecordedIdentity(t *testing.T) {
+	id := preLureCanary(t)
+	// Another run got there first.
+	database, err := openCanaryDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`UPDATE agents SET lure_hostname = 'first-host', lure_address = '192.0.2.50' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	closeCanaryDB(database)
+
+	var out, errs strings.Builder
+	err = runAgentUpgradeCommand([]string{id, "--hostname", "second-host", "--address", "192.0.2.51"}, upgradeEnv(), &out, &errs)
+	if err == nil {
+		t.Errorf("a run with flags against a recorded identity printed a command:\n%s", out.String())
+	}
+	h, a := recordedLureIdentity(t, id)
+	if deref(h) != "first-host" || deref(a) != "192.0.2.50" {
+		t.Errorf("identity is now %s / %s, want first-host / 192.0.2.50 untouched", deref(h), deref(a))
+	}
+	var tokens int
+	database, _ = openCanaryDB()
+	_ = database.QueryRow(`SELECT COUNT(*) FROM upgrade_tokens`).Scan(&tokens)
+	closeCanaryDB(database)
+	if tokens != 0 {
+		t.Errorf("%d upgrade tokens minted by the losing run, want 0", tokens)
 	}
 }

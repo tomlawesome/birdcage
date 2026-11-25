@@ -192,6 +192,36 @@ for how in "GET" "POST"; do
   ok "$how /rpc.php is an http alert from $src"
 done
 
+# Round 4 (#141): whatever the body, /rpc.php answers OMV's 400 (never a 500)
+# and raises exactly one http alert, with logged fields capped.
+step "hostile /rpc.php bodies each give OMV's 400 and exactly one alert, with the logged password capped"
+bigpw_user="omv-big-$$"
+# name|generator of the body (runs inside the helper container)
+while IFS='|' read -r label gen; do
+  base="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -r '[.alerts[].id] | max // 0'")" \
+    || fail "could not read the http alerts before the $label body" "$E2E_BIRDCAGE"
+  out="$(helper "hostname -i | cut -d' ' -f1; ( $gen ) | curl -sS -w '\n%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://$E2E_CANARY/rpc.php'")" \
+    || fail "the $label body could not be sent" "$E2E_OPENCANARY"
+  src="$(printf '%s\n' "$out" | head -n 1)"
+  code="$(printf '%s\n' "$out" | tail -n 1)"
+  [ "$code" = 400 ] || fail "the $label body to /rpc.php answered $code, want OMV's 400 (no 500)" "$E2E_OPENCANARY"
+  printf '%s' "$out" | grep -q 'Incorrect username or password.' || fail "the $label body's answer lacks OMV's failure text" "$E2E_OPENCANARY"
+  poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length > 0'" \
+    || fail "the $label body to /rpc.php left no http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+  sleep 3
+  helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length == 1'" >/dev/null \
+    || fail "the $label body to /rpc.php did not leave exactly one http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+  if [ "$label" = "100 KB password" ]; then
+    helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.id > $base and (tojson | contains(\"$bigpw_user\"))) | (tojson | length)] | length == 1 and .[0] < 20000'" >/dev/null \
+      || fail "the 100 KB password was not capped in the alert (or the alert did not name $bigpw_user)" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+  fi
+  ok "the $label body: 400, one alert"
+done <<EOF
+deeply nested JSON|head -c 200000 /dev/zero | tr '\\0' '['
+non-UTF-8 bytes|printf '\\377\\376\\200\\300{"service":"Session"'
+100 KB password|printf '{"service":"Session","method":"login","params":{"username":"$bigpw_user","password":"'; head -c 102400 /dev/zero | tr '\\0' A; printf '"}}'
+EOF
+
 step "the login page loads no script OMV itself does not ship"
 page="$(helper "curl -sS --max-time 10 'http://$E2E_CANARY/'")" || fail "could not fetch /" "$E2E_OPENCANARY"
 case "$page" in *omv-login-shim*) fail "the page still loads omv-login-shim.js (a script OMV does not ship)" "$E2E_OPENCANARY" ;; esac
