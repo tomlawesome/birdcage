@@ -523,7 +523,9 @@ func (s *Service) wrap(dashboard, admin http.Handler) http.Handler {
 	// refresh a pushed event triggers); those apply Protect's rules but do not
 	// move the session's idle expiry (#190). Everything else counts as activity.
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(BackgroundHeader) == "1" {
+		// An EventSource cannot send the mark and reconnects on its own, so
+		// the stream is always background.
+		if r.Header.Get(BackgroundHeader) == "1" || (r.Method == http.MethodGet && r.URL.Path == "/api/stream") {
 			background.ServeHTTP(w, r)
 			return
 		}
