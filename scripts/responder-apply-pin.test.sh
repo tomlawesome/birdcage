@@ -21,8 +21,9 @@
 #         - ONLY SMB AND HTTP RUN. Every server switch in [Responder Core]
 #           ends Off except SMB and HTTP, whether or not the pin names it:
 #           SQL SMB QUIC RDP Kerberos FTP POP SMTP IMAP HTTP HTTPS DNS LDAP
-#           DCERPC WINRM SNMP MQTT MYSQL (the image's own list). The poisoner
-#           switches MDNS LLMNR NBTNS DHCPv6 and the settings switches
+#           DCERPC WINRM SNMP MQTT MYSQL (the image's own list) and DHCPv6
+#           also end Off (a future image with DHCPv6 On must not widen the
+#           scope). The poisoner switches MDNS LLMNR NBTNS and the settings switches
 #           AutoIgnoreAfterSuccess CaptureMultipleCredentials
 #           CaptureMultipleHashFromSameHost are known on/off keys that are left
 #           as the image has them. Any OTHER active key in [Responder Core]
@@ -319,7 +320,7 @@ check "every server key except SMB and HTTP ends Off, SMB and HTTP On" "$(tf [ -
 check "QUIC ends Off even though the pin may not name it" "$(tf [ "$(sw "$work/real.conf" QUIC)" = Off ])" "QUIC = [$(sw "$work/real.conf" QUIC)]"
 check "MYSQL ends Off even though it has a trailing space in the image" "$(tf [ "$(sw "$work/real.conf" MYSQL)" = Off ])" "MYSQL = [$(sw "$work/real.conf" MYSQL)]"
 bad=""
-for kv in MDNS=On LLMNR=On NBTNS=On DHCPv6=Off AutoIgnoreAfterSuccess=Off CaptureMultipleCredentials=On CaptureMultipleHashFromSameHost=On Challenge=Random DontRespondToTLD=_dosvc; do
+for kv in MDNS=On LLMNR=On NBTNS=On AutoIgnoreAfterSuccess=Off CaptureMultipleCredentials=On CaptureMultipleHashFromSameHost=On Challenge=Random DontRespondToTLD=_dosvc; do
   [ "$(sw "$work/real.conf" "${kv%%=*}")" = "${kv#*=}" ] || bad="$bad $kv"
 done
 check "the poisoner and settings switches and the other keys stay as the image has them" "$(tf [ -z "$bad" ])" "changed:$bad"
@@ -329,6 +330,14 @@ check "the image's conf: sections after [Responder Core] are untouched" \
   "$(tf bash -c 'diff <(sed -n "/^;IPv6 section/,\$p" "$1") <(sed -n "/^;IPv6 section/,\$p" "$2") >/dev/null' _ "$work/real.conf" "$work/real.orig")" "a later section changed"
 check "applying twice to the image's conf is harmless" \
   "$(tf bash -c 'cp "$1" "$2"; env -i PATH=/usr/bin:/bin HOME="$4" bash "$3" apply-pin "$2" 198.51.100.9 >/dev/null 2>&1 && cmp -s "$1" "$2"' _ "$work/real.conf" "$work/real2.conf" "$stack" "$work")" "second run failed or changed the file"
+
+check "DHCPv6 = Off stays Off in the image's conf" "$(tf [ "$(sw "$work/real.conf" DHCPv6)" = Off ])" "DHCPv6 = [$(sw "$work/real.conf" DHCPv6)]"
+sed 's/^DHCPv6 = Off$/DHCPv6 = On/' "$work/real.orig" > "$work/dhcp.conf"
+check "the DHCPv6 = On sample really has it On" "$(tf [ "$(sw "$work/dhcp.conf" DHCPv6)" = On ])" "sample not edited"
+apply "$work/dhcp.conf" 198.51.100.9
+check "a conf with DHCPv6 = On is edited without error" "$(tf [ $? -eq 0 ])" "failed: $(head -c 300 "$work/err")"
+check "DHCPv6 = On ends Off" "$(tf [ "$(sw "$work/dhcp.conf" DHCPv6)" = Off ])" "DHCPv6 = [$(sw "$work/dhcp.conf" DHCPv6)]"
+check "MDNS, LLMNR and NBTNS stay On when DHCPv6 is forced Off" "$(tf [ "$(sw "$work/dhcp.conf" MDNS)$(sw "$work/dhcp.conf" LLMNR)$(sw "$work/dhcp.conf" NBTNS)" = OnOnOn ])" "poisoners changed"
 
 # Any unknown on/off key in [Responder Core] stops the edit, file untouched.
 unknown() { # unknown <label> <line to insert after MQTT>
