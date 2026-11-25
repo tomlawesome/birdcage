@@ -1,0 +1,8 @@
+index.html is the stock "Apache2 Ubuntu Default Page", unmodified, from
+Ubuntu 24.04 (noble-updates) apache2-data 2.4.58-1ubuntu8.19, installed
+there as /usr/share/apache2/default-site/index.html.
+SHA-256: 6faef4d5d777fdcaa653766b0ac8b9ed32d0fd87f7dcd79f02ff524dd1b0eb69
+Licence: Apache-2.0 (the package's debian/copyright, "Files: *"; Copyright
+The Apache Software Foundation).
+The Dockerfile copies it into OpenCanary's http skin directory as the
+`apacheDefault` skin the server persona names (ADR-0019, #141).

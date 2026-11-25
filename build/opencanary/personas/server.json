@@ -1,0 +1,38 @@
+{
+    "name": "server",
+    "ports": [21, 22, 80, 445, 6379],
+    "conf": {
+        "ftp.enabled": true,
+        "ftp.banner": "(vsFTPd 3.0.5)",
+        "http.enabled": true,
+        "http.banner": "Apache/2.4.58 (Ubuntu)",
+        "http.skin": "apacheDefault",
+        "http.log_unimplemented_method_requests": true,
+        "http.log_redirect_request": true,
+        "ssh.enabled": true,
+        "ssh.version": "SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20",
+        "redis.enabled": true
+    },
+    "modelled_on": {
+        "distro": "Ubuntu 24.04 LTS",
+        "suite": "noble",
+        "checked": "2026-11-25",
+        "banners": {
+            "ssh.version": {
+                "package": "openssh",
+                "version": "1:9.6p1-3ubuntu13.20",
+                "url": "https://api.launchpad.net/1.0/ubuntu/+archive/primary?ws.op=getPublishedSources&source_name=openssh&distro_series=https://api.launchpad.net/1.0/ubuntu/noble&status=Published&exact_match=true"
+            },
+            "http.banner": {
+                "package": "apache2",
+                "version": "2.4.58-1ubuntu8.19",
+                "url": "https://api.launchpad.net/1.0/ubuntu/+archive/primary?ws.op=getPublishedSources&source_name=apache2&distro_series=https://api.launchpad.net/1.0/ubuntu/noble&status=Published&exact_match=true"
+            },
+            "ftp.banner": {
+                "package": "vsftpd",
+                "version": "3.0.5-0ubuntu3.1",
+                "url": "https://api.launchpad.net/1.0/ubuntu/+archive/primary?ws.op=getPublishedSources&source_name=vsftpd&distro_series=https://api.launchpad.net/1.0/ubuntu/noble&status=Published&exact_match=true"
+            }
+        }
+    }
+}

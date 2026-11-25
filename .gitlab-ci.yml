@@ -2445,6 +2445,45 @@ e2e:snmp:
   after_script:
     - scripts/e2e/stack.sh down
 
+# Issue #141 (slices 3 and 4, ADR-0019): the baked nas conf has no
+# listener on 23, 1433, 3306 or 3389 and the readiness check passes; the
+# same image started with the rendered server persona conf greets as
+# vsFTPd on 21 and OpenSSH 9.6 on 22 inside the compose network.
+e2e:persona:
+  stage: e2e
+  extends: .dind
+  <<: *gate
+  # build:images' dotenv names the tags this job points stack.sh at
+  # (#98), so the journey tests the bytes that would ship, not a second
+  # build of the same source.
+  needs:
+    - job: build:images
+      artifacts: true
+  # Runs five containers at once (the stack's four plus the server persona
+  # lure), using the images build:images already built.
+  variables:
+    E2E_PREFIX: birdcage-e2e-persona-$CI_JOB_ID
+    E2E_BIRDCAGE_IMAGE: $BIRDCAGE_BUILD_IMAGE
+    E2E_MOCKINGBIRD_IMAGE: $MOCKINGBIRD_BUILD_IMAGE
+    E2E_OPENCANARY_IMAGE: $OPENCANARY_BUILD_IMAGE
+    E2E_HOLDER_IMAGE: $HOLDER_BUILD_IMAGE
+  before_script:
+    - *dind_ready
+    # The scripts are bash (arrays, and `set -u` around optional
+    # variables); docker:29-cli ships busybox ash only.
+    - apk add --no-cache bash >/dev/null
+  script:
+    # This job's own daemon starts empty, so this pulls the images
+    # build:images pushed, by digest (#112).
+    - scripts/ci-ensure-image.sh "$BIRDCAGE_BUILD_IMAGE" "$BIRDCAGE_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$MOCKINGBIRD_BUILD_IMAGE" "$MOCKINGBIRD_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$OPENCANARY_BUILD_IMAGE" "$OPENCANARY_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$HOLDER_BUILD_IMAGE" "$HOLDER_BUILD_DIGEST"
+    - eval "$(scripts/e2e/stack.sh up)"
+    - scripts/e2e/persona.sh
+  after_script:
+    - scripts/e2e/stack.sh down
+
 # Issue #79: a real sweep of closed ports against the real Mockingbird
 # image produces a real port-scan alert, and the image run without a
 # working NET_RAW capability reports detection absent rather than

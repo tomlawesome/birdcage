@@ -1,0 +1,38 @@
+{
+    "name": "nas",
+    "ports": [21, 22, 80, 445],
+    "conf": {
+        "ftp.enabled": true,
+        "ftp.banner": "ProFTPD Server ({hostname}) [{mapped_address}]",
+        "http.enabled": true,
+        "http.banner": "nginx",
+        "http.skin": "basicLogin",
+        "http.log_unimplemented_method_requests": true,
+        "http.log_redirect_request": true,
+        "ssh.enabled": true,
+        "ssh.version": "SSH-2.0-OpenSSH_10.0p1 Debian-7+deb13u4"
+    },
+    "modelled_on": {
+        "distro": "Debian 13 (OpenMediaVault 8)",
+        "suite": "trixie",
+        "checked": "2026-11-25",
+        "banners": {
+            "ssh.version": {
+                "package": "openssh",
+                "version": "1:10.0p1-7+deb13u4",
+                "url": "https://sources.debian.org/api/src/openssh/"
+            },
+            "http.banner": {
+                "package": "nginx",
+                "version": "1.26.3-3+deb13u10",
+                "url": "https://sources.debian.org/api/src/nginx/"
+            },
+            "ftp.banner": {
+                "package": "proftpd-dfsg",
+                "version": "1.3.8.c+dfsg-4+deb13u5",
+                "url": "https://sources.debian.org/api/src/proftpd-dfsg/",
+                "address_form": "[::ffff:<address>]: the form copied is Debian's default (UseIPv6 on), which prints the IPv4-mapped address to an IPv4 client; UseIPv6 off would print [<address>] (confirmed 2026-11-25 against proftpd-core 1.3.8.c+dfsg-4+deb13u5 in a local container)"
+            }
+        }
+    }
+}

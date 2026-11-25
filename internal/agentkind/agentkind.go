@@ -57,9 +57,10 @@ type Profile struct {
 	// row (store.Provision) since a node is never asked for its own
 	// ports. For Honeypot this must match every `"*.enabled": true`
 	// module's `.port` entry in build/opencanary/opencanary.conf
-	// exactly: ftp(21), ssh(22), telnet(23), tftp(69), http(80),
-	// mssql(1433), mysql(3306), rdp(3389), sip(5060), redis(6379). A
-	// change to that file must update this literal -- it is now the one
+	// exactly: ftp(21), ssh(22), http(80) -- the nas persona, which the
+	// baked conf is (telnet, mysql, mssql, rdp, sip and tftp are off in
+	// every persona until Shrike, #141, ADR-0019; redis is the server
+	// persona's, so a server canary registers its own list). A change to that file must update this literal -- it is now the one
 	// place this invariant is recorded; there is no longer a second
 	// mirror to forget.
 	Ports string
@@ -80,7 +81,7 @@ type Profile struct {
 // kind at a time.
 var profiles = map[Kind]Profile{
 	Honeypot: {
-		Ports:        "21,22,23,69,80,1433,3306,3389,5060,6379",
+		Ports:        "21,22,80",
 		DefaultImage: "mockingbird:latest",
 		ImageEnv:     "MOCKINGBIRD_IMAGE",
 	},
