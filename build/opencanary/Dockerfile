@@ -82,13 +82,12 @@ RUN pip install --no-cache-dir --require-hashes --no-deps --target /opt/opencana
 # /usr/share/doc/omv-login-ui/.
 # patch_http.py makes OpenCanary read the error pages without turning nginx's
 # CRLFs into LFs, fills [[HOST]] in Apache's 404, answers GET / with the
-# index page, and serves the skin's headers.json and rpc.php login error.
-# omv-login-shim.js passes a login attempt on in the form OpenCanary logs.
+# index page, and serves the skin's headers.json and rpc.php login error, which
+# it also logs (a JSON login is an http login attempt, anything else a visit).
 ARG OMV_DEB_SHA256=50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d
 COPY build/opencanary/fetch-omv-ui.sh /tmp/fetch-omv-ui.sh
 RUN /tmp/fetch-omv-ui.sh --sha256 "$OMV_DEB_SHA256" --out /tmp/omv
 COPY build/opencanary/patch_http.py /tmp/patch_http.py
-COPY build/opencanary/omv-login-shim.js /tmp/omv-login-shim.js
 COPY build/opencanary/skins /tmp/skins
 RUN python /tmp/patch_http.py /opt/opencanary/opencanary/modules/http.py \
     && skins=/opt/opencanary/opencanary/modules/data/http/skin \
@@ -101,9 +100,6 @@ RUN python /tmp/patch_http.py /opt/opencanary/opencanary/modules/http.py \
     && mkdir -p "$nas/static/assets/i18n" \
     && cp -r /tmp/omv/ui/. "$nas/static/" \
     && mv "$nas/static/index.html" "$nas/index.html" \
-    && test "$(grep -c '</head>' "$nas/index.html")" = 1 \
-    && sed -i 's#</head>#<script src="omv-login-shim.js"></script></head>#' "$nas/index.html" \
-    && cp /tmp/omv-login-shim.js "$nas/static/omv-login-shim.js" \
     && printf '[]' > "$nas/static/assets/route-config.json" \
     && printf '{}' > "$nas/static/assets/i18n/en_GB.json" \
     && mkdir -p /usr/share/doc/omv-login-ui \

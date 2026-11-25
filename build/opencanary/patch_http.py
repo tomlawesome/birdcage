@@ -16,8 +16,10 @@ the build instead of silently skipping it:
   4. A skin may carry headers.json: those response headers go on the index
      page, on .json files and on /rpc.php (the nas skin: OMV's nginx headers).
   5. A skin may carry rpc-login-error.json: /rpc.php then answers every request
-     with HTTP 400 and that body, which is how OMV's login page gets its own
-     failed-login response after the shim has passed the attempt on.
+     with HTTP 400 and that body, which is OMV's own failed-login response.
+     The handler also logs: a JSON-RPC Session.login POST is an http login
+     attempt (OpenCanary's own logtype and fields, with the username and
+     password), any other request an http visit.
 
 Shrike (#178), the OpenCanary fork, takes both over; this file goes then.
 
@@ -98,12 +100,42 @@ EDITS = [
         Resource.__init__(self)
 
     def render(self, request):
+        useragent = request.getHeader(b"user-agent") or "<not supplied>"
+        logdata = {
+            "SKIN": self.factory.skin,
+            "HOSTNAME": request.getRequestHostname(),
+            "PATH": request.path,
+            "USERAGENT": useragent,
+        }
+        logtype = self.factory.logger.LOG_HTTP_GET
+        login = self.login_of(request)
+        if login is not None:
+            # OMV's login is a JSON-RPC call; log it as OpenCanary logs a
+            # login form POST (same logtype and fields), one alert.
+            logdata["USERNAME"], logdata["PASSWORD"] = login
+            logtype = self.factory.logger.LOG_HTTP_POST_LOGIN_ATTEMPT
+        self.factory.log(logdata, transport=request.transport, logtype=logtype)
         request.setHeader(b"Server", self.factory.banner)
         for key, value in self.factory.skin_headers.items():
             request.setHeader(key.encode(), value.encode())
         request.setHeader(b"Content-Type", b"application/json")
         request.setResponseCode(400)
         return self.body
+
+    @staticmethod
+    def login_of(request):
+        """(username, password) when this is a Session.login JSON-RPC POST."""
+        if request.method != b"POST":
+            return None
+        try:
+            request.content.seek(0)
+            call = json.loads(request.content.read().decode("utf-8"))
+            if call["service"] != "Session" or call["method"] != "login":
+                return None
+            params = call["params"]
+            return str(params["username"]), str(params["password"])
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
 
 
 class StaticNoDirListing(static.File):''',

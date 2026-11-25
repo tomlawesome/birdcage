@@ -1,21 +1,36 @@
 The nas persona's web page (#141, owner decision 92b)
 
 index.html and everything under static/ in this skin (except the two stub
-files and omv-login-shim.js, which are ours) come from the OpenMediaVault 8
+files, which are ours) come from the OpenMediaVault 8
 "Workbench" web interface, taken at image build from the Debian package
 openmediavault_8.7.1-1_all.deb
 (https://packages.openmediavault.org/public/pool/main/o/openmediavault/),
 sha256 50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d.
 The build fails on any other bytes. Nothing from it is committed to git.
 
+Corresponding source (GPL-3 section 6), at the exact version shipped:
+  upstream repository, tag 8.7.1:
+  https://github.com/openmediavault/openmediavault/tree/8.7.1
+  Debian source package: openmediavault_8.7.1-1.dsc with
+  openmediavault_8.7.1.orig.tar.xz (and its debian tarball), in the
+  openmediavault archive at https://packages.openmediavault.org/public/pool/main/o/openmediavault/
+
 OpenMediaVault is Copyright Volker Theile and others, GPL-3 (GPL-3.txt here;
 the package's own copyright file is copyright). The fonts and icons are
 SIL OFL 1.1 (OFL-1.1.txt); the licences of the bundled JavaScript are in
 3rdpartylicenses.txt; the login photo is under the Unsplash licence.
 
-Our own files: omv-login-shim.js, headers.json, rpc-login-error.json and the
+Our own files: headers.json, rpc-login-error.json and the
 two stub files assets/route-config.json and assets/i18n/en_GB.json, which
 OpenMediaVault generates at install.
+
+Changes made to the OpenMediaVault files (GPL-3 section 5a), 2026-11-25:
+  - assets/route-config.json is replaced by the empty list [] and
+    assets/i18n/en_GB.json by the empty object {}; OpenMediaVault generates
+    both at install, and the login page does not need them.
+  - Nothing else in index.html or static/ is altered: the files are shipped
+    byte for byte as the package has them. The login attempt is read by the
+    server (patch_http.py, in the image's OpenCanary), not by script in the page.
 
 404.html is nginx 1.26.3's stock "404 Not Found" page with server_tokens off
 (OpenMediaVault sets it), CRLF line ends as nginx sends it: the
