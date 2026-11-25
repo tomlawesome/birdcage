@@ -77,6 +77,25 @@ if docker logs "$E2E_CANARY" 2>&1 | grep -q 'readiness: module'; then
 fi
 ok "no readiness warning"
 
+# visit_reported <host> <path> <container>: a GET of <path> is an http alert.
+# #141: `/` used to answer with a redirect that OpenCanary logged (3003); now
+# it answers 200 with the page, so a scanner that only fetches `/` must still
+# leave a trace. The baseline is the highest http alert id held before the
+# request, and the alert must be non-synthetic, newer, and from the helper's
+# own address (read in the same run as the request, as enrol-and-hit.sh does).
+# Only the nas canary reports to this stack's birdcage, so the server lure
+# (which posts to a sink) is checked on its own log instead.
+visit_reported() {
+  local host="$1" path="$2" base src
+  base="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -r '[.alerts[].id] | max // 0'")" \
+    || fail "could not read the http alerts before GET $path" "$E2E_BIRDCAGE"
+  src="$(helper "hostname -i | cut -d' ' -f1; curl -sS -o /dev/null --max-time 10 'http://$host$path'")" \
+    || fail "GET $path could not be sent to $host" "$E2E_OPENCANARY"
+  poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length > 0'" \
+    || fail "a GET of $path on $host left no http alert from $src (a scanner fetching only that path would leave no trace)" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+  ok "GET $path on $host is an http alert from $src"
+}
+
 # --- the nas persona's OpenMediaVault login page (#141, 92b) ---------------
 # Header values are OMV's own nginx config, site-webgui.j2 and
 # headers.conf.j2 (openmediavault repo, deb/openmediavault/srv/salt/omv/
@@ -109,6 +128,10 @@ for path in / /index.html; do
   want_hdr "$url" permissions-policy "microphone=(), camera=(), geolocation=(), payment=()"
   ok "GET $path: 200, OMV title and headers"
 done
+
+step "a visit to / and to /index.html on the nas persona is still reported (#141)"
+visit_reported "$E2E_CANARY" /
+visit_reported "$E2E_CANARY" /index.html
 
 step "the two files OMV generates at install answer 200"
 for path in /assets/route-config.json /assets/i18n/en_GB.json; do
@@ -205,6 +228,17 @@ code="$(helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 'http://$S
 helper "curl -sS --max-time 10 'http://$SERVER/'" | grep -q 'Apache2 Ubuntu Default Page' \
   || fail "GET / on the server persona does not carry the Apache2 Ubuntu default page" "$SERVER"
 ok "GET / is 200 with the Apache default page"
+
+step "a visit to / and to /index.html on the server persona is still reported (#141)"
+# The server lure's events go to a sink here, not to birdcage, so read what
+# OpenCanary itself logged: an http logtype 3000 line (the login page GET)
+# or 3003 (a redirect) for each path, from the helper.
+for path in / /index.html; do
+  helper "curl -sS -o /dev/null --max-time 10 'http://$SERVER$path'" || fail "GET $path could not be sent to $SERVER" "$SERVER"
+  poll 15 sh -c "docker logs '$SERVER' 2>&1 | grep -E '\"logtype\": 300[03]' | grep -F '\"PATH\": \"$path\"' | grep -q ." \
+    || fail "OpenCanary logged no http event for GET $path on the server persona" "$SERVER"
+done
+ok "both visits were logged by the server persona"
 
 step "the server persona serves redis on 6379"
 poll 30 helper "nc -z -w 2 $SERVER 6379" \
