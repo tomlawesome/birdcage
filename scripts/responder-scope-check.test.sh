@@ -166,7 +166,8 @@ refuse() { # refuse <label> <yaml text appended after a blank line>
   local n="r3-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')"
   rm -rf "$work/$n"; cp -a "$base" "$work/$n"; printf '\n%s\n' "$2" >> "$work/$n/.gitlab-ci.yml"
   check "$1 makes the fingerprint fail" "$(tf fails fpq "$work/$n")" "still printed a fingerprint"
-  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$F0" > "$work/dnotes.json"
+  Fa="$(fp "$work/$n")"; [ -n "$Fa" ] || Fa="$F0"   # approve whatever fingerprint is printed
+  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$Fa" > "$work/dnotes.json"
   check "$1 makes check fail" "$(tf fails chkd "$work/$n")" "check passed"
 }
 refuse "a complex key spelling e2e:poisoner" $'? e2e:poisoner\n: {script: [echo x]}'
@@ -261,6 +262,85 @@ check "lint:fixture-scope installs the CI requirements with --require-hashes" \
   "$(tf bash -c 'sed -n "/^lint:fixture-scope:/,/^[^ #]/p" "$1" | grep -qE "pip install .*--require-hashes .*-r ci/requirements-ci\.txt"' _ "$ci")" "no hashed pip install in the job"
 check "ci/requirements-ci.txt pins pyyaml with a hash" \
   "$(tf bash -c 'sed -e :a -e "/\\\\\$/{N;s/\\\\\n//;ba}" "$1" | grep -qiE "^pyyaml==[0-9.]+ +--hash=sha256:[0-9a-f]{64}"' _ "$repo_root/ci/requirements-ci.txt")" "no hashed pyyaml pin"
+
+
+# ---- round 4: late merges, and the pipeline-wide keys ---------------------------
+# edit_tree <name> <python-body>: a copy of the base tree whose .gitlab-ci.yml
+# text `s` is edited by the body.
+edit_tree() {
+  rm -rf "$work/$1"; cp -a "$base" "$work/$1"
+  python3 - "$work/$1/.gitlab-ci.yml" "$2" <<'PY'
+import sys
+p, body = sys.argv[1], sys.argv[2]
+s = open(p).read()
+ns = {"s": s}
+exec(body, ns)
+assert ns["s"] != s, "the edit hit nothing"
+open(p, "w").write(ns["s"])
+PY
+}
+refuse_edit() { # refuse_edit <label> <body>
+  local n="r4-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')"
+  edit_tree "$n" "$2"
+  check "$1 makes the fingerprint fail" "$(tf fails fpq "$work/$n")" "still printed a fingerprint"
+  Fa="$(fp "$work/$n")"; [ -n "$Fa" ] || Fa="$F0"   # approve whatever fingerprint is printed
+  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$Fa" > "$work/dnotes.json"
+  check "$1 makes check fail" "$(tf fails chkd "$work/$n")" "check passed"
+}
+EVIL='.evil: &evil\n  tags: [evil]\n  extends: .elsewhere\n\n'
+LATE_PY='i = s.index("\n.dind:\n"); j = s.index("    pull_policy: if-not-present\n", i) + len("    pull_policy: if-not-present\n")'
+refuse_edit "a << after an explicit key in .dind" \
+  "$LATE_PY"'
+s = s[:j] + "  <<: *evil\n" + s[j:]
+s = s[:i] + "\n'"$EVIL"'" + s[i+1:]'
+refuse_edit "a leading << that brings a key .dind already sets" \
+  's = s.replace("\n.dind:\n", "\n'"$EVIL"'.dind:\n  <<: *evil\n", 1)'
+refuse_edit "a << after an explicit key inside the image mapping of .dind" \
+  "$LATE_PY"'
+s = s[:j] + "    <<: *evil\n" + s[j:]
+s = s[:i] + "\n.evil: &evil\n  name: x\n\n" + s[i+1:]'
+refuse_edit "a << after an explicit key in e2e:poisoner" \
+  'i = s.index("\ne2e:poisoner:\n") + 1; j = s.index("\n  needs:\n", i)
+s = s[:j] + "\n  tags: [x]\n  <<: *evil" + s[j:]
+k = s.index("\n.dind:\n") + 1
+s = s[:k] + ".evil: &evil\n  tags: [evil]\n\n" + s[k:]'
+# a leading << that brings only new keys is the style GitLab's own docs use
+edit_tree okmerge 's = s.replace("\n.dind:\n", "\n.extra: &extra\n  tags: [extra]\n\n.dind:\n  <<: *extra\n", 1)'
+check "a leading << bringing only new keys into .dind still fingerprints" "$(tf fpq "$work/okmerge")" "refused"
+check "...and the merged key is part of the fingerprint" "$(tf bash -c '[ -n "$1" ] && [ "$1" != "$2" ]' _ "$(fp "$work/okmerge")" "$F0")" "same as F0"
+check "the real file's leading << in e2e:poisoner and lint:fixture-scope still pass" "$(tf bash -c '[ -n "$1" ]' _ "$F0")" "no F0"
+edit_tree latelocal 's = s + "\nm2:job:\n  stage: test\n  script: [echo hi]\n  <<: *mb\n"
+s = s.replace("\n.dind:\n", "\n.mb: &mb\n  stage: build\n\n.dind:\n", 1)'
+stays "an unhashed job with a late << that brings a key it already sets" "$(fp "$work/latelocal")"
+
+# default, variables and workflow are hashed (item 2).
+moved "BASH_ENV added to the top-level variables" \
+  "$(edit_tree benv 's = s.replace("\nvariables:\n", "\nvariables:\n  BASH_ENV: /tmp/x\n", 1)'; fp "$work/benv")"
+moved "hooks: pre_get_sources_script added to default" \
+  "$(edit_tree hook 's = s.replace("\ndefault:\n", "\ndefault:\n  hooks:\n    pre_get_sources_script:\n      - echo hi\n", 1)'; fp "$work/hook")"
+moved "a workflow rule that sets variables" \
+  "$(edit_tree wfv 's = s.replace("    - when: always\n", "    - if: $CI_COMMIT_BRANCH == \"zz\"\n      variables:\n        BASH_ENV: /tmp/x\n    - when: always\n", 1)'; fp "$work/wfv")"
+moved "a changed value in the top-level variables" \
+  "$(mutate gofl .gitlab-ci.yml 's|^  GOFLAGS: "-mod=readonly"|  GOFLAGS: "-mod=mod"|')"
+moved "a changed default" "$(mutate dflt .gitlab-ci.yml '/^default:/,/^[^ #]/ s|interruptible: true|interruptible: false|')"
+for k in default workflow; do
+  rm -rf "$work/nokey2"; cp -a "$base" "$work/nokey2"
+  python3 - "$work/nokey2/.gitlab-ci.yml" "$k" <<'PY'
+import sys
+p, k = sys.argv[1], sys.argv[2]
+L = open(p).read().split("\n")
+n = 0
+for i, ln in enumerate(L):
+    if ln.startswith(k + ":"):
+        L[i] = "zz-renamed" + ln[len(k):]; n += 1
+assert n == 1
+open(p, "w").write("\n".join(L))
+PY
+  check "a missing top-level $k is allowed (it hashes as null)" "$(tf fpq "$work/nokey2")" "refused"
+done
+rm -rf "$work/nokey3"; cp -a "$base" "$work/nokey3"
+sed -i 's/^variables:/zz-renamed:/' "$work/nokey3/.gitlab-ci.yml"
+check "a missing top-level variables makes the fingerprint fail" "$(tf fails fpq "$work/nokey3")" "still printed a fingerprint"
 
 # ---- approvals (item 3) -------------------------------------------------------
 # Members: the owner (level 50) is user 4242; Claude is a Developer.

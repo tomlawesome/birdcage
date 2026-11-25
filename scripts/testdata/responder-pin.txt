@@ -15,6 +15,11 @@
 # of the canary's holder on the sealed network, read with `docker inspect`
 # after the holder starts and before the fixture does; only SMB and HTTP are
 # on, and RespondTo is that address alone.
+# [image]: the digest the pulled fixture image must carry (a RepoDigest of the
+# local image). The CI job does not set it and no CI variable can change it:
+# poisoner-stack.sh refuses to create the container on any other digest.
+[image]
+digest = sha256:d57449276d70bd1209888c43d8bac274c7b50563fc8d85ad5498ed90ea7c7033
 [command]
 create --name @NAME@ --network @NET@ --init --memory 512m --cpus 1.0 --entrypoint sh @IMAGE@ -c cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v
 [config]
