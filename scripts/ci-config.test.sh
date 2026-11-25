@@ -232,6 +232,61 @@ else
   check "knip is not in frontend/package.json" 0 ""
 fi
 
+# 5c. knip and Semgrep block (#199, #200): neither job is allow_failure, both
+#     still keep their JSON report directory, and the Semgrep run that decides
+#     the result filters at ERROR severity. The report run does not filter, so
+#     findings below ERROR stay in the JSON.
+blk="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+for name, key, rdir in (("lint:knip", "knip", "knip-report/"), ("lint:semgrep", "semgrep", "semgrep-report/")):
+    job = doc.get(name)
+    job = job if isinstance(job, dict) else {}
+    print("%s-allow-failure=%s" % (key, job.get("allow_failure", False)))
+    art = job.get("artifacts") or {}
+    print("%s-artifact=%s" % (key, rdir in [str(x) for x in (art.get("paths") or [])]))
+job = doc.get("lint:semgrep")
+job = job if isinstance(job, dict) else {}
+lines = []
+for line in job.get("script") or []:
+    if isinstance(line, str):
+        lines += [l.strip() for l in line.splitlines()]
+sev = re.compile(r"--severity[ =]ERROR\b")
+for l in lines:
+    if "semgrep" not in l or "scan" not in l:
+        continue
+    if "--error" in l:
+        print("semgrep-gate-%s=%s" % ("ok" if sev.search(l) else "bad", l))
+    if "--output" in l and "semgrep-report" in l and "--severity" in l:
+        print("semgrep-report-filtered=" + l)
+PY
+)" || { echo "FAIL could not read knip/semgrep jobs from $ci"; exit 1; }
+for kj in knip semgrep; do
+  if grep -qx "$kj-allow-failure=\(False\|false\)" <<< "$blk"; then
+    check "lint:$kj is not allow_failure" 0 ""
+  else
+    check "lint:$kj is not allow_failure" 1 "$(grep "^$kj-allow-failure=" <<< "$blk")"
+  fi
+  if grep -qx "$kj-artifact=True" <<< "$blk"; then
+    check "lint:$kj keeps $kj-report/ as an artifact" 0 ""
+  else
+    check "lint:$kj keeps $kj-report/ as an artifact" 1 "$kj-report/ not under artifacts.paths"
+  fi
+done
+if grep -q '^semgrep-gate-ok=' <<< "$blk" && ! grep -q '^semgrep-gate-bad=' <<< "$blk"; then
+  check "lint:semgrep gating run filters at --severity ERROR" 0 ""
+else
+  check "lint:semgrep gating run filters at --severity ERROR" 1 "$(grep '^semgrep-gate-bad=' <<< "$blk" | head -1 || true) (every semgrep scan with --error needs --severity ERROR, and one must exist)"
+fi
+if grep -q '^semgrep-report-filtered=' <<< "$blk"; then
+  check "lint:semgrep JSON report is not severity-filtered" 1 "$(grep '^semgrep-report-filtered=' <<< "$blk")"
+else
+  check "lint:semgrep JSON report is not severity-filtered" 0 ""
+fi
+
 # 5b. squawk (#199 item 5, owner decision 69a): same sandbox as knip, own
 #     package, report-only, over the Postgres migrations. Written from the
 #     specification before the job exists.
@@ -597,7 +652,7 @@ fi
 check "scan:trivy-images sets DOCKER_CONFIG in its script" "$(grep -qx 'docker-config=True' <<< "$creds"; echo $?)" "$creds"
 check "scan:trivy-images's docker config auths name \$CI_REGISTRY" "$(grep -qx 'auths-ci-registry=True' <<< "$creds"; echo $?)" "$creds"
 
-# 9. Semgrep CE (#199, owner decision 70a): report-only job on the official
+# 9. Semgrep CE (#199, owner decision 70a): job on the official
 #    image pinned by digest, logged out, metrics off, rule sets fetched at run
 #    time. Written from the specification before the job exists.
 sg="$(python3 -I - "$ci" <<'PY'
@@ -659,7 +714,6 @@ PY
 )" || { echo "FAIL could not read lint:semgrep from $ci"; exit 1; }
 sgl() { grep "^$1=" <<< "$sg" || true; }
 check "lint:semgrep exists" "$(grep -qx 'exists=True' <<< "$sg"; echo $?)" "no such job"
-check "lint:semgrep is allow_failure (report-only first)" "$(grep -qx 'allow-failure=True' <<< "$sg"; echo $?)" "$(sgl allow-failure)"
 check "lint:semgrep is in the lint stage" "$(grep -qx 'stage=lint' <<< "$sg"; echo $?)" "$(sgl stage)"
 check "SEMGREP_IMAGE pins semgrep/semgrep:1.185.0 by @sha256 digest" \
   "$(grep -qE '^var-image=semgrep/semgrep:1\.185\.0@sha256:[0-9a-f]{64}$' <<< "$sg"; echo $?)" "$(sgl var-image)"
