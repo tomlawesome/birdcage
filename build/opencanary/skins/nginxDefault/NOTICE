@@ -1,0 +1,6 @@
+404.html is nginx 1.26.3's stock "404 Not Found" page with server_tokens off
+(OpenMediaVault sets it), CRLF line ends as nginx sends it: the
+ngx_http_error_404_page text plus ngx_http_error_tail from
+src/http/ngx_http_special_response.c. The rest of the skin is OpenCanary's
+basicLogin, copied at image build (build/opencanary/Dockerfile). nginx is
+BSD-2-Clause; this is a few lines of its error text, not its code.

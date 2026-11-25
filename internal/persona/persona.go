@@ -32,10 +32,14 @@ type BannerSource struct {
 
 // ModelledOn is the record of what a persona imitates.
 type ModelledOn struct {
-	Distro  string                  `json:"distro"`
-	Suite   string                  `json:"suite"`
-	Checked string                  `json:"checked"`
-	Banners map[string]BannerSource `json:"banners"`
+	// Distro is machine-readable: the key banner-currency-check.py and
+	// scripts/banner-currency-suites.json use ("debian" or "ubuntu").
+	Distro string `json:"distro"`
+	// Description is the human-readable name of the product imitated.
+	Description string                  `json:"description,omitempty"`
+	Suite       string                  `json:"suite"`
+	Checked     string                  `json:"checked"`
+	Banners     map[string]BannerSource `json:"banners"`
 }
 
 // Persona is one persona file.

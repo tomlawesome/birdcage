@@ -6,3 +6,7 @@ Licence: Apache-2.0 (the package's debian/copyright, "Files: *"; Copyright
 The Apache Software Foundation).
 The Dockerfile copies it into OpenCanary's http skin directory as the
 `apacheDefault` skin the server persona names (ADR-0019, #141).
+404.html is Apache httpd 2.4.58's stock "404 Not Found" page as
+ap_send_error_response and ap_psignature (ServerSignature On, the Debian
+and Ubuntu default) build it; [[BANNER]] and [[HOST]] are filled per
+request (the patch in build/opencanary/patch_http.py).

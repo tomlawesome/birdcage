@@ -14,7 +14,8 @@
         "redis.enabled": true
     },
     "modelled_on": {
-        "distro": "Ubuntu 24.04 LTS",
+        "distro": "ubuntu",
+        "description": "Ubuntu 24.04 LTS",
         "suite": "noble",
         "checked": "2026-11-25",
         "banners": {

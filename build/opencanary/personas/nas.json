@@ -6,14 +6,15 @@
         "ftp.banner": "ProFTPD Server ({hostname}) [{mapped_address}]",
         "http.enabled": true,
         "http.banner": "nginx",
-        "http.skin": "basicLogin",
+        "http.skin": "nginxDefault",
         "http.log_unimplemented_method_requests": true,
         "http.log_redirect_request": true,
         "ssh.enabled": true,
         "ssh.version": "SSH-2.0-OpenSSH_10.0p1 Debian-7+deb13u4"
     },
     "modelled_on": {
-        "distro": "Debian 13 (OpenMediaVault 8)",
+        "distro": "debian",
+        "description": "Debian 13 (OpenMediaVault 8)",
         "suite": "trixie",
         "checked": "2026-11-25",
         "banners": {

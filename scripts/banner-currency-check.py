@@ -15,6 +15,10 @@ version is not that one, or whose suite is not in --suites.
 --fixtures DIR replaces the network (offline tests):
   DIR/debian/<pkg>.json, DIR/launchpad/<suite>/<pkg>.json.
 
+Each API answer is read up to --max-body-bytes (default 1 MiB); a larger one
+is a failed lookup ("too large"), so a hostile or broken answer cannot make
+the job read without bound.
+
 Exit 0 all current, 1 any banner lags / unsupported suite / unknown package,
 2 unreadable input. Every failure line names the package.
 """
@@ -28,6 +32,7 @@ import urllib.request
 from pathlib import Path
 
 TIMEOUT = 20  # seconds, per call
+DEFAULT_MAX_BODY = 1024 * 1024  # bytes read from one API answer
 DEBIAN_URL = "https://sources.debian.org/api/src/{pkg}/"
 LAUNCHPAD_URL = (
     "https://api.launchpad.net/devel/ubuntu/+archive/primary"
@@ -103,12 +108,21 @@ def highest(versions):
 
 # --- sources ---------------------------------------------------------------
 
-def fetch(url, label):
+def parse_capped(raw, limit, label):
+    """JSON-decode raw bytes read with a limit+1 cap; over the cap is a failed lookup."""
+    if len(raw) > limit:
+        raise LookupFailed(f"{label}: answer too large (over {limit} bytes)")
+    return json.loads(raw)
+
+
+def fetch(url, label, limit):
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "birdcage-banner-currency-check"})
     try:
         # Fixed https URLs built above, not user input.
         with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # noqa: S310  # https only, fixed hosts
-            return json.load(r)
+            return parse_capped(r.read(limit + 1), limit, label)
+    except LookupFailed:
+        raise
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return None
@@ -117,20 +131,23 @@ def fetch(url, label):
         raise LookupFailed(f"{label}: call to {url} failed: {e}") from e
 
 
-def load_fixture(path, label):
+def load_fixture(path, label, limit):
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text())
+        with open(path, "rb") as f:
+            return parse_capped(f.read(limit + 1), limit, label)
+    except LookupFailed:
+        raise
     except (OSError, ValueError) as e:
         raise InputError(f"{label}: fixture {path} unreadable: {e}") from e
 
 
-def debian_current(pkg, suite, fixtures):
+def debian_current(pkg, suite, fixtures, limit):
     if fixtures:
-        body = load_fixture(fixtures / "debian" / f"{pkg}.json", pkg)
+        body = load_fixture(fixtures / "debian" / f"{pkg}.json", pkg, limit)
     else:
-        body = fetch(DEBIAN_URL.format(pkg=urllib.parse.quote(pkg, safe="")), pkg)
+        body = fetch(DEBIAN_URL.format(pkg=urllib.parse.quote(pkg, safe="")), pkg, limit)
     if body is None:
         raise LookupFailed(f"{pkg}: not known to sources.debian.org")
     found = [
@@ -142,11 +159,11 @@ def debian_current(pkg, suite, fixtures):
     return highest(found)
 
 
-def ubuntu_current(pkg, suite, fixtures):
+def ubuntu_current(pkg, suite, fixtures, limit):
     if fixtures:
-        body = load_fixture(fixtures / "launchpad" / suite / f"{pkg}.json", pkg)
+        body = load_fixture(fixtures / "launchpad" / suite / f"{pkg}.json", pkg, limit)
     else:
-        body = fetch(LAUNCHPAD_URL.format(pkg=urllib.parse.quote(pkg, safe=""), suite=urllib.parse.quote(suite, safe="")), pkg)
+        body = fetch(LAUNCHPAD_URL.format(pkg=urllib.parse.quote(pkg, safe=""), suite=urllib.parse.quote(suite, safe="")), pkg, limit)
     if body is None:
         raise LookupFailed(f"{pkg}: not known to Launchpad for Ubuntu {suite}")
     entries = [
@@ -169,7 +186,7 @@ def read_json(path, what):
         raise InputError(f"{what} {path} unreadable: {e}") from e
 
 
-def check(personas_dir, suites_file, fixtures):
+def check(personas_dir, suites_file, fixtures, limit=DEFAULT_MAX_BODY):
     pdir = Path(personas_dir)
     if not pdir.is_dir():
         raise InputError(f"personas directory {pdir} not found")
@@ -199,7 +216,7 @@ def check(personas_dir, suites_file, fixtures):
             if ck not in cache:
                 try:
                     fn = debian_current if distro == "debian" else ubuntu_current
-                    cache[ck] = (fn(pkg, suite, fixtures), None)
+                    cache[ck] = (fn(pkg, suite, fixtures, limit), None)
                 except LookupFailed as e:
                     cache[ck] = (None, str(e))
             cur, err = cache[ck]
@@ -215,9 +232,11 @@ def main(argv=None):
     ap.add_argument("--personas", required=True)
     ap.add_argument("--suites", required=True)
     ap.add_argument("--fixtures")
+    ap.add_argument("--max-body-bytes", type=int, default=DEFAULT_MAX_BODY,
+                    help="most bytes read from one API answer (default 1 MiB)")
     a = ap.parse_args(argv)
     try:
-        failures = check(a.personas, a.suites, Path(a.fixtures) if a.fixtures else None)
+        failures = check(a.personas, a.suites, Path(a.fixtures) if a.fixtures else None, a.max_body_bytes)
     except InputError as e:
         print(f"banner-currency-check: {e}", file=sys.stderr)
         return 2

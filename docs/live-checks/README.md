@@ -18,6 +18,13 @@ It runs only from a pipeline schedule whose description is exactly
 `banner-currency` (job `audit:banner-currency`, set up by the owner, monthly
 on `dev`). A red run opens nothing; read the job log.
 
+Known limit: sources.debian.org does not list `trixie-security`, so a
+security-only upload that has not yet reached a point release is not seen
+(the check can pass while Debian's security archive is one revision ahead);
+the next point release shows it. Each API answer is read up to
+`--max-body-bytes` (default 1 MiB); a larger one fails the lookup naming the
+package.
+
 On failure: for each listed banner, bump the banner string in the persona's
 `conf` to the new version, update its `modelled_on` record (`version`, `url`,
 `checked`), and cite the new version in the commit. If a suite is no longer

@@ -71,20 +71,25 @@ COPY build/opencanary/requirements.txt /tmp/requirements.txt
 # pip resolve that declared dependency and fail on its absence from the
 # lock (#101).
 RUN pip install --no-cache-dir --require-hashes --no-deps --target /opt/opencanary -r /tmp/requirements.txt
-# The server persona's http skin (ADR-0019, #141): the stock Apache2 Ubuntu
-# default page as a copy of the basicLogin skin's error pages with that
-# page as its index (and a redirect page for both persona skins, below). The page is vendored with its provenance and licence
-# (Apache-2.0) in build/opencanary/skins/apacheDefault/NOTICE.
-COPY build/opencanary/skins/apacheDefault/index.html /tmp/apacheDefault-index.html
-RUN skins=/opt/opencanary/opencanary/modules/data/http/skin \
-    && cp -r "$skins/basicLogin" "$skins/apacheDefault" \
-    && cp /tmp/apacheDefault-index.html "$skins/apacheDefault/index.html" \
-    && cp "$skins/nasLogin/redirect.html" "$skins/basicLogin/redirect.html" \
-    && cp "$skins/nasLogin/redirect.html" "$skins/apacheDefault/redirect.html"
-# basicLogin (the nas persona's skin) and apacheDefault ship no
-# redirect.html, which OpenCanary reads to answer GET / (it redirects to
-# /index.html and logs 3003), so without the two copies above GET / was an
-# HTTP 500 -- found by running the server persona in a container.
+# The personas' http skins (ADR-0019, #141): each is a copy of OpenCanary's
+# basicLogin skin with the files in build/opencanary/skins/<name>/ laid over
+# it -- the stock Apache2 Ubuntu default page and its 404 for the server
+# persona (apacheDefault), nginx's 404 for the nas persona (nginxDefault).
+# Provenance and licences are in each skin's NOTICE.
+# patch_http.py makes OpenCanary read the error pages without turning nginx's
+# CRLFs into LFs, and fills [[HOST]] in Apache's 404.
+# basicLogin ships no redirect.html, which OpenCanary reads to answer GET /
+# (it redirects to /index.html and logs 3003), so GET / was an HTTP 500;
+# nasLogin's generic one is copied into both skins.
+COPY build/opencanary/patch_http.py /tmp/patch_http.py
+COPY build/opencanary/skins /tmp/skins
+RUN python /tmp/patch_http.py /opt/opencanary/opencanary/modules/http.py \
+    && skins=/opt/opencanary/opencanary/modules/data/http/skin \
+    && for name in apacheDefault nginxDefault; do \
+         cp -r "$skins/basicLogin" "$skins/$name" \
+         && cp "$skins/nasLogin/redirect.html" "$skins/$name/redirect.html" \
+         && cp /tmp/skins/$name/*.html "$skins/$name/"; \
+       done
 # Directories the runtime user must own, made here because distroless has
 # no mkdir: this image's own log (mounted from the mockingbird-log
 # volume the agent also mounts, read-only, on its side) and /var/tmp,
