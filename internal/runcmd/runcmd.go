@@ -189,6 +189,11 @@ func WriteOpenCanaryRun(w io.Writer, cfg OpenCanaryConfig) error {
 		if _, err := fmt.Fprintf(w, "cat > %s <<'EOF'\n%s\nEOF\n", OpenCanaryConfFile, strings.TrimRight(string(cfg.Conf), "\n")); err != nil {
 			return err
 		}
+		// OpenCanary runs as a non-root user in the container; a conf made
+		// under umask 077 would be unreadable to it.
+		if _, err := fmt.Fprintf(w, "chmod 644 %s\n", OpenCanaryConfFile); err != nil {
+			return err
+		}
 	}
 	lines := []string{
 		fmt.Sprintf("docker run -d --name %s --restart unless-stopped --init \\", OpenCanaryContainerName),

@@ -44,10 +44,12 @@ On the machine running birdcage, name the canary and the lane it belongs
 to -- both are required:
 
 ```
-birdcage agent enrol --name office-nas --lane front-door
+birdcage agent enrol --name office-nas --lane front-door \
+  --persona nas --address 192.0.2.30
 ```
 
-This prints a `docker run` command and one line underneath it saying how
+`--address` is the address the lure's banners show (the FTP banner prints
+it); `--persona` is `nas` (the default) or `server`. This prints a `docker run` command and one line underneath it saying how
 long the token is valid. Since issue #132, OpenCanary is always its own
 container, so there are always at least three blocks: the address holder
 first (see ["The address holder"](#the-address-holder) below for what it
@@ -816,7 +818,7 @@ into the trap the attacker set.
 
 ```
 birdcage agent enrol --name fs-lon-04 --lane prod \
-  --bait-names old-fs-01,printer-7 --segment-profile linux
+  --address 192.0.2.31 --bait-names old-fs-01,printer-7 --segment-profile linux
 ```
 
 A name must be 1 to 15 characters of letters, digits and hyphens, and
