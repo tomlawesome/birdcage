@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"sort"
 	"strings"
 )
@@ -109,7 +110,13 @@ func Render(fsys fs.FS, name, hostname, address string) ([]byte, error) {
 		}
 		conf[k] = v
 	}
-	r := strings.NewReplacer("{hostname}", hostname, "{address}", address)
+	// {mapped_address} is the address as a dual-stack listener prints it: an
+	// IPv4 address gets the ::ffff: prefix, an IPv6 one is left alone.
+	mapped := address
+	if ip, err := netip.ParseAddr(address); err == nil && ip.Is4() {
+		mapped = "::ffff:" + address
+	}
+	r := strings.NewReplacer("{hostname}", hostname, "{address}", address, "{mapped_address}", mapped)
 	for k, v := range conf {
 		if s, ok := v.(string); ok {
 			conf[k] = r.Replace(s)
