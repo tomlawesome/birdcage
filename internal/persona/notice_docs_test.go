@@ -93,37 +93,35 @@ func TestNoticeHasNoDirectoryUrlsAndNamesOurSourceCopy(t *testing.T) {
 	}
 	const sha = "a627dac7ad3a6f0240403755f0f7ed9d3968af90"
 	low := strings.ToLower(notice)
-	if !strings.Contains(notice, "openmediavault-"+sha+".tar.gz") || !strings.Contains(low, "release") || !strings.Contains(low, "source archive") {
-		t.Errorf("NOTICE does not name our copy: the source archive openmediavault-%s.tar.gz published with each birdcage release", sha)
+	if !strings.Contains(notice, "openmediavault-"+sha+".tar.gz") || !strings.Contains(notice, "/usr/share/doc/omv-login-ui/") || !strings.Contains(low, "source archive") {
+		t.Errorf("NOTICE does not name our copy: the source archive openmediavault-%s.tar.gz in the image under /usr/share/doc/omv-login-ui/", sha)
 	}
 }
 
-// Each release publishes that archive: the release job runs the fetch script
-// and attaches the file to the GitLab release, and the script's own test is
-// in test:release-scripts.
-func TestReleaseJobPublishesTheOMVSourceArchive(t *testing.T) {
+// Owner 94a: the source copy travels in the image, not as a release asset.
+// The Dockerfile runs the fetch script and places the archive beside the
+// NOTICE; release:gitlab is as it was before the release-asset route.
+func TestImageBuildShipsTheOMVSourceArchive(t *testing.T) {
+	df := read(t, "build/opencanary/Dockerfile")
+	if !strings.Contains(df, "fetch-omv-source.sh") {
+		t.Errorf("Dockerfile does not run scripts/fetch-omv-source.sh")
+	}
+	if !regexp.MustCompile(`/usr/share/doc/omv-login-ui/?[^\n]*openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90\.tar\.gz|openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90\.tar\.gz[^\n]*/usr/share/doc/omv-login-ui`).MatchString(strings.ReplaceAll(df, "\\\n", " ")) &&
+		!(strings.Contains(df, "/usr/share/doc/omv-login-ui") && strings.Contains(df, "openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90")) {
+		t.Errorf("Dockerfile does not put openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz under /usr/share/doc/omv-login-ui/")
+	}
 	ci := read(t, ".gitlab-ci.yml")
 	i := strings.Index(ci, "\nrelease:gitlab:")
 	if i < 0 {
 		t.Fatal("no release:gitlab job in .gitlab-ci.yml")
 	}
 	job := ci[i+1:]
-	if j := strings.Index(job[1:], "\n\n"); j >= 0 {
-		// the job ends at the first blank line followed by a top-level key
-		if k := regexp.MustCompile(`\n\n[a-z#]`).FindStringIndex(job); k != nil {
-			job = job[:k[0]]
+	if k := regexp.MustCompile(`\n\n[a-z#]`).FindStringIndex(job); k != nil {
+		job = job[:k[0]]
+	}
+	for _, bad := range []string{"fetch-omv-source", "assets:", "apk add"} {
+		if strings.Contains(job, bad) {
+			t.Errorf("release:gitlab contains %q: it must be as it was before the release-asset route (no source asset, no extra packages)", bad)
 		}
-	}
-	if !strings.Contains(job, "scripts/fetch-omv-source.sh") {
-		t.Errorf("release:gitlab does not run scripts/fetch-omv-source.sh")
-	}
-	if !strings.Contains(job, "assets:") || !strings.Contains(job, "openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90") {
-		t.Errorf("release:gitlab does not attach the source archive as a release asset (assets: links naming the archive)")
-	}
-	if !strings.Contains(ci, "scripts/fetch-omv-source.test.sh") {
-		t.Errorf("test:release-scripts does not list scripts/fetch-omv-source.test.sh")
-	}
-	if !strings.Contains(read(t, "docs/releasing.md"), "fetch-omv-source") {
-		t.Errorf("docs/releasing.md does not mention the OpenMediaVault source archive step")
 	}
 }

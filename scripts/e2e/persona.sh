@@ -269,6 +269,17 @@ case "$licences" in *MISSING*) fail "licence files missing from the image: $(pri
 case "$licences" in *"50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d"*"openmediavault"*|*"openmediavault"*"50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d"*) ;; *) fail "NOTICE does not name the openmediavault package and its pinned sha256" ;; esac
 ok "licence files and NOTICE present"
 
+step "the GPL source archive is in the image, under the name the NOTICE gives"
+src_name="openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz"
+case "$licences" in *"$src_name"*) ;; *) fail "the NOTICE in the image does not name $src_name" ;; esac
+size="$(docker run --rm --entrypoint /usr/bin/python3 "$E2E_OPENCANARY_IMAGE_REF" -c '
+import os, sys
+p = "/usr/share/doc/omv-login-ui/" + sys.argv[1]
+print(os.path.getsize(p) if os.path.isfile(p) else "MISSING")
+' "$src_name")" || fail "could not inspect the image for $src_name"
+case "$size" in ''|MISSING|0) fail "/usr/share/doc/omv-login-ui/$src_name is not in the image ($size)" ;; esac
+ok "$src_name is in the image ($size bytes) and named by the NOTICE"
+
 step "the server persona conf renders"
 conf="$(mktemp)"
 docker exec "$E2E_BIRDCAGE" /birdcage persona render --persona server \
