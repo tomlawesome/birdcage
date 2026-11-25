@@ -74,22 +74,43 @@ RUN pip install --no-cache-dir --require-hashes --no-deps --target /opt/opencana
 # The personas' http skins (ADR-0019, #141): each is a copy of OpenCanary's
 # basicLogin skin with the files in build/opencanary/skins/<name>/ laid over
 # it -- the stock Apache2 Ubuntu default page and its 404 for the server
-# persona (apacheDefault), nginx's 404 for the nas persona (nginxDefault).
-# Provenance and licences are in each skin's NOTICE.
+# persona (apacheDefault), and for the nas persona (nginxDefault) nginx's 404
+# plus OpenMediaVault 8's own login page (owner decision 92b), taken from the
+# openmediavault 8.7.1-1 package by sha256 (the build fails on any other
+# bytes; nothing from the package is committed). Provenance and licences are
+# in each skin's NOTICE and, for the OMV page, the image's
+# /usr/share/doc/omv-login-ui/.
 # patch_http.py makes OpenCanary read the error pages without turning nginx's
-# CRLFs into LFs, and fills [[HOST]] in Apache's 404.
-# basicLogin ships no redirect.html, which OpenCanary reads to answer GET /
-# (it redirects to /index.html and logs 3003), so GET / was an HTTP 500;
-# nasLogin's generic one is copied into both skins.
+# CRLFs into LFs, fills [[HOST]] in Apache's 404, answers GET / with the
+# index page, and serves the skin's headers.json and rpc.php login error.
+# omv-login-shim.js passes a login attempt on in the form OpenCanary logs.
+ARG OMV_DEB_SHA256=50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d
+COPY build/opencanary/fetch-omv-ui.sh /tmp/fetch-omv-ui.sh
+RUN /tmp/fetch-omv-ui.sh --sha256 "$OMV_DEB_SHA256" --out /tmp/omv
 COPY build/opencanary/patch_http.py /tmp/patch_http.py
+COPY build/opencanary/omv-login-shim.js /tmp/omv-login-shim.js
 COPY build/opencanary/skins /tmp/skins
 RUN python /tmp/patch_http.py /opt/opencanary/opencanary/modules/http.py \
     && skins=/opt/opencanary/opencanary/modules/data/http/skin \
     && for name in apacheDefault nginxDefault; do \
          cp -r "$skins/basicLogin" "$skins/$name" \
-         && cp "$skins/nasLogin/redirect.html" "$skins/$name/redirect.html" \
          && cp /tmp/skins/$name/*.html "$skins/$name/"; \
-       done
+       done \
+    && cp /tmp/skins/nginxDefault/*.json "$skins/nginxDefault/" \
+    && nas="$skins/nginxDefault" \
+    && mkdir -p "$nas/static/assets/i18n" \
+    && cp -r /tmp/omv/ui/. "$nas/static/" \
+    && mv "$nas/static/index.html" "$nas/index.html" \
+    && test "$(grep -c '</head>' "$nas/index.html")" = 1 \
+    && sed -i 's#</head>#<script src="omv-login-shim.js"></script></head>#' "$nas/index.html" \
+    && cp /tmp/omv-login-shim.js "$nas/static/omv-login-shim.js" \
+    && printf '[]' > "$nas/static/assets/route-config.json" \
+    && printf '{}' > "$nas/static/assets/i18n/en_GB.json" \
+    && mkdir -p /usr/share/doc/omv-login-ui \
+    && cp /tmp/omv/licences/copyright /tmp/omv/licences/3rdpartylicenses.txt /usr/share/doc/omv-login-ui/ \
+    && cp /usr/share/common-licenses/GPL-3 /usr/share/doc/omv-login-ui/GPL-3.txt \
+    && cp /usr/share/common-licenses/OFL-1.1 /usr/share/doc/omv-login-ui/OFL-1.1.txt \
+    && cp /tmp/skins/nginxDefault/NOTICE /usr/share/doc/omv-login-ui/NOTICE
 # Directories the runtime user must own, made here because distroless has
 # no mkdir: this image's own log (mounted from the mockingbird-log
 # volume the agent also mounts, read-only, on its side) and /var/tmp,
@@ -114,6 +135,7 @@ COPY --from=honeypot /opt/opencanary /opt/opencanary
 COPY --from=honeypot --chown=65532:65532 /var/log/opencanary /var/log/opencanary
 COPY --from=honeypot --chown=65532:65532 /var/tmp /var/tmp
 COPY --from=honeypot /etc/image-version /etc/image-version
+COPY --from=honeypot /usr/share/doc/omv-login-ui /usr/share/doc/omv-login-ui
 COPY build/opencanary/opencanary.conf /etc/opencanaryd/opencanary.conf
 COPY build/opencanary/entrypoint.py /opt/opencanary/bin/entrypoint.py
 # 65532 (distroless's nonroot), not 1000 as the birdcage image uses: this

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Patch OpenCanary 0.9.10's http module at image build (#141, ADR-0019).
 
-Two changes to Error (the 403/404 pages), each checked to apply exactly once
-so a new OpenCanary version fails the build instead of silently skipping it:
+Changes, each checked to apply exactly once so a new OpenCanary version fails
+the build instead of silently skipping it:
 
   1. Read the skin's error page with newline="", so a CRLF in the file
      (nginx's own 404 uses CRLF) reaches the wire as CRLF. Text mode turns
@@ -11,6 +11,14 @@ so a new OpenCanary version fails the build instead of silently skipping it:
      <ServerName> Port 80" line), beside the [[URL]] and [[BANNER]] tokens it
      already fills.
 
+  3. GET / answers 200 with the skin's index page (as nginx and Apache do),
+     not OpenCanary's redirect page, for every skin (#141, 92b).
+  4. A skin may carry headers.json: those response headers go on the index
+     page, on .json files and on /rpc.php (the nas skin: OMV's nginx headers).
+  5. A skin may carry rpc-login-error.json: /rpc.php then answers every request
+     with HTTP 400 and that body, which is how OMV's login page gets its own
+     failed-login response after the shim has passed the attempt on.
+
 Shrike (#178), the OpenCanary fork, takes both over; this file goes then.
 
   patch_http.py <path to opencanary/modules/http.py>
@@ -18,6 +26,7 @@ Shrike (#178), the OpenCanary fork, takes both over; this file goes then.
 import sys
 
 EDITS = [
+    ("import os\nimport re\n", "import json\nimport os\nimport re\n"),
     (
         'with open(os.path.join(self.skindir, error_code + ".html")) as f:',
         'with open(os.path.join(self.skindir, error_code + ".html"), newline="") as f:',
@@ -34,6 +43,70 @@ EDITS = [
             .replace("[[BANNER]]", self.factory.banner.decode("utf-8"))
             .replace("[[HOST]]", host)
         )''',
+    ),
+    (
+        '''        root.putChild(b"", RedirectCustomHeaders(b"/index.html", factory=self))
+        root.putChild(b"index.html", page)''',
+        '''        root.putChild(b"", page)
+        root.putChild(b"index.html", page)
+        rpc_error = os.path.join(self.skindir, "rpc-login-error.json")
+        if os.path.isfile(rpc_error):
+            with open(rpc_error, "rb") as f:
+                root.putChild(b"rpc.php", SkinRpcError(self, f.read()))''',
+    ),
+    (
+        '''        self.staticdir = os.path.join(self.skindir, "static")''',
+        '''        self.staticdir = os.path.join(self.skindir, "static")
+        self.skin_headers = {}
+        headers_file = os.path.join(self.skindir, "headers.json")
+        if os.path.isfile(headers_file):
+            with open(headers_file, encoding="utf-8") as f:
+                self.skin_headers = json.load(f)
+        StaticNoDirListing.HEADERS = self.skin_headers''',
+    ),
+    (
+        '''    def render(self, request):
+        request.setHeader("Server", self.factory.banner)
+        return Resource.render(self, request)''',
+        '''    def render(self, request):
+        request.setHeader("Server", self.factory.banner)
+        for key, value in self.factory.skin_headers.items():
+            request.setHeader(key.encode(), value.encode())
+        return Resource.render(self, request)''',
+    ),
+    (
+        '''    def getChild(self, name, request):
+        request.setHeader("Server", StaticNoDirListing.BANNER)''',
+        '''    HEADERS = {}
+
+    def getChild(self, name, request):
+        request.setHeader("Server", StaticNoDirListing.BANNER)
+        if name.endswith(b".json"):
+            for key, value in StaticNoDirListing.HEADERS.items():
+                request.setHeader(key.encode(), value.encode())''',
+    ),
+    (
+        '''class StaticNoDirListing(static.File):''',
+        '''class SkinRpcError(Resource):
+    """/rpc.php for a skin with rpc-login-error.json: HTTP 400 and that body."""
+
+    isLeaf = True
+
+    def __init__(self, factory, body):
+        self.factory = factory
+        self.body = body
+        Resource.__init__(self)
+
+    def render(self, request):
+        request.setHeader(b"Server", self.factory.banner)
+        for key, value in self.factory.skin_headers.items():
+            request.setHeader(key.encode(), value.encode())
+        request.setHeader(b"Content-Type", b"application/json")
+        request.setResponseCode(400)
+        return self.body
+
+
+class StaticNoDirListing(static.File):''',
     ),
 ]
 
