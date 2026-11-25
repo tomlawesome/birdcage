@@ -940,11 +940,11 @@ func TestPendingRetryAddsSMBAndSNMPOnceReported(t *testing.T) {
 		wantSMB   bool
 		wantSNMP  bool
 	}{
-		{"neither reported", nil, nil, 12, false, false},
-		{"both up", &yes, &yes, 14, true, true},
-		{"both reported down", &no, &no, 14, true, true},
-		{"only smb reported down", &no, nil, 13, true, false},
-		{"only snmp reported", nil, &yes, 13, false, true},
+		{"neither reported", nil, nil, 2, false, false},
+		{"both up", &yes, &yes, 4, true, true},
+		{"both reported down", &no, &no, 4, true, true},
+		{"only smb reported down", &no, nil, 3, true, false},
+		{"only snmp reported", nil, &yes, 3, false, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -970,8 +970,9 @@ func TestPendingRetryAddsSMBAndSNMPOnceReported(t *testing.T) {
 				}
 
 				services := mintedTargetServices(t, database, "pending")
-				if len(services) != tc.want {
-					t.Fatalf("retry minted %d targets %v, want %d", len(services), services, tc.want)
+				want := tc.want + len(strings.Split(profile.Ports, ","))
+				if len(services) != want {
+					t.Fatalf("retry minted %d targets %v, want %d", len(services), services, want)
 				}
 				if hasService(services, "smb") != tc.wantSMB || hasService(services, "snmp") != tc.wantSNMP {
 					t.Errorf("smb=%v snmp=%v in %v, want smb=%v snmp=%v", hasService(services, "smb"), hasService(services, "snmp"), services, tc.wantSMB, tc.wantSNMP)
@@ -1015,8 +1016,9 @@ func TestScheduledAndPendingRetryMintTheSameTargets(t *testing.T) {
 		s.Tick(context.Background())
 
 		scheduled := mintedTargetServices(t, database, "registered")
-		if len(scheduled) != 14 {
-			t.Fatalf("scheduled targets = %d %v, want 14", len(scheduled), scheduled)
+		// profile ports + portscan, poisoner, smb and snmp.
+		if want := len(strings.Split(profile.Ports, ",")) + 4; len(scheduled) != want {
+			t.Fatalf("scheduled targets = %d %v, want %d", len(scheduled), scheduled, want)
 		}
 		if strings.Join(scheduled, ",") != strings.Join(retry, ",") {
 			t.Errorf("pending retry targets %v differ from scheduled targets %v", retry, scheduled)

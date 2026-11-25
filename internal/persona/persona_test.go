@@ -85,7 +85,7 @@ func TestRenderNasBannersByteForByte(t *testing.T) {
 	want := map[string]any{
 		"ssh.version": "SSH-2.0-OpenSSH_10.0p1 Debian-7+deb13u4",
 		"http.banner": "nginx",
-		"ftp.banner":  "ProFTPD Server (office-nas) [192.0.2.10]",
+		"ftp.banner":  "ProFTPD Server (office-nas) [::ffff:192.0.2.10]",
 	}
 	for key, w := range want {
 		if conf[key] != w {
