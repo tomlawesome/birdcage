@@ -1,0 +1,9 @@
+{
+    "Cache-Control": "no-cache, must-revalidate",
+    "Pragma": "no-cache",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;",
+    "X-Frame-Options": "SAMEORIGIN",
+    "X-Content-Type-Options": "nosniff",
+    "X-XSS-Protection": "1; mode=block",
+    "Permissions-Policy": "microphone=(), camera=(), geolocation=(), payment=()"
+}

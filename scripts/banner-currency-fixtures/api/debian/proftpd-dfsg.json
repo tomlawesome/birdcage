@@ -1,0 +1,3 @@
+{"package": "proftpd-dfsg", "path": "proftpd-dfsg", "type": "package", "versions": [
+{"version": "1.3.8.d+dfsg-5", "area": "main", "suites": ["trixie", "sid"]}
+]}

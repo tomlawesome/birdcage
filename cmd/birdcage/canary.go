@@ -8,16 +8,20 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tomlawesome/birdcage/build/opencanary/personas"
 	"github.com/tomlawesome/birdcage/internal/agent/poisoner"
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/audit"
 	"github.com/tomlawesome/birdcage/internal/ca"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/persona"
 	"github.com/tomlawesome/birdcage/internal/runcmd"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/term"
@@ -322,12 +326,17 @@ func runCanaryEnrol(args []string) error {
 	}
 
 	const usage = "usage: birdcage agent enrol --name <name> --lane <lane> " +
-		"[--kind <kind>] [--lure smb=off] [--smb-workgroup <name>] [--smb-shares <a,b,c>] " +
+		"[--kind <kind>] [--persona <nas|server>] [--hostname <hostname>] [--address <address>] [--lure smb=off] [--smb-workgroup <name>] [--smb-shares <a,b,c>] " +
 		"[--bait-names <a,b>] [--segment-profile <windows|linux|off>] (or --status)"
 	fs := flag.NewFlagSet("agent enrol", flag.ContinueOnError)
 	name := fs.String("name", "", "agent name (required)")
 	lane := fs.String("lane", "", "agent lane (required)")
 	kindFlag := fs.String("kind", string(agentkind.Honeypot), "agent kind (issue #105)")
+	// #141 (ADR-0019): the persona the lure presents, and the hostname and
+	// address its conf is rendered with.
+	personaFlag := fs.String("persona", store.DefaultPersona, "lure persona: "+strings.Join(personaNames(), ", "))
+	hostnameFlag := fs.String("hostname", "", "hostname the lure's banners show (default: --name)")
+	addressFlag := fs.String("address", "", "address the lure's banners show (required for a honeypot)")
 	// The lure flags (issue #87 slice C). They change what this command
 	// prints -- see canary_lure.go, lureState, for what that does and does
 	// not deliver.
@@ -344,6 +353,11 @@ func runCanaryEnrol(args []string) error {
 	if fs.NArg() != 0 {
 		return errors.New(usage)
 	}
+	// The persona is checked ahead of everything else, like a typo in
+	// --kind: nothing is written, and the error names the allowed set.
+	if _, err := persona.Load(personas.FS, *personaFlag); err != nil {
+		return fmt.Errorf("%s: unknown --persona %q (valid personas: %s)", usage, *personaFlag, strings.Join(personaNames(), ", "))
+	}
 	if *name == "" || *lane == "" {
 		return fmt.Errorf("%s: --name and --lane are required", usage)
 	}
@@ -351,6 +365,32 @@ func runCanaryEnrol(args []string) error {
 	profile, ok := agentkind.Lookup(kind)
 	if !ok {
 		return fmt.Errorf("%s: unknown --kind %q (valid kinds: %s)", usage, *kindFlag, strings.Join(kindNames(), ", "))
+	}
+	// A persona, hostname and address shape the OpenCanary conf, which only
+	// a honeypot has. Refusing rather than ignoring, as for the lure flags.
+	personaSet := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "persona", "hostname", "address":
+			personaSet = true
+		}
+	})
+	if kind != agentkind.Honeypot && personaSet {
+		return fmt.Errorf("%s: --persona, --hostname and --address apply to --kind %s only, not %q",
+			usage, agentkind.Honeypot, kind)
+	}
+	var openCanaryConf []byte
+	lureHostname := *hostnameFlag
+	if lureHostname == "" {
+		lureHostname = *name
+	}
+	if kind == agentkind.Honeypot {
+		hostname := lureHostname
+		var rerr error
+		openCanaryConf, rerr = renderPersonaConf(*personaFlag, hostname, *addressFlag)
+		if rerr != nil {
+			return fmt.Errorf("%s: %w", usage, rerr)
+		}
 	}
 	// Only the honeypot has lures. Refusing rather than ignoring: an
 	// operator who asked a scanner for an SMB share has misunderstood
@@ -453,9 +493,15 @@ func runCanaryEnrol(args []string) error {
 	}
 
 	now := time.Now().UTC()
-	raw, session, err := store.MintEnrolmentSession(ctx, tx, *name, *lane, kind, bait, string(segment), smbLure, smbWorkgroupStored, smbSharesStored, now)
+	raw, session, err := store.MintEnrolmentSessionWithPersona(ctx, tx, *name, *lane, kind, *personaFlag, bait, string(segment), smbLure, smbWorkgroupStored, smbSharesStored, now)
 	if err != nil {
 		return fmt.Errorf("mint enrolment session: %w", err)
+	}
+
+	if kind == agentkind.Honeypot {
+		if err := store.SetEnrolmentSessionLureIdentity(ctx, tx, session.ID, lureHostname, *addressFlag); err != nil {
+			return err
+		}
 	}
 
 	if _, err := audit.Append(ctx, tx, audit.Entry{
@@ -521,7 +567,7 @@ func runCanaryEnrol(args []string) error {
 		if _, err := fmt.Println(); err != nil {
 			return fmt.Errorf("print opencanary run command: %w", err)
 		}
-		if err := printOpenCanaryRunCommand(os.Stdout, openCanaryImage()); err != nil {
+		if err := runcmd.WriteOpenCanaryRun(os.Stdout, runcmd.OpenCanaryConfig{Image: openCanaryImage(), Conf: openCanaryConf}); err != nil {
 			return fmt.Errorf("print opencanary run command: %w", err)
 		}
 		// The lure, if deployed, is a fourth command -- printed last,
@@ -742,4 +788,41 @@ func runCanaryEnrolStatus() error {
 			s.ID, term.Escape(s.Name), term.Escape(s.Lane), term.Escape(string(s.Kind)), s.State, s.CreatedAt.Format(time.RFC3339), s.FirstContactDeadline.Format(time.RFC3339), contacted, window, canaryID)
 	}
 	return nil
+}
+
+// personaNames lists the personas `--persona` accepts, sorted.
+func personaNames() []string {
+	names, err := persona.Names(personas.FS)
+	if err != nil {
+		return nil
+	}
+	return names
+}
+
+// hostnamePattern is what a lure's hostname may be: a DNS-style label
+// string. It ends up inside the printed conf and a banner an attacker
+// reads, so nothing outside it is accepted.
+var hostnamePattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,61}[A-Za-z0-9])?$`)
+
+// renderPersonaConf renders the persona's OpenCanary conf for this canary
+// (#141): its own hostname and address, never the baked placeholders. The
+// address is required, since the nas ftp banner prints it.
+func renderPersonaConf(name, hostname, address string) ([]byte, error) {
+	if address == "" {
+		return nil, errors.New("--address is required for a honeypot: the lure's banners show the canary's own address")
+	}
+	if _, err := netip.ParseAddr(address); err != nil {
+		return nil, fmt.Errorf("--address %q is not an IP address", address)
+	}
+	if !hostnamePattern.MatchString(hostname) {
+		return nil, fmt.Errorf("hostname %q is not a valid hostname (use --hostname)", hostname)
+	}
+	if hostname == persona.PlaceholderHostname || address == persona.PlaceholderAddress {
+		return nil, errors.New("the baked conf's placeholder hostname/address cannot be used for a canary")
+	}
+	conf, err := persona.Render(personas.FS, name, hostname, address)
+	if err != nil {
+		return nil, err
+	}
+	return conf, nil
 }

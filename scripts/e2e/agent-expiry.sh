@@ -28,7 +28,7 @@ set -eu
 [ -n "${E2E_CLIENT_CERT_TTL:-}" ] || fail "E2E_CLIENT_CERT_TTL is unset -- this journey needs a short-lived certificate to see renewal_stalled and expiry inside a CI job; run stack.sh up with E2E_CLIENT_CERT_TTL set (e.g. 4m)"
 
 step "a throwaway canary is provisioned, and never given an agent to renew it"
-"$E2E_STACK" birdcage canary enrol --name "$E2E_CANARY_NAME-expiry" --lane "$E2E_CANARY_LANE" \
+"$E2E_STACK" birdcage canary enrol --address 192.0.2.20 --name "$E2E_CANARY_NAME-expiry" --lane "$E2E_CANARY_LANE" \
   | "$E2E_STACK" write-work expiry-enrol.txt \
   || fail "minting a throwaway enrolment session failed"
 

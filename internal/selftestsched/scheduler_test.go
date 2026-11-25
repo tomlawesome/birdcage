@@ -376,11 +376,14 @@ func TestMintForCanaryAddsSMBAndSNMPOnceReported(t *testing.T) {
 		wantSMB   bool
 		wantSNMP  bool
 	}{
-		{"neither reported", nil, nil, 12, false, false},
-		{"both up", &yes, &yes, 14, true, true},
-		{"both reported down", &no, &no, 14, true, true},
-		{"only smb reported", &yes, nil, 13, true, false},
-		{"only snmp reported", nil, &yes, 13, false, true},
+		// want is the profile's port count plus portscan and poisoner (and
+		// smb/snmp when reported); the count follows the profile because
+		// #141 slice 4 shrank it (no telnet, mysql, mssql, rdp, sip, tftp).
+		{"neither reported", nil, nil, 2, false, false},
+		{"both up", &yes, &yes, 4, true, true},
+		{"both reported down", &no, &no, 4, true, true},
+		{"only smb reported", &yes, nil, 3, true, false},
+		{"only snmp reported", nil, &yes, 3, false, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -406,8 +409,9 @@ func TestMintForCanaryAddsSMBAndSNMPOnceReported(t *testing.T) {
 				s.Tick(context.Background())
 
 				services := mintedTargetServices(t, database, "canary-a")
-				if len(services) != tc.want {
-					t.Fatalf("minted %d targets %v, want %d", len(services), services, tc.want)
+				want := tc.want + len(strings.Split(profile.Ports, ","))
+				if len(services) != want {
+					t.Fatalf("minted %d targets %v, want %d", len(services), services, want)
 				}
 				has := func(svc string) bool {
 					for _, x := range services {
@@ -936,11 +940,11 @@ func TestPendingRetryAddsSMBAndSNMPOnceReported(t *testing.T) {
 		wantSMB   bool
 		wantSNMP  bool
 	}{
-		{"neither reported", nil, nil, 12, false, false},
-		{"both up", &yes, &yes, 14, true, true},
-		{"both reported down", &no, &no, 14, true, true},
-		{"only smb reported down", &no, nil, 13, true, false},
-		{"only snmp reported", nil, &yes, 13, false, true},
+		{"neither reported", nil, nil, 2, false, false},
+		{"both up", &yes, &yes, 4, true, true},
+		{"both reported down", &no, &no, 4, true, true},
+		{"only smb reported down", &no, nil, 3, true, false},
+		{"only snmp reported", nil, &yes, 3, false, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -966,8 +970,9 @@ func TestPendingRetryAddsSMBAndSNMPOnceReported(t *testing.T) {
 				}
 
 				services := mintedTargetServices(t, database, "pending")
-				if len(services) != tc.want {
-					t.Fatalf("retry minted %d targets %v, want %d", len(services), services, tc.want)
+				want := tc.want + len(strings.Split(profile.Ports, ","))
+				if len(services) != want {
+					t.Fatalf("retry minted %d targets %v, want %d", len(services), services, want)
 				}
 				if hasService(services, "smb") != tc.wantSMB || hasService(services, "snmp") != tc.wantSNMP {
 					t.Errorf("smb=%v snmp=%v in %v, want smb=%v snmp=%v", hasService(services, "smb"), hasService(services, "snmp"), services, tc.wantSMB, tc.wantSNMP)
@@ -1011,11 +1016,79 @@ func TestScheduledAndPendingRetryMintTheSameTargets(t *testing.T) {
 		s.Tick(context.Background())
 
 		scheduled := mintedTargetServices(t, database, "registered")
-		if len(scheduled) != 14 {
-			t.Fatalf("scheduled targets = %d %v, want 14", len(scheduled), scheduled)
+		// profile ports + portscan, poisoner, smb and snmp.
+		if want := len(strings.Split(profile.Ports, ",")) + 4; len(scheduled) != want {
+			t.Fatalf("scheduled targets = %d %v, want %d", len(scheduled), scheduled, want)
 		}
 		if strings.Join(scheduled, ",") != strings.Join(retry, ",") {
 			t.Errorf("pending retry targets %v differ from scheduled targets %v", retry, scheduled)
+		}
+	})
+}
+
+// TestMintForCanaryWithOnlyFtpSshHttp (#141 slice 4): a canary registered
+// with 21,22,80 mints exactly ftp, http and ssh plus the two agent-own
+// detectors, and no telnet, mysql, mssql or rdp target.
+func TestMintForCanaryWithOnlyFtpSshHttp(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		insertHoneypotCanary(t, database, "canary-a", "21,22,80", "192.0.2.10")
+
+		now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+		s.Tick(context.Background())
+
+		got := strings.Join(mintedTargetServices(t, database, "canary-a"), ",")
+		if want := "ftp,http,poisoner,portscan,ssh"; got != want {
+			t.Fatalf("minted target services = %s, want %s", got, want)
+		}
+	})
+}
+
+// TestHoneypotProfilePortsDropTheSixLures (#141 slice 4): the default
+// honeypot profile no longer carries 23, 69, 1433, 3306, 3389 or 5060.
+func TestHoneypotProfilePortsDropTheSixLures(t *testing.T) {
+	profile, ok := agentkind.Lookup(agentkind.Honeypot)
+	if !ok {
+		t.Fatal("no honeypot profile")
+	}
+	for _, port := range strings.Split(profile.Ports, ",") {
+		switch port {
+		case "23", "69", "1433", "3306", "3389", "5060":
+			t.Errorf("honeypot profile ports %q still carry %s", profile.Ports, port)
+		}
+	}
+}
+
+// A canary enrolled before #141 (v0.1.0) holds the old ten-port list and no
+// persona fields beyond what migration 0033 defaults ('nas'). After the
+// upgrade the lure serves only the nas persona's ports (21, 22, 80), so the
+// self-test must follow the persona and not mint or probe the ports it no
+// longer serves -- telnet, mysql, mssql, rdp, sip, tftp -- which would fail
+// forever on a canary that is working.
+const preLureTenPorts = "21,22,23,69,80,1433,3306,3389,5060,6379"
+
+func TestSelfTestOfAPreLureCanaryOnlyTargetsThePersonaPorts(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		insertHoneypotCanary(t, database, "canary-old", preLureTenPorts, "192.0.2.10")
+		now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+		s.Tick(context.Background())
+
+		got := mintedTargetServices(t, database, "canary-old")
+		for _, svc := range got {
+			switch svc {
+			case "telnet", "mysql", "mssql", "rdp", "sip", "tftp", "redis":
+				t.Errorf("the nas persona does not serve %s, but a target was minted for it (minted: %s)", svc, strings.Join(got, ","))
+			}
+		}
+		if want := "ftp,http,poisoner,portscan,ssh"; strings.Join(got, ",") != want {
+			t.Errorf("minted targets = %s, want %s (the nas persona's ports plus the always-on checks)", strings.Join(got, ","), want)
 		}
 	})
 }

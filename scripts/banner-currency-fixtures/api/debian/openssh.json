@@ -1,0 +1,6 @@
+{"package": "openssh", "path": "openssh", "type": "package", "versions": [
+{"version": "1:9.2p1-2+deb12u7", "area": "main", "suites": ["bookworm", "bookworm-security"]},
+{"version": "1:10.0p1-7+deb13u3", "area": "main", "suites": ["trixie"]},
+{"version": "1:10.0p1-7+deb13u4", "area": "main", "suites": ["trixie-security"]},
+{"version": "1:10.2p1-1", "area": "main", "suites": ["sid", "forky"]}
+]}

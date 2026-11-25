@@ -27,12 +27,15 @@ function mount(
 
 describe('the four blocks', () => {
   it('draws the sentence, the line, the ledger, the thread and the facts', () => {
-    const { container } = mount('quiet')
+    // #141: the persona is one more row (two spans); the fixture predates it.
+    const { container } = mount('quiet', (input) => {
+      ;(input.page.facts as unknown as Record<string, unknown>).persona = 'nas'
+    })
     expect(container.querySelector('.hero')?.textContent).toBe('canary-iot is quiet, and answers when tested.')
     expect(screen.getByRole('img', { name: /canary-iot: its heartbeat/ })).toBeTruthy()
     expect(container.querySelectorAll('.strip .svc')).toHaveLength(4)
     expect(container.querySelectorAll('.thread .ev')).toHaveLength(6)
-    expect(container.querySelectorAll('.facts span')).toHaveLength(20)
+    expect(container.querySelectorAll('.facts span')).toHaveLength(22)
   })
 
   it('does not render the write pills until their routes exist (#228)', () => {

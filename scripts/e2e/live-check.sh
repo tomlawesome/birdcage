@@ -38,10 +38,10 @@
 #   LIVE_CHECK_BASE_IMAGE    local base for the tool images (default
 #                            node:26-trixie; must already be on this host)
 #   LIVE_CHECK_PLAYWRIGHT    directory holding the playwright and
-#                            playwright-core npm packages (v1.63 matches the
+#                            playwright-core npm packages (v1.65 matches the
 #                            image); default: the birdcage frontend's
 #   LIVE_CHECK_PW_IMAGE      the Playwright image (default
-#                            mcr.microsoft.com/playwright:v1.63.0-noble, pinned by digest)
+#                            mcr.microsoft.com/playwright:v1.65.1-noble, pinned by digest)
 #   LIVE_CHECK_KEEP_IMAGES=1 leave pulled and built images in place
 set -euo pipefail
 
@@ -52,9 +52,9 @@ ATTACK_DIR="$HERE/live-check"
 export E2E_PREFIX="${E2E_PREFIX:-birdcage-live}"
 OUT="${LIVE_CHECK_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/live-check.XXXXXX")}"
 BASE_IMAGE="${LIVE_CHECK_BASE_IMAGE:-node:26-trixie}"
-PW_IMAGE="${LIVE_CHECK_PW_IMAGE:-mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27}"
+PW_IMAGE="${LIVE_CHECK_PW_IMAGE:-mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579}"
 PW_MODULES="${LIVE_CHECK_PLAYWRIGHT:-$REPO_ROOT/frontend/node_modules}"
-[ -d "$PW_MODULES/playwright" ] || PW_MODULES="$HOME/projects/birdcage/frontend/node_modules"
+[ -d "$PW_MODULES/playwright" ] || { echo "live-check: playwright is not installed at $PW_MODULES (run npm ci in frontend/, or set LIVE_CHECK_PLAYWRIGHT)" >&2; exit 1; }
 
 HELPER_SRC="live-check-helper:local"
 CLIENT_IMAGE="live-check-smbclient:local"

@@ -447,6 +447,7 @@ lint:ci:
   script:
     - python3 scripts/ci-e2e-guard.py
     - scripts/ci-e2e-guard.test.sh
+    - scripts/banner-currency-check.test.sh
     # The same idea for the release stage (#90): the split that keeps one
     # job from both judging an artefact and shipping it is prose until
     # something fails red when it is undone.
@@ -569,7 +570,8 @@ test:release-scripts:
         scripts/image-tag-policy.test.sh \
         scripts/policy-version.test.sh \
         scripts/ci-ensure-image.test.sh \
-        scripts/ensure-cosign.test.sh; do
+        scripts/ensure-cosign.test.sh \
+        scripts/fetch-omv-source.test.sh; do
         echo "--- $suite"
         if bash "$suite"; then :; else failed="$failed $suite"; fi
       done
@@ -695,14 +697,13 @@ lint:static-scan:
 # 57a). Its own package (ci/knip), never in frontend/, so it is absent from
 # test:frontend's node_modules and cache. Locked install with no install
 # scripts, signatures and provenance checked, licences gated. No cache, no
-# variables, no job needs it, and the report is the only artefact. Report
-# only for now (allow_failure); a follow-up makes it blocking.
+# variables, no job needs it, and the report is the only artefact. Blocking:
+# any finding fails the job.
 lint:knip:
   stage: lint
   needs: [{job: release_readiness, optional: true}]
   image: $NODE_IMAGE
   <<: *static_gate
-  allow_failure: true
   timeout: 5m
   script:
     - (cd frontend && npm ci --ignore-scripts)
@@ -740,13 +741,15 @@ lint:squawk:
     expire_in: 30 days
     when: always
 
-# Semgrep CE (#199, owner decision 70a, 2026-11-20): report-only. Engine LGPL-2.1
+# Semgrep CE (#199, owner decision 70a, 2026-11-20): blocks on ERROR. Engine LGPL-2.1
 # on the official image pinned by digest. The p/golang and p/typescript rule
 # sets (Semgrep Rules License v1.0: internal use, no redistribution) are fetched
 # at run time, never vendored. Logged out: no `semgrep login`, no app token,
 # --metrics=off, no cache, and no job needs this one. Semgrep skips what .gitignore
-# lists (the Trivy cache dir, node_modules), and --exclude covers fixtures. The rc is kept with
-# `|| rc=$?` because GitLab scripts run under `set -e`.
+# lists (the Trivy cache dir, node_modules), and --exclude covers fixtures. The JSON report and log runs are
+# unfiltered and never decide the result; a separate `--severity ERROR --error`
+# run does, so findings below ERROR stay reported but do not fail the job. The
+# gate's rc is kept with `|| rc=$?` because GitLab scripts run under `set -e`.
 lint:semgrep:
   stage: lint
   needs: [{job: release_readiness, optional: true}]
@@ -754,13 +757,13 @@ lint:semgrep:
     name: $SEMGREP_IMAGE
     entrypoint: [""]
   <<: *static_gate
-  allow_failure: true
   timeout: 10m
   script:
     - mkdir -p semgrep-report
     - rc=0
-    - semgrep scan --metrics=off --config p/golang --config p/typescript --exclude node_modules --exclude testdata --exclude fixtures --exclude scan-fixtures --json --output semgrep-report/semgrep.json --error . || rc=$?
-    - semgrep scan --metrics=off --config p/golang --config p/typescript --exclude node_modules --exclude testdata --exclude fixtures --exclude scan-fixtures --error . || rc=$?
+    - semgrep scan --metrics=off --config p/golang --config p/typescript --exclude node_modules --exclude testdata --exclude fixtures --exclude scan-fixtures --json --output semgrep-report/semgrep.json .
+    - python3 -c "import json;[print(r['extra']['severity'],r['check_id'],'%s:%s'%(r['path'],r['start']['line'])) for r in json.load(open('semgrep-report/semgrep.json'))['results']]"
+    - semgrep scan --metrics=off --config p/golang --config p/typescript --exclude node_modules --exclude testdata --exclude fixtures --exclude scan-fixtures --severity ERROR --error --quiet . || rc=$?
     - exit ${rc:-0}
   artifacts:
     paths: [semgrep-report/]
@@ -888,6 +891,25 @@ audit:staleness:
     paths: [staleness-report.md]
     when: always
     expire_in: 90 days
+
+# #141 slice 5 (ADR-0019 decision 4): the lure personas pin banner versions
+# to a real Debian or Ubuntu package. scripts/banner-currency-check.py asks
+# sources.debian.org and Launchpad whether each pin is still its suite's
+# current version and the suite still supported; a lagging banner fails the
+# run so the pipeline list shows it (nothing is posted). Same arrangement as
+# audit:staleness: only a pipeline schedule whose description is exactly
+# `banner-currency` (monthly, on `dev`) runs it, the network call is never
+# made on a merge request, and the offline test runs in lint:ci. What to do
+# on a failure: docs/live-checks/README.md.
+audit:banner-currency:
+  stage: lint
+  image: $PYTHON_ALPINE_IMAGE
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $CI_PIPELINE_SCHEDULE_DESCRIPTION == "banner-currency"
+    - when: never
+  script:
+    - python3 scripts/banner-currency-check.py --personas build/opencanary/personas --suites scripts/banner-currency-suites.json
 
 # ---------------------------------------------------------------------------
 # TEST
@@ -2421,6 +2443,45 @@ e2e:snmp:
     - scripts/ci-ensure-image.sh "$HOLDER_BUILD_IMAGE" "$HOLDER_BUILD_DIGEST"
     - eval "$(scripts/e2e/stack.sh up)"
     - scripts/e2e/snmp.sh
+  after_script:
+    - scripts/e2e/stack.sh down
+
+# Issue #141 (slices 3 and 4, ADR-0019): the baked nas conf has no
+# listener on 23, 1433, 3306 or 3389 and the readiness check passes; the
+# same image started with the rendered server persona conf greets as
+# vsFTPd on 21 and OpenSSH 9.6 on 22 inside the compose network.
+e2e:persona:
+  stage: e2e
+  extends: .dind
+  <<: *gate
+  # build:images' dotenv names the tags this job points stack.sh at
+  # (#98), so the journey tests the bytes that would ship, not a second
+  # build of the same source.
+  needs:
+    - job: build:images
+      artifacts: true
+  # Runs five containers at once (the stack's four plus the server persona
+  # lure), using the images build:images already built.
+  variables:
+    E2E_PREFIX: birdcage-e2e-persona-$CI_JOB_ID
+    E2E_BIRDCAGE_IMAGE: $BIRDCAGE_BUILD_IMAGE
+    E2E_MOCKINGBIRD_IMAGE: $MOCKINGBIRD_BUILD_IMAGE
+    E2E_OPENCANARY_IMAGE: $OPENCANARY_BUILD_IMAGE
+    E2E_HOLDER_IMAGE: $HOLDER_BUILD_IMAGE
+  before_script:
+    - *dind_ready
+    # The scripts are bash (arrays, and `set -u` around optional
+    # variables); docker:29-cli ships busybox ash only.
+    - apk add --no-cache bash >/dev/null
+  script:
+    # This job's own daemon starts empty, so this pulls the images
+    # build:images pushed, by digest (#112).
+    - scripts/ci-ensure-image.sh "$BIRDCAGE_BUILD_IMAGE" "$BIRDCAGE_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$MOCKINGBIRD_BUILD_IMAGE" "$MOCKINGBIRD_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$OPENCANARY_BUILD_IMAGE" "$OPENCANARY_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$HOLDER_BUILD_IMAGE" "$HOLDER_BUILD_DIGEST"
+    - eval "$(scripts/e2e/stack.sh up)"
+    - scripts/e2e/persona.sh
   after_script:
     - scripts/e2e/stack.sh down
 

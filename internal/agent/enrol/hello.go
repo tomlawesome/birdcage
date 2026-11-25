@@ -26,6 +26,8 @@ type Hello struct {
 	WindowDeadline       time.Time
 	AdminApprovalAddress string
 	ReleaseAddress       string
+	// Persona is the lure persona chosen at enrol (#141).
+	Persona string
 }
 
 // wireHelloRequest mirrors internal/enrol's helloRequest field-for-field.
@@ -41,6 +43,7 @@ type wireHelloResponse struct {
 	WindowDeadline       string `json:"window_deadline"`
 	AdminApprovalAddress string `json:"admin_approval_address"`
 	ReleaseAddress       string `json:"release_address"`
+	Persona              string `json:"persona"`
 }
 
 // FirstContact posts token to baseURL's POST /enrol/hello ("The flow" step
@@ -138,6 +141,7 @@ func FirstContact(ctx context.Context, baseURL, pin, token string) (Hello, error
 			WindowDeadline:       deadline,
 			AdminApprovalAddress: out.AdminApprovalAddress,
 			ReleaseAddress:       out.ReleaseAddress,
+			Persona:              out.Persona,
 		}, nil
 	case http.StatusUnauthorized:
 		return Hello{}, ErrRefused
