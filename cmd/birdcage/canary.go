@@ -380,11 +380,12 @@ func runCanaryEnrol(args []string) error {
 			usage, agentkind.Honeypot, kind)
 	}
 	var openCanaryConf []byte
+	lureHostname := *hostnameFlag
+	if lureHostname == "" {
+		lureHostname = *name
+	}
 	if kind == agentkind.Honeypot {
-		hostname := *hostnameFlag
-		if hostname == "" {
-			hostname = *name
-		}
+		hostname := lureHostname
 		var rerr error
 		openCanaryConf, rerr = renderPersonaConf(*personaFlag, hostname, *addressFlag)
 		if rerr != nil {
@@ -495,6 +496,12 @@ func runCanaryEnrol(args []string) error {
 	raw, session, err := store.MintEnrolmentSessionWithPersona(ctx, tx, *name, *lane, kind, *personaFlag, bait, string(segment), smbLure, smbWorkgroupStored, smbSharesStored, now)
 	if err != nil {
 		return fmt.Errorf("mint enrolment session: %w", err)
+	}
+
+	if kind == agentkind.Honeypot {
+		if err := store.SetEnrolmentSessionLureIdentity(ctx, tx, session.ID, lureHostname, *addressFlag); err != nil {
+			return err
+		}
 	}
 
 	if _, err := audit.Append(ctx, tx, audit.Entry{

@@ -39,7 +39,12 @@ type Canary struct {
 	// Persona (#141, ADR-0019) is the lure persona chosen at enrol: the
 	// name of a file under build/opencanary/personas/. Empty on write
 	// means DefaultPersona.
-	Persona            string     `json:"persona"`
+	Persona string `json:"persona"`
+	// LureHostname and LureAddress (#141) are what the lure conf was
+	// rendered with at enrol, kept so an upgrade can render it again.
+	// Empty when none was recorded. Never serialised.
+	LureHostname       string     `json:"-"`
+	LureAddress        string     `json:"-"`
 	Ports              string     `json:"ports"` // display form, e.g. "ssh 22 · http 80 · smb 445"
 	HeartbeatIntervalS int        `json:"-"`
 	EnrolledAt         time.Time  `json:"-"`
@@ -562,10 +567,10 @@ func InsertCanary(ctx context.Context, database db.Conn, c Canary) error {
 		storedSMBShares = c.SMBShares
 	}
 	_, err := database.ExecContext(ctx, `
-		INSERT INTO agents (id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, registered_at, smb_lure, smb_workgroup, smb_shares)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO agents (id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, registered_at, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Name, c.Lane, string(c.Kind), persona, c.Ports, interval, c.EnrolledAt.UTC().Format(receivedAtLayout), registeredAt,
-		storedSMBLure, storedSMBWorkgroup, storedSMBShares)
+		storedSMBLure, storedSMBWorkgroup, storedSMBShares, nullIfEmpty(c.LureHostname), nullIfEmpty(c.LureAddress))
 	if err != nil {
 		return fmt.Errorf("insert canary: %w", err)
 	}
@@ -1067,4 +1072,12 @@ func hitsSinceByInstance(ctx context.Context, database *db.DB, now time.Time, ra
 		return nil, fmt.Errorf("iterate hits per instance: %w", err)
 	}
 	return hits, nil
+}
+
+// nullIfEmpty stores "" as NULL.
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

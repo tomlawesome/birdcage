@@ -68,7 +68,11 @@ type EnrolmentSession struct {
 	Kind agentkind.Kind
 	// Persona (#141) is the lure persona the operator chose at enrol,
 	// carried to Provision and to the agent's own enrol.
-	Persona              string
+	Persona string
+	// LureHostname and LureAddress (#141) are the hostname and address the
+	// lure conf was rendered with; see SetEnrolmentSessionLureIdentity.
+	LureHostname         string
+	LureAddress          string
 	CreatedAt            time.Time
 	FirstContactDeadline time.Time
 	BurnedAt             *time.Time
@@ -386,7 +390,7 @@ func FirstContact(ctx context.Context, database *db.DB, tokenHash string, now ti
 // by mistake.
 func ListEnrolmentSessions(ctx context.Context, database *db.DB) ([]EnrolmentSession, error) {
 	rows, err := database.QueryContext(ctx, `
-		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address
 		FROM enrolment_sessions
 		ORDER BY created_at`)
 	if err != nil {
@@ -412,7 +416,7 @@ func ListEnrolmentSessions(ctx context.Context, database *db.DB) ([]EnrolmentSes
 // row via conn, so FirstContact can run it inside its own transaction.
 func scanEnrolmentSessionByHash(ctx context.Context, conn db.Conn, tokenHash string) (EnrolmentSession, error) {
 	row := conn.QueryRowContext(ctx, `
-		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address
 		FROM enrolment_sessions
 		WHERE token_hash = ?`, tokenHash)
 	return scanEnrolmentSession(row)
@@ -430,7 +434,7 @@ func scanEnrolmentSessionByHash(ctx context.Context, conn db.Conn, tokenHash str
 // case wants.
 func scanEnrolmentSessionBySecretHash(ctx context.Context, conn db.Conn, secretHash string) (EnrolmentSession, error) {
 	row := conn.QueryRowContext(ctx, `
-		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address
 		FROM enrolment_sessions
 		WHERE enrolment_secret_hash = ? AND state = ?`, secretHash, string(EnrolmentStateContacted))
 	return scanEnrolmentSession(row)
@@ -454,8 +458,10 @@ func scanEnrolmentSession(row rowScanner) (EnrolmentSession, error) {
 		smbLure               *int
 		smbWorkgroup          *string
 		smbShares             *string
+		lureHostname          *string
+		lureAddress           *string
 	)
-	if err := row.Scan(&s.ID, &s.Name, &s.Lane, &kind, &s.Persona, &createdAt, &firstContactDeadline, &burnedAt, &windowDeadl, &state, &canaryID, &baitNames, &segmentProfile, &smbLure, &smbWorkgroup, &smbShares); err != nil {
+	if err := row.Scan(&s.ID, &s.Name, &s.Lane, &kind, &s.Persona, &createdAt, &firstContactDeadline, &burnedAt, &windowDeadl, &state, &canaryID, &baitNames, &segmentProfile, &smbLure, &smbWorkgroup, &smbShares, &lureHostname, &lureAddress); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return EnrolmentSession{}, ErrEnrolmentSessionNotFound
 		}
@@ -485,6 +491,12 @@ func scanEnrolmentSession(row rowScanner) (EnrolmentSession, error) {
 	if smbShares != nil {
 		s.SMBShares = *smbShares
 	}
+	if lureHostname != nil {
+		s.LureHostname = *lureHostname
+	}
+	if lureAddress != nil {
+		s.LureAddress = *lureAddress
+	}
 
 	var err error
 	if s.CreatedAt, err = time.Parse(receivedAtLayout, createdAt); err != nil {
@@ -508,4 +520,19 @@ func scanEnrolmentSession(row rowScanner) (EnrolmentSession, error) {
 		s.WindowDeadline = &parsed
 	}
 	return s, nil
+}
+
+// SetEnrolmentSessionLureIdentity records the hostname and address the
+// session's lure conf was rendered with (#141), on the same connection or
+// transaction that minted it. Provision copies them onto the canary.
+func SetEnrolmentSessionLureIdentity(ctx context.Context, conn db.Conn, sessionID, hostname, address string) error {
+	res, err := conn.ExecContext(ctx, `UPDATE enrolment_sessions SET lure_hostname = ?, lure_address = ? WHERE id = ?`,
+		nullIfEmpty(hostname), nullIfEmpty(address), sessionID)
+	if err != nil {
+		return fmt.Errorf("record lure identity: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("record lure identity: session %s not found", sessionID)
+	}
+	return nil
 }
