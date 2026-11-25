@@ -128,8 +128,14 @@ EDITS = [
         if request.method != b"POST":
             return None
         try:
+            # At most 64 KiB is read: Twisted spools a big body to a temp file
+            # and an unbounded read() would load all of it into memory. A
+            # longer body is not a login we can parse: a plain visit.
             request.content.seek(0)
-            call = json.loads(request.content.read().decode("utf-8"))
+            raw = request.content.read(65537)
+            if len(raw) > 65536:
+                return None
+            call = json.loads(raw.decode("utf-8"))
             if call["service"] != "Session" or call["method"] != "login":
                 return None
             params = call["params"]

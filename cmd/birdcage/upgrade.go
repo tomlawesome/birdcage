@@ -231,11 +231,15 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 			return err
 		}
 	}
+	reason := fmt.Sprintf("minted via CLI; single use, valid until %s; its window would cover agent builds %q and %q",
+		tok.ExpiresAt.Format(time.RFC3339), tok.FromVersion, tok.ToVersion)
+	if recordIdentity {
+		reason += fmt.Sprintf("; recorded lure identity hostname %q, address %q (--hostname, --address)", *hostnameFlag, *addressFlag)
+	}
 	if _, err := audit.Append(ctx, tx, audit.Entry{
 		Action: "canary.upgrade_token_minted",
 		Target: agentID,
-		Reason: fmt.Sprintf("minted via CLI; single use, valid until %s; its window would cover agent builds %q and %q",
-			tok.ExpiresAt.Format(time.RFC3339), tok.FromVersion, tok.ToVersion),
+		Reason: reason,
 		TriggeredBy: "cli",
 		CreatedAt:   now,
 	}); err != nil {
