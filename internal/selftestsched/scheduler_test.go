@@ -376,11 +376,14 @@ func TestMintForCanaryAddsSMBAndSNMPOnceReported(t *testing.T) {
 		wantSMB   bool
 		wantSNMP  bool
 	}{
-		{"neither reported", nil, nil, 12, false, false},
-		{"both up", &yes, &yes, 14, true, true},
-		{"both reported down", &no, &no, 14, true, true},
-		{"only smb reported", &yes, nil, 13, true, false},
-		{"only snmp reported", nil, &yes, 13, false, true},
+		// want is the profile's port count plus portscan and poisoner (and
+		// smb/snmp when reported); the count follows the profile because
+		// #141 slice 4 shrank it (no telnet, mysql, mssql, rdp, sip, tftp).
+		{"neither reported", nil, nil, 2, false, false},
+		{"both up", &yes, &yes, 4, true, true},
+		{"both reported down", &no, &no, 4, true, true},
+		{"only smb reported", &yes, nil, 3, true, false},
+		{"only snmp reported", nil, &yes, 3, false, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -406,8 +409,9 @@ func TestMintForCanaryAddsSMBAndSNMPOnceReported(t *testing.T) {
 				s.Tick(context.Background())
 
 				services := mintedTargetServices(t, database, "canary-a")
-				if len(services) != tc.want {
-					t.Fatalf("minted %d targets %v, want %d", len(services), services, tc.want)
+				want := tc.want + len(strings.Split(profile.Ports, ","))
+				if len(services) != want {
+					t.Fatalf("minted %d targets %v, want %d", len(services), services, want)
 				}
 				has := func(svc string) bool {
 					for _, x := range services {
@@ -1018,4 +1022,40 @@ func TestScheduledAndPendingRetryMintTheSameTargets(t *testing.T) {
 			t.Errorf("pending retry targets %v differ from scheduled targets %v", retry, scheduled)
 		}
 	})
+}
+
+// TestMintForCanaryWithOnlyFtpSshHttp (#141 slice 4): a canary registered
+// with 21,22,80 mints exactly ftp, http and ssh plus the two agent-own
+// detectors, and no telnet, mysql, mssql or rdp target.
+func TestMintForCanaryWithOnlyFtpSshHttp(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		insertHoneypotCanary(t, database, "canary-a", "21,22,80", "192.0.2.10")
+
+		now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+		s.Tick(context.Background())
+
+		got := strings.Join(mintedTargetServices(t, database, "canary-a"), ",")
+		if want := "ftp,http,poisoner,portscan,ssh"; got != want {
+			t.Fatalf("minted target services = %s, want %s", got, want)
+		}
+	})
+}
+
+// TestHoneypotProfilePortsDropTheSixLures (#141 slice 4): the default
+// honeypot profile no longer carries 23, 69, 1433, 3306, 3389 or 5060.
+func TestHoneypotProfilePortsDropTheSixLures(t *testing.T) {
+	profile, ok := agentkind.Lookup(agentkind.Honeypot)
+	if !ok {
+		t.Fatal("no honeypot profile")
+	}
+	for _, port := range strings.Split(profile.Ports, ",") {
+		switch port {
+		case "23", "69", "1433", "3306", "3389", "5060":
+			t.Errorf("honeypot profile ports %q still carry %s", profile.Ports, port)
+		}
+	}
 }
