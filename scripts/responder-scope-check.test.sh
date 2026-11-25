@@ -164,8 +164,8 @@ check "a missing .dind block makes the fingerprint fail" "$(tf fails fpq "$work/
 # `check` exit non-zero (an Owner's approval of F0 is on file, so a pass would be
 # a real hole, not a vacuous one).
 refuse() { # refuse <label> <yaml text appended after a blank line>
-  local n="r3-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')"
-  rm -rf "$work/$n"; cp -a "$base" "$work/$n"; printf '\n%s\n' "$2" >> "$work/$n/.gitlab-ci.yml"
+  local n; n="r3-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')"
+  rm -rf "${work:?}/$n"; cp -a "$base" "$work/$n"; printf '\n%s\n' "$2" >> "$work/$n/.gitlab-ci.yml"
   check "$1 makes the fingerprint fail" "$(tf fails fpq "$work/$n")" "still printed a fingerprint"
   Fa="$(fp "$work/$n")"; [ -n "$Fa" ] || Fa="$F0"   # approve whatever fingerprint is printed
   printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$Fa" > "$work/dnotes.json"
@@ -186,7 +186,7 @@ refuse "YAML that will not parse" $'bad: [unclosed\n  : : :'
 # duplicates nested inside a job, hashed or not
 refuse "a duplicate key nested in a hashed job" $'e2e:poisoner2:\n  script: [a]\n  script: [b]'
 rm -rf "$work/nestdup"; cp -a "$base" "$work/nestdup"
-sed -i '0,/^  stage: e2e$/s//  stage: e2e\n  stage: e2e/' "$work/nestdup/.gitlab-ci.yml"
+python3 -I -c 'import sys; p = sys.argv[1]; t = open(p).read(); open(p, "w").write(t.replace("\n  stage: e2e\n", "\n  stage: e2e\n  stage: e2e\n", 1))' "$work/nestdup/.gitlab-ci.yml"
 check "a duplicate key inside e2e:poisoner makes the fingerprint fail" "$(tf fails fpq "$work/nestdup")" "still printed a fingerprint"
 refuse "a duplicate key inside an unhashed job" $'other:job:\n  script: [a]\n  script: [b]'
 # a document that is not a mapping
@@ -269,7 +269,7 @@ check "ci/requirements-ci.txt pins pyyaml with a hash" \
 # edit_tree <name> <python-body>: a copy of the base tree whose .gitlab-ci.yml
 # text `s` is edited by the body.
 edit_tree() {
-  rm -rf "$work/$1"; cp -a "$base" "$work/$1"
+  rm -rf "${work:?}/$1"; cp -a "$base" "$work/$1"
   python3 - "$work/$1/.gitlab-ci.yml" "$2" <<'PY'
 import sys
 p, body = sys.argv[1], sys.argv[2]
@@ -281,7 +281,7 @@ open(p, "w").write(ns["s"])
 PY
 }
 refuse_edit() { # refuse_edit <label> <body>
-  local n="r4-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')"
+  local n; n="r4-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')"
   edit_tree "$n" "$2"
   check "$1 makes the fingerprint fail" "$(tf fails fpq "$work/$n")" "still printed a fingerprint"
   Fa="$(fp "$work/$n")"; [ -n "$Fa" ] || Fa="$F0"   # approve whatever fingerprint is printed

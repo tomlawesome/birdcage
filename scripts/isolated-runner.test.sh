@@ -152,7 +152,7 @@ esac
 exit 0
 STUB
 chmod +x "$work/dbin/docker"
-REF="registry.example.test/ai/birdcage-fixtures/example-image@sha256:$(printf '%064d' 1)"
+REF="registry.example.test/group/example-image@sha256:$(printf '%064d' 1)"
 TOKEN="fixture-token-not-real-123"
 fp() { # fp [VAR=val...]
   : > "$work/dlog"; : > "$work/stdin"
