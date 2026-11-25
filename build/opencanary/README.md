@@ -99,14 +99,14 @@ capability dropped, and none added back.
 | default seccomp | Left on, deliberately not `unconfined`. |
 | `--pids-limit 32` | A fork bomb in a compromised module cannot exhaust the host. OpenCanary itself never forks. |
 | `--memory 128m` | The same for memory. |
-| `--sysctl net.ipv4.ip_unprivileged_port_start=0` | Lets a non-root process bind 21, 22, 23, 80 and the rest without `CAP_NET_BIND_SERVICE` -- a namespace-wide floor, not a capability grant, so dropping every capability does not undo it. |
+| `--sysctl net.ipv4.ip_unprivileged_port_start=0` | Lets a non-root process bind 21, 22, 80 and the rest without `CAP_NET_BIND_SERVICE` -- a namespace-wide floor, not a capability grant, so dropping every capability does not undo it. |
 | `--tmpfs /var/tmp:size=8m` | The one path OpenCanary writes to at runtime (the SSH module's host key, regenerated every start) -- required, not optional; see below. |
 
 **Which capabilities are actually needed**, tested by running the image
 with `--cap-drop ALL` and nothing added back, alongside a real address
 holder and the sysctl above (2026-09-26, Docker 29.8.1 rootless): every
-module `opencanary.conf` enables -- including the seven bound to ports
-under 1024 -- started and bound its port. Nothing failed, so nothing was
+module the conf enabled at the time (ten, seven of them on ports
+under 1024; today's personas run fewer, below) started and bound its port. Nothing failed, so nothing was
 added back. Binding a low port needs `CAP_NET_BIND_SERVICE` or the
 sysctl above; with the sysctl set, ports stop being "privileged" for the
 whole namespace and the capability is not consulted at all. OpenCanary
@@ -155,10 +155,27 @@ mean waiting for birdcage to mint a command, deliver it and receive the
 answer, a multi-minute path where a local dial answers in the time one
 heartbeat takes.
 
+## Personas
+
+What the lure says it is lives in `build/opencanary/personas/` (#141,
+ADR-0019): `base.json` (the logger section, every module key, every
+module off) and one file per persona, `nas` (serves 21, 22, 80 and the
+SMB lure's 445) and `server` (adds redis on 6379, Apache and vsFTPd
+banners). Each persona file carries a `modelled_on` record naming the
+distro, suite, package versions, source URLs and the date checked.
+`birdcage persona render --persona <name> --hostname <h> --address <a>`
+prints the conf for one; the files are embedded in the birdcage binary.
+The baked `opencanary.conf` is the `nas` persona rendered with the
+placeholder hostname `canary-host` and address `192.0.2.1`, so an image run
+without a rendered file is still the default persona (a test keeps the two
+equal). Telnet, mysql, mssql, rdp, sip and tftp are off in every persona
+until Shrike (#178) can make them tell the truth, so the image `EXPOSE`s
+only 21, 22, 80 and 6379, and the agent's readiness dial expects only what
+the persona serves.
+
 ## Configuration
 
-Unchanged from before this split: `opencanary.conf` inside the image is
-the same file, and `docs/opencanary.md` is still the record of which
+`opencanary.conf` inside the image is the baked `nas` persona (above), and `docs/opencanary.md` is still the record of which
 parts of upstream this product relies on and which it routes round.
 `MOCKINGBIRD_LOG_PATH` and `MOCKINGBIRD_LISTEN` keep their pre-split
 names -- they are this image's side of a wire contract with the agent

@@ -9,8 +9,8 @@ record lives here.
 
 ## What we use
 
-- The emulated services and their log lines: ssh, telnet, ftp, http,
-  mysql, smb (the parse of `logdata`, `internal/store/visitor.go`
+- The emulated services and their log lines: ssh, ftp, http, redis
+  (telnet and mysql parse, but are off, below), smb (the parse of `logdata`, `internal/store/visitor.go`
   `triedFor`), portscan, snmp, vnc. The self-test grades of proof (#46)
   rest on those lines carrying the probe's marker. The http flags
   `log_unimplemented_method_requests` and `log_redirect_request` (both
@@ -19,6 +19,17 @@ record lives here.
   alerts.
 - The log file, tailed by the agent (`internal/agent/tailer`) with a
   saved position, so a canary restart loses nothing.
+
+## Modules switched off
+
+Telnet, mysql, mssql, rdp, sip and tftp are off in every lure persona and
+in the baked conf (ADR-0019, #141) until Shrike, our OpenCanary fork
+(#178), can make them tell the truth. The telnet module always sends
+Cisco IOS's login prompt; mysql only accepts a banner for MySQL 3 to 6 and
+mssql only SQL Server 2008 R2 to 2014, all out of support; and no real
+host runs ten unrelated services on one address, which is itself a tell.
+rdp, sip and tftp are off because no persona runs them. The `nas` persona
+serves 21, 22 and 80 (plus smb from the SMB lure); `server` adds redis.
 
 ## What we route round, and why
 

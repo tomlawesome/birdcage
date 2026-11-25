@@ -71,6 +71,20 @@ COPY build/opencanary/requirements.txt /tmp/requirements.txt
 # pip resolve that declared dependency and fail on its absence from the
 # lock (#101).
 RUN pip install --no-cache-dir --require-hashes --no-deps --target /opt/opencanary -r /tmp/requirements.txt
+# The server persona's http skin (ADR-0019, #141): the stock Apache2 Ubuntu
+# default page as a copy of the basicLogin skin's error pages with that
+# page as its index (and a redirect page for both persona skins, below). The page is vendored with its provenance and licence
+# (Apache-2.0) in build/opencanary/skins/apacheDefault/NOTICE.
+COPY build/opencanary/skins/apacheDefault/index.html /tmp/apacheDefault-index.html
+RUN skins=/opt/opencanary/opencanary/modules/data/http/skin \
+    && cp -r "$skins/basicLogin" "$skins/apacheDefault" \
+    && cp /tmp/apacheDefault-index.html "$skins/apacheDefault/index.html" \
+    && cp "$skins/nasLogin/redirect.html" "$skins/basicLogin/redirect.html" \
+    && cp "$skins/nasLogin/redirect.html" "$skins/apacheDefault/redirect.html"
+# basicLogin (the nas persona's skin) and apacheDefault ship no
+# redirect.html, which OpenCanary reads to answer GET / (it redirects to
+# /index.html and logs 3003), so without the two copies above GET / was an
+# HTTP 500 -- found by running the server persona in a container.
 # Directories the runtime user must own, made here because distroless has
 # no mkdir: this image's own log (mounted from the mockingbird-log
 # volume the agent also mounts, read-only, on its side) and /var/tmp,
@@ -118,11 +132,14 @@ ENV PYTHONPATH=/opt/opencanary \
     MOCKINGBIRD_LOG_PATH=/var/log/opencanary/opencanary.log \
     MOCKINGBIRD_LISTEN=127.0.0.1:9919
 VOLUME ["/var/log/opencanary"]
+# The union of the personas' OpenCanary ports (build/opencanary/personas/:
+# nas serves 21, 22 and 80; server adds redis on 6379). Telnet, mysql,
+# mssql, rdp, sip and tftp are off in every persona until Shrike (ADR-0019).
 # The services opencanary.conf enables by default. Unlike before this
 # split, nothing here belongs to the agent's own roads: 137, 161, 5353
 # and 5355/udp (the snmp and poisoner roads, #88/#86) are Go code
 # listening in the agent's own container, not an OpenCanary module, and
 # stay documented on build/mockingbird/Dockerfile instead.
-EXPOSE 21/tcp 22/tcp 23/tcp 69/udp 80/tcp 1433/tcp 3306/tcp 3389/tcp 5060/udp 6379/tcp
+EXPOSE 21/tcp 22/tcp 80/tcp 6379/tcp
 ENTRYPOINT ["/usr/bin/python3", "/opt/opencanary/bin/entrypoint.py"]
 CMD ["-noy", "/opt/opencanary/bin/opencanary.tac", "--pidfile="]
