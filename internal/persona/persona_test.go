@@ -98,10 +98,10 @@ func TestRenderNasBannersByteForByte(t *testing.T) {
 			t.Errorf("nas %s = %v, want true", key, conf[key])
 		}
 	}
-	// Until #178 delivers the OMV page the skin is basicLogin: never the
+	// Until #178 delivers the OMV page the skin is the nginx one (404 per skins_test.go): never the
 	// Synology page nasLogin, which is decided out.
-	if conf["http.skin"] != "basicLogin" {
-		t.Errorf("nas http.skin = %v, want basicLogin", conf["http.skin"])
+	if conf["http.skin"] == "nasLogin" || conf["http.skin"] == "basicLogin" || conf["http.skin"] == "" {
+		t.Errorf("nas http.skin = %v, want a skin of its own (not the Synology nasLogin, not Apache-shaped basicLogin): its 404 is nginx's, see skins_test.go", conf["http.skin"])
 	}
 	for _, key := range []string{"ftp.enabled", "http.enabled", "ssh.enabled"} {
 		if conf[key] != true {
