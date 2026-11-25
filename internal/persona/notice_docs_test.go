@@ -142,15 +142,18 @@ func TestPersonaE2EUsesThePinnedPlaywright(t *testing.T) {
 	if want == "" {
 		t.Fatal("no node_modules/playwright version in frontend/package-lock.json")
 	}
-	sh := read(t, "scripts/e2e/persona.sh")
-	m := regexp.MustCompile(`mcr\.microsoft\.com/playwright:v(\d+\.\d+\.\d+)`).FindStringSubmatch(sh)
-	if m == nil {
-		t.Fatal("persona.sh names no mcr.microsoft.com/playwright:vX.Y.Z image")
-	}
-	if m[1] != want {
-		t.Errorf("persona.sh's Playwright image is v%s but frontend/package-lock.json installs playwright %s", m[1], want)
-	}
-	if strings.Contains(sh, "projects/birdcage") {
-		t.Errorf("persona.sh falls back to another checkout (~/projects/birdcage)")
+	for _, f := range []string{"scripts/e2e/persona.sh", "scripts/e2e/live-check.sh"} {
+		sh := read(t, f)
+		m := regexp.MustCompile(`mcr\.microsoft\.com/playwright:v(\d+\.\d+\.\d+)-noble@sha256:[0-9a-f]{64}`).FindStringSubmatch(sh)
+		if m == nil {
+			t.Errorf("%s names no digest-pinned mcr.microsoft.com/playwright:vX.Y.Z image", f)
+			continue
+		}
+		if m[1] != want {
+			t.Errorf("%s's Playwright image is v%s but frontend/package-lock.json installs playwright %s", f, m[1], want)
+		}
+		if strings.Contains(sh, "projects/birdcage") {
+			t.Errorf("%s falls back to another checkout (~/projects/birdcage)", f)
+		}
 	}
 }
