@@ -121,7 +121,7 @@ class H(http.server.BaseHTTPRequestHandler):
         open(sent_file, "w").write(str(sent))
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 open(port_file, "w").write(str(srv.server_address[1]))
-srv.handle_request()
+srv.serve_forever()
 PY
 srv_pid=$!
 for _ in $(seq 1 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done

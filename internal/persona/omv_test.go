@@ -43,7 +43,7 @@ func TestImageBuildPinsTheOMVPackageByHash(t *testing.T) {
 	if !strings.Contains(df, omvDebSHA256) {
 		t.Errorf("Dockerfile does not pin the openmediavault_8.7.1-1_all.deb sha256 %s", omvDebSHA256)
 	}
-	for _, want := range []string{"fetch-omv-ui.sh", "omv-login-shim.js", "/usr/share/doc/omv-login-ui"} {
+	for _, want := range []string{"fetch-omv-ui.sh", "/usr/share/doc/omv-login-ui"} {
 		if !strings.Contains(df, want) {
 			t.Errorf("Dockerfile does not mention %s", want)
 		}
@@ -54,17 +54,18 @@ func TestImageBuildPinsTheOMVPackageByHash(t *testing.T) {
 	}
 }
 
-func TestLoginShimPassesTheAttemptOnAndKeepsOMVsFailure(t *testing.T) {
-	js := read(t, "build/opencanary/omv-login-shim.js")
-	for _, want := range []string{"/rpc.php", "/index.html", "username", "password", "Session"} {
-		if !strings.Contains(js, want) {
-			t.Errorf("omv-login-shim.js never mentions %q", want)
-		}
+// Round 3: there is no browser shim any more; /rpc.php logs the login
+// server-side and answers OMV's own failure body (persona.sh covers the
+// behaviour). Here: the shim is gone and the skin carries OMV's body.
+func TestNoLoginShimAndRpcCarriesOMVsFailure(t *testing.T) {
+	if _, err := os.Stat(filepath.Join(repoRoot, "build/opencanary/omv-login-shim.js")); err == nil {
+		t.Error("build/opencanary/omv-login-shim.js still exists: the page must load no script OMV does not ship")
 	}
-	// OMV's own failure response is shown by OMV's page, not painted by
-	// the shim: the shim must not carry the message or fake a status.
-	if strings.Contains(js, "Incorrect username or password") {
-		t.Error("omv-login-shim.js carries the failed-login text: the page must show OMV's own response")
+	if df := read(t, "build/opencanary/Dockerfile"); strings.Contains(df, "omv-login-shim") {
+		t.Error("Dockerfile still installs the login shim")
+	}
+	if body := read(t, "build/opencanary/skins/nginxDefault/rpc-login-error.json"); !strings.Contains(body, "Incorrect username or password.") {
+		t.Error("rpc-login-error.json lacks OMV's failed-login text")
 	}
 }
 
