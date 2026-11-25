@@ -497,6 +497,10 @@ func (s *Service) WrapWithAdmin(dashboard, admin http.Handler) http.Handler {
 	return s.wrap(dashboard, admin)
 }
 
+// BackgroundHeader marks a request the dashboard made by itself, not one a
+// person caused. A client that marks every request only times itself out sooner.
+const BackgroundHeader = "X-Birdcage-Background"
+
 func (s *Service) wrap(dashboard, admin http.Handler) http.Handler {
 	guarded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		check := func() bool { return s.gate.StillSignedIn(r) == nil }
@@ -513,7 +517,18 @@ func (s *Service) wrap(dashboard, admin http.Handler) http.Handler {
 		inner.Handle("/api/admin/", s.adminGuard(admin))
 	}
 	inner.Handle("/api/", guarded)
-	protected := s.gate.Protect(inner)
+	counted := s.gate.Protect(inner)
+	background := s.gate.ProtectBackground(inner)
+	// The dashboard marks the requests it makes by itself (the 30 s poll, the
+	// refresh a pushed event triggers); those apply Protect's rules but do not
+	// move the session's idle expiry (#190). Everything else counts as activity.
+	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(BackgroundHeader) == "1" {
+			background.ServeHTTP(w, r)
+			return
+		}
+		counted.ServeHTTP(w, r)
+	})
 
 	outer := http.NewServeMux()
 	outer.Handle("/api/", protected)

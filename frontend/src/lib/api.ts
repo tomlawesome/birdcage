@@ -258,8 +258,10 @@ async function isGate(res: Response): Promise<boolean> {
 /** GET a JSON read. A 401, or a 403 from one of gauntlet's gates, also
  * calls the onSignedOut handler (the session has ended, or the door has
  * a step to show), then throws as every other failure does. */
-export async function getJSON<T = any>(path: string): Promise<T> {
-  const res = await fetch(path)
+export async function getJSON<T = any>(path: string, background = false): Promise<T> {
+  // #190: a read the page makes by itself (the poll, a pushed event's
+  // refresh) is marked, so the server does not count it as activity.
+  const res = await fetch(path, background ? { headers: { 'X-Birdcage-Background': '1' } } : undefined)
   if (!res.ok) {
     if (res.status === 401 || (res.status === 403 && (await isGate(res)))) signedOutHandler()
     throw new ApiError(`${path}: ${res.status}`, res.status)
@@ -267,22 +269,22 @@ export async function getJSON<T = any>(path: string): Promise<T> {
   return (await res.json()) as T
 }
 
-export async function fetchCanaries(range: Range = '14d'): Promise<CanariesResponse> {
+export async function fetchCanaries(range: Range = '14d', background = false): Promise<CanariesResponse> {
   const scene = fixtureScene()
   if (scene) return (await loadFixture(scene)).canaries
-  return getJSON<CanariesResponse>(`/api/canaries?range=${range}`)
+  return getJSON<CanariesResponse>(`/api/canaries?range=${range}`, background)
 }
 
-export async function fetchVisitors(range: Range = '14d'): Promise<VisitorsResponse> {
+export async function fetchVisitors(range: Range = '14d', background = false): Promise<VisitorsResponse> {
   const scene = fixtureScene()
   if (scene) return (await loadFixture(scene)).visitors
-  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}`)
+  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}`, background)
 }
 
-export async function fetchTrace(range: Range = '14d'): Promise<TraceResponse> {
+export async function fetchTrace(range: Range = '14d', background = false): Promise<TraceResponse> {
   const scene = fixtureScene()
   if (scene) return (await loadFixture(scene)).trace
-  return getJSON<TraceResponse>(`/api/trace?range=${range}`)
+  return getJSON<TraceResponse>(`/api/trace?range=${range}`, background)
 }
 
 /** GET /api/history (issue #56), optionally narrowed to one canary. Takes
@@ -291,21 +293,21 @@ export async function fetchTrace(range: Range = '14d'): Promise<TraceResponse> {
  * and the history section disagree about what was on screen (issue #56
  * follow-up). A scene fixture without a history block answers as a
  * fleet with nothing recorded yet rather than failing the section. */
-export async function fetchHistory(range: Range = '14d', canary?: string): Promise<HistoryResponse> {
+export async function fetchHistory(range: Range = '14d', canary?: string, background = false): Promise<HistoryResponse> {
   const scene = fixtureScene()
   if (scene) {
     const fixture = await loadFixture(scene)
     return fixture.history ?? { range, since: fixture.trace.now, until: fixture.trace.now, periods: [], summary: [] }
   }
   const canaryParam = canary ? `&canary=${encodeURIComponent(canary)}` : ''
-  return getJSON<HistoryResponse>(`/api/history?range=${range}${canaryParam}`)
+  return getJSON<HistoryResponse>(`/api/history?range=${range}${canaryParam}`, background)
 }
 
 /** GET /api/mail (issue #55). Range-free, unlike every other read here:
  * "is the thing that wakes me up working" is not a question about a
  * window. A scene fixture without a mail block answers as an instance
  * with mail switched off. */
-export async function fetchMail(): Promise<MailStatus> {
+export async function fetchMail(background = false): Promise<MailStatus> {
   const scene = fixtureScene()
   if (scene) {
     const fixture = await loadFixture(scene)
@@ -320,7 +322,7 @@ export async function fetchMail(): Promise<MailStatus> {
       }
     )
   }
-  return getJSON<MailStatus>('/api/mail')
+  return getJSON<MailStatus>('/api/mail', background)
 }
 
 /** GET /api/canary (issue #118): one canary's own page -- the canary as
@@ -328,14 +330,14 @@ export async function fetchMail(): Promise<MailStatus> {
  * self-test run in the window. A fixture scene without a `canary` block,
  * or without this canary in it, throws the same ApiError a real 404
  * would, so the page draws its not-found line either way. */
-export async function fetchCanary(id: string, range: Range = '14d'): Promise<CanaryPageResponse> {
+export async function fetchCanary(id: string, range: Range = '14d', background = false): Promise<CanaryPageResponse> {
   const scene = fixtureScene()
   if (scene) {
     const page = (await loadFixture(scene)).canary?.[id]
     if (!page) throw new ApiError(`/api/canary?id=${id}: 404`, 404)
     return page
   }
-  return getJSON<CanaryPageResponse>(`/api/canary?id=${encodeURIComponent(id)}&range=${range}`)
+  return getJSON<CanaryPageResponse>(`/api/canary?id=${encodeURIComponent(id)}&range=${range}`, background)
 }
 
 /** GET /api/canaries/{id}/runs (ADR-0012 decision 11): a scanner's own
@@ -343,11 +345,11 @@ export async function fetchCanary(id: string, range: Range = '14d'): Promise<Can
  * without a `runs` block, or without this canary in it, answers as a
  * canary with no run history rather than failing the section: every
  * existing scene predates this endpoint. */
-export async function fetchCanaryRuns(id: string): Promise<RunsResponse> {
+export async function fetchCanaryRuns(id: string, background = false): Promise<RunsResponse> {
   const scene = fixtureScene()
   if (scene) {
     const runs = (await loadFixture(scene)).runs?.[id]
     return runs ?? { runs: [] }
   }
-  return getJSON<RunsResponse>(`/api/canaries/${encodeURIComponent(id)}/runs`)
+  return getJSON<RunsResponse>(`/api/canaries/${encodeURIComponent(id)}/runs`, background)
 }
