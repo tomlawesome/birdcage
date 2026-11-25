@@ -65,7 +65,38 @@ if [ "$got" != "$sha" ]; then
   echo "fetch-omv-ui.sh: sha256 of $deb is $got, want $sha" >&2; exit 1
 fi
 
-dpkg-deb -x "$deb" "$work/x" || { echo "fetch-omv-ui.sh: $deb is not a .deb" >&2; exit 1; }
+# A .deb is an ar archive holding data.tar.*. Python's stdlib reads it when the
+# member is plain, gzip, bzip2 or xz, so the CI job that runs this script's test
+# needs no dpkg-deb. OpenMediaVault's own package is zstd, which Python 3.13
+# cannot read: there dpkg-deb (present in the image build) does it.
+extract_py() {
+  python3 -I -c '
+import io, sys, tarfile
+deb, dest = sys.argv[1], sys.argv[2]
+raw = open(deb, "rb").read()
+if raw[:8] != b"!<arch>\n":
+    sys.exit(1)
+pos, data = 8, None
+while pos + 60 <= len(raw):
+    hdr = raw[pos:pos + 60]
+    name, size = hdr[:16].decode().strip().rstrip("/"), int(hdr[48:58])
+    if name.startswith("data.tar"):
+        data = (name, raw[pos + 60:pos + 60 + size])
+    pos += 60 + size + (size % 2)
+if data is None or data[0].endswith(".zst"):
+    sys.exit(1)
+with tarfile.open(fileobj=io.BytesIO(data[1])) as t:
+    t.extractall(dest, filter="data")
+' "$1" "$2" 2>/dev/null
+}
+if ! extract_py "$deb" "$work/x"; then
+  rm -rf "$work/x"
+  if command -v dpkg-deb >/dev/null 2>&1; then
+    dpkg-deb -x "$deb" "$work/x" 2>/dev/null || { echo "fetch-omv-ui.sh: $deb is not a .deb" >&2; exit 1; }
+  else
+    echo "fetch-omv-ui.sh: $deb is not a .deb (or is zstd and dpkg-deb is missing)" >&2; exit 1
+  fi
+fi
 ui="$work/x/var/www/openmediavault"
 [ -f "$ui/index.html" ] || { echo "fetch-omv-ui.sh: no web root in $deb" >&2; exit 1; }
 
