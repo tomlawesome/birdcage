@@ -28,7 +28,8 @@ set -eu
 . "$(dirname "$0")/journey.sh"
 
 SERVER="$E2E_PREFIX-persona-server"
-cleanup() { docker rm --force "$SERVER" >/dev/null 2>&1 || true; }
+SINK="$E2E_PREFIX-persona-sink"
+cleanup() { docker rm --force "$SERVER" "$SINK" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 closed() { # closed <host> <port>: nothing accepts a connection there
@@ -66,10 +67,24 @@ docker exec "$E2E_BIRDCAGE" /birdcage persona render --persona server \
 grep -q 'Ubuntu-3ubuntu13.20' "$conf" || fail "the rendered server conf has no Ubuntu ssh.version" "$E2E_BIRDCAGE"
 
 step "OpenCanary starts with the rendered server conf, inside the compose network"
-docker create --name "$SERVER" --network "$E2E_NET" --init \
+# OpenCanary posts every event to its webhook and refuses to start when
+# nothing answers it, so this lure gets a sink that answers 202 (the stack's
+# real agent listens only on the holder's loopback). The image's own Python
+# is the sink; no other image is needed.
+docker run -d --name "$SINK" --network "$E2E_NET" --entrypoint /usr/bin/python3 "$E2E_OPENCANARY_IMAGE_REF" -c '
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.send_response(202); self.send_header("Content-Length", "0"); self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(("0.0.0.0", 9919), H).serve_forever()
+' >/dev/null || fail "could not start the webhook sink" "$SINK"
+docker create --name "$SERVER" --network "$E2E_NET" --init -e "MOCKINGBIRD_LISTEN=$SINK:9919" \
   --sysctl net.ipv4.ip_unprivileged_port_start=0 \
   --cap-drop ALL --security-opt no-new-privileges --pids-limit 32 --memory 128m \
   "$E2E_OPENCANARY_IMAGE_REF" >/dev/null || fail "could not create the server persona container"
+chmod 644 "$conf"
 docker cp "$conf" "$SERVER:/etc/opencanaryd/opencanary.conf" \
   || fail "could not copy the rendered conf into the container" "$SERVER"
 rm -f "$conf"
