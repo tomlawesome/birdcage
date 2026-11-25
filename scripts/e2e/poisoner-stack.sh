@@ -154,9 +154,52 @@ apply_pin_file() {
   cat "$tmp" >"$conf" && rm -f "$tmp"
 }
 
-# apply-pin needs no stack and no E2E_* variables, so it is handled first.
+# The fixture's digest lives only in the pin's [image] section (a hashed
+# file), never in a CI variable, so nothing outside the fingerprint can move
+# it. pin_digest <pin-file> prints it, or fails unless there is exactly one.
+PIN_DEFAULT="$REPO_ROOT/scripts/testdata/responder-pin.txt"
+pin_digest() {
+  local pin="${1:-$PIN_DEFAULT}" line sec="" found="" n=0
+  [ -r "$pin" ] || { echo "poisoner-stack: cannot read the pin $pin, so there is no pinned digest" >&2; return 1; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "["*"]") sec="${line//[[:space:]]/}"; continue ;;
+    esac
+    if [ "$sec" = "[image]" ]; then
+      case "$line" in
+        digest*=*) n=$((n + 1)); found="${line#*=}"; found="${found#"${found%%[![:space:]]*}"}"; found="${found%"${found##*[![:space:]]}"}" ;;
+      esac
+    fi
+  done <"$pin"
+  [ "$n" = 1 ] || { echo "poisoner-stack: the pin $pin must hold exactly one digest line in [image], found $n" >&2; return 1; }
+  [[ "$found" =~ ^sha256:[0-9a-f]{64}$ ]] \
+    || { echo "poisoner-stack: the pinned digest '$found' is not sha256:<64 hex>" >&2; return 1; }
+  printf '%s\n' "$found"
+}
+
+# verify_digest <image-ref> [pin-file]: read-only. Passes only if one of the
+# image's RepoDigests ends with @<the pinned digest>.
+verify_digest() {
+  local ref="$1" pin="${2:-$PIN_DEFAULT}" want have line
+  want="$(pin_digest "$pin")" || return 1
+  have="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null)" \
+    || { echo "poisoner-stack: could not inspect $ref; pinned digest is $want" >&2; return 1; }
+  while IFS= read -r line; do
+    case "$line" in *"@$want") return 0 ;; esac
+  done <<<"$have"
+  echo "poisoner-stack: digest mismatch for $ref: pinned $want, image has: ${have:-none}" >&2
+  return 1
+}
+
+# apply-pin, verify-digest and pinned-ref need no stack and no E2E_*
+# variables, so they are handled first.
 case "${1:-}" in
   apply-pin) shift; apply_pin_file "$@"; exit $? ;;
+  verify-digest) shift; [ $# -ge 1 ] || { echo "usage: poisoner-stack.sh verify-digest <image-ref> [pin-file]" >&2; exit 2; }
+    verify_digest "$@"; exit $? ;;
+  # pinned-ref <registry>: the pull reference, taken from the pin.
+  pinned-ref) shift; [ $# -ge 1 ] || { echo "usage: poisoner-stack.sh pinned-ref <registry>" >&2; exit 2; }
+    d="$(pin_digest "${2:-}")" || exit 1; printf '%s/ai/birdcage-fixtures/poisoner-fixture@%s\n' "$1" "$d"; exit 0 ;;
 esac
 
 STATE_VOL="${E2E_PREFIX}-poisoner-state"
@@ -423,6 +466,8 @@ ensure_fixture() {
       log "$FIXTURE_IMAGE already present"
       ;;
   esac
+  # Whatever the reference, the bytes must be the digest the pin names.
+  verify_digest "$FIXTURE_IMAGE" || die "refusing: $FIXTURE_IMAGE is not the pinned fixture image"
 }
 
 # seal_network creates the fixture's network as --internal and refuses to go

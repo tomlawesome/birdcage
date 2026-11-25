@@ -39,6 +39,10 @@ FILES = (
 )
 CI = ".gitlab-ci.yml"
 BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".gate", ".dind_ready", "include")
+# Pipeline-wide keys: each can change what a job runs (BASH_ENV, hooks, rule
+# variables). default and workflow may be absent (hashed as null); variables
+# must be there.
+PIPELINE = ("default", "variables", "workflow")
 OWNER_LEVEL = 50
 MAX_REPLY = 1024 * 1024
 
@@ -82,6 +86,63 @@ def strict_loader(yaml):
     return Strict
 
 
+MERGE = "tag:yaml.org,2002:merge"
+
+
+def merge_sources(yaml, value):
+    if isinstance(value, yaml.MappingNode):
+        return [value]
+    if isinstance(value, yaml.SequenceNode) and all(isinstance(v, yaml.MappingNode) for v in value.value):
+        return list(value.value)
+    raise Refuse("a << that is not a mapping or a list of mappings (line %d of %s)" % (value.start_mark.line + 1, CI))
+
+
+def all_keys(yaml, node, stack=()):
+    """Every key a mapping node ends up with: its own and those it merges."""
+    if id(node) in stack:
+        raise Refuse("a << that merges a mapping into itself (line %d of %s)" % (node.start_mark.line + 1, CI))
+    keys = set()
+    for k, v in node.value:
+        if k.tag == MERGE:
+            for src in merge_sources(yaml, v):
+                keys |= all_keys(yaml, src, stack + (id(node),))
+        else:
+            keys.add(k.value)
+    return keys
+
+
+def check_merges(yaml, node, seen):
+    """In a mapping that is hashed, a << must lead and bring only keys the
+    mapping does not otherwise set: PyYAML and GitLab disagree on which value
+    wins in any other case, so neither reading is trusted."""
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, yaml.SequenceNode):
+        for v in node.value:
+            check_merges(yaml, v, seen)
+        return
+    if not isinstance(node, yaml.MappingNode):
+        return
+    explicit, merged = set(), set()
+    for k, v in node.value:
+        line = k.start_mark.line + 1
+        if k.tag == MERGE:
+            if explicit:
+                raise Refuse("a << after an explicit key (line %d of %s)" % (line, CI))
+            for src in merge_sources(yaml, v):
+                ks = all_keys(yaml, src)
+                if ks & merged:
+                    raise Refuse("two merged mappings set the same key (line %d of %s)" % (line, CI))
+                merged |= ks
+                check_merges(yaml, src, seen)
+        else:
+            if k.value in merged:
+                raise Refuse("the key %s is also brought in by a << (line %d of %s)" % (k.value, line, CI))
+            explicit.add(k.value)
+            check_merges(yaml, v, seen)
+
+
 def load_ci(root):
     try:
         import yaml
@@ -89,14 +150,27 @@ def load_ci(root):
         raise Refuse("PyYAML is not installed; failing closed")
     text = read_bytes(root, CI).decode("utf-8", "strict")
     try:
-        doc = yaml.load(text, Loader=strict_loader(yaml))
+        loader = strict_loader(yaml)(text)
+        try:
+            node = loader.get_single_node()
+            doc = loader.construct_document(node) if node is not None else None
+        finally:
+            loader.dispose()
     except Refuse:
         raise
     except Exception as e:  # yaml.YAMLError, constructor errors, anything else
         raise Refuse("%s does not parse as plain GitLab YAML (%s)" % (CI, type(e).__name__))
     if not isinstance(doc, dict) or not doc:
         raise Refuse("%s is not a non-empty mapping" % CI)
-    return doc
+    # Construction flattens << in place, so the merge checks read a second,
+    # untouched composition of the same text.
+    fresh = strict_loader(yaml)(text)
+    try:
+        top = fresh.get_single_node()
+    finally:
+        fresh.dispose()
+    nodes = {k.value: v for k, v in top.value if k.tag != MERGE}
+    return doc, nodes, yaml
 
 
 def plain(value):
@@ -142,12 +216,23 @@ def has_ref(value):
 
 
 def ci_digest_input(root):
-    doc = load_ci(root)
+    doc, nodes, yaml = load_ci(root)
+    seen = set()
+
+    def take(name):
+        if name in nodes:
+            check_merges(yaml, nodes[name], seen)
+        return doc[name]
+
     blocks = {}
     for key in BLOCKS:
         if key not in doc:
             raise Refuse("no %s key in %s" % (key, CI))
-        blocks[key] = doc[key]
+        blocks[key] = take(key)
+    for key in PIPELINE:
+        if key not in doc and key == "variables":
+            raise Refuse("no %s key in %s" % (key, CI))
+        blocks[key] = take(key) if key in doc else None
     refs, extends = set(), set()
     for v in blocks.values():
         walk(v, refs, extends)
@@ -157,7 +242,7 @@ def ci_digest_input(root):
         name = todo.pop()
         if name in templates or name in blocks or name not in doc:
             continue
-        templates[name] = doc[name]
+        templates[name] = take(name)
         more, ext2 = set(), set()
         walk(doc[name], more, ext2)
         refs |= more
@@ -167,7 +252,7 @@ def ci_digest_input(root):
         if name in doc:  # a target in an included file is not in this one
             if has_ref(doc[name]):
                 raise Refuse("the !reference target %s itself holds a !reference" % name)
-            targets[name] = doc[name]
+            targets[name] = take(name)
     payload = {"blocks": blocks, "extends": templates, "references": targets}
     return json.dumps(plain(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
                       allow_nan=False).encode()

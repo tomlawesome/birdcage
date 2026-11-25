@@ -479,9 +479,9 @@ lint:ci:
 # a masked, file-type CI variable holding a read-only project access token
 # (Reporter, read_api, with an expiry); without it the check fails closed.
 lint:fixture-scope:
+  <<: *static_gate
   stage: lint
   image: $PYTHON_ALPINE_IMAGE
-  <<: *static_gate
   needs: [{job: release_readiness, optional: true}]
   variables:
     GIT_DEPTH: "1"
@@ -2579,9 +2579,9 @@ e2e:portscan:
 # offered address" is therefore checked from the attacker's own side of the
 # wire, which is the only place that could disagree with our code.
 e2e:poisoner:
+  <<: *gate
   stage: e2e
   extends: .dind
-  <<: *gate
   # build:images' dotenv names the tags this job points stack.sh at
   # (#98), so the journey tests the bytes that would ship, not a second
   # build of the same source.
@@ -2605,9 +2605,6 @@ e2e:poisoner:
     # The pull uses this job's token, so the fixtures project must list
     # this project under its job-token permissions (#127).
     E2E_POISONER_FIXTURE_IMAGE: poisoner-fixture:pinned
-    # Responder v3.2.2.0, built and published once in the private fixtures
-    # project (#127). Move this digest to move the version -- the check.
-    E2E_POISONER_FIXTURE_DIGEST: $CI_REGISTRY/ai/birdcage-fixtures/poisoner-fixture@sha256:d57449276d70bd1209888c43d8bac274c7b50563fc8d85ad5498ed90ea7c7033
   before_script:
     - *dind_ready
     # The scripts are bash (arrays, and `set -u` around optional
@@ -2624,7 +2621,7 @@ e2e:poisoner:
     # The poisoner fixture is pulled by digest from the fixtures project
     # and tagged for the harness -- the same recovery pull the two build
     # images get above, which also does the registry login.
-    - scripts/ci-ensure-image.sh "$E2E_POISONER_FIXTURE_IMAGE" "$E2E_POISONER_FIXTURE_DIGEST"
+    - scripts/ci-ensure-image.sh "$E2E_POISONER_FIXTURE_IMAGE" "$(bash scripts/e2e/poisoner-stack.sh pinned-ref "$CI_REGISTRY")"
     # One command, one EXIT trap (#187): up, poisoner.sh, then
     # agent-settings.sh (issue #124: it reuses this same canary and fixture --
     # poisoner.sh has already proved the canary is baiting; this pushes a live
@@ -2632,7 +2629,25 @@ e2e:poisoner:
     # container, with no restart, rather than standing up a second
     # four-container stack for the same push), then down. The container and
     # its network are removed however it ends.
-    - scripts/e2e/poisoner-stack.sh run
+    # The stack runs under env -i with an explicit list, so nothing that
+    # build:images' dotenv or the project settings set (BASH_ENV, ENV, a
+    # replacement digest) reaches it; the fixture digest is the pin's alone.
+    - |
+      env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="$DOCKER_HOST" DOCKER_TLS_CERTDIR="$DOCKER_TLS_CERTDIR" \
+        DOCKER_TLS_VERIFY="$DOCKER_TLS_VERIFY" DOCKER_CERT_PATH="$DOCKER_CERT_PATH" \
+        CI_REGISTRY="$CI_REGISTRY" CI_REGISTRY_USER="$CI_REGISTRY_USER" CI_REGISTRY_PASSWORD="$CI_REGISTRY_PASSWORD" \
+        E2E_PREFIX="$E2E_PREFIX" E2E_STACK="$E2E_STACK" E2E_NET="$E2E_NET" E2E_BIRDCAGE="$E2E_BIRDCAGE" \
+        E2E_CANARY="$E2E_CANARY" E2E_HOLDER="$E2E_HOLDER" E2E_OPENCANARY="$E2E_OPENCANARY" \
+        E2E_OPENCANARY_IMAGE_REF="$E2E_OPENCANARY_IMAGE_REF" E2E_BACKEND="$E2E_BACKEND" \
+        E2E_DASHBOARD_MODE="$E2E_DASHBOARD_MODE" E2E_CLIENT_CERT_TTL="$E2E_CLIENT_CERT_TTL" \
+        E2E_CANARY_ID="$E2E_CANARY_ID" E2E_CANARY_NAME="$E2E_CANARY_NAME" E2E_CANARY_LANE="$E2E_CANARY_LANE" \
+        BIRDCAGE_URL="$BIRDCAGE_URL" BIRDCAGE_INGEST_URL="$BIRDCAGE_INGEST_URL" BIRDCAGE_ENROL_URL="$BIRDCAGE_ENROL_URL" \
+        E2E_BIRDCAGE_IMAGE="$E2E_BIRDCAGE_IMAGE" E2E_MOCKINGBIRD_IMAGE="$E2E_MOCKINGBIRD_IMAGE" \
+        E2E_OPENCANARY_IMAGE="$E2E_OPENCANARY_IMAGE" E2E_HOLDER_IMAGE="$E2E_HOLDER_IMAGE" \
+        E2E_POISONER_FIXTURE_IMAGE="$E2E_POISONER_FIXTURE_IMAGE" \
+        MOCKINGBIRD_BUILD_IMAGE="$MOCKINGBIRD_BUILD_IMAGE" MOCKINGBIRD_BUILD_DIGEST="$MOCKINGBIRD_BUILD_DIGEST" \
+        OPENCANARY_BUILD_IMAGE="$OPENCANARY_BUILD_IMAGE" OPENCANARY_BUILD_DIGEST="$OPENCANARY_BUILD_DIGEST" \
+        bash scripts/e2e/poisoner-stack.sh run
   after_script:
     # poisoner-stack.sh down first: it removes containers attached to the
     # network stack.sh down is about to remove, the same ordering

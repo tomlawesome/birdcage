@@ -58,7 +58,7 @@ Owner, 2026-09-24: attack tooling used by the e2e journeys -- Responder for
 mirror is public, and a ready-to-run recipe for a poisoner is not something
 this project publishes. Such a fixture is built, scanned and kept current in
 the private fixtures project on GitLab (`ai/birdcage-fixtures`, #127) and
-pulled here by digest; the pin in `.gitlab-ci.yml` is the whole of what lives
+pulled here by digest; the digest in `scripts/testdata/responder-pin.txt` (`[image]`) is the whole of what lives
 in this repository, and moving it is the version check. Never a Dockerfile,
 entrypoint or run recipe for such a tool here, not even under `build/e2e-*`.
 
