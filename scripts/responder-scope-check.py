@@ -7,21 +7,23 @@
 
 The fingerprint is a sha256 over whole files (poisoner-stack.sh, poisoner.sh,
 the pin, this script and responder-constraints.test.sh) and the .gitlab-ci.yml
-blocks e2e:poisoner, lint:fixture-scope, .dind and .gate, comments included.
-A block ends at the next top-level key. A missing file or block is an error.
+top-level keys e2e:poisoner, lint:fixture-scope, .dind, .gate, .dind_ready and
+include, read with a strict YAML parser (a duplicate or non-string key anywhere,
+an unknown tag, a missing key or a parse error is refused) and hashed as sorted
+JSON of what they mean, with the templates they extend and the local
+`!reference` targets they use. Comments and spelling do not count.
 
 `check` passes only when a note on the issue carries a line reading exactly
 `Approve responder scope <fingerprint>`, written by a user whose id is in the
 members list with access level 50 (Owner). No user id is kept in the
 repository. Live mode reads the token from the file named by
 $RESPONDER_SCOPE_TOKEN and refuses any reply over 1 MiB. Everything else,
-including every error, fails closed. Standard library only; python3 -I.
+including every error, fails closed. Standard library plus PyYAML (CI pins it with hashes); python3 -I.
 """
 import argparse
 import hashlib
 import json
 import os
-import re
 import sys
 import urllib.error
 import urllib.parse
@@ -36,7 +38,7 @@ FILES = (
     "scripts/responder-constraints.test.sh",
 )
 CI = ".gitlab-ci.yml"
-BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".gate", ".dind_ready")
+BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".gate", ".dind_ready", "include")
 OWNER_LEVEL = 50
 MAX_REPLY = 1024 * 1024
 
@@ -53,31 +55,122 @@ def read_bytes(root, rel):
         raise Refuse("cannot read %s: %s" % (rel, e.strerror))
 
 
-TOP_KEY = re.compile(r"""^(?:"([^"]*)"|'([^']*)'|([^\s#'"].*?))\s*:(?:\s|$)""")
+class Ref(list):
+    """A GitLab `!reference [job, key...]` marker."""
 
 
-def top_key(line):
-    """The key of a column-0 YAML line, quotes removed, or None."""
-    if not line or line[0] in " \t#-":
-        return None
-    m = TOP_KEY.match(line)
-    if not m:
-        return None
-    return next(g for g in m.groups() if g is not None)
+def strict_loader(yaml):
+    """A SafeLoader that refuses what could hide a change: a duplicate or
+    non-string key anywhere (checked on the raw node pairs, before merge keys
+    are flattened, so a `<<` override stays legal), and any tag but
+    !reference."""
+    class Strict(yaml.SafeLoader):
+        def construct_mapping(self, node, deep=False):
+            seen = set()
+            for key_node, _ in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    continue
+                if not isinstance(key_node, yaml.ScalarNode) or key_node.tag != "tag:yaml.org,2002:str":
+                    raise Refuse("a key that is not a plain string at line %d of %s" % (key_node.start_mark.line + 1, CI))
+                if key_node.value in seen:
+                    raise Refuse("the key %s appears twice in one mapping (line %d of %s)" % (
+                        key_node.value, key_node.start_mark.line + 1, CI))
+                seen.add(key_node.value)
+            return super().construct_mapping(node, deep)
+
+    Strict.add_constructor("!reference", lambda loader, node: Ref(loader.construct_sequence(node, deep=True)))
+    return Strict
 
 
-def block(lines, key):
-    out, inside = [], False
-    for ln in lines:
-        if ln and ln[0] not in " \t#":
-            inside = top_key(ln) == key
-        if inside:
-            out.append(ln)
-    if not out:
-        raise Refuse("no %s block in %s" % (key, CI))
-    while out and (not out[-1].strip() or out[-1][0] == "#"):
-        out.pop()  # trailing comments belong to the next key
-    return "\n".join(out).encode() + b"\n"
+def load_ci(root):
+    try:
+        import yaml
+    except ImportError:
+        raise Refuse("PyYAML is not installed; failing closed")
+    text = read_bytes(root, CI).decode("utf-8", "strict")
+    try:
+        doc = yaml.load(text, Loader=strict_loader(yaml))
+    except Refuse:
+        raise
+    except Exception as e:  # yaml.YAMLError, constructor errors, anything else
+        raise Refuse("%s does not parse as plain GitLab YAML (%s)" % (CI, type(e).__name__))
+    if not isinstance(doc, dict) or not doc:
+        raise Refuse("%s is not a non-empty mapping" % CI)
+    return doc
+
+
+def plain(value):
+    """JSON-safe copy of a parsed value; refuses anything else."""
+    if isinstance(value, Ref):
+        return {"!reference": [plain(v) for v in value]}
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float) and value == value and value not in (float("inf"), float("-inf")):
+        return value
+    raise Refuse("a value of type %s in %s cannot be fingerprinted" % (type(value).__name__, CI))
+
+
+def walk(value, refs, extends):
+    if isinstance(value, Ref):
+        if value and isinstance(value[0], str):
+            refs.add(value[0])
+        return
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k == "extends":
+                for name in (v if isinstance(v, list) else [v]):
+                    if isinstance(name, str):
+                        extends.add(name)
+            walk(v, refs, extends)
+    elif isinstance(value, list):
+        for v in value:
+            walk(v, refs, extends)
+
+
+def has_ref(value):
+    if isinstance(value, Ref):
+        return True
+    if isinstance(value, dict):
+        return any(has_ref(v) for v in value.values())
+    if isinstance(value, list):
+        return any(has_ref(v) for v in value)
+    return False
+
+
+def ci_digest_input(root):
+    doc = load_ci(root)
+    blocks = {}
+    for key in BLOCKS:
+        if key not in doc:
+            raise Refuse("no %s key in %s" % (key, CI))
+        blocks[key] = doc[key]
+    refs, extends = set(), set()
+    for v in blocks.values():
+        walk(v, refs, extends)
+    templates = {}
+    todo = sorted(extends)
+    while todo:
+        name = todo.pop()
+        if name in templates or name in blocks or name not in doc:
+            continue
+        templates[name] = doc[name]
+        more, ext2 = set(), set()
+        walk(doc[name], more, ext2)
+        refs |= more
+        todo.extend(sorted(ext2))
+    targets = {}
+    for name in sorted(refs):
+        if name in doc:  # a target in an included file is not in this one
+            if has_ref(doc[name]):
+                raise Refuse("the !reference target %s itself holds a !reference" % name)
+            targets[name] = doc[name]
+    payload = {"blocks": blocks, "extends": templates, "references": targets}
+    return json.dumps(plain(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                      allow_nan=False).encode()
 
 
 def fingerprint(root):
@@ -86,14 +179,9 @@ def fingerprint(root):
         data = read_bytes(root, rel)
         digest.update(("[file %s %d]\n" % (rel, len(data))).encode())
         digest.update(data)
-    lines = read_bytes(root, CI).decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
-    keys = [top_key(ln) for ln in lines]
-    for key in BLOCKS:
-        if keys.count(key) > 1:
-            raise Refuse("the key %s appears %d times in %s; a duplicate can hide a change" % (key, keys.count(key), CI))
-        data = block(lines, key)
-        digest.update(("[block %s %d]\n" % (key, len(data))).encode())
-        digest.update(data)
+    data = ci_digest_input(root)
+    digest.update(("[ci %d]\n" % len(data)).encode())
+    digest.update(data)
     return digest.hexdigest()
 
 

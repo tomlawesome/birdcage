@@ -60,7 +60,10 @@ apply_pin_file() {
   [ -s "$conf" ] || { echo "poisoner-stack: $conf is missing or empty" >&2; return 1; }
   [ -r "$pin" ] || { echo "poisoner-stack: cannot read the pin file $pin" >&2; return 1; }
   local -a psec=() pkey=() pval=() seen=()
-  local out line sec="" inpin=0 k v n i t
+  local SERVERS_OFF="SQL QUIC RDP Kerberos FTP POP SMTP IMAP HTTPS DNS LDAP DCERPC WINRM SNMP MQTT MYSQL DHCPv6"
+  local SERVERS_ON="SMB HTTP"
+  local KEEP_SWITCHES="MDNS LLMNR NBTNS AutoIgnoreAfterSuccess CaptureMultipleCredentials CaptureMultipleHashFromSameHost"
+  local hit want out line sec="" inpin=0 k v n i t
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line%$'\r'}"
     t="${line#"${line%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"
@@ -88,12 +91,33 @@ apply_pin_file() {
     else
       case "$t" in ""|"#"*|";"*) ;; *=*)
         k="${t%%=*}"; k="${k%"${k##*[![:space:]]}"}"
+        hit=0
         for ((i = 0; i < ${#pkey[@]}; i++)); do
           if [ "$sec" = "${psec[i]}" ] && [ "$k" = "${pkey[i]}" ]; then
             line="$k = ${pval[i]}"; [ -n "${pval[i]}" ] || line="$k ="
-            seen[i]=$((seen[i] + 1))
+            seen[i]=$((seen[i] + 1)); hit=1
           fi
-        done ;;
+        done
+        # Only SMB and HTTP run (#187): every other server switch in
+        # [Responder Core] ends Off, and an on/off key this list does not
+        # know (a server a newer Responder added) stops the stack until the
+        # list, and so the scope, is approved again.
+        if [ "$hit" = 0 ] && [ "$sec" = "Responder Core" ]; then
+          v="${t#*=}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"
+          want=""
+          case " $SERVERS_OFF " in *" $k "*) want=Off ;; esac
+          case " $SERVERS_ON " in *" $k "*) want=On ;; esac
+          if [ -n "$want" ]; then
+            line="$k = $want"; psec+=("$sec"); pkey+=("$k"); pval+=("$want"); seen+=(1)
+          else
+            case " $KEEP_SWITCHES " in *" $k "*) ;; *)
+              case "$v" in [Oo][Nn]|[Oo][Ff][Ff])
+                echo "poisoner-stack: unknown on/off key '$k' in [Responder Core] of $conf; a new switch needs the scope approved again; nothing was changed" >&2
+                rm -f "$tmp"; return 1 ;;
+              esac ;;
+            esac
+          fi
+        fi ;;
       esac
     fi
     printf '%s\n' "$line" >>"$tmp"

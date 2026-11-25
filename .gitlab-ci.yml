@@ -485,6 +485,9 @@ lint:fixture-scope:
   needs: [{job: release_readiness, optional: true}]
   variables:
     GIT_DEPTH: "1"
+  before_script:
+    # PyYAML, pinned with hashes, reads .gitlab-ci.yml strictly.
+    - 'pip install --quiet --require-hashes --only-binary :all: -r ci/requirements-ci.txt'
   script:
     - python3 -I scripts/responder-scope-check.py check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all"
 
