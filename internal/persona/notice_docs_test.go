@@ -56,9 +56,7 @@ func TestNoticeSaysWhereTheSourceIsAndWhatWeChanged(t *testing.T) {
 func TestEnrolmentDocExamplesCarryTheLureFlags(t *testing.T) {
 	doc := read(t, "docs/enrolment.md")
 	var blocks []string
-	for _, b := range strings.Split(doc, "```")[1:] {
-		blocks = append(blocks, b)
-	}
+	blocks = append(blocks, strings.Split(doc, "```")[1:]...)
 	seen := 0
 	for n := 1; n < len(blocks); n += 2 { // odd chunks are inside a fence
 		block := strings.ReplaceAll(blocks[n-1], "\\\n", " ")
@@ -108,7 +106,7 @@ func TestImageBuildShipsTheOMVSourceArchive(t *testing.T) {
 		t.Errorf("Dockerfile does not run scripts/fetch-omv-source.sh")
 	}
 	if !regexp.MustCompile(`/usr/share/doc/omv-login-ui/?[^\n]*openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90\.tar\.gz|openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90\.tar\.gz[^\n]*/usr/share/doc/omv-login-ui`).MatchString(strings.ReplaceAll(df, "\\\n", " ")) &&
-		!(strings.Contains(df, "/usr/share/doc/omv-login-ui") && strings.Contains(df, "openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90")) {
+		(!strings.Contains(df, "/usr/share/doc/omv-login-ui") || !strings.Contains(df, "openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90")) {
 		t.Errorf("Dockerfile does not put openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz under /usr/share/doc/omv-login-ui/")
 	}
 	ci := read(t, ".gitlab-ci.yml")
