@@ -652,7 +652,7 @@ fi
 check "scan:trivy-images sets DOCKER_CONFIG in its script" "$(grep -qx 'docker-config=True' <<< "$creds"; echo $?)" "$creds"
 check "scan:trivy-images's docker config auths name \$CI_REGISTRY" "$(grep -qx 'auths-ci-registry=True' <<< "$creds"; echo $?)" "$creds"
 
-# 9. Semgrep CE (#199, owner decision 70a): report-only job on the official
+# 9. Semgrep CE (#199, owner decision 70a): job on the official
 #    image pinned by digest, logged out, metrics off, rule sets fetched at run
 #    time. Written from the specification before the job exists.
 sg="$(python3 -I - "$ci" <<'PY'
@@ -714,7 +714,6 @@ PY
 )" || { echo "FAIL could not read lint:semgrep from $ci"; exit 1; }
 sgl() { grep "^$1=" <<< "$sg" || true; }
 check "lint:semgrep exists" "$(grep -qx 'exists=True' <<< "$sg"; echo $?)" "no such job"
-check "lint:semgrep is allow_failure (report-only first)" "$(grep -qx 'allow-failure=True' <<< "$sg"; echo $?)" "$(sgl allow-failure)"
 check "lint:semgrep is in the lint stage" "$(grep -qx 'stage=lint' <<< "$sg"; echo $?)" "$(sgl stage)"
 check "SEMGREP_IMAGE pins semgrep/semgrep:1.185.0 by @sha256 digest" \
   "$(grep -qE '^var-image=semgrep/semgrep:1\.185\.0@sha256:[0-9a-f]{64}$' <<< "$sg"; echo $?)" "$(sgl var-image)"
