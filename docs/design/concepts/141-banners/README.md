@@ -253,4 +253,15 @@ it is noted for #174 only.
 
 ## Owner verdicts
 
-(none yet)
+Owner, 2026-11-25, each the recommendation:
+
+- **88b** -- Direction B: a persona per canary, chosen at enrol, `nas`
+  the default.
+- **89a** -- The NAS persona is modelled on OpenMediaVault 8 on Debian 13.
+- **90a** -- Lures that can only lie with an end-of-life version or a
+  contradictory prompt (telnet, mysql, mssql) are off until Shrike can
+  make them honest.
+- **91a** -- Banner currency is a monthly scheduled live-check against
+  the Debian and Ubuntu package APIs.
+
+Recorded in ADR-0019.
