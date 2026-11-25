@@ -56,8 +56,13 @@ OPENCANARY="${E2E_PREFIX}-poisoner-opencanary"
 # canary.
 HOLDER_IMAGE=""
 FIXTURE="${E2E_PREFIX}-poisoner-fixture"
-# Never built here and never removed by `down`: the pulled fixture is
-# left for the next run, the same as the two images stack.sh pulls.
+# The fixture's own sealed network (#187, owner 96a): created --internal, so
+# nothing on it has a route out, and verified so before anything attack-shaped
+# starts. It is never E2E_NET, which may be routable.
+NET="${E2E_PREFIX}-poisoner-net"
+# Never built here and never removed by `down`: the pulled image is
+# left for the next run, the same as the two images stack.sh pulls. The
+# container and its network are removed on exit (#187 item 5).
 FIXTURE_IMAGE="${E2E_POISONER_FIXTURE_IMAGE:-}"
 
 # The bait names this journey enrols the canary with. Two names in a
@@ -279,21 +284,69 @@ wait_for_line() { # wait_for_line <container> <substring>
   die "$container never reported '$substring'"
 }
 
-# ensure_fixture pulls the fixture image if it is not already present.
+# ensure_fixture makes the fixture image present, by digest only (#187).
 # It is never built here: the fixtures project builds, scans and
 # publishes it, and this repository -- whose mirror is public -- carries
 # only the digest. In CI, scripts/ci-ensure-image.sh has already pulled
-# and tagged it before this runs, so this is the developer's path.
+# it by digest and tagged it for the harness, so a tag-only reference is
+# accepted only when that image is already local; a tag is never pulled,
+# because a tag can move.
 ensure_fixture() {
   [ -n "$FIXTURE_IMAGE" ] \
     || die "set E2E_POISONER_FIXTURE_IMAGE to the fixtures project's poisoner-fixture image (docs/testing.md, Attack-tool fixtures)"
-  if docker image inspect "$FIXTURE_IMAGE" >/dev/null 2>&1; then
-    log "$FIXTURE_IMAGE already present"
-    return 0
-  fi
-  log "pulling $FIXTURE_IMAGE"
-  docker pull -q "$FIXTURE_IMAGE" >/dev/null \
-    || die "pulling $FIXTURE_IMAGE failed -- log in to the fixtures registry first"
+  case "$FIXTURE_IMAGE" in
+    *@sha256:*)
+      log "pulling $FIXTURE_IMAGE"
+      docker pull -q "$FIXTURE_IMAGE" >/dev/null \
+        || die "pulling $FIXTURE_IMAGE failed -- log in to the fixtures registry first"
+      ;;
+    *)
+      docker image inspect "$FIXTURE_IMAGE" >/dev/null 2>&1 \
+        || die "refusing: $FIXTURE_IMAGE is not local, and a tag is never pulled -- use the digest reference (docs/testing.md, Attack-tool fixtures)"
+      log "$FIXTURE_IMAGE already present"
+      ;;
+  esac
+}
+
+# seal_network creates the fixture's network as --internal and refuses to go
+# on unless Docker says it is (live-check.sh's own check, #187 item 3).
+seal_network() {
+  docker network create --internal "$NET" >/dev/null || die "creating network $NET failed"
+  [ "$(docker network inspect --format '{{.Internal}}' "$NET")" = true ] \
+    || die "$NET is not an --internal network; refusing to start the fixture on a routable one"
+}
+
+# write_conf writes the pinned Responder config to a host file mounted
+# read-only into the container. It is the [config] section of
+# scripts/testdata/responder-pin.txt, byte for byte what
+# scripts/responder-constraints.test.sh compares (#187 item 7); changing any
+# line is a scope change that needs the owner's note on #187.
+write_conf() {
+  CONF="$(mktemp)" || die "could not create the fixture config file"
+  chmod 0644 "$CONF"
+  cat >"$CONF" <<'CONFEOF'
+[Responder Core]
+SQL = Off
+SMB = On
+RDP = Off
+Kerberos = Off
+FTP = Off
+POP = Off
+SMTP = Off
+IMAP = Off
+HTTP = On
+HTTPS = Off
+DNS = Off
+LDAP = Off
+DCERPC = Off
+WINRM = Off
+SNMP = Off
+MQTT = Off
+RespondTo = 192.0.2.20
+RespondToName =
+DontRespondTo =
+DontRespondToName =
+CONFEOF
 }
 
 up() {
@@ -302,8 +355,12 @@ up() {
     && [ -n "${E2E_HOLDER:-}" ] && [ -n "${E2E_OPENCANARY_IMAGE_REF:-}" ] \
     || die "E2E_STACK/E2E_NET/E2E_BIRDCAGE/E2E_CANARY/E2E_HOLDER/E2E_OPENCANARY_IMAGE_REF unset -- run: eval \"\$(scripts/e2e/stack.sh up)\" first"
   down >/dev/null 2>&1 || true
+  # Whatever fails from here on, the fixture and its network go (#187 item 5).
+  trap on_exit EXIT
 
   ensure_fixture
+  seal_network
+  write_conf
 
   HOLDER_IMAGE="$(docker inspect --format '{{.Config.Image}}' "$E2E_HOLDER")" \
     || die "could not read the image $E2E_HOLDER is running"
@@ -316,17 +373,21 @@ up() {
   # The fixture first, and listening, before the canary can ask anything:
   # a bait query that goes out before the poisoner is up gets the silence
   # a clean segment gives, which is the pass this journey is not testing.
-  docker run --detach --name "$FIXTURE" --network "$E2E_NET" --init \
-    --memory 512m --cpus 1.0 \
-    "$FIXTURE_IMAGE" >/dev/null || die "starting $FIXTURE failed"
+  # The exact invocation is pinned in scripts/testdata/responder-pin.txt.
+  docker run --detach --name "$FIXTURE" --network "$NET" --init --memory 512m --cpus 1.0 -v "$CONF:/opt/responder/Responder.conf:ro" --entrypoint sh "$FIXTURE_IMAGE" -c 'cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v' >/dev/null \
+    || die "starting $FIXTURE failed"
   wait_for_line "$FIXTURE" "Listening for events..."
 
   start_holder
+  # The canary shares this holder's network namespace; joining the sealed
+  # network is how its bait reaches the fixture and nothing else does.
+  docker network connect "$NET" "$HOLDER" >/dev/null || die "joining $HOLDER to $NET failed"
   enrol "$CANARY_NAME" "$CANARY_LANE" poisoner-enrol-output.txt
   run poisoner-enrol-output.txt "$CANARY" "$HOLDER" "$STATE_VOL" "$LOG_VOL"
   run_opencanary poisoner-enrol-output.txt "$OPENCANARY" "$HOLDER" "$LOG_VOL"
   CANARY_ID="$(wait_for_provision "$CANARY_NAME" "$CANARY")"
   wait_for_line "$CANARY" "poisoner detection active"
+  UP_OK=1
 
   cat <<EOF
 export POISONER_CANARY=$CANARY
@@ -335,6 +396,15 @@ export POISONER_HOLDER=$HOLDER
 export POISONER_OPENCANARY=$OPENCANARY
 export POISONER_FIXTURE=$FIXTURE
 EOF
+}
+
+# on_exit is the EXIT trap of `up`: a start that did not finish removes the
+# container and network at once. A finished one is left for the journey and
+# removed by `down` (the job's after_script, which runs on success and on
+# failure alike).
+on_exit() {
+  [ "${UP_OK:-0}" = 1 ] || down >/dev/null 2>&1 || true
+  [ -z "${CONF:-}" ] || rm -f "$CONF"
 }
 
 down() {
@@ -346,6 +416,7 @@ down() {
   for vol in "$STATE_VOL" "$LOG_VOL"; do
     docker volume rm --force "$vol" >/dev/null 2>&1 || true
   done
+  docker network rm "$NET" >/dev/null 2>&1 || true
 }
 
 case "${1:-}" in

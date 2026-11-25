@@ -62,6 +62,35 @@ pulled here by digest; the pin in `.gitlab-ci.yml` is the whole of what lives
 in this repository, and moving it is the version check. Never a Dockerfile,
 entrypoint or run recipe for such a tool here, not even under `build/e2e-*`.
 
+**Responder v3.2.2.0 is approved by the owner (96a, 2026-11-25, #187) for
+defensive testing only**: the `e2e:poisoner` journey, which checks that
+birdcage's poisoner detector (#86) catches it. Nothing else may use it. Each
+constraint is a check that fails the pipeline
+(`scripts/responder-constraints.test.sh`), not a comment:
+
+- No tracked file but the digest pin builds, fetches, vendors or configures it.
+- It is pulled only by digest from the private fixtures registry: no tag, no
+  other registry, no build here.
+- It runs only on an internal network the journey creates for it (no route
+  out), with no host network, no published ports and no extra capabilities.
+  `scripts/e2e/poisoner-stack.sh` refuses to start it otherwise.
+- Only `e2e:poisoner` references it.
+- The container and the network are removed on exit, on success and on failure.
+- Only the SMB and HTTP servers are on, `RespondTo` is the test canary's
+  address alone, and it binds one named interface. Its command line and config
+  are pinned in `scripts/testdata/responder-pin.txt`; any difference fails CI.
+
+The approval covers this version; moving the digest to another version is a
+reviewed change. Anything that widens what Responder does or where it runs
+(command line, config, network, job, digest or version) is a scope change and
+needs the owner's own note on #187 (97a) carrying the sha256 fingerprint of the
+pinned scope. `lint:fixture-scope` (`scripts/responder-scope-check.py`)
+computes the fingerprint and fails the pipeline unless a note by the owner's
+GitLab account, matched by numeric user id, carries it. Agents post as Claude,
+so none can approve a scope change. The check reads #187 with a read-only
+project access token held as a masked, file-type CI variable, and fails closed
+without it.
+
 ## Coverage is a ratchet, not a target
 
 Coverage is measured on every merge request and never allowed to fall.

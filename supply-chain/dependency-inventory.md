@@ -405,7 +405,7 @@ review's brief:
 | 201 | `postgresql-client (apt package)` | unpinned -- `apt-get install -y postgresql-client` in `test:go` | Unverified -- Debian's current package version wasn't checked this session. | PostgreSQL Licence | direct | PostgreSQL Global Development Group, packaged by Debian | moderate (established, purpose-fit, not mainstream-scale) | CI/release-only -- fetched at build/test/release time, never shipped | Predates the rule -- not individually recorded |
 | 202 | `pyyaml (pip package)` | `pyyaml==6.0.3` with hashes in `ci/requirements-ci.txt`, every CI `pip install` (#181, #234) | 6.0.3 (PyPI JSON API, verified). | MIT | direct | PyYAML community | moderate (established, purpose-fit, not mainstream-scale) | CI/release-only -- fetched at build/test/release time, never shipped | Predates the rule -- not individually recorded |
 | 203 | `bash (apk package)` | unpinned -- `apk add --no-cache bash` in `lint:ci` and every `e2e:*` job | Unverified -- Alpine's current package version wasn't checked this session. | GPL-3.0-or-later (GNU project; not confirmed against a registry API this session). | direct | GNU Project, packaged by Alpine | moderate (established, purpose-fit, not mainstream-scale) | CI/release-only -- fetched at build/test/release time, never shipped | Predates the rule -- not individually recorded |
-| 220 | `Responder` (fixture image, `$CI_REGISTRY/ai/birdcage-fixtures/poisoner-fixture` on the project's GitLab, pulled by digest) | the `E2E_POISONER_FIXTURE_DIGEST` pin in `.gitlab-ci.yml` (`e2e:poisoner`), published once by the fixtures project (#127) and pulled by digest | v3.2.2.0 is the newest upstream tag (verified 2026-09-24 via `git ls-remote --tags https://github.com/lgandx/Responder`); the fixtures project records which tag its image was built from, and moving the digest here is the version check. | GPL-3.0 | direct | Laurent Gaffie (lgandx); image built, scanned and published by the private `ai/birdcage-fixtures` project | high (the reference LLMNR/NBT-NS/mDNS poisoner; what #86 exists to catch) | CI-only -- `e2e:poisoner`'s sibling container, pulled by `scripts/ci-ensure-image.sh`, never built here and never in any shipped image | Directed by the coordinator for #86 slice C as CI-only; **the owner has not individually approved it** -- see "What needs the owner's attention". Owner, 2026-09-24 (#86, 45b): built once in the private fixtures project, never in this repository |
+| 220 | `Responder` (fixture image, `$CI_REGISTRY/ai/birdcage-fixtures/poisoner-fixture` on the project's GitLab, pulled by digest) | the `E2E_POISONER_FIXTURE_DIGEST` pin in `.gitlab-ci.yml` (`e2e:poisoner`), published once by the fixtures project (#127) and pulled by digest | v3.2.2.0, checked on the fixtures project, which records which tag its image was built from; moving the digest here is a reviewed change and the version check. | GPL-3.0 | direct | Laurent Gaffie (lgandx); image built, scanned and published by the private `ai/birdcage-fixtures` project | high (the reference LLMNR/NBT-NS/mDNS poisoner; what #86 exists to catch) | CI-only -- `e2e:poisoner`'s sibling container, pulled by `scripts/ci-ensure-image.sh`, never built here and never in any shipped image | **Approved by the owner (96a, 2026-11-25, #187) for defensive testing only**, in `e2e:poisoner` and nowhere else: pulled by digest from the private registry, run only on a sealed `--internal` network with no host network, published ports or extra capabilities, removed on exit, only the SMB and HTTP servers on, `RespondTo` limited to the test canary, command line and config pinned in `scripts/testdata/responder-pin.txt`. A change of scope needs the owner's own note on #187 (97a), checked by CI against a fingerprint of the pinned scope. Built once in the private fixtures project, never in this repository (owner, 2026-09-24, #86, 45b) |
 | 221 | `debian:trixie-slim` (base of `build/e2e-samba` and `build/e2e-snmp`) | trixie-slim (floating minor) | Unverified -- Debian's current point release wasn't checked this session; the tag is floating, so "latest" and "pinned" are the same moving target. | Mixed, Debian main (DFSG-free) | direct | Debian project, Docker Official Images | very high (mainstream, widely deployed) | CI-only -- journey fixture image, never shipped | Predates the rule -- recorded here because the fixtures' packages were not; the Responder fixture no longer uses it in this repository (#127) |
 
 ### G. GitHub Actions, `.github/workflows/*.yml` (CodeQL + dependency review mirror only -- GitLab is where the gate actually runs)
@@ -506,10 +506,9 @@ stage (row 230); section B includes `qrcode-generator` (row 231).
 
 | Status | Rows |
 |---|---|
-| Approved, with issue number | 21 (`github.com/tomlawesome/gauntlet` #8, row 232; `golang.org/x/net`+`x/sys` #65; `go-imap/v2`+`go-msgauth` #54; `@vitest/coverage-v8` #74; `grype` #108; `samba-server` #87; `golang.org/x/vuln` #51; `gitleaks` #28; `git` in birdcage's build stage #8, row 230; `qrcode-generator` #8, row 231; `python3` in the release jobs #158, row 229; `actionlint`, `zizmor`, `ruff`, `shellcheck` #199, rows 246-249; `trivy` #199, row 250; `knip` #200, row 251; `squawk-cli` #199, row 252; `semgrep` #199, row 253) |
+| Approved, with issue number | 22 (`Responder` #187, row 220, defensive testing only; `github.com/tomlawesome/gauntlet` #8, row 232; `golang.org/x/net`+`x/sys` #65; `go-imap/v2`+`go-msgauth` #54; `@vitest/coverage-v8` #74; `grype` #108; `samba-server` #87; `golang.org/x/vuln` #51; `gitleaks` #28; `git` in birdcage's build stage #8, row 230; `qrcode-generator` #8, row 231; `python3` in the release jobs #158, row 229; `actionlint`, `zizmor`, `ruff`, `shellcheck` #199, rows 246-249; `trivy` #199, row 250; `knip` #200, row 251; `squawk-cli` #199, row 252; `semgrep` #199, row 253) |
 | Predates the rule -- flagged on #73, owner decision pending | 2 (`github.com/jackc/pgx/v5`, `modernc.org/sqlite`) |
 | Predates the rule -- not individually recorded | 51 (every other **direct** dependency, including `debian:trixie-slim`, row 221, and holder's/nightjar's golang build stages, rows 227-228) |
-| Newly added, not yet approved -- see "What needs the owner's attention" | 1 (`Responder`, row 220) |
 | Runtime feed, not a dependency | 1 (Grype's vulnerability database, row 219) |
 | n/a -- transitive | 176 |
 
@@ -518,23 +517,20 @@ landed `build/nightjar/Dockerfile`, the manifest this row was waiting on.
 
 ## What needs the owner's attention
 
-**A new third party, CI-only, not individually approved:** `Responder`
-(row 220), GPL-3.0, built from upstream v3.2.2.0. It runs in a sibling
-container in `e2e:poisoner` and is never linked into or copied into any
-shipped image -- the same footing as `grype`, which the owner did approve
-explicitly (the ledger above, #108). Two things worth a decision:
-
-- The owner's rule is "no third-party module without the owner's explicit
-  approval". This was added on the coordinator's direction for #86 slice C,
-  which is not the owner's approval. It needs either that approval or a
-  recorded exception.
+**Approved for defensive testing only:** `Responder` (row 220), GPL-3.0,
+v3.2.2.0. Owner, 2026-11-25 (#187, 96a): "it must ONLY be used for defensive
+testing", strictly constrained and as tightly limited in scope as possible;
+a change of scope needs the owner's own note on #187 (97a). It runs in a
+sibling container in `e2e:poisoner` only and is never linked into or copied
+into any shipped image. `docs/testing.md` ("Attack-tool fixtures") holds the
+constraints and the CI checks that enforce them.
 - Where it is built. The owner ruled on 2026-09-24 (#86, decision 45b)
   that attack tooling is never built in this repository, whose mirror is
   public: the image is built, scanned and published once by the private
   `ai/birdcage-fixtures` project (#127) and this repository only pins its
   digest. The first build was published on 2026-09-24 and scanned before
   release (findings below). There is no published upstream image to pin
-  instead: `lgandx/responder` does not exist on Docker Hub (checked
+  instead: no upstream image exists on Docker Hub (checked
   2026-09-24) and Debian does not package it.
 - Scan of the published image (grype, 2026-09-24): 8 Critical, 82 High,
   86 Medium, all in Debian base packages, not the tool. Every Critical is
