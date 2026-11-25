@@ -469,6 +469,23 @@ lint:ci:
     - python3 scripts/go-fetch-guard.py
     - scripts/go-fetch-guard.test.sh
 
+# The pinned fixture scope needs the owner's own note (#187, owner 97a): the
+# check hashes the pin file, the e2e:poisoner job and the network lines of its
+# stack script, and fails unless a note on #187 by the owner's GitLab account
+# (matched by numeric user id, never by name) carries that fingerprint. Agents
+# post as Claude, so none can approve a scope change. RESPONDER_SCOPE_TOKEN is
+# a masked, file-type CI variable holding a read-only project access token
+# (Reporter, read_api, with an expiry); without it the check fails closed.
+lint:fixture-scope:
+  stage: lint
+  image: $PYTHON_ALPINE_IMAGE
+  <<: *static_gate
+  needs: [{job: release_readiness, optional: true}]
+  variables:
+    GIT_DEPTH: "1"
+  script:
+    - python3 -I scripts/responder-scope-check.py check --root . --owner-id 2 --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes"
+
 # ---------------------------------------------------------------------------
 # Every scripts/*.test.sh, in one job (#100). Before this, three of the
 # thirteen suites ran anywhere: the two guard suites in lint:ci and the pip
