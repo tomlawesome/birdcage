@@ -760,7 +760,7 @@ lint:semgrep:
     - mkdir -p semgrep-report
     - rc=0
     - semgrep scan --metrics=off --config p/golang --config p/typescript --exclude node_modules --exclude testdata --exclude fixtures --exclude scan-fixtures --json --output semgrep-report/semgrep.json .
-    - semgrep scan --metrics=off --config p/golang --config p/typescript --exclude node_modules --exclude testdata --exclude fixtures --exclude scan-fixtures .
+    - python3 -c "import json;[print(r['extra']['severity'],r['check_id'],'%s:%s'%(r['path'],r['start']['line'])) for r in json.load(open('semgrep-report/semgrep.json'))['results']]"
     - semgrep scan --metrics=off --config p/golang --config p/typescript --exclude node_modules --exclude testdata --exclude fixtures --exclude scan-fixtures --severity ERROR --error --quiet . || rc=$?
     - exit ${rc:-0}
   artifacts:
