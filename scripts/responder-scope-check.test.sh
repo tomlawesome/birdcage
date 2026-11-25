@@ -1,23 +1,34 @@
 #!/usr/bin/env bash
-# Tests for scripts/responder-scope-check.py (#187, owner 97a): a change to the
-# pinned Responder scope passes only if the owner's own note on #187 carries
-# the scope's sha256 fingerprint. Offline: notes come from fixture JSON, and
-# the one live-mode case points at a closed local port. Nothing here uses the
-# network.
+# Tests for scripts/responder-scope-check.py (#187, owner 97a, review round 1
+# items 3 and 4): a change to the pinned Responder scope passes only if a
+# project Owner's own note on #187 carries `Approve responder scope <fp>` on a
+# line of its own. Offline: notes and members come from fixture JSON; the only
+# sockets are loopback ones for the live-mode cases. Nothing leaves the host.
 #
 # Interface this suite fixes (the builder implements it):
 #   responder-scope-check.py fingerprint --root DIR
-#       prints the 64-hex sha256 of the pinned scope under DIR: the pin file
-#       scripts/testdata/responder-pin.txt (command line and config), the
-#       e2e:poisoner job block and the E2E_POISONER_FIXTURE_DIGEST pin in
-#       .gitlab-ci.yml, and the network lines of scripts/e2e/poisoner-stack.sh
-#   responder-scope-check.py check --root DIR --owner-id ID --notes-file F.json
-#       exit 0 only if some note in F (GitLab notes API list) has author.id
-#       == ID and a body containing the fingerprint exactly
-#   responder-scope-check.py check --root DIR --owner-id ID --api-url URL
-#       live mode: reads the token from the file named by $RESPONDER_SCOPE_TOKEN
-#       (a file-type CI variable); no token, an empty token, any HTTP or
-#       network error, or a non-list reply all exit non-zero (fail closed)
+#       prints the 64-hex sha256 over WHOLE files and blocks under DIR:
+#         scripts/e2e/poisoner-stack.sh, scripts/e2e/poisoner.sh,
+#         scripts/testdata/responder-pin.txt, scripts/responder-scope-check.py,
+#         scripts/responder-constraints.test.sh (every byte), and the
+#         .gitlab-ci.yml blocks for e2e:poisoner, lint:fixture-scope, .dind
+#         and .gate (every line, comments included). A block ends at the next
+#         top-level key -- a column-0 comment inside it does not end it. Any
+#         one-byte change to a covered file or block changes the fingerprint;
+#         a change to any other block does not. A missing covered file or
+#         block exits non-zero.
+#   responder-scope-check.py check --root DIR --notes-file N.json --members-file M.json
+#       exit 0 only if some note in N (GitLab notes list) was written by a
+#       user who is in M (GitLab members list: objects with id and
+#       access_level) with access_level 50 (Owner), matched by numeric id, and
+#       whose body has a line that is exactly `Approve responder scope <fp>`
+#       (surrounding whitespace and a trailing CR allowed; nothing else on the
+#       line: not quoted, not negated, not lower-cased).
+#   responder-scope-check.py check --root DIR --api-url NOTES_URL --members-url MEMBERS_URL
+#       live mode: token from the file named by $RESPONDER_SCOPE_TOKEN. No
+#       token, an empty token, any HTTP or network error, a non-list reply or
+#       a reply over 1 MiB (either URL) all exit non-zero (fail closed).
+#   There is no --owner-id and no user id anywhere in the repository.
 # Runs in lint:scripts (every scripts/*.test.sh).
 set -uo pipefail
 
@@ -25,7 +36,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$here/.." && pwd)"
 tool="$repo_root/scripts/responder-scope-check.py"
 pass=0; fail=0
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+work="$(mktemp -d)"
+srv_pid=""
+cleanup() { [ -z "$srv_pid" ] || kill "$srv_pid" 2>/dev/null; rm -rf "$work"; }
+trap cleanup EXIT
 
 check() { # name, ok(0/1), detail
   if [ "$2" -eq 0 ]; then pass=$((pass + 1)); echo "ok   $1"
@@ -37,22 +51,29 @@ tf() { if "$@"; then echo 0; else echo 1; fi; }
 fails() { [ -f "$tool" ] || return 1; ! "$@"; }
 # run the tool with a clean environment and python in isolated mode
 tool() { env -i PATH="$PATH" HOME="$work" "$@" ; }
+fpq() { tool python3 -I "$tool" fingerprint --root "$1" >/dev/null 2>&1; }
 fp() { tool python3 -I "$tool" fingerprint --root "$1" 2>/dev/null; }
-chk() { # chk <root> <notes> [env...]
-  local root="$1" notes="$2"; shift 2
-  tool "$@" python3 -I "$tool" check --root "$root" --owner-id 4242 --notes-file "$notes" >/dev/null 2>&1
+chk() { # chk <root> <notes> <members> [env...]
+  local root="$1" notes="$2" members="$3"; shift 3
+  tool "$@" python3 -I "$tool" check --root "$root" --notes-file "$notes" --members-file "$members" >/dev/null 2>&1
 }
 
 check "the scope check script exists" "$(tf [ -f "$tool" ])" "scripts/responder-scope-check.py is missing"
 
-# A scoped tree: the real files, plus a network line so every scoped file
-# has something to change.
+# ---- no hard-coded owner id (item 3) ------------------------------------------
+check "the scope check keeps no owner id" \
+  "$(tf bash -c '! grep -qiE "owner[-_]id" "$1"' _ "$tool")" "scripts/responder-scope-check.py still mentions an owner id"
+check "the lint:fixture-scope job passes no --owner-id" \
+  "$(tf bash -c '! sed -n "/^lint:fixture-scope:/,/^[^ #]/p" "$1/.gitlab-ci.yml" | grep -qiE "owner[-_]id|--owner"' _ "$repo_root")" "the job names an owner id"
+check "the lint:fixture-scope job reads the members from the API" \
+  "$(tf bash -c 'sed -n "/^lint:fixture-scope:/,/^[^ #]/p" "$1/.gitlab-ci.yml" | grep -q -e "--members-url"' _ "$repo_root")" "no --members-url in the job"
+
+# ---- a scoped tree: the real covered files ------------------------------------
+FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh"
 base="$work/base"
 mkdir -p "$base/scripts/e2e" "$base/scripts/testdata"
 cp "$repo_root/.gitlab-ci.yml" "$base/"
-cp "$repo_root/scripts/e2e/poisoner-stack.sh" "$base/scripts/e2e/"
-cp "$repo_root/scripts/testdata/responder-pin.txt" "$base/scripts/testdata/"
-printf '\ndocker network create --internal "${E2E_PREFIX}-poisoner-net" >/dev/null\n' >> "$base/scripts/e2e/poisoner-stack.sh"
+for f in $FILES; do cp "$repo_root/$f" "$base/$f"; done
 
 F0="$(fp "$base")"
 check "the fingerprint is 64 lower-case hex" "$(tf bash -c '[[ "$1" =~ ^[0-9a-f]{64}$ ]]' _ "$F0")" "got [$F0]"
@@ -64,68 +85,181 @@ mutate() { # mutate <name> <file> <sed-args...> -> fingerprint of the edited cop
   sed -i "$@" "$work/m-$name/$file"
   if cmp -s "$base/$file" "$work/m-$name/$file"; then echo "NOCHANGE"; else fp "$work/m-$name"; fi
 }
+append_byte() { # append_byte <name> <file> -> fingerprint after one byte is appended
+  rm -rf "$work/m-$1"; cp -a "$base" "$work/m-$1"
+  printf ' ' >> "$work/m-$1/$2"
+  fp "$work/m-$1"
+}
 moved() { # moved <label> <fingerprint>
   check "changing $1 changes the fingerprint" \
     "$(tf bash -c '[ "$1" != NOCHANGE ] && [ -n "$1" ] && [ "$1" != "$2" ]' _ "$2" "$F0")" "fingerprint is [$2], unchanged or empty (NOCHANGE means the test edit hit nothing)"
 }
-moved "the pinned command line" "$(mutate cmd scripts/testdata/responder-pin.txt 's/--memory 512m/--memory 1g/')"
-moved "the pinned interface" "$(mutate iface scripts/testdata/responder-pin.txt 's/-I eth0/-I eth1/')"
-moved "a config line" "$(mutate conf scripts/testdata/responder-pin.txt 's/^SMB = On/SMB = Off/')"
-moved "RespondTo" "$(mutate rto scripts/testdata/responder-pin.txt 's/^RespondTo = .*/RespondTo = 0.0.0.0\/0/')"
-moved "a line of the e2e:poisoner job" "$(mutate job .gitlab-ci.yml 's|^    - scripts/e2e/poisoner.sh$|    - scripts/e2e/poisoner.sh --extra|')"
-moved "a variable of the e2e:poisoner job" "$(mutate jobvar .gitlab-ci.yml 's|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|')"
-moved "the image digest" "$(mutate digest .gitlab-ci.yml 's|^\(    E2E_POISONER_FIXTURE_DIGEST: .*@sha256:\)[0-9a-f]|\1X|; s|@sha256:X|@sha256:0|')"
-moved "a network setting" "$(mutate net scripts/e2e/poisoner-stack.sh 's/network create --internal/network create/')"
+stays() { # stays <label> <fingerprint>
+  check "changing $1 leaves the fingerprint alone" \
+    "$(tf bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$2" "$F0")" "fingerprint is [$2]"
+}
 
+# Item 4: every covered file, byte for byte.
+for f in $FILES; do
+  moved "one byte at the end of $f" "$(append_byte "b-$(basename "$f")" "$f")"
+done
+moved "a comment line in the pin" "$(mutate pincom scripts/testdata/responder-pin.txt 's/^# The pinned Responder invocation/# The pinned Responder invocations/')"
+moved "the pinned command line" "$(mutate cmd scripts/testdata/responder-pin.txt 's/--memory 512m/--memory 1g/')"
+moved "a config line" "$(mutate conf scripts/testdata/responder-pin.txt 's/^SMB = On/SMB = Off/')"
+moved "a comment in poisoner-stack.sh" "$(mutate stkcom scripts/e2e/poisoner-stack.sh '0,/^# poisoner-stack.sh -- /s//# poisoner-stack.sh - /')"
+moved "a line of the e2e:poisoner job" "$(mutate job .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|')"
+moved "a comment inside the e2e:poisoner job" "$(mutate jobcom .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|dotenv names the tags|dotenv names the tag|')"
+moved "the image digest" "$(mutate digest .gitlab-ci.yml 's|^\(    E2E_POISONER_FIXTURE_DIGEST: .*@sha256:\)[0-9a-f]|\1X|; s|@sha256:X|@sha256:0|')"
+moved "the lint:fixture-scope job" "$(mutate lintjob .gitlab-ci.yml '/^lint:fixture-scope:/,/^[^ #]/ s|GIT_DEPTH: "1"|GIT_DEPTH: "2"|')"
+moved "the .dind block" "$(mutate dind .gitlab-ci.yml '/^\.dind:/,/^[^ #]/ s|pull_policy: if-not-present|pull_policy: always|')"
+moved "the .gate block" "$(mutate gate .gitlab-ci.yml '/^\.gate:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"
+# A column-0 comment inside a block does not end it.
+rm -rf "$work/colzero"; cp -a "$base" "$work/colzero"
+sed -i '/^e2e:poisoner:/,/^[^ #]/ s|^  stage: e2e$|  stage: e2e\n# a column-zero comment inside the job\n|' "$work/colzero/.gitlab-ci.yml"
+FZ="$(fp "$work/colzero")"
+rm -rf "$work/m-colzero2"; cp -a "$work/colzero" "$work/m-colzero2"
+sed -i '/^e2e:poisoner:/,/^[^ #]/ s|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|' "$work/m-colzero2/.gitlab-ci.yml"
+check "a column-0 comment inside the e2e:poisoner job does not end the block" \
+  "$(tf bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] && [ "$1" != "$3" ]' _ "$FZ" "$(fp "$work/m-colzero2")" "$F0")" "edit after the comment did not move the fingerprint (block cut short?)"
+# Other blocks do not matter.
+stays "a block outside the four" "$(mutate other .gitlab-ci.yml '/^\.higher_bar:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"
 rm -rf "$work/unrelated"; cp -a "$base" "$work/unrelated"
 printf '\nunrelated:job:\n  script:\n    - echo hi\n' >> "$work/unrelated/.gitlab-ci.yml"
-check "changing another job does not change the fingerprint" "$(tf bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(fp "$work/unrelated")" "$F0")" "fingerprint moved for an unrelated job"
+stays "another job" "$(fp "$work/unrelated")"
+# A missing covered file or block is an error, not a smaller fingerprint.
+for f in $FILES; do
+  rm -rf "$work/missing"; cp -a "$base" "$work/missing"; rm -f "$work/missing/$f"
+  check "a missing $f makes the fingerprint fail" "$(tf fails fpq "$work/missing")" "still printed a fingerprint"
+done
+rm -rf "$work/missing"; cp -a "$base" "$work/missing"; sed -i 's/^\.dind:/.dindx:/' "$work/missing/.gitlab-ci.yml"
+check "a missing .dind block makes the fingerprint fail" "$(tf fails fpq "$work/missing")" "still printed a fingerprint"
 
-# Notes fixtures: the owner is user 4242; the agent posts as Claude, user 777.
+# ---- approvals (item 3) -------------------------------------------------------
+# Members: the owner (level 50) is user 4242; Claude is a Developer.
 owner='{"id":4242,"username":"owner-example","name":"Owner Example"}'
+maint='{"id":5000,"username":"maint-example","name":"Maint Example"}'
+dev='{"id":6000,"username":"dev-example","name":"Dev Example"}'
 agent='{"id":777,"username":"claude","name":"Claude"}'
-imposter='{"id":9999,"username":"owner-lookalike2","name":"Owner Example"}'
-sameuser='{"id":777,"username":"owner-example","name":"Owner Example"}'
+imposter='{"id":9999,"username":"owner-example","name":"Owner Example"}'
+stranger='{"id":8888,"username":"stranger","name":"Stranger"}'
+members_json='[{"id":4242,"username":"owner-example","access_level":50},{"id":5000,"username":"maint-example","access_level":40},{"id":6000,"username":"dev-example","access_level":30},{"id":777,"username":"claude","access_level":30}]'
+printf '%s\n' "$members_json" > "$work/members.json"
+M="$work/members.json"
 note() { printf '{"id":%s,"body":%s,"author":%s}' "$1" "$(printf '%s' "$2" | python3 -c 'import json,sys;print(json.dumps(sys.stdin.read()))')" "$3"; }
 wrong="$(printf '%064d' 7)"
 notes() { printf '[%s]\n' "$(IFS=,; echo "$*")" > "$work/notes.json"; echo "$work/notes.json"; }
+line="Approve responder scope $F0"
 
-check "the owner's note with the right fingerprint passes" \
-  "$(tf chk "$base" "$(notes "$(note 1 'status?' "$agent")" "$(note 2 "Scope approved: $F0" "$owner")")")" "should pass"
-check "a fingerprint inside a longer owner note passes" \
-  "$(tf chk "$base" "$(notes "$(note 2 $'Approved.\n\n'"$F0"$'\nThanks.' "$owner")")")" "should pass"
-check "the owner's note with a wrong fingerprint fails" \
-  "$(tf fails chk "$base" "$(notes "$(note 2 "Scope approved: $wrong" "$owner")")")" "passed"
-check "an owner note with only a prefix of the fingerprint fails" \
-  "$(tf fails chk "$base" "$(notes "$(note 2 "approved ${F0:0:40}" "$owner")")")" "passed"
-check "the right fingerprint posted by the agent fails" \
-  "$(tf fails chk "$base" "$(notes "$(note 2 "Scope approved: $F0" "$agent")")")" "passed"
-check "the right fingerprint from a user with the owner's display name fails" \
-  "$(tf fails chk "$base" "$(notes "$(note 2 "Scope approved: $F0" "$imposter")")")" "passed"
-check "the right fingerprint from another id with the owner's username fails" \
-  "$(tf fails chk "$base" "$(notes "$(note 2 "Scope approved: $F0" "$sameuser")")")" "passed"
+check "an Owner's exact approval line passes" \
+  "$(tf chk "$base" "$(notes "$(note 1 'status?' "$agent")" "$(note 2 "$line" "$owner")")" "$M")" "should pass"
+check "an Owner's exact line inside a longer note passes" \
+  "$(tf chk "$base" "$(notes "$(note 2 $'Reviewed the diff.\n\n'"$line"$'\n\nThanks.' "$owner")")" "$M")" "should pass"
+check "an Owner's exact line with CRLF line ends passes" \
+  "$(tf chk "$base" "$(notes "$(note 2 $'Reviewed.\r\n'"$line"$'\r\n' "$owner")")" "$M")" "should pass"
+check "a Developer's exact approval line fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$dev")")" "$M")" "passed"
+check "a Maintainer's exact approval line fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$maint")")" "$M")" "passed"
+check "the agent's exact approval line fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$agent")")" "$M")" "passed"
+check "an exact line from a user who is not a member fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$stranger")")" "$M")" "passed"
+check "an exact line from the owner's username under another id fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$imposter")")" "$M")" "passed"
+check "an Owner quoting the line fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "> $line" "$owner")")" "$M")" "passed"
+check "an Owner saying not to approve it fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "do NOT $line" "$owner")")" "$M")" "passed"
+check "an Owner with text after the line fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "$line (once the digest is checked)" "$owner")")" "$M")" "passed"
+check "an Owner writing the line in lower case fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "approve responder scope $F0" "$owner")")" "$M")" "passed"
+check "an Owner's bare fingerprint (the old form) fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "Scope approved: $F0" "$owner")")" "$M")" "passed"
+check "an Owner's exact line with a wrong fingerprint fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "Approve responder scope $wrong" "$owner")")" "$M")" "passed"
+check "an Owner's exact line with a prefix of the fingerprint fails" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "Approve responder scope ${F0:0:40}" "$owner")")" "$M")" "passed"
 # An approval of the old scope does not carry over once the scope has moved.
 F1="$(mutate old scripts/testdata/responder-pin.txt 's/--memory 512m/--memory 1g/')"
 check "an approval of the old scope does not cover a changed scope" \
-  "$(tf fails chk "$work/m-old" "$(notes "$(note 2 "Scope approved: $F0" "$owner")")")" "passed"
+  "$(tf fails chk "$work/m-old" "$(notes "$(note 2 "$line" "$owner")")" "$M")" "passed"
 check "the same note covers the changed scope once it carries the new fingerprint" \
-  "$(tf chk "$work/m-old" "$(notes "$(note 2 "Scope approved: $F1" "$owner")")")" "should pass"
+  "$(tf chk "$work/m-old" "$(notes "$(note 2 "Approve responder scope $F1" "$owner")")" "$M")" "should pass"
+# The owner is whoever the members list says: a different id works, 4242 loses it.
+printf '[{"id":4242,"username":"owner-example","access_level":30},{"id":31,"username":"new-owner","access_level":50}]\n' > "$work/members2.json"
+check "a user demoted in the members list no longer approves" \
+  "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$owner")")" "$work/members2.json")" "passed"
+check "a user promoted in the members list approves, whatever the id" \
+  "$(tf chk "$base" "$(notes "$(note 2 "$line" '{"id":31,"username":"new-owner"}')")" "$work/members2.json")" "should pass"
 
 # Fail closed.
-check "an empty notes list fails" "$(tf fails chk "$base" "$(notes)")" "passed"
+check "an empty notes list fails" "$(tf fails chk "$base" "$(notes)" "$M")" "passed"
+printf '[]\n' > "$work/nomembers.json"
+check "an empty members list fails" "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$owner")")" "$work/nomembers.json")" "passed"
 printf '{"message":"401 Unauthorized"}\n' > "$work/err.json"
-check "an API error body fails" "$(tf fails chk "$base" "$work/err.json")" "passed"
+check "an API error body as the notes fails" "$(tf fails chk "$base" "$work/err.json" "$M")" "passed"
+check "an API error body as the members fails" "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$owner")")" "$work/err.json")" "passed"
 printf 'not json' > "$work/bad.json"
-check "an unparseable reply fails" "$(tf fails chk "$base" "$work/bad.json")" "passed"
-check "a missing notes file fails" "$(tf fails chk "$base" "$work/absent.json")" "passed"
-live() { tool "$@" python3 -I "$tool" check --root "$base" --owner-id 4242 --api-url http://127.0.0.1:9/api/v4/projects/51/issues/187/notes >"$work/live.out" 2>&1; }
-check "live mode with no token fails closed" "$(tf fails live)" "passed"
+check "an unparseable notes reply fails" "$(tf fails chk "$base" "$work/bad.json" "$M")" "passed"
+check "an unparseable members reply fails" "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$owner")")" "$work/bad.json")" "passed"
+check "a missing notes file fails" "$(tf fails chk "$base" "$work/absent.json" "$M")" "passed"
+check "a missing members file fails" "$(tf fails chk "$base" "$(notes "$(note 2 "$line" "$owner")")" "$work/absent.json")" "passed"
+check "a check with no members source fails" \
+  "$(tf fails nomembers "$(notes "$(note 2 "$line" "$owner")")")" "passed"
+
+nomembers() { tool python3 -I "$tool" check --root "$base" --notes-file "$1" >/dev/null 2>&1; }
+live() { # live <notes-url> <members-url> [env...]
+  local n="$1" m="$2"; shift 2
+  tool "$@" python3 -I "$tool" check --root "$base" --api-url "$n" --members-url "$m" >"$work/live.out" 2>&1
+}
+dead_n=http://127.0.0.1:9/api/v4/projects/51/issues/187/notes
+dead_m=http://127.0.0.1:9/api/v4/projects/51/members/all
+check "live mode with no token fails closed" "$(tf fails live "$dead_n" "$dead_m")" "passed"
 : > "$work/empty-token"
-check "live mode with an empty token file fails closed" "$(tf fails live "RESPONDER_SCOPE_TOKEN=$work/empty-token")" "passed"
+check "live mode with an empty token file fails closed" "$(tf fails live "$dead_n" "$dead_m" "RESPONDER_SCOPE_TOKEN=$work/empty-token")" "passed"
 printf 'glpat-example-not-real\n' > "$work/token"
-check "live mode with a token but an unreachable API fails closed" "$(tf fails live "RESPONDER_SCOPE_TOKEN=$work/token")" "passed"
-live >/dev/null 2>&1
+check "live mode with a token but an unreachable API fails closed" "$(tf fails live "$dead_n" "$dead_m" "RESPONDER_SCOPE_TOKEN=$work/token")" "passed"
+live "$dead_n" "$dead_m" >/dev/null 2>&1
 check "the missing-token failure says why (names the token)" "$(tf grep -qi 'token' "$work/live.out")" "no mention of the token: $(head -c 200 "$work/live.out")"
+
+# A loopback server for the live-mode reads: a good reply (so the size cases
+# below cannot pass by failing for some other reason) and two over 1 MiB.
+cat > "$work/serve.py" <<'PY'
+import http.server, json, sys
+notes = json.load(open(sys.argv[2])); members = json.load(open(sys.argv[3]))
+big = [{"id": 1, "body": "x" * (2 * 1024 * 1024), "author": {"id": 4242}}]
+bigm = [{"id": 4242, "access_level": 50, "name": "y" * (2 * 1024 * 1024)}]
+routes = {"/notes": notes, "/members": members, "/bignotes": big, "/bigmembers": bigm}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path not in routes or self.headers.get("PRIVATE-TOKEN") != "glpat-example-not-real":
+            self.send_response(401); self.end_headers(); self.wfile.write(b"{}"); return
+        body = json.dumps(routes[path]).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[1], "w").write(str(s.server_address[1]))
+s.serve_forever()
+PY
+notes "$(note 2 "$line" "$owner")" >/dev/null
+cp "$work/notes.json" "$work/served-notes.json"
+python3 -I "$work/serve.py" "$work/port" "$work/served-notes.json" "$M" >/dev/null 2>&1 &
+srv_pid=$!
+for _ in $(seq 1 50); do [ -s "$work/port" ] && break; sleep 0.1; done
+if [ -s "$work/port" ]; then
+  u="http://127.0.0.1:$(cat "$work/port")"
+  check "live mode reads notes and members and accepts an Owner's approval" \
+    "$(tf live "$u/notes" "$u/members" "RESPONDER_SCOPE_TOKEN=$work/token")" "should pass: $(head -c 200 "$work/live.out")"
+  check "live mode refuses a notes reply over 1 MiB" "$(tf fails live "$u/bignotes" "$u/members" "RESPONDER_SCOPE_TOKEN=$work/token")" "passed"
+  check "live mode refuses a members reply over 1 MiB" "$(tf fails live "$u/notes" "$u/bigmembers" "RESPONDER_SCOPE_TOKEN=$work/token")" "passed"
+else
+  check "live mode reads notes and members and accepts an Owner's approval" 1 "the loopback test server did not start"
+  check "live mode refuses a notes reply over 1 MiB" 1 "the loopback test server did not start"
+  check "live mode refuses a members reply over 1 MiB" 1 "the loopback test server did not start"
+fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

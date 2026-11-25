@@ -15,6 +15,7 @@
 #     address and fails the run when they differ
 #  A5 live-check.sh runs, pulls and names no Responder fixture
 #  A6 the bait names are passed to the answerer on its command line
+#  A7 a poisoner miss writes the report first, then exits non-zero (#187 round 1)
 set -uo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -42,12 +43,12 @@ def flag(t, m): out.append("%s:%s" % (t, m))
 
 # A5 first: no Responder fixture anywhere, comments included.
 for n, l in enumerate(raw.split("\n"), 1):
-    if re.search(r"responder|poisoner-fix" "ture|birdcage-fix" "tures|FIXTURE_" "DIGEST|FIXTURE_" "IMAGE|\$\{?FIXTURE\b", l, re.I):
+    if re.search(r"responder|poisoner-fix" r"ture|birdcage-fix" r"tures|FIXTURE_" r"DIGEST|FIXTURE_" r"IMAGE|\$\{?FIXTURE\b", l, re.I):
         flag("A5", "line %d names the Responder fixture" % n)
 
 run = next((i for i, l in enumerate(lines) if re.search(r"docker run\b", l) and re.search(r"attack\.py\s+answer\b", l)), None)
 if run is None:
-    for t in ("A1", "A2", "A3", "A4", "A6"):
+    for t in ("A1", "A2", "A3", "A4", "A6", "A7"):
         flag(t, "no docker run of attack.py answer")
 else:
     cmd = lines[run]
@@ -85,11 +86,19 @@ else:
             flag("A4", "answerer's address is never read")
         if not any("source_ip" in l for l in lines):
             flag("A4", "alert source is never compared")
-        # the comparison must be able to fail the run
+        # the comparison must be able to fail the run, but only after the report
+        # is written (review round 1, item 7): a miss sets a flag, report.py runs,
+        # then the run exits non-zero.
         idx = next((i for i, l in enumerate(lines) if "source_ip" in l), None)
-        tail = "\n".join(lines[idx:]) if idx is not None else ""
-        if not re.search(r"\b(die|exit 1|false)\b|\|\|\s*\{?\s*die", tail.split("probe dump")[0] if "probe dump" in tail else tail):
-            flag("A4", "a source mismatch does not fail the run")
+        rep = next((i for i, l in enumerate(lines) if re.search(r"report\.py", l)), None)
+        if idx is not None:
+            if rep is None or rep < idx:
+                flag("A7", "no report.py run after the source comparison")
+            else:
+                if any(re.search(r"\b(die|exit)\b", l) for l in lines[idx:rep]):
+                    flag("A7", "a poisoner miss ends the run before the report is written")
+                if not any(re.search(r"\b(die\b|exit\s+[1-9]|exit\s+\"?\$)", l) for l in lines[rep + 1:]):
+                    flag("A4", "a source mismatch does not fail the run after the report")
 print("\n".join(out))
 PY
 }
@@ -101,6 +110,7 @@ check "A2 128 MiB, half a CPU, no capabilities, on the internal network" "$(clea
 check "A3 the EXIT trap removes the answerer" "$(clean "$S" '^A3:')" "$(grep '^A3:' <<< "$S" | tr '\n' ';')"
 check "A4 the alert source is compared with the answerer's address and gates the run" "$(clean "$S" '^A4:')" "$(grep '^A4:' <<< "$S" | tr '\n' ';')"
 check "A5 live-check.sh names no Responder fixture, digest or image" "$(clean "$S" '^A5:')" "$(grep '^A5:' <<< "$S" | head -5 | tr '\n' ';')"
+check "A7 a poisoner miss still writes the report, then fails the run" "$(clean "$S" '^A7:')" "$(grep '^A7:' <<< "$S" | tr '\n' ';')"
 check "A6 the answerer is given its address and the bait names" "$(clean "$S" '^A6:')" "$(grep '^A6:' <<< "$S" | tr '\n' ';')"
 
 # ---- self-tests on a reference script -----------------------------------------
@@ -116,9 +126,11 @@ docker run -d --name "$ANSWERER" --network "$E2E_NET" --memory 128m --cpus 0.5 -
   "$HELPER_SRC" python3 -I /opt/attack/attack.py answer "$ANSWER_IP" "$BAIT_NAMES" >/dev/null
 "$HERE/smb-lure-stack.sh" up
 docker inspect --format '{{(index .NetworkSettings.Networks "'"$E2E_NET"'").IPAddress}}' "$ANSWERER" > ip
-jq -e --arg ip "$(cat ip)" '[.alerts[].source_ip] | any(. == $ip)' "$OUT/poisoner.poll.json" >/dev/null || die "wrong source"
-# source_ip compared above
+POIS_FAIL=0
+jq -e --arg ip "$(cat ip)" '[.alerts[].source_ip] | any(. == $ip)' "$OUT/poisoner.poll.json" >/dev/null || POIS_FAIL=1
 probe dump "$CANARY_ID"
+python3 -I "$ATTACK_DIR/report.py" "$OUT"
+[ "$POIS_FAIL" = 0 ] || die "no poisoner alert from the answerer"
 REF
 R="$(live_tags "$ref")"
 check "self-test: the reference script passes every static check" "$(clean "$R" '^A')" "$R"
@@ -149,8 +161,12 @@ plant a3b '/^trap cleanup/d'
 check "self-test A3: no EXIT trap is caught" "$(caught "$(live_tags "$work/p-a3b.sh")" '^A3:')" "not caught"
 plant a4a '/^docker inspect/d'
 check "self-test A4: never reading the answerer's address is caught" "$(caught "$(live_tags "$work/p-a4a.sh")" '^A4:')" "not caught"
-plant a4b 's/ || die "wrong source"//'
+plant a4b '/^\[ "$POIS_FAIL" = 0 \]/d'
 check "self-test A4: a comparison that cannot fail the run is caught" "$(caught "$(live_tags "$work/p-a4b.sh")" '^A4:')" "not caught"
+plant a7 's/ || POIS_FAIL=1/ || die "wrong source"/'
+check "self-test A7: dying on a miss before the report is written is caught" "$(caught "$(live_tags "$work/p-a7.sh")" '^A7:')" "not caught"
+plant a7b '/report\.py/d'
+check "self-test A7: no report after the comparison is caught" "$(caught "$(live_tags "$work/p-a7b.sh")" '^A7:')" "not caught"
 fx="fix""tures"; pf="poisoner-fix""ture"   # built from pieces: this file must not name the fixture
 plant a5a "\$a docker pull \"\$REGISTRY/ai/birdcage-$fx/$pf@sha256:0\""
 check "self-test A5: pulling the fixture is caught" "$(caught "$(live_tags "$work/p-a5a.sh")" '^A5:')" "not caught"

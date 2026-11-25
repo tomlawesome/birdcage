@@ -27,6 +27,7 @@ import socket
 import struct
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ATTACK = os.path.join(HERE, "attack.py")
@@ -122,6 +123,108 @@ class AnswerLogic(unittest.TestCase):
         self.assertIn(b"\x04wpad\x00", r)
 
 
+class _Stop(BaseException):
+    """Ends cmd_answer's endless loop once the scripted datagrams are used up."""
+
+
+class FakeSocket:
+    """Records what cmd_answer does with a socket; touches no network."""
+    made = []
+
+    def __init__(self, family=socket.AF_INET, type=socket.SOCK_DGRAM, *a, **k):
+        self.family, self.type = family, type
+        self.binds, self.sent, self.incoming = [], [], []
+        self.fail_sends = 0
+        FakeSocket.made.append(self)
+
+    def setsockopt(self, *a):
+        pass
+
+    def bind(self, addr):
+        self.binds.append(addr)
+
+    def listen(self, *a):
+        raise AssertionError("the answerer listens for stream connections")
+
+    def accept(self, *a):
+        raise AssertionError("the answerer accepts stream connections")
+
+    def connect(self, *a):
+        raise AssertionError("the answerer connects out")
+
+    def recvfrom(self, n):
+        return self.incoming.pop(0)
+
+    def sendto(self, data, peer):
+        if self.fail_sends:
+            self.fail_sends -= 1
+            raise OSError("network is unreachable")
+        self.sent.append((data, peer))
+
+    def close(self):
+        pass
+
+
+class AnswerRuntime(unittest.TestCase):
+    """cmd_answer with fake sockets: what it binds and how it survives errors."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def run_answer(self, script):
+        """script(llmnr, nbns) fills each fake's incoming queue and fail_sends.
+        Returns the two fakes after the loop has consumed everything."""
+        FakeSocket.made = []
+
+        def fake_select(rlist, w, x, *a):
+            ready = [s for s in rlist if s.incoming]
+            if not ready:
+                raise _Stop()
+            return ready, [], []
+
+        with mock.patch.object(self.m.socket, "socket", FakeSocket), \
+             mock.patch.object(self.m.select, "select", fake_select):
+            first = None
+            # cmd_answer creates the LLMNR socket first, then the NBT-NS one.
+            orig_init = FakeSocket.__init__
+
+            def init(sock, *a, **k):
+                orig_init(sock, *a, **k)
+                if len(FakeSocket.made) == 2:
+                    script(*FakeSocket.made)
+
+            with mock.patch.object(FakeSocket, "__init__", init):
+                try:
+                    self.m.cmd_answer(ADDR, ",".join(NAMES))
+                except _Stop:
+                    pass
+        return FakeSocket.made
+
+    def test_binds_exactly_udp_5355_and_137(self):
+        made = self.run_answer(lambda l, n: None)
+        ports = sorted(b[1] for s in made for b in s.binds)
+        self.assertEqual(ports, [137, 5355], "bound ports")
+        self.assertEqual(len(made), 2, "sockets created")
+        for s in made:
+            self.assertEqual(s.type, socket.SOCK_DGRAM, "only datagram sockets")
+
+    def test_answers_a_bait_query_and_only_that(self):
+        def script(l, n):
+            l.incoming = [(llmnr_query("wpad"), ("192.0.2.5", 5000)), (llmnr_query("printer-01"), ("192.0.2.5", 5001))]
+            n.incoming = [(nbns_query("fs-lon-02"), ("192.0.2.6", 137))]
+        l, n = self.run_answer(script)
+        self.assertEqual([p for _, p in l.sent], [("192.0.2.5", 5000)])
+        self.assertEqual([p for _, p in n.sent], [("192.0.2.6", 137)])
+
+    def test_a_failed_send_does_not_stop_the_answerer(self):
+        def script(l, n):
+            l.fail_sends = 1
+            l.incoming = [(llmnr_query("wpad"), ("192.0.2.5", 5000)), (llmnr_query("wpad", qid=2), ("192.0.2.7", 5002))]
+        l, n = self.run_answer(script)   # an OSError escaping here fails the test
+        self.assertEqual([p for _, p in l.sent], [("192.0.2.7", 5002)], "the second query is still answered")
+
+
 class AnswerSource(unittest.TestCase):
     """The answerer serves nothing: static limits on attack.py itself."""
 
@@ -140,6 +243,7 @@ class AnswerSource(unittest.TestCase):
         self.assertTrue(binds, "answer mode never binds a socket")
         for b in binds:
             self.assertNotRegex(b, r"\b(445|139|80|443|21|23|3389)\b")
+        self.assertEqual(len(binds), 2, "exactly two bind calls: UDP 5355 and UDP 137")
 
     def test_no_stream_server_or_credential_collection(self):
         self.assertNotRegex(self.src, r"\.listen\(|http\.server|socketserver|SOCK_STREAM.*bind")
