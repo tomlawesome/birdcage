@@ -312,6 +312,11 @@ func (s *Scheduler) mintHoneypotSelfTest(ctx context.Context, c store.SelfTestCa
 		if port == 445 {
 			continue
 		}
+		// A canary registered before personas keeps its old ten-port list;
+		// its lure now serves only the persona's ports, so probe only those.
+		if !store.PersonaServesPort(c.Persona, port) {
+			continue
+		}
 		service, ok := store.WellKnownServiceForPort(port)
 		if !ok {
 			s.log.Warn("self-test: port maps to no known service, skipping", "canary", c.ID, "port", port)
