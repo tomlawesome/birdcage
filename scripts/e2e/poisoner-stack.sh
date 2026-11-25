@@ -92,7 +92,7 @@ enrol() { # enrol <name> <lane> <work-file>
     || die "could not read the image $E2E_CANARY is running"
 
   output="$(docker exec --env "MOCKINGBIRD_IMAGE=$image" --env "OPENCANARY_IMAGE=$E2E_OPENCANARY_IMAGE_REF" "$E2E_BIRDCAGE" \
-    /birdcage canary enrol --name "$name" --lane "$lane" --bait-names "$BAIT_NAMES")" \
+    /birdcage canary enrol --address 192.0.2.20 --name "$name" --lane "$lane" --bait-names "$BAIT_NAMES")" \
     || die "birdcage canary enrol ($name) failed"
 
   # The flag has to have reached the printed command, or this journey

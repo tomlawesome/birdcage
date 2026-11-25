@@ -159,7 +159,7 @@ enrol_lure_canary() {
     || die "could not read the image $E2E_CANARY is running"
 
   output="$(docker exec --env "MOCKINGBIRD_IMAGE=$image" --env "OPENCANARY_IMAGE=$E2E_OPENCANARY_IMAGE_REF" "$E2E_BIRDCAGE" \
-    /birdcage canary enrol --name "$LURE_CANARY_NAME" --lane "$LURE_CANARY_LANE")" \
+    /birdcage canary enrol --address 192.0.2.20 --name "$LURE_CANARY_NAME" --lane "$LURE_CANARY_LANE")" \
     || die "birdcage canary enrol (lure canary) failed"
 
   printf '%s\n' "$output" | "$E2E_STACK" write-work lure-enrol-output.txt \

@@ -139,7 +139,7 @@ enrol_smb_canary() {
     || die "could not read the image $E2E_CANARY is running"
 
   output="$(docker exec --env "MOCKINGBIRD_IMAGE=$image" --env "OPENCANARY_IMAGE=$E2E_OPENCANARY_IMAGE_REF" "$E2E_BIRDCAGE" \
-    /birdcage canary enrol --name "$SMB_CANARY_NAME" --lane "$SMB_CANARY_LANE")" \
+    /birdcage canary enrol --address 192.0.2.20 --name "$SMB_CANARY_NAME" --lane "$SMB_CANARY_LANE")" \
     || die "birdcage canary enrol (smb canary) failed"
 
   printf '%s\n' "$output" | "$E2E_STACK" write-work smb-enrol-output.txt \

@@ -571,7 +571,7 @@ enrol_canary() {
   # using them means neither printed command needs editing on that line
   # at all.
   output="$(docker exec --env "MOCKINGBIRD_IMAGE=$MOCKINGBIRD_IMAGE" --env "OPENCANARY_IMAGE=$OPENCANARY_IMAGE" "$BIRDCAGE" \
-    /birdcage canary enrol --name "$CANARY_NAME" --lane "$CANARY_LANE")" \
+    /birdcage canary enrol --address 192.0.2.20 --name "$CANARY_NAME" --lane "$CANARY_LANE")" \
     || die "birdcage canary enrol failed"
 
   # Straight into the work volume. The output carries the deploy token,
