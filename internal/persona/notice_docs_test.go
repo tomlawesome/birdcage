@@ -1,6 +1,7 @@
 package persona_test
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -123,5 +124,33 @@ func TestImageBuildShipsTheOMVSourceArchive(t *testing.T) {
 		if strings.Contains(job, bad) {
 			t.Errorf("release:gitlab contains %q: it must be as it was before the release-asset route (no source asset, no extra packages)", bad)
 		}
+	}
+}
+
+// Round 7: the browser step runs the Playwright the repository pins, from a
+// fresh npm ci, and never from another checkout's node_modules.
+func TestPersonaE2EUsesThePinnedPlaywright(t *testing.T) {
+	var lock struct {
+		Packages map[string]struct {
+			Version string `json:"version"`
+		} `json:"packages"`
+	}
+	if err := json.Unmarshal([]byte(read(t, "frontend/package-lock.json")), &lock); err != nil {
+		t.Fatalf("decode package-lock.json: %v", err)
+	}
+	want := lock.Packages["node_modules/playwright"].Version
+	if want == "" {
+		t.Fatal("no node_modules/playwright version in frontend/package-lock.json")
+	}
+	sh := read(t, "scripts/e2e/persona.sh")
+	m := regexp.MustCompile(`mcr\.microsoft\.com/playwright:v(\d+\.\d+\.\d+)`).FindStringSubmatch(sh)
+	if m == nil {
+		t.Fatal("persona.sh names no mcr.microsoft.com/playwright:vX.Y.Z image")
+	}
+	if m[1] != want {
+		t.Errorf("persona.sh's Playwright image is v%s but frontend/package-lock.json installs playwright %s", m[1], want)
+	}
+	if strings.Contains(sh, "projects/birdcage") {
+		t.Errorf("persona.sh falls back to another checkout (~/projects/birdcage)")
 	}
 }

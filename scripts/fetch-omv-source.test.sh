@@ -81,5 +81,29 @@ out="$tmp/out-refused"; got=0
 msg="$("$tool" --out "$out" --url "http://127.0.0.1:1/x.tgz" --sha256 "$good_sha" 2>&1)" || got=$?
 if [ "$got" != 0 ] && [ ! -e "$out/$archive" ]; then ok "a refused connection fails and leaves no archive"; else bad "a refused connection fails and leaves no archive: exit $got" "$msg"; fi
 
+# 5. a stalled `git fetch` fails the script within its time limit instead of
+# hanging the image build. A loopback server accepts the connection and then
+# says nothing; git is pointed at it through url.<base>.insteadOf (git's own
+# environment config, so the script needs no test hook). The limit is the
+# script's choice; this test allows 180 s.
+python3 -I - "$tmp/stall-port" <<'PY' &
+import socket, sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 0)); s.listen(8)
+open(sys.argv[1], "w").write(str(s.getsockname()[1]))
+held = []
+while True:
+    c, _ = s.accept(); held.append(c)   # never read, never answer
+PY
+stall_pid=$!
+for _ in $(seq 1 50); do [ -s "$tmp/stall-port" ] && break; sleep 0.1; done
+out="$tmp/out-stall"; got=0; t0=$SECONDS
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.http://127.0.0.1:$(cat "$tmp/stall-port")/.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/" \
+  timeout 180 "$tool" --out "$out" >"$tmp/stall.msg" 2>&1 || got=$?
+took=$((SECONDS - t0))
+kill "$stall_pid" 2>/dev/null
+if [ "$got" != 0 ] && [ "$got" != 124 ] && [ "$got" != 137 ]; then ok "a stalled git fetch fails the script (exit $got after ${took}s)"; else bad "a stalled git fetch fails the script within 180 s: exit $got after ${took}s (124 = still hanging)" "$(cat "$tmp/stall.msg")"; fi
+if [ ! -e "$out/openmediavault-$commit.tar.gz" ]; then ok "a stalled fetch leaves no archive"; else bad "a stalled fetch leaves no archive"; fi
+
 echo "fetch-omv-source.test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
