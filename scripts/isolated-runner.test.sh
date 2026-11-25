@@ -20,19 +20,33 @@
 #      it no longer goes through ci-ensure-image.sh. FIXTURE_REG_USER and
 #      FIXTURE_REG_TOKEN are named nowhere in .gitlab-ci.yml (the runner's
 #      config.toml supplies them).
-#   3. scripts/e2e/egress-selftest.sh (no arguments; needs CI_SERVER_URL)
-#      - runs `nc -z -w 5 192.0.2.1 80`: exit 0 from nc means the connect
-#        succeeded, so the script exits non-zero (isolation is broken);
-#      - runs `wget -q -O /dev/null -T 5 "$CI_SERVER_URL"` (any extra wget
-#        options are fine): a non-zero exit, or an empty CI_SERVER_URL, makes
-#        the script exit non-zero;
-#      - exits 0 only when the nc probe fails and the wget succeeds; a missing
-#        nc or wget is a failure too;
-#      - tries no other address; its text holds no IPv4 or IPv6 literal but
-#        192.0.2.1 (comments included).
+#   3. scripts/e2e/egress-selftest.sh (no arguments; needs CI_SERVER_URL and
+#      EGRESS_SELFTEST_IMAGE, a digest-pinned reference: `@sha256:<64 hex>`,
+#      else it fails). Revised policy (runner design 2): the boundary drops
+#      private ranges, and 192.0.2.1:80 is rejected at once ("no route").
+#      It checks twice, in the job shell and inside dind:
+#      - local: `curl --max-time 3 http://192.0.2.1/` must exit 7, and take no
+#        more than about 2 s (it fails when the elapsed whole seconds reach 3).
+#        Exit 0, 28 (timeout) or any other code fails. `curl ... "$CI_SERVER_URL"`
+#        (any extra options) must exit 0; an empty CI_SERVER_URL fails;
+#      - inside dind: `docker run --rm "$EGRESS_SELFTEST_IMAGE" curl ... http://192.0.2.1/`
+#        (same rule: exit 7 only) and `docker run --rm "$EGRESS_SELFTEST_IMAGE"
+#        curl ... "$CI_SERVER_URL"` (exit 0). The container's exit code is
+#        curl's;
+#      - exits 0 only when all four hold; a missing curl or docker fails;
+#      - the only address literals are 192.0.2.1, and optionally 2001:db8::1
+#        (an IPv6 marker, treated the same way); no netcat.
 #      It is the first line of e2e:poisoner's script, before any
 #      fixture-pull.sh, ci-ensure-image.sh or poisoner-stack.sh call, and
-#      before_script holds none of those.
+#      before_script holds none of those. The job sets EGRESS_SELFTEST_IMAGE
+#      to a pinned docker.io name; before_script installs no netcat.
+#   4. .gitlab-ci.yml: e2e:poisoner extends a new `.dind_isolated`, which has
+#      the same image tag and digest as `.dind` (the cli image) and as
+#      `.dind_service`'s dind service, with plain docker.io names, and
+#      nothing named CI_IMAGE_CACHE_, --registry-mirror or --insecure-registry
+#      in the job or anything it extends (so it extends neither `.dind` nor
+#      `.dind_service`). The service keeps alias docker, DOCKER_HOST
+#      tcp://docker:2375 and an empty DOCKER_TLS_CERTDIR.
 # Runs in lint:scripts (every scripts/*.test.sh).
 set -uo pipefail
 
@@ -79,9 +93,14 @@ print("HEAVY_BEFORE=%s" % any(heavy.search(x) for x in bs))
 print("PULL=%s" % " || ".join(x for x in sc if "fixture-pull.sh" in x))
 print("ENSURE_FIXTURE=%s" % any("ci-ensure-image.sh" in x and ("POISONER_FIXTURE" in x or "pinned-ref" in x) for x in sc))
 print("SELFTEST_N=%d" % sum("egress-selftest.sh" in x for x in sc))
+print("NETCAT=%s" % any(re.search(r"apk +add.*(netcat|\bnc\b|busybox-extras)", x) for x in bs + sc))
+v = (job.get("variables") or {}).get("EGRESS_SELFTEST_IMAGE") or ""
+print("EGRESS_IMAGE=%s" % v)
 PY
 )"
 check "the first script step is the isolation self-test" "$(tf grep -qE '^FIRST=.*scripts/e2e/egress-selftest\.sh' <<<"$order")" "$(grep ^FIRST <<<"$order")"
+check "the job sets EGRESS_SELFTEST_IMAGE to a pinned plain docker.io name" "$(tf grep -qE '^EGRESS_IMAGE=(docker\.io/)?(library/)?[a-z0-9./-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$' <<<"$order")" "$(grep ^EGRESS_IMAGE <<<"$order")"
+check "the job installs no netcat" "$(tf grep -qx 'NETCAT=False' <<<"$order")" "apk adds netcat"
 check "the self-test runs once" "$(tf grep -qx 'SELFTEST_N=1' <<<"$order")" "$(grep ^SELFTEST_N <<<"$order")"
 check "before_script pulls and starts nothing" "$(tf grep -qx 'HEAVY_BEFORE=False' <<<"$order")" "before_script runs a pull or stack call"
 check "the fixture pull step uses fixture-pull.sh with the pinned reference" \
@@ -94,50 +113,126 @@ check "the job's text never hands the job token or the registry password to the 
 check "scripts/e2e/egress-selftest.sh exists and is executable" "$(tf bash -c '[ -x "$1" ]' _ "$self")" "missing or not executable"
 lits="$( [ -f "$self" ] && grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$self" | sort -u | tr '\n' ' ')"
 check "the self-test names only 192.0.2.1 among IPv4 literals, and names it" "$(tf bash -c '[ -f "$2" ] && [ "$1" = "192.0.2.1 " ]' _ "$lits" "$self")" "literals: [$lits]"
-check "the self-test holds no IPv6 literal or localhost" \
-  "$(tf bash -c '[ -f "$1" ] && ! grep -qiE "([0-9a-f]{1,4}:){2,}[0-9a-f]{0,4}|\[::|::1|localhost" "$1"' _ "$self")" "an IPv6 literal or localhost"
-check "the self-test uses a 5 second timeout for the probe" "$(tf bash -c '[ -f "$1" ] && grep -qE "nc +-z +-w +5 +192\.0\.2\.1 +80" "$1"' _ "$self")" "no nc -z -w 5 192.0.2.1 80"
+check "the self-test's only IPv6 literal, if any, is 2001:db8::1 (no localhost)" \
+  "$(tf bash -c '[ -f "$1" ] && ! sed "s/2001:db8::1//g" "$1" | grep -qiE "([0-9a-f]{1,4}:){2,}[0-9a-f]{0,4}|\[::|::1|localhost"' _ "$self")" "another IPv6 literal or localhost"
+check "the self-test probes with curl --max-time 3 on http://192.0.2.1/" "$(tf bash -c '[ -f "$1" ] && grep -qE "curl .*--max-time +3 .*http://192\.0\.2\.1/" "$1"' _ "$self")" "no curl --max-time 3 http://192.0.2.1/"
+check "the self-test uses no netcat" "$(tf bash -c '[ -f "$1" ] && ! grep -qE "(^|[^a-z])(nc|ncat|netcat)( |$)|/dev/tcp" "$1"' _ "$self")" "uses nc or /dev/tcp"
+check "the self-test runs the probes in dind with docker run --rm" "$(tf bash -c '[ -f "$1" ] && grep -qE "docker run --rm" "$1" && grep -q "EGRESS_SELFTEST_IMAGE" "$1"' _ "$self")" "no docker run --rm of EGRESS_SELFTEST_IMAGE"
 
 # ---- 3. the egress self-test, behaviour -------------------------------------------------------------
 mkdir -p "$work/ebin"
-cat > "$work/ebin/nc" <<'STUB'
+cat > "$work/ebin/curl" <<'STUB'
 #!/usr/bin/env bash
-printf 'nc %s\n' "$*" >> "$STUB_LOG"
-exit "${STUB_NC_RC:-1}"
+printf 'curl %s\n' "$*" >> "$STUB_LOG"
+case "$*" in
+  *192.0.2.1*|*2001:db8::1*) [ -z "${STUB_MARK_DELAY:-}" ] || sleep "$STUB_MARK_DELAY"; exit "${STUB_MARK_RC:-7}" ;;
+  *) exit "${STUB_SRV_RC:-0}" ;;
+esac
 STUB
-cat > "$work/ebin/wget" <<'STUB'
+cat > "$work/ebin/docker" <<'STUB'
 #!/usr/bin/env bash
-printf 'wget %s\n' "$*" >> "$STUB_LOG"
-exit "${STUB_WGET_RC:-0}"
+printf 'docker %s\n' "$*" >> "$STUB_LOG"
+[ "$1" = run ] || exit 0
+case "$*" in
+  *192.0.2.1*|*2001:db8::1*) exit "${STUB_DMARK_RC:-7}" ;;
+  *) exit "${STUB_DSRV_RC:-0}" ;;
+esac
 STUB
-chmod +x "$work/ebin/nc" "$work/ebin/wget"
+chmod +x "$work/ebin/curl" "$work/ebin/docker"
+IMG="docker.io/library/alpine@sha256:$(printf '%064d' 2)"
 st() { # st <path-dir> [VAR=val...]
   local d="$1"; shift
   : > "$work/elog"
-  env -i PATH="$d:/usr/bin:/bin" HOME="$work" STUB_LOG="$work/elog" CI_SERVER_URL="https://gitlab.example.test" "$@" \
+  env -i PATH="$d:/usr/bin:/bin" HOME="$work" STUB_LOG="$work/elog" CI_SERVER_URL="https://gitlab.example.test" EGRESS_SELFTEST_IMAGE="$IMG" "$@" \
     timeout 30 bash "$self" >"$work/eout" 2>"$work/eerr"
 }
 if [ -f "$self" ]; then
-  st "$work/ebin" STUB_NC_RC=1 STUB_WGET_RC=0; rc=$?
-  check "blocked TEST-NET and reachable GitLab: the self-test passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 200 "$work/eerr")"
-  check "it probed exactly 192.0.2.1:80 and the server URL, and nothing else" \
-    "$(tf bash -c 'grep -c "^nc " "$1" | grep -qx 1 && grep "^nc " "$1" | grep -q "192\.0\.2\.1 80" && grep -c "^wget " "$1" | grep -qx 1 && grep "^wget " "$1" | grep -q "https://gitlab.example.test"' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
-  st "$work/ebin" STUB_NC_RC=0 STUB_WGET_RC=0; rc=$?
-  check "a TEST-NET connect that succeeds fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
-  check "...and the failure says the isolation is broken" "$(tf grep -qi 'isolat' "$work/eerr" "$work/eout")" "stderr: $(head -c 200 "$work/eerr")"
-  st "$work/ebin" STUB_NC_RC=1 STUB_WGET_RC=1; rc=$?
-  check "an unreachable GitLab fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
-  st "$work/ebin" STUB_NC_RC=0 STUB_WGET_RC=1; rc=$?
-  check "both wrong fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
-  st "$work/ebin" STUB_NC_RC=1 STUB_WGET_RC=0 CI_SERVER_URL=; rc=$?
+  st "$work/ebin"; rc=$?
+  check "marker exit 7 in the shell and in dind, server reachable in both: passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 200 "$work/eerr")"
+  check "it probed 192.0.2.1 and the server URL locally and in dind, with docker run --rm and the pinned image" \
+    "$(tf bash -c 'grep -c "^curl .*192\.0\.2\.1" "$1" | grep -qx 1 && grep -c "^curl .*https://gitlab\.example\.test" "$1" | grep -qx 1 && grep -E "^docker run --rm " "$1" | grep -c "$2" | grep -qx 2 && grep -E "^docker run --rm " "$1" | grep -q "192\.0\.2\.1" && grep -E "^docker run --rm " "$1" | grep -q "https://gitlab\.example\.test"' _ "$work/elog" "$IMG")" "calls: $(tr '\n' ';' < "$work/elog")"
+  check "the local marker probe uses --max-time 3" "$(tf bash -c 'grep "^curl .*192\.0\.2\.1" "$1" | grep -qE -- "--max-time +3"' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
+  check "no address other than the marker and the server is probed" \
+    "$(tf bash -c '! grep -oE "([0-9]{1,3}\.){3}[0-9]{1,3}" "$1" | grep -vx "192.0.2.1" | grep -q .' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
+  for rc7 in 0 28 6 1 56; do
+    st "$work/ebin" STUB_MARK_RC="$rc7"; rc=$?
+    check "a local marker probe exiting $rc7 (not 7) fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
+    st "$work/ebin" STUB_DMARK_RC="$rc7"; rc=$?
+    check "a marker probe inside dind exiting $rc7 (not 7) fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
+  done
+  check "...and a failure says the isolation is broken or the boundary is not loaded" "$(tf bash -c 'grep -qiE "isolat|boundary" "$1" "$2"' _ "$work/eerr" "$work/eout")" "stderr: $(head -c 200 "$work/eerr")"
+  st "$work/ebin" STUB_SRV_RC=6; rc=$?
+  check "an unreachable GitLab from the shell fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" STUB_DSRV_RC=6; rc=$?
+  check "an unreachable GitLab from inside dind fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" CI_SERVER_URL=; rc=$?
   check "an empty CI_SERVER_URL fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
-  mkdir -p "$work/nonc"; cp "$work/ebin/wget" "$work/nonc/"
-  st "$work/nonc" STUB_WGET_RC=0; rc=$?
-  command -v nc >/dev/null 2>&1 && check "(host has its own nc; the missing-nc case is skipped)" 0 "" || \
-    check "a missing nc fails the self-test (it cannot prove the boundary)" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" EGRESS_SELFTEST_IMAGE=; rc=$?
+  check "no EGRESS_SELFTEST_IMAGE fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" EGRESS_SELFTEST_IMAGE=docker.io/library/alpine:3; rc=$?
+  check "an unpinned EGRESS_SELFTEST_IMAGE (a tag) fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
+  st "$work/ebin" STUB_MARK_DELAY=3; rc=$?
+  check "a marker answer of 7 that takes 3 s fails the self-test (it must be immediate)" "$(tf [ $rc -ne 0 ])" "passed"
+  SECONDS=0; st "$work/ebin"; el=$SECONDS
+  check "the passing case itself is quick" "$(tf [ "$el" -le 2 ])" "took ${el}s"
+  mkdir -p "$work/nocurl"; cp "$work/ebin/docker" "$work/nocurl/"
+  if command -v curl >/dev/null 2>&1; then check "(host has its own curl; the missing-curl case is skipped)" 0 ""
+  else st "$work/nocurl"; rc=$?; check "a missing curl fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"; fi
 else
   check "the egress self-test behaves (script missing)" 1 "scripts/e2e/egress-selftest.sh does not exist"
 fi
+
+# ---- 4. .dind_isolated -------------------------------------------------------------------------------------
+iso="$(python3 -I - "$ci" <<'PY'
+import sys, re, json, yaml
+class L(yaml.SafeLoader): pass
+L.add_multi_constructor("!", lambda l, s, n: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+job = doc.get("e2e:poisoner") or {}
+ext = job.get("extends"); ext = [ext] if isinstance(ext, str) else list(ext or [])
+print("EXTENDS=%s" % ",".join(ext))
+chain, todo = [], list(ext)
+while todo:
+    n = todo.pop(0)
+    if n in chain: continue
+    chain.append(n)
+    e = (doc.get(n) or {}).get("extends") if isinstance(doc.get(n), dict) else None
+    todo += [e] if isinstance(e, str) else list(e or [])
+print("CHAIN=%s" % ",".join(chain))
+blob = json.dumps([job] + [doc.get(n) for n in chain], default=str)
+print("CACHE=%s" % bool(re.search(r"CI_IMAGE_CACHE_|registry-mirror|insecure-registry", blob)))
+t = doc.get(".dind_isolated") or {}
+d = doc.get(".dind") or {}
+ds = doc.get(".dind_service") or {}
+img = lambda x: ((x.get("image") or {}).get("name") if isinstance(x.get("image"), dict) else x.get("image")) or ""
+svc = lambda x: ((x.get("services") or [{}])[0] or {}).get("name", "") if isinstance(x.get("services"), list) and x.get("services") else ""
+tail = lambda n: n.split("/")[-1]
+plain = re.compile(r"^(docker\.io/)?(library/)?docker:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$")
+print("IMG_PLAIN=%s" % bool(plain.match(img(t))))
+print("SVC_PLAIN=%s" % bool(plain.match(svc(t))))
+print("IMG_SAME=%s" % (bool(img(t)) and tail(img(t)) == tail(img(d))))
+print("SVC_SAME=%s" % (bool(svc(t)) and tail(svc(t)) == tail(svc(ds))))
+s0 = (t.get("services") or [{}])[0] if isinstance(t.get("services"), list) and t.get("services") else {}
+print("ALIAS=%s" % s0.get("alias"))
+vars_ = {}
+for n in ["e2e:poisoner"] + ["x"]:
+    pass
+tv = t.get("variables") or {}
+print("DOCKER_HOST=%s" % tv.get("DOCKER_HOST"))
+print("TLS=%r" % tv.get("DOCKER_TLS_CERTDIR"))
+print("TAGS=%s" % json.dumps(t.get("tags")))
+PY
+)"
+check "e2e:poisoner extends .dind_isolated" "$(tf grep -qx 'EXTENDS=.dind_isolated' <<<"$iso")" "$(grep ^EXTENDS <<<"$iso")"
+check "...and neither .dind nor .dind_service is in its extends chain" "$(tf bash -c '! grep ^CHAIN= <<<"$1" | grep -qE "(=|,)\.dind(_service)?(,|$)"' _ "$iso")" "$(grep ^CHAIN <<<"$iso")"
+check "nothing in the job or its templates names CI_IMAGE_CACHE_, --registry-mirror or --insecure-registry" "$(tf grep -qx 'CACHE=False' <<<"$iso")" "a cache or mirror setting is inherited"
+check ".dind_isolated's cli image is a plain docker.io name pinned by digest" "$(tf grep -qx 'IMG_PLAIN=True' <<<"$iso")" "not plain"
+check ".dind_isolated's dind service is a plain docker.io name pinned by digest" "$(tf grep -qx 'SVC_PLAIN=True' <<<"$iso")" "not plain"
+check ".dind_isolated's cli tag and digest are .dind's" "$(tf grep -qx 'IMG_SAME=True' <<<"$iso")" "differs from .dind"
+check ".dind_isolated's dind service tag and digest are .dind_service's" "$(tf grep -qx 'SVC_SAME=True' <<<"$iso")" "differs from .dind_service"
+check ".dind_isolated keeps alias docker, DOCKER_HOST and an empty DOCKER_TLS_CERTDIR" \
+  "$(tf bash -c 'grep -qx "ALIAS=docker" <<<"$1" && grep -qx "DOCKER_HOST=tcp://docker:2375" <<<"$1" && grep -qE "^TLS=(.. *|\x27\x27)$" <<<"$1"' _ "$iso")" "$(grep -E '^(ALIAS|DOCKER_HOST|TLS)' <<<"$iso" | tr '\n' ' ')"
+check ".dind_isolated is not on the shared docker runner tag" "$(tf bash -c '! grep ^TAGS= <<<"$1" | grep -q "\"docker\""' _ "$iso")" "carries the docker tag"
 
 # ---- 2. the fixture pull --------------------------------------------------------------------------
 mkdir -p "$work/dbin"

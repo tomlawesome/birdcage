@@ -117,6 +117,7 @@ moved "a line of the e2e:poisoner job" "$(mutate job .gitlab-ci.yml '/^e2e:poiso
 stays "a comment inside the e2e:poisoner job" "$(mutate jobcom .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|dotenv names the tags|dotenv names the tag|')"
 moved "the image digest in the pin" "$(mutate digest scripts/testdata/responder-pin.txt 's|^\(digest = sha256:\)[0-9a-f]|\1X|; s|sha256:X|sha256:0|')"
 moved "the e2e:poisoner runner tag" "$(mutate runnertag .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|tags: \[responder-isolated\]|tags: [light]|')"
+moved "the .dind_isolated block" "$(mutate dindiso .gitlab-ci.yml '/^\.dind_isolated:/,/^[^ #]/ s|29\.6\.2-cli|29.6.3-cli|')"
 moved "the lint:fixture-scope job" "$(mutate lintjob .gitlab-ci.yml '/^lint:fixture-scope:/,/^[^ #]/ s|GIT_DEPTH: "1"|GIT_DEPTH: "2"|')"
 moved "the .dind block" "$(mutate dind .gitlab-ci.yml '/^\.dind:/,/^[^ #]/ s|pull_policy: if-not-present|pull_policy: always|')"
 moved "the .gate block" "$(mutate gate .gitlab-ci.yml '/^\.gate:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"
@@ -197,7 +198,7 @@ check "a document that is a scalar makes the fingerprint fail" "$(tf fails fpq "
 : > "$work/notmap/.gitlab-ci.yml"
 check "an empty document makes the fingerprint fail" "$(tf fails fpq "$work/notmap")" "still printed a fingerprint"
 # a missing hashed key, every one of the six (include too): rename the key
-for k in 'e2e:poisoner' 'lint:fixture-scope' '.dind' '.gate' '.dind_ready' 'include'; do
+for k in 'e2e:poisoner' 'lint:fixture-scope' '.dind' '.dind_isolated' '.gate' '.dind_ready' 'include'; do
   rm -rf "$work/nokey"; cp -a "$base" "$work/nokey"
   python3 - "$work/nokey/.gitlab-ci.yml" "$k" <<'PY'
 import sys
