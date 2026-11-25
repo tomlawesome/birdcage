@@ -86,3 +86,17 @@ func GetCanaryUpgradeFacts(ctx context.Context, database *db.DB, canaryID string
 	}
 	return facts, nil
 }
+
+// SetCanaryLureIdentity records the hostname and address a canary's lure
+// conf is rendered with (#141). Used to fill in a canary enrolled before
+// they were recorded; returns ErrCanaryNotFound for an unknown id.
+func SetCanaryLureIdentity(ctx context.Context, database *db.DB, canaryID, hostname, address string) error {
+	res, err := database.ExecContext(ctx, `UPDATE agents SET lure_hostname = ?, lure_address = ? WHERE id = ?`, hostname, address, canaryID)
+	if err != nil {
+		return fmt.Errorf("record lure identity: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrCanaryNotFound
+	}
+	return nil
+}

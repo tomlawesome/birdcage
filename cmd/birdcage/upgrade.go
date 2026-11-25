@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -125,10 +126,22 @@ func cliUpgradeConfig(ctx context.Context, getenv func(string) string, database 
 // command goes to stdout alone, so it can be copied or redirected whole;
 // the note saying how long it is good for goes to stderr, before it.
 func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	if len(args) != 1 {
-		return errors.New("usage: birdcage agent upgrade-command <agent_id>")
+	const usage = "usage: birdcage agent upgrade-command <agent_id> [--hostname <hostname> --address <address>]"
+	fs := flag.NewFlagSet("agent upgrade-command", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	hostnameFlag := fs.String("hostname", "", "hostname the lure's banners show (a canary enrolled before #141 only)")
+	addressFlag := fs.String("address", "", "address the lure's banners show (a canary enrolled before #141 only)")
+	// The agent id comes first; flags follow it.
+	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
+		return errors.New(usage)
 	}
 	agentID := args[0]
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return errors.New(usage)
+	}
+	if (*hostnameFlag == "") != (*addressFlag == "") {
+		return errors.New("--hostname and --address go together: give both or neither")
+	}
 
 	database, err := openCanaryDB()
 	if err != nil {
@@ -140,6 +153,33 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 	cfg, err := cliUpgradeConfig(ctx, getenv, database)
 	if err != nil {
 		return err
+	}
+
+	// #141: a honeypot with no recorded lure identity would be handed the
+	// image's baked conf (placeholder hostname and address). Refuse until
+	// the operator supplies both, then record them so later upgrades and
+	// the canary page render the same conf.
+	facts, err := store.GetCanaryUpgradeFacts(ctx, database, agentID)
+	if err != nil {
+		if errors.Is(err, store.ErrCanaryNotFound) {
+			return fmt.Errorf("unknown agent %s", term.Escape(agentID))
+		}
+		return err
+	}
+	if facts.Kind == agentkind.Honeypot && (facts.LureHostname == "" || facts.LureAddress == "") {
+		if *hostnameFlag == "" {
+			return fmt.Errorf("agent %s has no recorded lure hostname or address (it was enrolled before they were kept): give --hostname and --address, the name and address its lure should show, so the upgrade delivers the right conf",
+				term.Escape(agentID))
+		}
+		if _, err := renderPersonaConf(facts.Persona, *hostnameFlag, *addressFlag); err != nil {
+			return err
+		}
+		if err := store.SetCanaryLureIdentity(ctx, database, agentID, *hostnameFlag, *addressFlag); err != nil {
+			return err
+		}
+	} else if *hostnameFlag != "" {
+		return fmt.Errorf("agent %s already has a recorded lure identity (%s, %s); --hostname and --address are only for one that has none",
+			term.Escape(agentID), term.Escape(facts.LureHostname), term.Escape(facts.LureAddress))
 	}
 
 	in, err := api.UpgradeInputFor(ctx, database, cfg, agentID)
