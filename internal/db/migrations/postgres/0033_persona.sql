@@ -9,5 +9,8 @@
 -- keeps a rolled-back binary's column-listing INSERT working (the same
 -- shape as 0013_agent_kinds.sql). Forward-only; a manual DROP COLUMN
 -- undoes it.
-ALTER TABLE agents ADD COLUMN persona TEXT NOT NULL DEFAULT 'nas';
-ALTER TABLE enrolment_sessions ADD COLUMN persona TEXT NOT NULL DEFAULT 'nas';
+-- Bounded waits (squawk): give up rather than queue behind a long transaction.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS persona TEXT NOT NULL DEFAULT 'nas';
+ALTER TABLE enrolment_sessions ADD COLUMN IF NOT EXISTS persona TEXT NOT NULL DEFAULT 'nas';

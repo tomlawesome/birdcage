@@ -8,7 +8,10 @@
 -- the upgrade command then refuses until given --hostname and --address,
 -- which it records here, once, in the transaction that mints the token. Adding a nullable
 -- column with no default is a metadata-only change on Postgres.
-ALTER TABLE agents ADD COLUMN lure_hostname TEXT;
-ALTER TABLE agents ADD COLUMN lure_address TEXT;
-ALTER TABLE enrolment_sessions ADD COLUMN lure_hostname TEXT;
-ALTER TABLE enrolment_sessions ADD COLUMN lure_address TEXT;
+-- Bounded waits (squawk): give up rather than queue behind a long transaction.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS lure_hostname TEXT;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS lure_address TEXT;
+ALTER TABLE enrolment_sessions ADD COLUMN IF NOT EXISTS lure_hostname TEXT;
+ALTER TABLE enrolment_sessions ADD COLUMN IF NOT EXISTS lure_address TEXT;
