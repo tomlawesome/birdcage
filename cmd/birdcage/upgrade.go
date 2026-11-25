@@ -237,9 +237,9 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 		reason += fmt.Sprintf("; recorded lure identity hostname %q, address %q (--hostname, --address)", *hostnameFlag, *addressFlag)
 	}
 	if _, err := audit.Append(ctx, tx, audit.Entry{
-		Action: "canary.upgrade_token_minted",
-		Target: agentID,
-		Reason: reason,
+		Action:      "canary.upgrade_token_minted",
+		Target:      agentID,
+		Reason:      reason,
 		TriggeredBy: "cli",
 		CreatedAt:   now,
 	}); err != nil {
