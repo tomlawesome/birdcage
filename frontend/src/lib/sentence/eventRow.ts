@@ -76,16 +76,10 @@ function timeColumn(v: Visitor, now: string): EventTime {
 }
 
 function defaultActions(v: Visitor): EventAction[] {
-  switch (v.kind) {
-    case 'sweep':
-      return MIKROVIEW_LINKS_LIVE ? [{ label: 'lookback in mikroview ▸' }, { label: 'raw lines ▸' }] : []
-    case 'repeat':
-      return [{ label: 'already blocked', quiet: true }]
-    case 'inside':
-      return [{ label: 'which device? ▸' }]
-    case 'touch':
-      return [{ label: 'clear with a note', quiet: true }]
-  }
+  // "raw lines" is drawn by Events.svelte (it expands in place); "which
+  // device?" and "clear with a note" were unwired and are gone (#168 S4).
+  const mikroview = MIKROVIEW_LINKS_LIVE && v.kind === 'sweep' ? [{ label: 'lookback in mikroview ▸' }] : []
+  return v.kind === 'repeat' ? [...mikroview, { label: 'already blocked', quiet: true }] : mikroview
 }
 
 /** The poisoner sentence (#86 slice D). Its own branch rather than a variant

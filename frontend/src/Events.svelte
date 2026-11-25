@@ -9,8 +9,8 @@
   // Takes canaries, visitors and trace as props from App.svelte's one
   // loader (issue #39); no fetching here. "now" comes from trace.now,
   // never the browser clock or a visitor's own last_at.
-  import type { Canary, Range, TraceResponse, Visitor } from './lib/types'
-  import { buildEventRows, computeEventsHeading, QUIET_LINE, type EventRow } from './lib/sentence'
+  import type { Canary, Range, TraceHit, TraceResponse, Visitor } from './lib/types'
+  import { buildEventRows, computeEventsHeading, formatClock, portForService, QUIET_LINE, type EventRow } from './lib/sentence'
   import { isSilent } from './lib/sentence/eventRow'
 
   import { MAINTENANCE_END_LABEL, MAINTENANCE_SET_LABEL, sendAdminWrite, writeErrorText, type AdminWrite } from './lib/adminWrite'
@@ -45,7 +45,51 @@
     onchanged?.()
   }
 
-  let heading = $derived(computeEventsHeading(canaries, visitors, range))
+  // #168 S4: "raw lines" opens the row's hits in place, newest first --
+  // the trace hits whose visitor is the row's address; "from" is the canary.
+  let open: string[] = $state([])
+  function toggleRaw(key: string) {
+    open = open.includes(key) ? open.filter((k) => k !== key) : [...open, key]
+  }
+  // At most this many of an address's newest hits are drawn; the rest are
+  // counted in one "and N earlier in this range" line.
+  const RAW_MAX = 20
+  const RAW_LINE_H = 19
+  const RAW_PAD = 20
+  function ipOf(key: string): string | undefined {
+    return visitors.find((v) => `${v.source_ip}-${v.kind}-${v.last_at}` === key)?.source_ip
+  }
+  function rawLinesOf(key: string): { hit: TraceHit; from: string; port: string | null }[] {
+    const ip = ipOf(key)
+    if (!ip) return []
+    return trace.canaries
+      .flatMap((tc) => tc.hits.filter((h) => h.visitor === ip).map((hit) => ({ hit, from: tc.id, port: portForService(canaryById.get(tc.id)?.ports ?? '', hit.service) })))
+      .sort((a, b) => (a.hit.at < b.hit.at ? 1 : a.hit.at > b.hit.at ? -1 : 0))
+  }
+  // A row's top is ROW_H per row above it plus the height of every open
+  // raw-lines block above it.
+  function rawHeight(key: string): number {
+    if (!open.includes(key)) return 0
+    const n = rawLinesOf(key).length
+    // padding + border, the lines, and each .more line (its 4px margin too)
+    const more = n > RAW_MAX ? 2 : 1
+    return RAW_PAD + 1 + Math.min(n, RAW_MAX) * RAW_LINE_H + more * (RAW_LINE_H + 4)
+  }
+  let offsets = $derived.by(() => {
+    let acc = 0
+    return rows.map((r) => {
+      const o = acc
+      acc += rawHeight(r.key)
+      return o
+    })
+  })
+
+  // Nothing enrolled: the section says so (round-19 ap-empty) rather than
+  // calling a flat trace the cage working.
+  const EMPTY_QUIET =
+    "Nothing yet. The cage has heard no heartbeat and no visitor; the first event here will be a canary's first heartbeat."
+  let noneEnrolled = $derived(canaries.length === 0)
+  let heading = $derived(noneEnrolled ? { segments: [{ text: 'events · none yet' }], showQuietLine: true } : computeEventsHeading(canaries, visitors, range))
   // Same test as buildEventRows uses, so the heading and rows move down
   // for a dropped-out canary whatever state won its headline status.
   let silentCanaries = $derived(canaries.filter(isSilent))
@@ -70,8 +114,17 @@
   const ROWS_TOP = 749
   const ROW_H = 70
   let silentOnly = $derived(visitors.length === 0 && silentCanaries.length > 0)
-  let headingTop = $derived(silentOnly ? ROWS_TOP + 10 : ROWS_TOP - 26)
+  let headingTop = $derived(noneEnrolled ? 736 : silentOnly ? ROWS_TOP + 10 : ROWS_TOP - 26)
   let rowsTop = $derived(silentOnly ? ROWS_TOP + 36 : ROWS_TOP)
+  // At the canvas size the legend sits at its drawn place (1057) unless the
+  // rows and any open raw-lines blocks reach past it; then it follows them.
+  // `end` is where the in-flow spacer stops, so the footer comes after it.
+  const LEGEND_H = 40
+  let legendTop = $derived.by(() => {
+    if (noneEnrolled) return 912
+    const bottom = heading.showQuietLine ? ROWS_TOP + 30 : rowsTop + rows.length * ROW_H + rows.reduce((a, r) => a + rawHeight(r.key), 0)
+    return Math.max(1057, bottom + 28)
+  })
 </script>
 
 <div class="grp" style:top="{headingTop}px">
@@ -79,26 +132,35 @@
 </div>
 
 {#if heading.showQuietLine}
-  <div class="quiet-line" style:top="{ROWS_TOP - 2}px">{QUIET_LINE}</div>
+  <div class="quiet-line" style:top="{noneEnrolled ? 760 : ROWS_TOP - 2}px">{noneEnrolled ? EMPTY_QUIET : QUIET_LINE}</div>
 {:else}
   {#each rows as row, i (row.key)}
-    <div class="row {row.cls}" style:top="{rowsTop + i * ROW_H}px">
+    <div class="row {row.cls}" style:--top="{rowsTop + i * ROW_H + offsets[i]}px">
       <div class="t">{row.time.primary}<small>{row.time.small}</small></div>
       <div class="kind">{row.kind.symbol} {row.kind.label}<small>{row.kind.small}</small></div>
       <div class="who">
         {#each row.who as seg, j (j)}{#if seg.bold}<b>{seg.text}</b>{:else if seg.cls}<span class={seg.cls} title={seg.title}>{seg.text}</span>{:else}{seg.text}{/if}{/each}
       </div>
-      {#if row.actions.length > 0}
+      {#if row.actions.length > 0 || ipOf(row.key)}
         <div class="acts">
-          {#each row.actions as a, k (k)}{#if a.href}<a class="pill" class:quiet={a.quiet} href={a.href}>{a.label}</a>{:else}<span class="pill" class:quiet={a.quiet}>{a.label}</span>{/if}{/each}{#if role === 'admin' && row.key.startsWith('dropped-') && canaryById.get(row.key.slice(8))}{@const c = canaryById.get(row.key.slice(8))!}<button type="button" class="pill" class:quiet={!c.maintenance_until} disabled={busy.includes(c.id)} onclick={() => maintain(row.key, c)}>{c.maintenance_until ? MAINTENANCE_END_LABEL : MAINTENANCE_SET_LABEL}</button>{/if}
+          {#each row.actions as a, k (k)}{#if a.href}<a class="pill" class:quiet={a.quiet} href={a.href}>{a.label}</a>{:else}<span class="pill" class:quiet={a.quiet}>{a.label}</span>{/if}{/each}{#if ipOf(row.key)}<button type="button" class="pill" class:open={open.includes(row.key)} aria-expanded={open.includes(row.key)} onclick={() => toggleRaw(row.key)}>raw lines {open.includes(row.key) ? '▾' : '▸'}</button>{/if}{#if role === 'admin' && row.key.startsWith('dropped-') && canaryById.get(row.key.slice(8))}{@const c = canaryById.get(row.key.slice(8))!}<button type="button" class="pill" class:quiet={!c.maintenance_until} disabled={busy.includes(c.id)} onclick={() => maintain(row.key, c)}>{c.maintenance_until ? MAINTENANCE_END_LABEL : MAINTENANCE_SET_LABEL}</button>{/if}
           {#if actError && actError.key === row.key}<p class="act-error" role="alert">{actError.text}</p>{/if}
         </div>
       {/if}
     </div>
+    {#if open.includes(row.key)}
+      {@const all = rawLinesOf(row.key)}
+      {@const lines = all.slice(0, RAW_MAX)}
+      <div class="raw" style:--top="{rowsTop + (i + 1) * ROW_H + offsets[i]}px">
+        {#each lines as l, n (n)}<div class="l"><span>{formatClock(l.hit.at)}</span><span class="c-{l.from.replace(/^canary-/, '')}">{l.from}</span><span class="g">{l.hit.service}{l.port ? ` :${l.port}` : ''}</span><b>{l.hit.tried}</b></div>{/each}
+        {#if all.length > RAW_MAX}<div class="more">and {all.length - RAW_MAX} earlier in this range</div>{/if}
+        <div class="more">{lines.length} {lines.length === 1 ? 'line' : 'lines'} · this address's hits in the chosen range, newest first · what the canary logged, verbatim</div>
+      </div>
+    {/if}
   {/each}
 {/if}
 
-<div class="legend" style:top="1057px">
+<div class="legend" style:top="{legendTop}px">
   <span><span class="ln"></span>a line is an agent's heartbeat, unbroken</span>
   <span><span class="gap"></span>a drop is silence</span>
   <span
@@ -109,11 +171,12 @@
   <span>dim marks are single heartbeats where the axis is stretched</span>
   <span class="nw">&mdash; the brink &middot; now</span>
 </div>
+<div class="evend" aria-hidden="true" style:--end="{legendTop + LEGEND_H}px"></div>
 
 <style>
   .grp {
-    position: absolute;
-    left: 54px;
+    margin-top: 26px;
+    margin-bottom: 8px;
     font: 600 9.5px var(--mono);
     letter-spacing: 0.16em;
     color: var(--ink-3);
@@ -124,16 +187,13 @@
     font-weight: 600;
   }
   .quiet-line {
-    position: absolute;
-    left: 54px;
     font: italic 13px/1.5 var(--sans);
     color: var(--ink-3);
   }
   .row {
-    position: absolute;
-    left: 40px;
-    right: 80px;
-    height: 70px;
+    position: relative;
+    margin-left: -14px;
+    min-height: 70px;
     display: grid;
     grid-template-columns: 92px 132px 1fr auto;
     column-gap: 16px;
@@ -245,10 +305,45 @@
     font: 11px var(--sans);
     color: var(--ink-3);
   }
+  .raw {
+    box-sizing: border-box;
+    padding: 10px 0 10px 146px;
+    border-bottom: 1px solid var(--hair);
+    font: 11px/1.7 var(--mono);
+    color: var(--ink-2);
+  }
+  .raw .l {
+    display: grid;
+    grid-template-columns: 92px 110px 90px 1fr;
+    column-gap: 16px;
+  }
+  .raw .l b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .raw .l .g {
+    color: var(--ink-3);
+  }
+  .raw .l .c-lan {
+    color: var(--lan);
+  }
+  .raw .l .c-srv {
+    color: var(--srv);
+  }
+  .raw .l .c-iot {
+    color: var(--iot);
+  }
+  .raw .l .c-guest {
+    color: var(--guest);
+  }
+  .raw .more {
+    color: var(--ink-3);
+    font-style: italic;
+    font-family: var(--sans);
+    margin-top: 4px;
+  }
   .legend {
-    position: absolute;
-    left: 54px;
-    right: 80px;
+    margin-top: 26px;
     font: 11px var(--sans);
     color: var(--ink-3);
     display: flex;
@@ -282,5 +377,48 @@
   }
   .legend .nw {
     color: var(--now);
+  }
+
+  /* Only the canvas needs it: its blocks are absolute, so this in-flow
+     spacer is what lets the page (and the footer after it) reach them. */
+  .evend {
+    display: none;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .evend {
+      display: block;
+      height: calc(var(--end) - 60px);
+    }
+    .grp {
+      position: absolute;
+      left: 54px;
+      margin: 0;
+    }
+    .quiet-line {
+      position: absolute;
+      left: 54px;
+    }
+    .row {
+      position: absolute;
+      top: var(--top);
+      left: 40px;
+      right: 80px;
+      height: 70px;
+      min-height: 0;
+      margin-left: 0;
+    }
+    .raw {
+      position: absolute;
+      top: var(--top);
+      left: 54px;
+      right: 80px;
+    }
+    .legend {
+      position: absolute;
+      left: 54px;
+      right: 80px;
+      margin: 0;
+    }
   }
 </style>

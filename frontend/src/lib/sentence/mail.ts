@@ -2,7 +2,7 @@
 // is supposed to wake the operator up is working.
 //
 // It is deliberately three short states and no more. The strip is a row
-// of terse facts about the fleet ("3 of 4 phoning home", "◎ 12
+// of terse facts about the fleet ("3 of 4 phoning home", "12
 // visitors"), not a place to explain a mail configuration -- an
 // operator who wants detail opens their configuration, and everything
 // GET /api/mail knows is there for a later settings view to use.

@@ -144,7 +144,7 @@ describe('Events.svelte: inert pills hidden, open pill is a link (#229)', () => 
     expect(a?.getAttribute('href')).toBe(canaryHref('canary-lan'))
   })
 
-  it('no row renders a lookback or raw lines pill', () => {
+  it('no row renders a mikroview lookback pill while the links are off (raw lines is S4)', () => {
     const { container } = render(Events, {
       canaries: [canary({ status: 'silent', last_heartbeat_at: '2026-09-12T20:00:00Z' }), canary({ id: 'c2', name: 'c2' })],
       visitors: [visitor({ kind: 'sweep' })],
@@ -152,6 +152,6 @@ describe('Events.svelte: inert pills hidden, open pill is a link (#229)', () => 
       range: '24h',
     })
     const text = [...container.querySelectorAll('.acts .pill')].map((p) => p.textContent ?? '').join('|')
-    expect(text).not.toMatch(/mikroview|raw lines/)
+    expect(text).not.toMatch(/mikroview/)
   })
 })

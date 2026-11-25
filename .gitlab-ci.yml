@@ -849,7 +849,7 @@ scan:trivy-images:
       for name in birdcage mockingbird nightjar smb-lure holder opencanary; do
         upper="$(printf '%s' "$name" | tr 'a-z-' 'A-Z_')"
         ref_var="${upper}_BUILD_DIGEST"
-        ref="${!ref_var:?${ref_var} missing from build:images' release.env}"
+        ref="${!ref_var:?${ref_var} missing from the release.env of build:images}"
         trivy image --ignorefile .trivyignore.yaml --image-src remote --severity HIGH,CRITICAL --format json --output "trivy-reports/${name}.json" "$ref"
       done
 
@@ -943,6 +943,7 @@ test:frontend:
     - npx playwright install --with-deps chromium
     - mkdir -p ~/.config/fontconfig && cp scripts/compare-fonts.conf ~/.config/fontconfig/fonts.conf && fc-cache -f
     - fc-match sans-serif && fc-match monospace
+    - npm run check:reflow
     - npm run compare:band
     - npm run compare:below-band
     # Issue #118's canary page, gated the same way the band is: the four

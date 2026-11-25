@@ -63,8 +63,6 @@
 html,
 body {
   margin: 0;
-  height: 100%;
-  overflow: hidden;
 }
 
 body {
@@ -78,10 +76,6 @@ body {
     var(--void);
 }
 
-#app {
-  height: 100vh;
-  overflow: hidden;
-}
 
 button {
   font-family: inherit;
@@ -112,3 +106,8 @@ select {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ADR-0018: below 1600x1000 the page is a fluid column and the window
+   scrolls. At 1600x1000 and above the blocks keep the coordinates they were
+   drawn at (absolute within .scene), and the window still scrolls: the
+   footer comes after the events instead of over them. */
