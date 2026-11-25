@@ -211,15 +211,15 @@ while IFS='|' read -r label gen; do
   sleep 3
   helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length == 1'" >/dev/null \
     || fail "the $label body to /rpc.php did not leave exactly one http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
-  if [ "$label" = "100 KB password" ]; then
+  if [ "$label" = "60000-character password" ]; then
     helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.id > $base and (tojson | contains(\"$bigpw_user\"))) | (tojson | length)] | length == 1 and .[0] < 20000'" >/dev/null \
-      || fail "the 100 KB password was not capped in the alert (or the alert did not name $bigpw_user)" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+      || fail "the 60000-character password was not capped in the alert (or the alert did not name $bigpw_user)" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
   fi
   ok "the $label body: 400, one alert"
 done <<EOF
 deeply nested JSON|head -c 200000 /dev/zero | tr '\\0' '['
 non-UTF-8 bytes|printf '\\377\\376\\200\\300{"service":"Session"'
-100 KB password|printf '{"service":"Session","method":"login","params":{"username":"$bigpw_user","password":"'; head -c 102400 /dev/zero | tr '\\0' A; printf '"}}'
+60000-character password|printf '{"service":"Session","method":"login","params":{"username":"$bigpw_user","password":"'; head -c 60000 /dev/zero | tr '\\0' A; printf '"}}'
 EOF
 
 # Round 5 (#141): /rpc.php reads at most 64 KiB of a body; a longer one is a
