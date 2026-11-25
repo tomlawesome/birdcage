@@ -145,10 +145,9 @@ step "a login through the page is an http login alert with the typed username, a
 # The page is OMV's Angular app, so this needs a real browser: Playwright's
 # image on the compose network, with the playwright npm modules mounted the
 # way scripts/e2e/live-check.sh does it.
-PW_IMAGE="${E2E_PW_IMAGE:-mcr.microsoft.com/playwright:v1.63.0-noble@sha256:eff16c30e6f3f4af0a03fa4b706120d5e9b0891c344a27d64559aff5900a4a27}"
+PW_IMAGE="${E2E_PW_IMAGE:-mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579}"
 PW_MODULES="${E2E_PLAYWRIGHT:-$(cd "$(dirname "$0")/../.." && pwd)/frontend/node_modules}"
-[ -d "$PW_MODULES/playwright" ] || PW_MODULES="$HOME/projects/birdcage/frontend/node_modules"
-[ -d "$PW_MODULES/playwright" ] || fail "playwright is not installed at $PW_MODULES (set E2E_PLAYWRIGHT to a node_modules holding playwright and playwright-core)"
+[ -d "$PW_MODULES/playwright" ] || fail "playwright is not installed at $PW_MODULES (run npm ci in frontend/, or set E2E_PLAYWRIGHT to a node_modules holding the playwright and playwright-core that frontend/package-lock.json pins, 1.65.1)"
 omv_user="omv-e2e-$$"
 docker run --rm --network "$E2E_NET" --user root \
   -v "$(cd "$(dirname "$0")" && pwd):/shot:ro" \

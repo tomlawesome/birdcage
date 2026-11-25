@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Fetch the source of the OpenMediaVault commit whose web interface the nas
 # persona ships (#141, owner answer 93a) and leave it as
-# DIR/openmediavault-<commit>.tar.gz, for release:gitlab to publish with the
-# release (GPL-3 section 6: a copy of the corresponding source travels with it).
+# DIR/openmediavault-<commit>.tar.gz. The image build (build/opencanary/
+# Dockerfile, stage omv-source) runs it and copies the archive and its .sha256
+# to /usr/share/doc/omv-login-ui/ (owner 94a; GPL-3 section 6: a copy of the
+# corresponding source travels with the image that ships the code).
 #
 #   fetch-omv-source.sh --out DIR [--url URL] [--sha256 HEX]
 #
@@ -56,7 +58,8 @@ if [ -n "$url" ]; then
   [ "$got" = "$want" ] || mismatch "$url" "$got" "$want"
 else
   git init -q "$work/r"
-  git -C "$work/r" fetch -q --depth 1 "$REPO" "$COMMIT" \
+  # A stalled server must fail the build, not hang it.
+  timeout 90 git -C "$work/r" fetch -q --depth 1 "$REPO" "$COMMIT" \
     || { echo "fetch-omv-source.sh: fetching commit $COMMIT from $REPO failed" >&2; exit 1; }
   head="$(git -C "$work/r" rev-parse FETCH_HEAD)"
   [ "$head" = "$COMMIT" ] || { echo "fetch-omv-source.sh: fetched $head, not the pinned commit $COMMIT" >&2; exit 1; }
