@@ -1,5 +1,5 @@
 {
-    "_comment": "Shared OpenCanary conf every persona merges over (build/opencanary/personas/, ADR-0019): the logger section the mockingbird agent depends on, every module key OpenCanary reads, and every module off. A persona file turns on only what that host really runs. OpenCanary expands ${VARIABLES} from the environment when it loads the rendered file, which is how the two log paths track the agent's MOCKINGBIRD_* settings. Bake a copy for the image with: birdcage persona render --persona nas --hostname canary-host --address 192.0.2.1",
+    "_comment": "Shared OpenCanary conf every persona merges over (build/opencanary/personas/, ADR-0019): the logger section the mockingbird agent depends on, every module key OpenCanary reads, and every module off. A persona file turns on only what that host really runs. OpenCanary expands ${VARIABLES} from the environment when it loads the rendered file, which is how the two log paths track the agent's MOCKINGBIRD_* settings. Bake a copy for the image with `birdcage persona render --persona nas` and the placeholder hostname and address in build/opencanary/README.md",
     "device.node_id": "mockingbird",
     "ip.ignorelist": [],
     "logtype.ignorelist": [],

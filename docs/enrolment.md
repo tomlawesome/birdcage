@@ -173,6 +173,15 @@ mTLS client key -- in either direction. It joins the address holder's
 network namespace exactly the way the agent does, and its own log volume
 is the only thing it shares with the agent.
 
+Which product the lure imitates is chosen at enrol (#141, ADR-0019):
+`--persona nas` (the default) or `--persona server`, with `--hostname`
+(default: `--name`) and `--address` (required for a honeypot: the FTP
+banner prints it). The enrol output writes the conf rendered for that
+persona, hostname and address to `opencanary.conf` in the directory you
+paste it in, and the OpenCanary command mounts it read-only over
+`/etc/opencanaryd/opencanary.conf`. The canary registers that persona's
+ports (a `server` canary adds 6379, so redis is self-tested).
+
 Restarting OpenCanary alone -- `docker restart opencanary` -- leaves the
 agent's heartbeat and the SMB lure (if deployed) running and reporting,
 the same guarantee the holder already gives the canary and the lure
