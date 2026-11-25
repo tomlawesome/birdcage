@@ -139,18 +139,18 @@ case "$*" in
 esac
 STUB
 chmod +x "$work/ebin/curl" "$work/ebin/docker"
-IMG="docker.io/library/alpine@sha256:$(printf '%064d' 2)"
+PROBE_REF="docker.io/library/alpine@sha256:$(printf '%064d' 2)"
 st() { # st <path-dir> [VAR=val...]
   local d="$1"; shift
   : > "$work/elog"
-  env -i PATH="$d:/usr/bin:/bin" HOME="$work" STUB_LOG="$work/elog" CI_SERVER_URL="https://gitlab.example.test" EGRESS_SELFTEST_IMAGE="$IMG" "$@" \
+  env -i PATH="$d:/usr/bin:/bin" HOME="$work" STUB_LOG="$work/elog" CI_SERVER_URL="https://gitlab.example.test" EGRESS_SELFTEST_IMAGE="$PROBE_REF" "$@" \
     timeout 30 bash "$self" >"$work/eout" 2>"$work/eerr"
 }
 if [ -f "$self" ]; then
   st "$work/ebin"; rc=$?
   check "marker exit 7 in the shell and in dind, server reachable in both: passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 200 "$work/eerr")"
   check "it probed 192.0.2.1 and the server URL locally and in dind, with docker run --rm and the pinned image" \
-    "$(tf bash -c 'grep -c "^curl .*192\.0\.2\.1" "$1" | grep -qx 1 && grep -c "^curl .*https://gitlab\.example\.test" "$1" | grep -qx 1 && grep -E "^docker run --rm " "$1" | grep -c "$2" | grep -qx 2 && grep -E "^docker run --rm " "$1" | grep -q "192\.0\.2\.1" && grep -E "^docker run --rm " "$1" | grep -q "https://gitlab\.example\.test"' _ "$work/elog" "$IMG")" "calls: $(tr '\n' ';' < "$work/elog")"
+    "$(tf bash -c 'grep -c "^curl .*192\.0\.2\.1" "$1" | grep -qx 1 && grep -c "^curl .*https://gitlab\.example\.test" "$1" | grep -qx 1 && grep -E "^docker run --rm " "$1" | grep -c "$2" | grep -qx 2 && grep -E "^docker run --rm " "$1" | grep -q "192\.0\.2\.1" && grep -E "^docker run --rm " "$1" | grep -q "https://gitlab\.example\.test"' _ "$work/elog" "$PROBE_REF")" "calls: $(tr '\n' ';' < "$work/elog")"
   check "the local marker probe uses --max-time 3" "$(tf bash -c 'grep "^curl .*192\.0\.2\.1" "$1" | grep -qE -- "--max-time +3"' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
   check "no address other than the marker and the server is probed" \
     "$(tf bash -c '! grep -oE "([0-9]{1,3}\.){3}[0-9]{1,3}" "$1" | grep -vx "192.0.2.1" | grep -q .' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
