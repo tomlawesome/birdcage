@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Tests for scripts/fetch-omv-source.sh (#141, owner answer 93a): the release
-# step that fetches the source archive of the OpenMediaVault commit whose web
-# interface the nas persona ships, checks it against a pinned sha256, and
-# leaves it for release:gitlab to publish with the release's other assets.
+# Tests for scripts/fetch-omv-source.sh (#141, owner answer 94a): the image
+# build step that fetches the source archive of the OpenMediaVault commit
+# whose web interface the nas persona ships, checks it against a pinned
+# sha256, and leaves it to be copied into the image under
+# /usr/share/doc/omv-login-ui/ (GPL source travels in the image).
 # Offline: a loopback server stands in for github.com.
 #
 # Interface under test (names chosen by the test writer, for the builder):

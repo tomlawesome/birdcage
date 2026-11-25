@@ -241,9 +241,11 @@ helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 'http://$E2E_CANAR
   || fail "GET / no longer answers 200 after the 2 MiB body" "$E2E_OPENCANARY"
 ok "2 MiB body: 400, one alert, canary still serving"
 
-# Round 7 (#141): an oversized request body must not silence the canary
-# (Twisted spools bodies over 100 kB to a tmpfs of 8 MiB). big_body <label>
-# <host> <container> <kind> <path> <how> <want>: POST 16 MiB, <how> being
+# Round 7 (#141): a large request body must not silence the canary, and the
+# lure follows the modelled server's own limit: OMV 8's nginx has
+# client_max_body_size 25M (site-webgui.j2), Apache 2.4.58's LimitRequestBody
+# defaults to 1 GiB (the >1 GiB case is not run). big_body <label>
+# <host> <container> <kind> <path> <how> <want> <mib>: POST <mib> MiB, <how> being
 # "length" (Content-Length) or "chunked", to http://<host><path>. The reply's
 # status must match the egrep <want>; the lure must log exactly one http
 # event for it, and still be running and serving GET /.
@@ -257,33 +259,43 @@ count_http() { # count_http <kind> <container>: http alerts so far
   fi
 }
 big_body() {
-  local label="$1" host="$2" ctr="$3" kind="$4" path="$5" how="$6" want="$7" before after code gen
+  local label="$1" host="$2" ctr="$3" kind="$4" path="$5" how="$6" want="$7" mib="${8:-16}" bytes before after code gen
+  bytes=$((mib * 1048576))
   before="$(count_http "$kind" "$ctr")" || fail "could not count http events before $label" "$ctr"
   if [ "$how" = length ]; then
-    gen="head -c 16777216 /dev/zero | tr '\\0' A > /tmp/big16 && curl -sS -o /dev/null -w '%{http_code}' --max-time 60 -X POST -H 'Content-Type: application/json' --data-binary @/tmp/big16 'http://$host$path'; rm -f /tmp/big16"
+    gen="head -c $bytes /dev/zero | tr '\\0' A > /tmp/big16 && curl -sS -o /dev/null -w '%{http_code}' --max-time 60 -X POST -H 'Content-Type: application/json' --data-binary @/tmp/big16 'http://$host$path'; rm -f /tmp/big16"
   else
-    gen="head -c 16777216 /dev/zero | tr '\\0' A | curl -sS -o /dev/null -w '%{http_code}' --max-time 60 -X POST -H 'Transfer-Encoding: chunked' -H 'Content-Type: application/json' --data-binary @- 'http://$host$path'"
+    gen="head -c $bytes /dev/zero | tr '\\0' A | curl -sS -o /dev/null -w '%{http_code}' --max-time 60 -X POST -H 'Transfer-Encoding: chunked' -H 'Content-Type: application/json' --data-binary @- 'http://$host$path'"
   fi
   code="$(helper "$gen" 2>/dev/null)" || true
+  [ "$code" != 413 ] || [ "$want" = 413 ] || fail "$label: the $mib MiB $how POST to $path was refused with 413 although it is under the modelled server's limit" "$ctr"
   printf '%s' "$code" | grep -Eq "^($want)\$" \
-    || fail "$label: the 16 MiB $how POST to $path answered [$code], want status matching $want (the modelled server's own refusal)" "$ctr"
+    || fail "$label: the $mib MiB $how POST to $path answered [$code], want status matching $want (the modelled server's own refusal)" "$ctr"
   sleep 3
   after="$(count_http "$kind" "$ctr")" || fail "could not count http events after $label" "$ctr"
-  [ "$((after - before))" = 1 ] || fail "$label: the 16 MiB $how POST to $path left $((after - before)) http events, want exactly 1" "$ctr"
-  [ "$(docker inspect -f '{{.State.Running}}' "$ctr")" = true ] || fail "$label: the lure container stopped after the 16 MiB $how POST to $path" "$ctr"
+  [ "$((after - before))" = 1 ] || fail "$label: the $mib MiB $how POST to $path left $((after - before)) http events, want exactly 1" "$ctr"
+  [ "$(docker inspect -f '{{.State.Running}}' "$ctr")" = true ] || fail "$label: the lure container stopped after the $mib MiB $how POST to $path" "$ctr"
   helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 'http://$host/'" | grep -q '^200$' \
-    || fail "$label: GET / no longer answers 200 after the 16 MiB $how POST to $path" "$ctr"
+    || fail "$label: GET / no longer answers 200 after the $mib MiB $how POST to $path" "$ctr"
 }
 
-step "nas persona: a 16 MiB body (Content-Length and chunked) to /rpc.php and /index.html is nginx's 413, one alert each, canary up"
+step "nas persona: a 32 MiB body (Content-Length and chunked) to /rpc.php and /index.html is nginx's 413, one alert each, canary up"
 for path in /rpc.php /index.html; do
   for how in length chunked; do
-    big_body "nas" "$E2E_CANARY" "$E2E_OPENCANARY" nas "$path" "$how" 413
+    big_body "nas" "$E2E_CANARY" "$E2E_OPENCANARY" nas "$path" "$how" 413 32
   done
 done
-page413="$(helper "head -c 16777216 /dev/zero | tr '\\0' A > /tmp/b && curl -sS --max-time 60 -X POST --data-binary @/tmp/b 'http://$E2E_CANARY/index.html'; rm -f /tmp/b" 2>/dev/null || true)"
+page413="$(helper "head -c 33554432 /dev/zero | tr '\\0' A > /tmp/b && curl -sS --max-time 60 -X POST --data-binary @/tmp/b 'http://$E2E_CANARY/index.html'; rm -f /tmp/b" 2>/dev/null || true)"
 case "$page413" in *"413 Request Entity Too Large"*"nginx"*) ;; *) fail "the 413 body is not nginx's stock page: $page413" "$E2E_OPENCANARY" ;; esac
 ok "4 oversized requests: 413 with nginx's stock page, one alert each, canary still serving"
+
+step "nas persona: a 16 MiB body (under nginx's 25M limit) is taken like any other request: not 413, one alert each, canary up"
+for path in /rpc.php /index.html; do
+  for how in length chunked; do
+    big_body "nas-16" "$E2E_CANARY" "$E2E_OPENCANARY" nas "$path" "$how" '[2-5][0-9][0-9]' 16
+  done
+done
+ok "4 requests under the limit: answered, one alert each, canary still serving"
 
 step "the login page loads no script OMV itself does not ship"
 page="$(helper "curl -sS --max-time 10 'http://$E2E_CANARY/'")" || fail "could not fetch /" "$E2E_OPENCANARY"
@@ -385,16 +397,16 @@ for path in / /index.html; do
 done
 ok "both visits were logged by the server persona"
 
-step "server persona: a 16 MiB body (Content-Length and chunked) to /rpc.php and /index.html gets a reply, one event, canary up"
-# Apache 2.4 has no body limit by default (LimitRequestBody 0), so a POST to a
-# static page is served, not refused; the check is that a real HTTP answer
-# (not 000, not 5xx) comes back, one event is logged and the lure stays up.
+step "server persona: a 32 MiB body (Content-Length and chunked) to /rpc.php and /index.html gets Apache's normal reply for that path, one event, canary up"
+# Apache 2.4.58's LimitRequestBody defaults to 1 GiB, so 32 MiB is no
+# refusal: the reply is what a small POST to the same path gets.
 for path in /rpc.php /index.html; do
+  small="$(helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST -d x=1 'http://$SERVER$path'")" || fail "could not POST a small body to $SERVER$path" "$SERVER"
   for how in length chunked; do
-    big_body "server" "$SERVER" "$SERVER" server "$path" "$how" '[234][0-9][0-9]'
+    big_body "server" "$SERVER" "$SERVER" server "$path" "$how" "$small" 32
   done
 done
-ok "4 oversized requests: answered, one event each, lure still serving"
+ok "4 requests: the same reply as a small POST, one event each, lure still serving"
 
 step "the server persona serves redis on 6379"
 poll 30 helper "nc -z -w 2 $SERVER 6379" \
