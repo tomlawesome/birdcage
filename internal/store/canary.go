@@ -32,14 +32,23 @@ const silenceThresholdMultiple = 3
 // with the status/hits snapshot ListCanaries computes as of the time and
 // range it was asked for.
 type Canary struct {
-	ID                 string         `json:"id"`
-	Name               string         `json:"name"`
-	Lane               string         `json:"lane"`
-	Kind               agentkind.Kind `json:"kind"`
-	Ports              string         `json:"ports"` // display form, e.g. "ssh 22 · http 80 · smb 445"
-	HeartbeatIntervalS int            `json:"-"`
-	EnrolledAt         time.Time      `json:"-"`
-	LastHeartbeatAt    *time.Time     `json:"last_heartbeat_at"`
+	ID   string         `json:"id"`
+	Name string         `json:"name"`
+	Lane string         `json:"lane"`
+	Kind agentkind.Kind `json:"kind"`
+	// Persona (#141, ADR-0019) is the lure persona chosen at enrol: the
+	// name of a file under build/opencanary/personas/. Empty on write
+	// means DefaultPersona.
+	Persona string `json:"persona"`
+	// LureHostname and LureAddress (#141) are what the lure conf was
+	// rendered with at enrol, kept so an upgrade can render it again.
+	// Empty when none was recorded. Never serialised.
+	LureHostname       string     `json:"-"`
+	LureAddress        string     `json:"-"`
+	Ports              string     `json:"ports"` // display form, e.g. "ssh 22 · http 80 · smb 445"
+	HeartbeatIntervalS int        `json:"-"`
+	EnrolledAt         time.Time  `json:"-"`
+	LastHeartbeatAt    *time.Time `json:"last_heartbeat_at"`
 
 	// RegisteredAt (issue #47 steps 7-9) is when this canary's first
 	// self-test round trip passed (store.SettlePending), or nil while it
@@ -251,6 +260,10 @@ type DBRefreshFailure struct {
 	FailingSince time.Time `json:"failing_since"`
 	LastError    string    `json:"last_error"`
 }
+
+// DefaultPersona is the persona a canary has when none was chosen, and the
+// one every canary enrolled before #141 is (migration 0033).
+const DefaultPersona = "nas"
 
 // ErrCanaryNotFound is returned by RecordHeartbeat when canaryID names no
 // row in the canaries table -- enrollment (#1) hasn't registered it, or
@@ -534,6 +547,10 @@ func InsertCanary(ctx context.Context, database db.Conn, c Canary) error {
 	// NULL for all three, byte-for-byte what this INSERT did before the
 	// columns existed -- the same "unknown", not "off", a canary that
 	// predates issue #54 gets.
+	persona := c.Persona
+	if persona == "" {
+		persona = DefaultPersona
+	}
 	var storedSMBLure any
 	if c.SMBLure != nil {
 		if *c.SMBLure {
@@ -550,10 +567,10 @@ func InsertCanary(ctx context.Context, database db.Conn, c Canary) error {
 		storedSMBShares = c.SMBShares
 	}
 	_, err := database.ExecContext(ctx, `
-		INSERT INTO agents (id, name, lane, kind, ports, heartbeat_interval_s, enrolled_at, registered_at, smb_lure, smb_workgroup, smb_shares)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.ID, c.Name, c.Lane, string(c.Kind), c.Ports, interval, c.EnrolledAt.UTC().Format(receivedAtLayout), registeredAt,
-		storedSMBLure, storedSMBWorkgroup, storedSMBShares)
+		INSERT INTO agents (id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, registered_at, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Name, c.Lane, string(c.Kind), persona, c.Ports, interval, c.EnrolledAt.UTC().Format(receivedAtLayout), registeredAt,
+		storedSMBLure, storedSMBWorkgroup, storedSMBShares, nullIfEmpty(c.LureHostname), nullIfEmpty(c.LureAddress))
 	if err != nil {
 		return fmt.Errorf("insert canary: %w", err)
 	}
@@ -820,7 +837,7 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 	now = now.UTC()
 
 	rows, err := database.QueryContext(ctx, `
-		SELECT id, name, lane, kind, ports, heartbeat_interval_s, enrolled_at, last_heartbeat_at, agent_log_read_ok,
+		SELECT id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, last_heartbeat_at, agent_log_read_ok,
 			agent_dropped, agent_rejected, agent_event_id_collisions, agent_position_found, last_seen_addr, registered_at,
 			agent_version, poisoner_names,
 			credential_dual_use_addrs, credential_dual_use_addrs_at,
@@ -854,7 +871,7 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 			agentSNMPUp        *int64
 			maintenanceUntil   *string
 		)
-		if err := rows.Scan(&c.ID, &c.Name, &c.Lane, &kind, &portsRaw, &c.HeartbeatIntervalS, &enrolledAt, &lastHeartbeatAt, &agentLogReadOK,
+		if err := rows.Scan(&c.ID, &c.Name, &c.Lane, &kind, &c.Persona, &portsRaw, &c.HeartbeatIntervalS, &enrolledAt, &lastHeartbeatAt, &agentLogReadOK,
 			&c.AgentDropped, &c.AgentRejected, &c.AgentEventIDCollisions, &agentPositionFound, &lastSeenAddr, &registeredAt,
 			&agentVersion, &poisonerNames,
 			&c.dualUse.addrs, &c.dualUse.addrsAt, &c.dualUse.versions, &c.dualUse.versionsAt,
@@ -1055,4 +1072,12 @@ func hitsSinceByInstance(ctx context.Context, database *db.DB, now time.Time, ra
 		return nil, fmt.Errorf("iterate hits per instance: %w", err)
 	}
 	return hits, nil
+}
+
+// nullIfEmpty stores "" as NULL.
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }

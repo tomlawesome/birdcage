@@ -319,7 +319,7 @@ step "revocation: birdcage canary revoke refuses the token's next request, and i
 # itself (ADR-0012 B1 -- the agent makes its own key, so provisioning it
 # by hand means acting like one), then POST /enrol/provision, which now
 # hands back the token and certificate together in one response.
-"$E2E_STACK" birdcage canary enrol --name "$E2E_CANARY_NAME-revoke" --lane "$E2E_CANARY_LANE" \
+"$E2E_STACK" birdcage canary enrol --address 192.0.2.20 --name "$E2E_CANARY_NAME-revoke" --lane "$E2E_CANARY_LANE" \
   | "$E2E_STACK" write-work revoke-enrol.txt \
   || fail "minting a throwaway enrolment session for the revocation step failed"
 

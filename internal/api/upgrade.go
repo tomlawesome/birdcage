@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"fmt"
+	"github.com/tomlawesome/birdcage/build/opencanary/personas"
+	"github.com/tomlawesome/birdcage/internal/persona"
 	"slices"
 	"strings"
 
@@ -94,6 +96,15 @@ func UpgradeInputFor(ctx context.Context, database *db.DB, cfg UpgradeConfig, ca
 		SMBLureImage:    cfg.SMBLureImage,
 		SMBLure:         facts.SMBLure,
 		SMBWorkgroup:    facts.SMBWorkgroup,
+	}
+	// #141: the lure conf for this canary's own persona, hostname and
+	// address, so an upgrade does not fall back to the baked conf.
+	if facts.Kind == agentkind.Honeypot && facts.LureHostname != "" && facts.LureAddress != "" {
+		conf, err := persona.Render(personas.FS, facts.Persona, facts.LureHostname, facts.LureAddress)
+		if err != nil {
+			return runcmd.UpgradeInput{}, fmt.Errorf("render persona conf: %w", err)
+		}
+		in.OpenCanaryConf = conf
 	}
 	if facts.SMBShares != "" {
 		in.SMBShares = strings.Split(facts.SMBShares, ",")

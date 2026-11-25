@@ -141,6 +141,7 @@ E2E_DASHBOARD_MODE="${E2E_DASHBOARD_MODE:-cert}"
 E2E_CLIENT_CERT_TTL="${E2E_CLIENT_CERT_TTL:-}"
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$REPO_ROOT/scripts/e2e/delivered-conf.sh"
 
 log() { echo "stack: $*" >&2; }
 die() { echo "stack: $*" >&2; exit 1; }
@@ -571,7 +572,7 @@ enrol_canary() {
   # using them means neither printed command needs editing on that line
   # at all.
   output="$(docker exec --env "MOCKINGBIRD_IMAGE=$MOCKINGBIRD_IMAGE" --env "OPENCANARY_IMAGE=$OPENCANARY_IMAGE" "$BIRDCAGE" \
-    /birdcage canary enrol --name "$CANARY_NAME" --lane "$CANARY_LANE")" \
+    /birdcage canary enrol --address 192.0.2.20 --name "$CANARY_NAME" --lane "$CANARY_LANE")" \
     || die "birdcage canary enrol failed"
 
   # Straight into the work volume. The output carries the deploy token,
@@ -708,12 +709,17 @@ sed -n '/^docker run -d --name mockingbird /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work
 # ---------------------------------------------------------------------
 run_opencanary_command() {
   local command
+  # #141: the conf enrol delivers is written first, as an operator's paste
+  # would, and the printed mount of it is run (from the work volume).
+  delivered_conf_extract enrol-output.txt "opencanary-$OPENCANARY.conf"
   command="$(helper "
 sed -n '/^docker run -d --name opencanary /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work/enrol-output.txt \
   | sed -e 's|--name opencanary |--name $OPENCANARY |' \
         -e 's|--network container:holder|--network container:$HOLDER|' \
-        -e 's|-v mockingbird-log:|-v $LOG_VOL:|'
+        -e 's|-v mockingbird-log:|-v $LOG_VOL:|' \
+        -e '$(delivered_conf_mount_sed "$WORK_VOL" "opencanary-$OPENCANARY.conf")'
 ")" || die "could not read OpenCanary's printed docker run command"
+  delivered_conf_check "$command"
 
   case "$command" in
     docker\ run\ *"$OPENCANARY"*"$OPENCANARY_IMAGE"*) ;;

@@ -306,6 +306,12 @@ func (s *Scheduler) mintHoneypotSelfTest(ctx context.Context, c store.SelfTestCa
 
 	var targets []store.SelfTestTarget
 	for _, port := range c.Ports {
+		// 445 is in a persona's port list (#141) but is the SMB lure, not an
+		// OpenCanary module: it is probed below only while the agent reports
+		// the lure configured, so a stopped lure leaves the self-test.
+		if port == 445 {
+			continue
+		}
 		service, ok := store.WellKnownServiceForPort(port)
 		if !ok {
 			s.log.Warn("self-test: port maps to no known service, skipping", "canary", c.ID, "port", port)

@@ -121,6 +121,9 @@ type helloResponse struct {
 	// BIRDCAGE_INGEST_ADDR>. Empty when BIRDCAGE_ADVERTISE_HOST is
 	// unset (main.go logs a boot warning naming it in that case).
 	IngestURL string `json:"ingest_url"`
+	// Persona (#141) is the lure persona the operator chose at enrol; the
+	// agent's own enrol uses it to print the conf rendered for it.
+	Persona string `json:"persona"`
 }
 
 // refusedBody is the fixed, byte-identical response every refusal
@@ -233,6 +236,7 @@ func (h *handler) respondContacted(w http.ResponseWriter, r *http.Request, secre
 		AdminApprovalAddress: adminApprovalAddress,
 		ReleaseAddress:       releaseAddress,
 		IngestURL:            h.ingestURL,
+		Persona:              session.Persona,
 	})
 }
 

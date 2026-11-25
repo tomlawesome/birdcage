@@ -25,6 +25,13 @@ import (
 type CanaryUpgradeFacts struct {
 	Kind agentkind.Kind
 
+	// Persona, LureHostname and LureAddress (#141) are what the lure conf
+	// was rendered with at enrol. The hostname and address are empty for a
+	// canary enrolled before they were recorded.
+	Persona      string
+	LureHostname string
+	LureAddress  string
+
 	// SMBLure is nil when this canary's SMB lure identity is unknown --
 	// either it predates issue #54 (enrolled_at earlier than the
 	// migration that added smb_lure, so nothing was ever recorded) or its
@@ -49,15 +56,24 @@ func GetCanaryUpgradeFacts(ctx context.Context, database *db.DB, canaryID string
 		smbLure      *int
 		smbWorkgroup *string
 		smbShares    *string
+		persona      string
+		lureHostname *string
+		lureAddress  *string
 	)
-	row := database.QueryRowContext(ctx, `SELECT kind, smb_lure, smb_workgroup, smb_shares FROM agents WHERE id = ?`, canaryID)
-	if err := row.Scan(&kind, &smbLure, &smbWorkgroup, &smbShares); err != nil {
+	row := database.QueryRowContext(ctx, `SELECT kind, smb_lure, smb_workgroup, smb_shares, persona, lure_hostname, lure_address FROM agents WHERE id = ?`, canaryID)
+	if err := row.Scan(&kind, &smbLure, &smbWorkgroup, &smbShares, &persona, &lureHostname, &lureAddress); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return CanaryUpgradeFacts{}, ErrCanaryNotFound
 		}
 		return CanaryUpgradeFacts{}, fmt.Errorf("scan canary upgrade facts: %w", err)
 	}
-	facts := CanaryUpgradeFacts{Kind: agentkind.Kind(kind)}
+	facts := CanaryUpgradeFacts{Kind: agentkind.Kind(kind), Persona: persona}
+	if lureHostname != nil {
+		facts.LureHostname = *lureHostname
+	}
+	if lureAddress != nil {
+		facts.LureAddress = *lureAddress
+	}
 	if smbLure != nil {
 		enabled := *smbLure != 0
 		facts.SMBLure = &enabled

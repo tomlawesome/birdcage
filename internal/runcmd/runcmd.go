@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/tomlawesome/birdcage/internal/hostmask"
 	"github.com/tomlawesome/birdcage/internal/term"
@@ -157,7 +158,19 @@ func WriteHolderRun(w io.Writer, cfg HolderConfig) error {
 type OpenCanaryConfig struct {
 	// Image is OpenCanary's own image reference.
 	Image string
+	// Conf, when set, is the OpenCanary conf rendered for this canary's
+	// persona (#141, ADR-0019): the output first writes it to
+	// OpenCanaryConfFile with a heredoc, then mounts that file read-only
+	// over the image's baked conf. Empty leaves the image's own conf.
+	Conf []byte
 }
+
+// OpenCanaryConfFile is where the heredoc in the enrol output writes the
+// rendered conf, relative to the directory the operator pastes it in.
+const OpenCanaryConfFile = "opencanary.conf"
+
+// OpenCanaryConfPath is the conf's path inside the OpenCanary container.
+const OpenCanaryConfPath = "/etc/opencanaryd/opencanary.conf"
 
 // WriteOpenCanaryRun writes the `docker run` command for OpenCanary's
 // own container (issue #132) -- moved out of
@@ -170,6 +183,13 @@ type OpenCanaryConfig struct {
 // TestOpenCanaryRunCommandMatchesTheDocs is what keeps the copies from
 // drifting.
 func WriteOpenCanaryRun(w io.Writer, cfg OpenCanaryConfig) error {
+	if len(cfg.Conf) > 0 {
+		// A quoted delimiter, so the shell expands nothing in the JSON.
+		// Rendered conf is indented JSON, so no line is ever "EOF".
+		if _, err := fmt.Fprintf(w, "cat > %s <<'EOF'\n%s\nEOF\n", OpenCanaryConfFile, strings.TrimRight(string(cfg.Conf), "\n")); err != nil {
+			return err
+		}
+	}
 	lines := []string{
 		fmt.Sprintf("docker run -d --name %s --restart unless-stopped --init \\", OpenCanaryContainerName),
 		fmt.Sprintf("  --network container:%s \\", HolderContainerName),
@@ -181,8 +201,11 @@ func WriteOpenCanaryRun(w io.Writer, cfg OpenCanaryConfig) error {
 		"  --memory 128m \\",
 		"  --tmpfs /var/tmp:size=8m \\",
 		"  -v mockingbird-log:/var/log/opencanary \\",
-		fmt.Sprintf("  %s", term.Escape(cfg.Image)),
 	}
+	if len(cfg.Conf) > 0 {
+		lines = append(lines, fmt.Sprintf("  -v \"$PWD/%s\":%s:ro \\", OpenCanaryConfFile, OpenCanaryConfPath))
+	}
+	lines = append(lines, fmt.Sprintf("  %s", term.Escape(cfg.Image)))
 	return writeLines(w, lines)
 }
 
