@@ -43,6 +43,98 @@ set -eu
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$REPO_ROOT/scripts/e2e/delivered-conf.sh"
 
+# apply_pin_file <conf-file> <holder-ip> [pin-file] edits the image's own
+# Responder.conf, copied out of the created container, with the [config] keys
+# of scripts/testdata/responder-pin.txt and nothing else (#187). Needs no
+# docker and none of the E2E_* variables. Every pinned key must already exist
+# as an active line in the section the pin names; it is replaced in place,
+# never appended, and a missing key stops the edit with the file untouched.
+# Values are written verbatim by bash (no sed or awk substitution, so & | \
+# and / are safe), then every pinned key is read back and must hold its
+# pinned value. @HOLDER_IP@ in a value becomes the holder's Docker-assigned
+# address on the sealed network. Changing the pin is a scope change that needs
+# a project Owner's approval line on #187 (97a).
+apply_pin_file() {
+  local conf="${1:-}" ip="${2:-}" pin="${3:-$REPO_ROOT/scripts/testdata/responder-pin.txt}"
+  [ -n "$conf" ] && [ -n "$ip" ] || { echo "poisoner-stack: apply-pin needs <conf-file> <holder-ip>" >&2; return 2; }
+  [ -s "$conf" ] || { echo "poisoner-stack: $conf is missing or empty" >&2; return 1; }
+  [ -r "$pin" ] || { echo "poisoner-stack: cannot read the pin file $pin" >&2; return 1; }
+  local -a psec=() pkey=() pval=() seen=()
+  local out line sec="" inpin=0 k v n i t
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    t="${line#"${line%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"
+    if [ "$inpin" = 0 ]; then [ "$t" = "[config]" ] && inpin=1; continue; fi
+    case "$t" in ""|"#"*|";"*) continue ;; esac
+    if [[ "$t" == \[*\] ]]; then sec="${t#[}"; sec="${sec%]}"; continue; fi
+    [[ "$t" == *=* ]] || { echo "poisoner-stack: bad pin line: $t" >&2; return 1; }
+    [ -n "$sec" ] || { echo "poisoner-stack: a pinned key outside any section: $t" >&2; return 1; }
+    k="${t%%=*}"; v="${t#*=}"
+    k="${k%"${k##*[![:space:]]}"}"; v="${v#"${v%%[![:space:]]*}"}"
+    # not ${v//x/$ip}: bash 5.2 reads an & in the replacement as the match
+    out=""
+    while [[ "$v" == *@HOLDER_IP@* ]]; do out="$out${v%%@HOLDER_IP@*}$ip"; v="${v#*@HOLDER_IP@}"; done
+    v="$out$v"
+    psec+=("$sec"); pkey+=("$k"); pval+=("$v"); seen+=(0)
+  done <"$pin"
+  [ "${#pkey[@]}" -gt 0 ] || { echo "poisoner-stack: the pin has no [config] keys" >&2; return 1; }
+
+  # one pass: replace each active pinned line in its own section
+  local tmp; tmp="$(mktemp "$conf.XXXXXX")" || return 1
+  sec=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    t="${line#"${line%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"
+    if [[ "$t" == \[*\] ]]; then sec="${t#[}"; sec="${sec%]}"
+    else
+      case "$t" in ""|"#"*|";"*) ;; *=*)
+        k="${t%%=*}"; k="${k%"${k##*[![:space:]]}"}"
+        for ((i = 0; i < ${#pkey[@]}; i++)); do
+          if [ "$sec" = "${psec[i]}" ] && [ "$k" = "${pkey[i]}" ]; then
+            line="$k = ${pval[i]}"; [ -n "${pval[i]}" ] || line="$k ="
+            seen[i]=$((seen[i] + 1))
+          fi
+        done ;;
+      esac
+    fi
+    printf '%s\n' "$line" >>"$tmp"
+  done <"$conf"
+  for ((i = 0; i < ${#pkey[@]}; i++)); do
+    if [ "${seen[i]}" -eq 0 ]; then
+      echo "poisoner-stack: pinned key '${pkey[i]}' is not an active line in [${psec[i]}] of $conf; nothing was changed" >&2
+      rm -f "$tmp"; return 1
+    fi
+  done
+
+  # read every pinned key back from the edited copy before it replaces the file
+  sec=""
+  local -a got=()
+  for ((i = 0; i < ${#pkey[@]}; i++)); do got+=(0); done
+  while IFS= read -r line || [ -n "$line" ]; do
+    t="${line#"${line%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"
+    if [[ "$t" == \[*\] ]]; then sec="${t#[}"; sec="${sec%]}"; continue; fi
+    case "$t" in ""|"#"*|";"*) continue ;; *=*) ;; *) continue ;; esac
+    k="${t%%=*}"; k="${k%"${k##*[![:space:]]}"}"; v="${t#*=}"; v="${v#"${v%%[![:space:]]*}"}"
+    for ((i = 0; i < ${#pkey[@]}; i++)); do
+      if [ "$sec" = "${psec[i]}" ] && [ "$k" = "${pkey[i]}" ]; then
+        if [ "$v" != "${pval[i]}" ]; then
+          echo "poisoner-stack: read-back of '$k' in [$sec] differs from the pin; nothing was changed" >&2
+          rm -f "$tmp"; return 1
+        fi
+        got[i]=1
+      fi
+    done
+  done <"$tmp"
+  for ((i = 0; i < ${#pkey[@]}; i++)); do
+    [ "${got[i]}" = 1 ] || { echo "poisoner-stack: read-back lost '${pkey[i]}'; nothing was changed" >&2; rm -f "$tmp"; return 1; }
+  done
+  cat "$tmp" >"$conf" && rm -f "$tmp"
+}
+
+# apply-pin needs no stack and no E2E_* variables, so it is handled first.
+case "${1:-}" in
+  apply-pin) shift; apply_pin_file "$@"; exit $? ;;
+esac
+
 STATE_VOL="${E2E_PREFIX}-poisoner-state"
 LOG_VOL="${E2E_PREFIX}-poisoner-log"
 CANARY="${E2E_PREFIX}-poisoner-canary"
@@ -317,29 +409,6 @@ seal_network() {
     || die "$NET is not an --internal network; refusing to start the fixture on a routable one"
 }
 
-# apply_pin edits the image's own Responder.conf, copied out of the created
-# container, with the [config] keys of scripts/testdata/responder-pin.txt and
-# nothing else, so every other key Responder 3.x reads stays as the image has
-# it. @HOLDER_IP@ becomes the holder's Docker-assigned address on the sealed
-# network: RespondTo is that address alone, never the enrolment address. A key
-# the image's file lacks is appended. Changing the pin is a scope change that
-# needs a project Owner's approval line on #187 (97a).
-apply_pin() { # apply_pin <conf-file> <holder-ip>
-  local file="$1" ip="$2" line key val
-  while IFS= read -r line; do
-    case "$line" in ""|"#"*|";"*|"["*) continue ;; esac
-    key="${line%%=*}"; val="${line#*=}"
-    key="$(printf '%s' "$key" | sed 's/[[:space:]]*$//')"
-    val="$(printf '%s' "$val" | sed 's/^[[:space:]]*//')"
-    val="${val//@HOLDER_IP@/$ip}"
-    if grep -q "^$key[[:space:]]*=" "$file"; then
-      sed -i "s|^$key[[:space:]]*=.*|$key = $val|" "$file"
-    else
-      printf '%s = %s\n' "$key" "$val" >>"$file"
-    fi
-  done < <(sed '1,/^\[config\]$/d' "$REPO_ROOT/scripts/testdata/responder-pin.txt")
-}
-
 # start_fixture: create the container on the sealed network with no mount,
 # copy the image's own config out, change only the pinned keys, copy it back
 # in, then start it (a bind mount of a host path does not work under dind).
@@ -349,7 +418,7 @@ start_fixture() { # start_fixture <holder-ip>
   docker create --name "$FIXTURE" --network "$NET" --init --memory 512m --cpus 1.0 --entrypoint sh "$FIXTURE_IMAGE" -c 'cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v' >/dev/null \
     || die "creating $FIXTURE failed"
   docker cp "$FIXTURE:/opt/responder/Responder.conf" "$CONF" >/dev/null || die "could not copy the image's Responder.conf out of $FIXTURE"
-  apply_pin "$CONF" "$1"
+  apply_pin_file "$CONF" "$1" || die "the pinned Responder.conf edit failed; $FIXTURE is not started"
   docker cp "$CONF" "$FIXTURE:/opt/responder/Responder.conf" >/dev/null || die "could not copy the config into $FIXTURE"
   docker start "$FIXTURE" >/dev/null || die "starting $FIXTURE failed"
 }

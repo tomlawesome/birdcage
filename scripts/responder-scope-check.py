@@ -21,6 +21,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -35,7 +36,7 @@ FILES = (
     "scripts/responder-constraints.test.sh",
 )
 CI = ".gitlab-ci.yml"
-BLOCKS = ("e2e:poisoner:", "lint:fixture-scope:", ".dind:", ".gate:")
+BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".gate", ".dind_ready")
 OWNER_LEVEL = 50
 MAX_REPLY = 1024 * 1024
 
@@ -52,17 +53,28 @@ def read_bytes(root, rel):
         raise Refuse("cannot read %s: %s" % (rel, e.strerror))
 
 
+TOP_KEY = re.compile(r"""^(?:"([^"]*)"|'([^']*)'|([^\s#'"].*?))\s*:(?:\s|$)""")
+
+
+def top_key(line):
+    """The key of a column-0 YAML line, quotes removed, or None."""
+    if not line or line[0] in " \t#-":
+        return None
+    m = TOP_KEY.match(line)
+    if not m:
+        return None
+    return next(g for g in m.groups() if g is not None)
+
+
 def block(lines, key):
     out, inside = [], False
     for ln in lines:
-        if ln == key or ln.startswith(key + " "):
-            inside = True
-        elif inside and ln and ln[0] not in " \t#":
-            break
+        if ln and ln[0] not in " \t#":
+            inside = top_key(ln) == key
         if inside:
             out.append(ln)
     if not out:
-        raise Refuse("no %s block in %s" % (key.rstrip(":"), CI))
+        raise Refuse("no %s block in %s" % (key, CI))
     while out and (not out[-1].strip() or out[-1][0] == "#"):
         out.pop()  # trailing comments belong to the next key
     return "\n".join(out).encode() + b"\n"
@@ -75,7 +87,10 @@ def fingerprint(root):
         digest.update(("[file %s %d]\n" % (rel, len(data))).encode())
         digest.update(data)
     lines = read_bytes(root, CI).decode("utf-8", "replace").replace("\r\n", "\n").split("\n")
+    keys = [top_key(ln) for ln in lines]
     for key in BLOCKS:
+        if keys.count(key) > 1:
+            raise Refuse("the key %s appears %d times in %s; a duplicate can hide a change" % (key, keys.count(key), CI))
         data = block(lines, key)
         digest.update(("[block %s %d]\n" % (key, len(data))).encode())
         digest.update(data)
@@ -179,6 +194,8 @@ def main(argv):
             return 0
         if args.notes_file and args.members_url or args.api_url and args.members_file:
             raise Refuse("give both lists as files or both as URLs")
+        if os.environ.get("GITLAB_CI") == "true" and (args.notes_file or args.members_file):
+            raise Refuse("under GitLab CI the lists come from the API only, never from files")
         if args.api_url:
             tok = token()
             notes = fetch_list(args.api_url, tok)
