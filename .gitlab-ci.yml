@@ -524,7 +524,10 @@ lint:scripts:
     # scratch repository.
     # xz: scripts/ensure-shellcheck.test.sh packs and unpacks .tar.xz
     # fixtures, as the real shellcheck release is .tar.xz (#199).
-    - apk add --no-cache bash curl git xz >/dev/null
+    # sed: GNU sed, not busybox's; scripts/responder-scope-check.test.sh edits
+    # files with `0,/re/` addresses and `\n` in replacements, which busybox
+    # sed does not read, so those edits silently hit nothing (#187).
+    - apk add --no-cache bash curl git xz sed >/dev/null
     - 'pip install --quiet --require-hashes --only-binary :all: -r ci/requirements-ci.txt'
   script:
     - |
@@ -2582,6 +2585,10 @@ e2e:poisoner:
   <<: *gate
   stage: e2e
   extends: .dind
+  # Responder runs only on the dedicated, network-isolated runner (owner
+  # 99b): default-deny egress to GitLab alone, holding the fixture's
+  # read-only deploy token in its own config. No other job carries this tag.
+  tags: [responder-isolated]
   # build:images' dotenv names the tags this job points stack.sh at
   # (#98), so the journey tests the bytes that would ship, not a second
   # build of the same source.
@@ -2602,15 +2609,20 @@ e2e:poisoner:
     # builds, scans and publishes it, and this pin is the whole of what
     # lives here (docs/testing.md, "Attack-tool fixtures"). Moving the pin is
     # the version check -- a one-line change, not a rebuild per pipeline.
-    # The pull uses this job's token, so the fixtures project must list
-    # this project under its job-token permissions (#127).
+    # The pull uses the isolated runner's own read-only deploy token
+    # (held in that runner's own config, never
+    # a CI variable); the job token is not used and has no access.
     E2E_POISONER_FIXTURE_IMAGE: poisoner-fixture:pinned
   before_script:
     - *dind_ready
     # The scripts are bash (arrays, and `set -u` around optional
     # variables); docker:29-cli ships busybox ash only.
-    - apk add --no-cache bash >/dev/null
+    # netcat-openbsd: the self-test needs nc -z, which busybox's nc lacks.
+    - apk add --no-cache bash netcat-openbsd >/dev/null
   script:
+    # First: prove this runner is isolated (a TEST-NET connect must fail and
+    # GitLab must answer) before any fixture is pulled or started.
+    - scripts/e2e/egress-selftest.sh
     # This job's own daemon starts empty, so this pulls the images
     # build:images pushed, by digest (#112).
     - scripts/ci-ensure-image.sh "$BIRDCAGE_BUILD_IMAGE" "$BIRDCAGE_BUILD_DIGEST"
@@ -2618,10 +2630,10 @@ e2e:poisoner:
     - scripts/ci-ensure-image.sh "$OPENCANARY_BUILD_IMAGE" "$OPENCANARY_BUILD_DIGEST"
     - scripts/ci-ensure-image.sh "$HOLDER_BUILD_IMAGE" "$HOLDER_BUILD_DIGEST"
     - eval "$(scripts/e2e/stack.sh up)"
-    # The poisoner fixture is pulled by digest from the fixtures project
-    # and tagged for the harness -- the same recovery pull the two build
-    # images get above, which also does the registry login.
-    - scripts/ci-ensure-image.sh "$E2E_POISONER_FIXTURE_IMAGE" "$(bash scripts/e2e/poisoner-stack.sh pinned-ref "$CI_REGISTRY")"
+    # The poisoner fixture is pulled by the pinned digest from the fixtures
+    # project, logged in with the runner's deploy token, and tagged for the
+    # harness. It fails closed if the runner has no token.
+    - scripts/e2e/fixture-pull.sh "$E2E_POISONER_FIXTURE_IMAGE" "$(bash scripts/e2e/poisoner-stack.sh pinned-ref "$CI_REGISTRY")"
     # One command, one EXIT trap (#187): up, poisoner.sh, then
     # agent-settings.sh (issue #124: it reuses this same canary and fixture --
     # poisoner.sh has already proved the canary is baiting; this pushes a live

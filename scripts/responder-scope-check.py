@@ -292,9 +292,9 @@ def fetch_list(url, tok):
     while page and page <= 50:
         query = urllib.parse.parse_qsl(parts.query) + [("per_page", "100"), ("page", str(page))]
         full = urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
-        req = urllib.request.Request(full, headers={"PRIVATE-TOKEN": tok})
+        req = urllib.request.Request(full, headers={"PRIVATE-TOKEN": tok})  # noqa: S310 -- scheme is checked http/https above
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 -- http/https only, checked above
                 raw = resp.read(MAX_REPLY + 1)
                 nxt = resp.headers.get("X-Next-Page", "")
         except (urllib.error.URLError, OSError, ValueError) as e:
