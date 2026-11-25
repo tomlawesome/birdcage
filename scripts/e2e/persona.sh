@@ -162,6 +162,47 @@ poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCA
   || fail "/api/alerts never held a non-synthetic http alert carrying the typed username and password" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
 ok "the login attempt is an http alert naming $omv_user"
 
+# Round 3 (#141): the browser login is ONE alert. The page used to pass the
+# attempt on through a shim (a second request OpenCanary also logged).
+step "a browser login through the page is exactly one http login alert, not two"
+n="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq '[.alerts[] | select(.synthetic == false and (tojson | contains(\"$omv_user\")))] | length'")" \
+  || fail "could not count the alerts for $omv_user" "$E2E_BIRDCAGE"
+[ "$n" = 1 ] || fail "the browser login left $n http alerts naming $omv_user, want exactly 1" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+ok "one browser login, one alert"
+
+step "a direct JSON login POST to /rpc.php is one http login alert with the username and password, and still answers OMV's 400"
+rpc_user="omv-rpc-$$"
+rpc_body="{\"service\":\"Session\",\"method\":\"login\",\"params\":{\"username\":\"$rpc_user\",\"password\":\"rpc-pw-e2e\"}}"
+rpc_out="$(helper "curl -sS -w '\n%{http_code}' --max-time 10 -X POST -H 'Content-Type: application/json' -d '$rpc_body' 'http://$E2E_CANARY/rpc.php'")" \
+  || fail "could not POST the login to /rpc.php" "$E2E_OPENCANARY"
+[ "$(printf '%s' "$rpc_out" | tail -n 1)" = 400 ] || fail "POST /rpc.php login answered $(printf '%s' "$rpc_out" | tail -n 1), want 400" "$E2E_OPENCANARY"
+printf '%s' "$rpc_out" | grep -q 'Incorrect username or password.' || fail "POST /rpc.php login body lacks OMV's failure text: $rpc_out" "$E2E_OPENCANARY"
+poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.synthetic == false and (tojson | contains(\"$rpc_user\")) and (tojson | contains(\"rpc-pw-e2e\")))] | length == 1'" \
+  || fail "a direct JSON login to /rpc.php did not leave exactly one http alert carrying $rpc_user and its password (OpenCanary only logs a login it sees as a form POST to /index.html)" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+ok "the JSON login is one alert with the username and password, answer still 400"
+
+step "any other request to /rpc.php is an http visit alert"
+for how in "GET" "POST"; do
+  base="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -r '[.alerts[].id] | max // 0'")" \
+    || fail "could not read the http alerts before $how /rpc.php" "$E2E_BIRDCAGE"
+  src="$(helper "hostname -i | cut -d' ' -f1; curl -sS -o /dev/null --max-time 10 -X $how -H 'Content-Type: application/json' -d '{\"service\":\"Config\",\"method\":\"getList\",\"params\":{}}' 'http://$E2E_CANARY/rpc.php'")" \
+    || fail "$how /rpc.php could not be sent" "$E2E_OPENCANARY"
+  poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length > 0'" \
+    || fail "$how /rpc.php (not a login) left no http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
+  ok "$how /rpc.php is an http alert from $src"
+done
+
+step "the login page loads no script OMV itself does not ship"
+page="$(helper "curl -sS --max-time 10 'http://$E2E_CANARY/'")" || fail "could not fetch /" "$E2E_OPENCANARY"
+case "$page" in *omv-login-shim*) fail "the page still loads omv-login-shim.js (a script OMV does not ship)" "$E2E_OPENCANARY" ;; esac
+srcs="$(printf '%s' "$page" | grep -o '<script[^>]*' | grep -o 'src="[^"]*"' | sed 's/^src="//; s/"$//')"
+[ -n "$srcs" ] || fail "the page has no <script src> at all"
+bad_src="$(printf '%s\n' "$srcs" | grep -Ev '^(runtime|polyfills|main|scripts|vendor|styles)([.-][A-Za-z0-9]+)*\.js$' || true)"
+[ -z "$bad_src" ] || fail "the page loads scripts that are not OMV's own bundles: $bad_src" "$E2E_OPENCANARY"
+code="$(helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 'http://$E2E_CANARY/omv-login-shim.js'")" || true
+[ "$code" = 404 ] || fail "/omv-login-shim.js answers $code, want 404 (the shim is gone)" "$E2E_OPENCANARY"
+ok "only OMV's own scripts; no shim"
+
 step "the OMV licence texts and a NOTICE are in the image"
 # Names for the builder: /usr/share/doc/omv-login-ui/{copyright,
 # 3rdpartylicenses.txt,GPL-3.txt,OFL-1.1.txt,NOTICE}; NOTICE names the

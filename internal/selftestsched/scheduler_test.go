@@ -1061,3 +1061,34 @@ func TestHoneypotProfilePortsDropTheSixLures(t *testing.T) {
 		}
 	}
 }
+
+// A canary enrolled before #141 (v0.1.0) holds the old ten-port list and no
+// persona fields beyond what migration 0033 defaults ('nas'). After the
+// upgrade the lure serves only the nas persona's ports (21, 22, 80), so the
+// self-test must follow the persona and not mint or probe the ports it no
+// longer serves -- telnet, mysql, mssql, rdp, sip, tftp -- which would fail
+// forever on a canary that is working.
+const preLureTenPorts = "21,22,23,69,80,1433,3306,3389,5060,6379"
+
+func TestSelfTestOfAPreLureCanaryOnlyTargetsThePersonaPorts(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		insertHoneypotCanary(t, database, "canary-old", preLureTenPorts, "192.0.2.10")
+		now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+		s.Tick(context.Background())
+
+		got := mintedTargetServices(t, database, "canary-old")
+		for _, svc := range got {
+			switch svc {
+			case "telnet", "mysql", "mssql", "rdp", "sip", "tftp", "redis":
+				t.Errorf("the nas persona does not serve %s, but a target was minted for it (minted: %s)", svc, strings.Join(got, ","))
+			}
+		}
+		if want := "ftp,http,poisoner,portscan,ssh"; strings.Join(got, ",") != want {
+			t.Errorf("minted targets = %s, want %s (the nas persona's ports plus the always-on checks)", strings.Join(got, ","), want)
+		}
+	})
+}

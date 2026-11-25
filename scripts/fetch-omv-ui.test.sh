@@ -96,5 +96,44 @@ if [ "$got" != 0 ]; then ok "a missing file fails"; else bad "a missing file fai
 got=0; "$tool" --deb "$tmp/good.deb" --sha256 "not-a-hash" --out "$tmp/out-bad" >/dev/null 2>&1 || got=$?
 if [ "$got" != 0 ] && [ ! -e "$tmp/out-bad/ui" ]; then ok "a malformed hash fails"; else bad "a malformed hash fails: exit $got"; fi
 
+# 6. the download has a fixed size limit (well above the real package, which
+# is tens of MB). A server that never stops sending must be cut off by the
+# script itself, before any checksum step, rather than filling the disk.
+#   --url URL   (new, for the builder) overrides the pinned download URL; it
+#               exists so this test can point the script at a loopback server.
+python3 -I - "$tmp/port" "$tmp/sent" <<'PY' &
+import http.server, sys
+port_file, sent_file = sys.argv[1], sys.argv[2]
+LIMIT = 1536 * 1024 * 1024  # never send more than 1.5 GiB, so a runaway test ends
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    def log_message(self, *a): pass
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.end_headers()
+        chunk, sent = b"\0" * (1 << 20), 0
+        try:
+            while sent < LIMIT:
+                self.wfile.write(chunk); sent += len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        open(sent_file, "w").write(str(sent))
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(port_file, "w").write(str(srv.server_address[1]))
+srv.handle_request()
+PY
+srv_pid=$!
+for _ in $(seq 1 50); do [ -s "$tmp/port" ] && break; sleep 0.1; done
+out="$tmp/out-big"; got=0
+msg="$(no_proxy='*' NO_PROXY='*' timeout 120 "$tool" --url "http://127.0.0.1:$(cat "$tmp/port")/x.deb" --sha256 "$good_sha" --out "$out" 2>&1)" || got=$?
+for _ in $(seq 1 50); do [ -s "$tmp/sent" ] && break; sleep 0.1; done
+kill "$srv_pid" 2>/dev/null; wait "$srv_pid" 2>/dev/null
+sent="$(cat "$tmp/sent" 2>/dev/null || echo 0)"
+if [ "$got" != 0 ] && [ "$got" != 124 ]; then ok "an endless download exits non-zero"; else bad "an endless download exits non-zero: exit $got" "$msg"; fi
+if grep -Eqi 'too (large|big)|size|limit|exceed' <<<"$msg" && ! grep -qi 'sha256 of' <<<"$msg"; then ok "the failure is about size, not the checksum"; else bad "the failure is about size, not the checksum" "$msg"; fi
+if [ "$sent" -gt 0 ] && [ "$sent" -lt $((1024 * 1024 * 1024)) ]; then ok "the script stopped reading below 1 GiB ($sent bytes sent)"; else bad "the script stopped reading below 1 GiB: server sent $sent bytes"; fi
+if [ ! -e "$out/ui" ]; then ok "an oversize download unpacks nothing"; else bad "an oversize download unpacks nothing"; fi
+
 echo "fetch-omv-ui.test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
