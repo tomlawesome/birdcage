@@ -76,9 +76,10 @@ fixtures project in its own `config.toml`, never as a CI variable;
 the job token is never a fallback. The job runs on its own `.dind_isolated`
 template: plain docker.io names, no cache mirror (the cache is on the owner's
 network). Its first step, `scripts/e2e/egress-selftest.sh`, proves the rules
-are loaded each run, in the shell and inside dind: a marker rule rejects
-192.0.2.1:80 at once, so curl must exit 7 (not time out), and GitLab must
-answer. Otherwise the job stops before any fixture is pulled. The marker
+are loaded each run, in the shell and inside dind: a marker rule
+(`ip daddr 192.0.2.1 tcp dport 80 reject with tcp reset`) refuses 192.0.2.1:80
+at once, so curl must exit 7 with "Connection refused" within 3 seconds (not
+time out), and GitLab must answer. Otherwise the job stops before any fixture is pulled. The marker
 proves the rules are loaded, not that every line is right; the owner reads
 `nft list ruleset` once at setup.
 
