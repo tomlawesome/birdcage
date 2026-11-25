@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tomlawesome/birdcage/build/opencanary/personas"
+	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/ca"
 	"github.com/tomlawesome/birdcage/internal/persona"
 	"github.com/tomlawesome/birdcage/internal/store"
@@ -201,6 +206,116 @@ func TestCanaryEnrolNeverLeavesThePlaceholderConfInEffect(t *testing.T) {
 			}
 			if placeholderAddr.MatchString(out) {
 				t.Errorf("enrol output carries the placeholder address %s:\n%s", persona.PlaceholderAddress, out)
+			}
+		})
+	}
+}
+
+// enrolAndProvision runs `agent enrol` for persona/hostname/address and
+// then does what the agent's own enrol does (first contact, a CSR,
+// provisioning), returning the new canary's id. The canary reports an old
+// agent version so `agent upgrade-command` has something to upgrade.
+func enrolAndProvision(t *testing.T, name, hostname, address string) string {
+	t.Helper()
+	out, err := captureStdout(t, func() error {
+		return runCanaryEnrol([]string{"--name", "box-" + name, "--lane", "front-door", "--persona", name, "--hostname", hostname, "--address", address})
+	})
+	if err != nil {
+		t.Fatalf("runCanaryEnrol: %v", err)
+	}
+	m := regexp.MustCompile(`MOCKINGBIRD_DEPLOY_TOKEN=([0-9a-f]+)`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no deploy token in the enrol output:\n%s", out)
+	}
+	database, err := openCanaryDB()
+	if err != nil {
+		t.Fatalf("openCanaryDB: %v", err)
+	}
+	defer closeCanaryDB(database)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	secret, _, outcome, err := store.FirstContact(ctx, database, store.HashToken(m[1]), now)
+	if err != nil || outcome != store.Contacted {
+		t.Fatalf("FirstContact = %v, %v", outcome, err)
+	}
+	birdcageCA, _, err := ca.Load(os.Getenv(envCADir), nil)
+	if err != nil {
+		t.Fatalf("ca.Load: %v", err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+	if err != nil {
+		t.Fatalf("CreateCertificateRequest: %v", err)
+	}
+	csr, err := x509.ParseCertificateRequest(der)
+	if err != nil {
+		t.Fatalf("ParseCertificateRequest: %v", err)
+	}
+	result, pOutcome, err := store.Provision(ctx, database, store.HashToken(secret), now, func(id string, kind agentkind.Kind) ([]byte, *x509.Certificate, error) {
+		return birdcageCA.SignClient(csr, id, kind, time.Hour)
+	})
+	if err != nil || pOutcome != store.Provisioned {
+		t.Fatalf("Provision = %v, %v", pOutcome, err)
+	}
+	if err := store.RecordCanaryAgentHeartbeat(ctx, database, result.CanaryID, now, store.AgentHeartbeat{LogReadOK: true, AgentVersion: "1.1.0+old"}); err != nil {
+		t.Fatalf("RecordCanaryAgentHeartbeat: %v", err)
+	}
+	return result.CanaryID
+}
+
+// TestAgentUpgradeCommandKeepsThePersona (#141 follow-up 1): the upgrade
+// command re-delivers the conf rendered for the canary's own persona,
+// hostname and address, which enrol stored (the builder's names for the
+// stored hostname and address are the builder's own). Never the baked
+// placeholders, and a server canary never falls back to nas.
+func TestAgentUpgradeCommandKeepsThePersona(t *testing.T) {
+	for _, tc := range []struct{ persona, hostname, address string }{
+		{"nas", "office-nas", "192.0.2.20"},
+		{"server", "web-01", "192.0.2.21"},
+	} {
+		t.Run(tc.persona, func(t *testing.T) {
+			personaEnrolEnv(t)
+			old := version
+			version = "1.2.0+new"
+			t.Cleanup(func() { version = old })
+			id := enrolAndProvision(t, tc.persona, tc.hostname, tc.address)
+
+			env := map[string]string{
+				envIngestAddr:    ":8443",
+				envAdvertiseHost: "192.0.2.5",
+				envCADir:         os.Getenv(envCADir),
+			}
+			var stdout, stderr strings.Builder
+			if err := runAgentUpgradeCommand([]string{id}, func(k string) string { return env[k] }, &stdout, &stderr); err != nil {
+				t.Fatalf("runAgentUpgradeCommand: %v", err)
+			}
+			script := stdout.String()
+
+			raw, err := persona.Render(personas.FS, tc.persona, tc.hostname, tc.address)
+			if err != nil {
+				t.Fatalf("persona.Render: %v", err)
+			}
+			var want map[string]any
+			if err := json.Unmarshal(raw, &want); err != nil {
+				t.Fatalf("decode rendered conf: %v", err)
+			}
+			got := firstConfObject(t, script)
+			for _, key := range []string{"ftp.banner", "ssh.version", "http.banner"} {
+				if got[key] != want[key] || want[key] == nil {
+					t.Errorf("%s = %v, want %v (persona.Render(%s, %s, %s))", key, got[key], want[key], tc.persona, tc.hostname, tc.address)
+				}
+			}
+			if got["redis.enabled"] != want["redis.enabled"] {
+				t.Errorf("redis.enabled = %v, want %v", got["redis.enabled"], want["redis.enabled"])
+			}
+			if !strings.Contains(script, "/etc/opencanaryd/opencanary.conf") {
+				t.Errorf("the upgrade's OpenCanary command does not mount the conf:\n%s", script)
+			}
+			if strings.Contains(script, persona.PlaceholderHostname) || regexp.MustCompile(regexp.QuoteMeta(persona.PlaceholderAddress)+`\b`).MatchString(script) {
+				t.Errorf("the upgrade command carries the baked placeholder hostname or address:\n%s", script)
 			}
 		})
 	}

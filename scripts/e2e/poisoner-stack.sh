@@ -40,6 +40,7 @@
 set -eu
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$REPO_ROOT/scripts/e2e/delivered-conf.sh"
 
 STATE_VOL="${E2E_PREFIX}-poisoner-state"
 LOG_VOL="${E2E_PREFIX}-poisoner-log"
@@ -201,13 +202,18 @@ run() { # run <work-file> <container> <holder> <state-vol> <log-vol>
 run_opencanary() { # run_opencanary <work-file> <container> <holder> <log-vol>
   local work_file="$1" container="$2" holder="$3" log_vol="$4"
   local command
+  # #141: write the conf enrol delivered, then run the printed command with
+  # its mount of it (read from the work volume), as an operator would.
+  delivered_conf_extract "$work_file" "opencanary-$container.conf"
   command="$(helper "sed -n '/^docker run -d --name opencanary /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work/$work_file")" \
     || die "could not read OpenCanary's printed docker run command for $container"
 
   command="$(printf '%s\n' "$command" | sed \
     -e "s|--name opencanary |--name $container |" \
     -e "s|--network container:holder|--network container:$holder|" \
-    -e "s|-v mockingbird-log:|-v $log_vol:|")"
+    -e "s|-v mockingbird-log:|-v $log_vol:|" \
+    -e "$(delivered_conf_mount_sed "$E2E_PREFIX-work" "opencanary-$container.conf")")"
+  delivered_conf_check "$command"
 
   case "$command" in
     docker\ run\ *"$container"*"$E2E_OPENCANARY_IMAGE_REF"*) ;;

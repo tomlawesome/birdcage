@@ -29,6 +29,7 @@ set -eu
 }
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$REPO_ROOT/scripts/e2e/delivered-conf.sh"
 
 # The lure image under test. E2E_SMB_LURE_IMAGE is how CI points this at
 # the tag build:images already built, so the journey exercises the bytes
@@ -241,13 +242,18 @@ run_lure_canary() {
 # already substituted above).
 run_lure_opencanary() {
   local command
+  # #141: the delivered conf is written first, and its printed mount run.
+  helper() { "$E2E_STACK" helper "$@"; }
+  delivered_conf_extract lure-enrol-output.txt "opencanary-$LURE_OPENCANARY.conf"
   command="$("$E2E_STACK" helper "sed -n '/^docker run -d --name opencanary /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work/lure-enrol-output.txt")" \
     || die "could not read the lure canary's printed OpenCanary command"
 
   command="$(printf '%s\n' "$command" | sed \
     -e "s|--name opencanary |--name $LURE_OPENCANARY |" \
     -e "s|-v mockingbird-log:|-v $LURE_CANARY_LOG_VOL:|" \
-    -e "s|--network container:holder|--network container:$HOLDER|")"
+    -e "s|--network container:holder|--network container:$HOLDER|" \
+    -e "$(delivered_conf_mount_sed "$E2E_PREFIX-work" "opencanary-$LURE_OPENCANARY.conf")")"
+  delivered_conf_check "$command"
 
   case "$command" in
     docker\ run\ *"$LURE_OPENCANARY"*"$E2E_OPENCANARY_IMAGE_REF"*) ;;
