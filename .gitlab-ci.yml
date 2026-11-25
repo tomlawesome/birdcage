@@ -3434,17 +3434,7 @@ release:gitlab:
     # fails here -- before any release is made -- if one is empty (#230).
     - sh scripts/release-note.sh promotion.env > release-note.md
     - cat release-note.md
-    # The source archive of the OpenMediaVault commit the nas persona's login
-    # page comes from travels with each release (#141, owner answer 93a; GPL-3
-    # section 6). Fails the job, before any release is made, if it cannot be
-    # fetched or its hash differs from the pin in the script.
-    - apk add --no-cache bash git curl >/dev/null
-    - bash scripts/fetch-omv-source.sh --out omv-source
     - echo "tagging $RELEASE_COMMIT as $RELEASE_TAG"
-  artifacts:
-    paths:
-      - omv-source/
-    expire_in: never
   release:
     tag_name: $RELEASE_TAG
     tag_message: birdcage $RELEASE_TAG
@@ -3452,11 +3442,6 @@ release:gitlab:
     name: $RELEASE_TAG
     # Written by the script section from release:promote's report (#230).
     description: ./release-note.md
-    assets:
-      links:
-        - name: openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz (source of the nas persona's login page, GPL-3)
-          url: ${CI_PROJECT_URL}/-/jobs/${CI_JOB_ID}/artifacts/file/omv-source/openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz
-          link_type: other
 
 sync:mirror-to-github:
   stage: sync

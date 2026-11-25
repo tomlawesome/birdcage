@@ -211,19 +211,6 @@ the promotion MR (see "The readiness check").
    digests and the link to the countersigning run. `docs/releases/` is not
    touched again.
 
-**The OpenMediaVault source archive.** The nas persona's login page is
-GPL-3 code from OpenMediaVault, so each release carries a copy of its source
-(owner answer 93a). `release:gitlab` runs `scripts/fetch-omv-source.sh`, which
-fetches the one pinned upstream commit (`git fetch --depth 1` of the sha,
-checked to be that sha), writes it with `git archive` and checks the tar
-against the sha256 pinned in the script; it fails the job, before the release
-is made, if the commit cannot be fetched or the hash differs. The
-`openmediavault-<commit>.tar.gz` is attached to the GitLab Release as an asset
-link (a job artifact kept without expiry), with its own sha256 beside it. The
-pin is on the tar, not the gzip, because gzip output is not guaranteed
-byte-stable. To move to a newer OpenMediaVault, change the commit and pin in
-the script, the Dockerfile's `.deb` pin and the NOTICE together.
-
 Two buttons for a complete release: one on GitLab, one on GitHub. The
 second cannot be folded into the first without giving away what it is
 for — a second signer that fires from the same trigger as the first stops

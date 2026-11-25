@@ -62,6 +62,18 @@
 # every wheel and sdist, so a swapped artefact on PyPI fails the build --
 # unchanged from before this split (same file, same pins, same licence
 # gate: scripts/licence-check-python.sh).
+# The GPL source of the OpenMediaVault commit the nas persona's login page comes
+# from (#141, owner 94a) is made in its own stage: scripts/fetch-omv-source.sh
+# fetches that exact commit, checks it is the commit and the tar's sha256, and
+# the build fails otherwise. The archive and its .sha256 are copied into the
+# final image's /usr/share/doc/omv-login-ui/ below.
+FROM python:3.13-slim-trixie AS omv-source
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bash git curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/fetch-omv-source.sh /tmp/fetch-omv-source.sh
+RUN bash /tmp/fetch-omv-source.sh --out /omv-source
+
 FROM python:3.13-slim-trixie AS honeypot
 COPY build/opencanary/requirements.txt /tmp/requirements.txt
 # --no-deps: the lock is the full resolved closure (uv pip compile above),
@@ -132,6 +144,7 @@ COPY --from=honeypot --chown=65532:65532 /var/log/opencanary /var/log/opencanary
 COPY --from=honeypot --chown=65532:65532 /var/tmp /var/tmp
 COPY --from=honeypot /etc/image-version /etc/image-version
 COPY --from=honeypot /usr/share/doc/omv-login-ui /usr/share/doc/omv-login-ui
+COPY --from=omv-source /omv-source/openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz /omv-source/openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz.sha256 /usr/share/doc/omv-login-ui/
 COPY build/opencanary/opencanary.conf /etc/opencanaryd/opencanary.conf
 COPY build/opencanary/entrypoint.py /opt/opencanary/bin/entrypoint.py
 # 65532 (distroless's nonroot), not 1000 as the birdcage image uses: this
