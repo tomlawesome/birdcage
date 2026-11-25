@@ -7,7 +7,7 @@
 # What it does, in order:
 #   1. pulls the images a CI build:images job already built, BY DIGEST, from
 #      the project registry (owner decision 75b: nothing is built from source
-#      here, so the check tests that CI build), plus the poisoner fixture;
+#      here, so the check tests that CI build);
 #   2. builds the two tool images (a helper and an attacker) from layers that
 #      are already on the host -- no package mirror is reachable;
 #   3. brings up birdcage and one enrolled canary with every container it is
@@ -60,7 +60,7 @@ HELPER_SRC="live-check-helper:local"
 CLIENT_IMAGE="live-check-smbclient:local"
 PROBE="$E2E_PREFIX-probe"
 ATTACKER="$E2E_PREFIX-attacker"
-FIXTURE="$E2E_PREFIX-fixture"
+ANSWERER="$E2E_PREFIX-answerer"
 
 log() { echo "live-check: $*" >&2; }
 die() { log "$*"; exit 1; }
@@ -81,10 +81,6 @@ for v in BC MB HO OC SL; do
   case "${!v}" in *@sha256:*) ;; *) die "no $v digest in $LIVE_CHECK_RELEASE_ENV" ;; esac
 done
 REGISTRY="${BC%%/*}"
-FIXTURE_DIGEST="$(sed -n 's|^ *E2E_POISONER_FIXTURE_DIGEST: \$CI_REGISTRY/||p' "$REPO_ROOT/.gitlab-ci.yml" | head -1)"
-[ -n "$FIXTURE_DIGEST" ] || die "no E2E_POISONER_FIXTURE_DIGEST in .gitlab-ci.yml"
-FIXTURE_IMAGE="$REGISTRY/$FIXTURE_DIGEST"
-case "$FIXTURE_IMAGE" in *@sha256:*) ;; *) die "fixture is not pinned by digest: $FIXTURE_IMAGE" ;; esac
 
 PULLED=()
 BUILT=("$HELPER_SRC" "$CLIENT_IMAGE")
@@ -96,7 +92,7 @@ cleanup() {
   local rc=$?
   trap - EXIT INT TERM
   log "tearing down (exit status $rc)"
-  docker rm --force "$PROBE" "$ATTACKER" "$FIXTURE" "$SHOTS" >/dev/null 2>&1 || true
+  docker rm --force "$PROBE" "$ATTACKER" "$ANSWERER" "$SHOTS" >/dev/null 2>&1 || true
   if [ -n "$CTX" ]; then rm -rf "$CTX"; fi
   if [ "$UP" = 1 ] || docker network inspect "$E2E_PREFIX-net" >/dev/null 2>&1; then
     export E2E_NET="$E2E_PREFIX-net" E2E_STACK="$HERE/stack.sh" E2E_BIRDCAGE="$E2E_PREFIX-birdcage" \
@@ -121,7 +117,7 @@ trap cleanup EXIT INT TERM
 
 # ---- 1. images, by digest only --------------------------------------------
 log "pulling by digest from $REGISTRY"
-for image in "$BC" "$MB" "$HO" "$OC" "$SL" "$FIXTURE_IMAGE"; do
+for image in "$BC" "$MB" "$HO" "$OC" "$SL"; do
   if docker image inspect "$image" >/dev/null 2>&1; then
     log "already present: $image"
   else
@@ -131,7 +127,7 @@ for image in "$BC" "$MB" "$HO" "$OC" "$SL" "$FIXTURE_IMAGE"; do
 done
 {
   echo "birdcage $BC"; echo "mockingbird $MB"; echo "holder $HO"; echo "opencanary $OC"
-  echo "smb-lure $SL"; echo "poisoner-fixture $FIXTURE_IMAGE"
+  echo "smb-lure $SL"
 } > "$OUT/images.txt"
 
 # ---- 2. tool images from layers already on the host -----------------------
@@ -173,21 +169,27 @@ eval "$("$HERE/stack.sh" up)"
 [ "$(docker network inspect "$E2E_NET" --format '{{.Internal}}')" = true ] \
   || die "$E2E_NET is not an --internal network; refusing to attack on a routable one"
 
-# The answerer must be listening before the canary under test starts, because
-# the canary's first poisoner burst comes within minutes of its own start.
-# The fixture's own entrypoint picks its interface from the default route,
-# and an --internal network has none, so it falls back to a name that carries
-# an "@ifN" suffix and Responder refuses it (reported in the record); the same
-# Responder command is started here on eth0 instead.
-log "starting the poisoner fixture's Responder on eth0"
-docker run -d --name "$FIXTURE" --network "$E2E_NET" --init --memory 512m --cpus 1 \
-  --entrypoint sh "$FIXTURE_IMAGE" -c 'cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v' >/dev/null \
-  || die "starting the fixture failed"
+# The synthetic answerer (#187, owner decision 98) stands in for a poisoner:
+# attack.py answer replies to LLMNR (udp 5355) and NBT-NS (udp 137) queries
+# for the canary's bait names with its own address, and serves nothing. It
+# runs in its own container on the internal network and must be listening
+# before the canary under test starts, because the canary's first poisoner
+# burst comes within minutes of its own start. The bait names are not set at
+# enrolment, so the rotation is the hostname-derived names (random neighbours
+# of a container id, unknowable here) plus wpad, which is always in it: wpad
+# is the one name this can answer.
+BAIT_NAMES="wpad"
+log "starting the synthetic answerer on $E2E_NET"
+docker run -d --name "$ANSWERER" --network "$E2E_NET" --memory 128m --cpus 0.5 --cap-drop ALL \
+  "$HELPER_SRC" python3 -I /opt/attack/attack.py answer self "$BAIT_NAMES" >/dev/null \
+  || die "starting the answerer failed"
 for _ in $(seq 1 30); do
-  docker logs "$FIXTURE" 2>&1 | grep -q 'Listening for events' && break
+  docker logs "$ANSWERER" 2>&1 | grep -q 'listening on udp' && break
   sleep 1
 done
-docker logs "$FIXTURE" 2>&1 | grep -q 'Listening for events' || die "Responder never started: $(docker logs "$FIXTURE" 2>&1 | tail -3)"
+docker logs "$ANSWERER" 2>&1 | grep -q 'listening on udp' || die "the answerer never started: $(docker logs "$ANSWERER" 2>&1 | tail -3)"
+ANSWER_IP="$(docker inspect --format '{{(index .NetworkSettings.Networks "'"$E2E_NET"'").IPAddress}}' "$ANSWERER")"
+[ -n "$ANSWER_IP" ] || die "the answerer has no address on $E2E_NET"
 
 log "smb-lure-stack.sh up (the canary under test: holder, mockingbird, OpenCanary, smb-lure)"
 eval "$("$HERE/smb-lure-stack.sh" up)"
@@ -265,14 +267,15 @@ wait "$poll_pid" || true
 # ---- 7. the poisoner: wait for the watcher -------------------------------
 log "waiting for the poisoner watcher (the canary's own schedule)"
 wait "$POIS_PID" || true
-docker logs "$FIXTURE" 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -i 'poison\|llmnr\|nbt\|mdns\|hash\|ntlm' | head -20 > "$OUT/fixture-log.txt" || true
+probe dump "$CANARY_ID" > "$OUT/alerts-all.json" || true
+docker logs "$ANSWERER" > "$OUT/answerer-log.txt" 2>&1 || true
 {
   echo "canary_started=$CANARY_STARTED"
-  echo "fixture_address_matches_alert_source=$(docker inspect --format '{{(index .NetworkSettings.Networks "'"$E2E_NET"'").IPAddress}}' "$FIXTURE" \
-    | jq -Rr --slurpfile p "$OUT/poisoner.poll.json" '. as $ip | [$p[0].alerts[].source_ip] | map(. == $ip) | any')"
+  echo "answerer_address_matches_alert_source=$(jq -r --arg ip "$ANSWER_IP" '[.alerts[].source_ip] | map(. == $ip) | any' "$OUT/poisoner.poll.json")"
 } > "$OUT/poisoner.meta.txt"
-
-probe dump "$CANARY_ID" > "$OUT/alerts-all.json"
+# The step passes only when an alert arrived from the answerer's own address.
+jq -e --arg ip "$ANSWER_IP" '[.alerts[].source_ip] | any(. == $ip)' "$OUT/poisoner.poll.json" >/dev/null \
+  || die "no poisoner alert whose source_ip is the answerer's address"
 
 # ---- 8. health and self-test after, then the screenshots ------------------
 sleep 5

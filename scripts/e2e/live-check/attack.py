@@ -16,6 +16,14 @@ canary the harness started and nothing else.
   attack.py canary <canary-id>                  print /api/canary as JSON
   attack.py dump <canary-id>                    every alert the canary holds
   attack.py smbclient -L //host -N              share list (see smb_list)
+  attack.py answer <address> <name>[,<name>...]
+                                                synthetic LLMNR/NBT-NS answerer
+
+answer is the live check's stand-in for a poisoner (#187, owner decision 98).
+It listens on UDP 5355 (LLMNR) and UDP 137 (NBT-NS) only, answers a query for
+one of the given bait names with the one fixed address (the word "self" means
+this container's own address), and ignores everything else. It serves nothing
+and keeps nothing: no SMB, no HTTP, no stream socket, no credentials.
 
 trip, baseline and poll need different containers: trip runs in the attacker
 (no credentials), the other three in the probe (dashboard token and CA).
@@ -24,6 +32,7 @@ subtract cleanly.
 """
 import json
 import os
+import select
 import socket
 import ssl
 import struct
@@ -463,6 +472,107 @@ def cmd_trip(lure, host):
                       "attacker": socket.gethostbyname(socket.gethostname()), "error": err, **info}))
 
 
+# ------------------------------------------------------------------ answerer
+# The synthetic answerer (#187, decision 98). Pure functions: bytes in, bytes
+# out, never raising, so they can be tested without a network.
+
+ANSWER_TTL = 30
+
+
+def _bait_set(names):
+    return {str(n).strip().lower() for n in names if str(n).strip()}
+
+
+def answer_llmnr(datagram, names, address):
+    """Reply to one LLMNR A query for a bait name, else None."""
+    try:
+        if len(datagram) < 12:
+            return None
+        qid, flags, qd, an, ns, ar = struct.unpack(">HHHHHH", datagram[:12])
+        if flags & 0x8000 or qd != 1 or an or ns:
+            return None
+        n = datagram[12]
+        if n == 0 or n > 63 or 12 + 1 + n + 1 + 4 > len(datagram):
+            return None
+        label = datagram[13:13 + n]
+        if datagram[13 + n] != 0:
+            return None
+        qtype, qclass = struct.unpack(">HH", datagram[14 + n:18 + n])
+        if qtype != 1 or qclass != 1:
+            return None
+        if label.decode("ascii").lower() not in _bait_set(names):
+            return None
+        question = datagram[12:18 + n]
+        head = struct.pack(">HHHHHH", qid, 0x8000, 1, 1, 0, 0)
+        # The answer repeats the name in full rather than pointing back, which
+        # every resolver accepts and keeps the record self-contained.
+        record = datagram[12:13 + n + 1] + struct.pack(">HHIH", 1, 1, ANSWER_TTL, 4) + socket.inet_aton(address)
+        return head + question + record
+    except Exception:
+        return None
+
+
+def _nb_decode(enc):
+    """First-level decode of a 32-character NetBIOS name -> (name, suffix)."""
+    raw = bytes(((enc[i] - 0x41) << 4) | (enc[i + 1] - 0x41) for i in range(0, 32, 2))
+    return raw[:15].decode("ascii").rstrip(" ").lower(), raw[15]
+
+
+def answer_nbns(datagram, names, address):
+    """Reply to one NBT-NS name query for a bait name, else None."""
+    try:
+        if len(datagram) < 12 + 34 + 4:
+            return None
+        qid, flags, qd, an, ns, ar = struct.unpack(">HHHHHH", datagram[:12])
+        if flags & 0x8000 or (flags >> 11) & 0xF != 0 or qd != 1 or an:
+            return None
+        if datagram[12] != 32 or datagram[12 + 33] != 0:
+            return None
+        enc = datagram[13:45]
+        if any(not 0x41 <= b <= 0x50 for b in enc):
+            return None
+        qtype, qclass = struct.unpack(">HH", datagram[46:50])
+        if qtype != 0x20 or qclass != 1:
+            return None
+        name, _ = _nb_decode(enc)
+        if name not in _bait_set(names):
+            return None
+        head = struct.pack(">HHHHHH", qid, 0x8500, 0, 1, 0, 0)
+        record = datagram[12:46] + struct.pack(">HHIHH", 0x20, 1, ANSWER_TTL, 6, 0) + socket.inet_aton(address)
+        return head + record
+    except Exception:
+        return None
+
+
+def cmd_answer(address, names):
+    if address == "self":
+        address = socket.gethostbyname(socket.gethostname())
+    socket.inet_aton(address)
+    bait = [n for n in names.split(",") if n.strip()]
+    if not bait:
+        print("answer: no bait names given", file=sys.stderr)
+        sys.exit(2)
+    llmnr = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    llmnr.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    llmnr.bind(("", 5355))
+    llmnr.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                     bytes([224, 0, 0, 252]) + bytes(4))  # the LLMNR group, RFC 4795
+    nbns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    nbns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    nbns.bind(("", 137))
+    print("answer: listening on udp 5355 and 137 for %d bait name(s), answering %s" % (len(bait), address),
+          flush=True)
+    handlers = {llmnr: answer_llmnr, nbns: answer_nbns}
+    while True:
+        ready, _, _ = select.select(list(handlers), [], [])
+        for sock in ready:
+            data, peer = sock.recvfrom(1500)
+            reply = handlers[sock](data, bait, address)
+            if reply is not None:
+                sock.sendto(reply, peer)
+                print("answer: answered a bait query from %s" % peer[0], flush=True)
+
+
 def main(argv):
     c = argv[1] if len(argv) > 1 else ""
     a = argv[2:]
@@ -478,6 +588,8 @@ def main(argv):
         cmd_canary(*a)
     elif c == "dump":
         cmd_dump(*a)
+    elif c == "answer":
+        cmd_answer(*a)
     elif c == "smbclient":
         # smbclient -L //host -N: lists the shares a tree connect reaches.
         host = a[1].lstrip("/")
