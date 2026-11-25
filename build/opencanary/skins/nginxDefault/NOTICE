@@ -4,7 +4,7 @@ index.html and everything under static/ in this skin (except the two stub
 files, which are ours) come from the OpenMediaVault 8
 "Workbench" web interface, taken at image build from the Debian package
 openmediavault_8.7.1-1_all.deb
-(https://packages.openmediavault.org/public/pool/main/o/openmediavault/),
+(https://packages.openmediavault.org/public/pool/main/o/openmediavault/openmediavault_8.7.1-1_all.deb),
 sha256 50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d.
 The build fails on any other bytes. Nothing from it is committed to git.
 
@@ -16,9 +16,10 @@ entry (deb/openmediavault/debian/changelog), 2026-11-20:
   Source package: openmediavault_8.7.1-1.dsc (orig tarball
   openmediavault_8.7.1.orig.tar.xz) is the Debian name of that same source;
   the package archive hosts no source files, so the commit above is where it is.
-  The binary package we took the web files from is in the archive's
-  8.7.1-1 package directory:
-  https://packages.openmediavault.org/public/pool/main/o/openmediavault/openmediavault_8.7.1-1_all.deb
+  Our own copy: every birdcage release publishes the source archive of that
+  commit, openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz, with
+  the release's other assets (its sha256 is pinned in the release job).
+  The package file we took the web files from is the .deb linked above.
 
 OpenMediaVault is Copyright Volker Theile and others, GPL-3 (GPL-3.txt here;
 the package's own copyright file is copyright). The fonts and icons are
