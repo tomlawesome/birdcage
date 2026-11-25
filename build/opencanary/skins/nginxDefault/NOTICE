@@ -43,5 +43,5 @@ Changes made to the OpenMediaVault files (GPL-3 section 5a), 2026-11-25:
 (OpenMediaVault sets it), CRLF line ends as nginx sends it: the
 ngx_http_error_404_page text plus ngx_http_error_tail from
 src/http/ngx_http_special_response.c. nginx is BSD-2-Clause; this is a few
-lines of its error text, not its code. headers.json holds OMV's nginx
+lines of its error text, not its code. body-limit.txt is OMV 8's client_max_body_size (25M, site-webgui.j2). headers.json holds OMV's nginx
 headers from site-webgui.j2 and headers.conf.j2.

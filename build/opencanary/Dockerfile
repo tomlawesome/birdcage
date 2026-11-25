@@ -105,7 +105,7 @@ RUN python /tmp/patch_http.py /opt/opencanary/opencanary/modules/http.py \
     && skins=/opt/opencanary/opencanary/modules/data/http/skin \
     && for name in apacheDefault nginxDefault; do \
          cp -r "$skins/basicLogin" "$skins/$name" \
-         && cp /tmp/skins/$name/*.html "$skins/$name/"; \
+         && cp /tmp/skins/$name/*.html /tmp/skins/$name/body-limit.txt "$skins/$name/"; \
        done \
     && cp /tmp/skins/nginxDefault/*.json "$skins/nginxDefault/" \
     && nas="$skins/nginxDefault" \

@@ -21,7 +21,10 @@ the build instead of silently skipping it:
      attempt (OpenCanary's own logtype and fields, with the username and
      password), any other request an http visit.
 
-  6. A skin with 413.html refuses a request body past 8 MiB with that page
+  7. A request for a path the skin does not have (the 403/404 pages) is logged
+     as one http visit; OpenCanary logs none.
+  6. A skin with 413.html and body-limit.txt refuses a request body past that
+     many bytes (nas: OMV 8's 25M; server: Apache's 1 GiB) with that page
      (HTTP 413, one http visit alert), while the body arrives (Content-Length
      or chunked), and keeps no more than 64 KiB of any body: nothing large is
      written to the read-only canary's 8 MiB tmpfs.
@@ -33,6 +36,30 @@ Shrike (#178), the OpenCanary fork, takes both over; this file goes then.
 import sys
 
 EDITS = [
+    (
+        """    def render(self, request):
+        request.setHeader(b"Server", self.factory.banner)
+        request.setResponseCode(int(self.error_code))
+        return Resource.render(self, request)
+""",
+        """    def render(self, request):
+        request.setHeader(b"Server", self.factory.banner)
+        request.setResponseCode(int(self.error_code))
+        # A request for a path the skin does not have is a visit too: one
+        # http alert, whatever the path and method.
+        self.factory.log(
+            {
+                "SKIN": self.skin,
+                "HOSTNAME": request.getRequestHostname(),
+                "PATH": request.path,
+                "USERAGENT": (request.getHeader(b"user-agent") or "<not supplied>")[:512],
+            },
+            transport=request.transport,
+            logtype=self.factory.logger.LOG_HTTP_GET,
+        )
+        return Resource.render(self, request)
+""",
+    ),
     (
         """class CanaryRequest(Request):
 """,
@@ -57,7 +84,7 @@ EDITS = [
 class CanaryRequest(Request):
     # The modelled server's limit (nginx client_max_body_size, Apache
     # LimitRequestBody), enforced while the body arrives (refuse_big_body).
-    BODY_LIMIT = 8 * 1024 * 1024
+    # Per skin, from body-limit.txt.
 
     def _limited(self):
         service = getattr(self.channel.site, "canary_service", None)
@@ -67,7 +94,7 @@ class CanaryRequest(Request):
         self.content = BoundedBody()
         self._body_seen = 0
         self._body_refused = False
-        if self._limited() and length is not None and length > self.BODY_LIMIT:
+        if self._limited() and length is not None and length > self.channel.site.canary_service.body_limit:
             from twisted.internet import reactor
 
             reactor.callLater(0, self.refuse_big_body)
@@ -76,7 +103,7 @@ class CanaryRequest(Request):
         self._body_seen += len(data)
         if self._body_refused:
             return
-        if self._limited() and self._body_seen > self.BODY_LIMIT:
+        if self._limited() and self._body_seen > self.channel.site.canary_service.body_limit:
             self.refuse_big_body()
             return
         self.content.write(data)
@@ -137,11 +164,16 @@ class CanaryRequest(Request):
         """        self.listen_addr = config.getVal("device.listen_addr", default="")
 """,
         """        self.listen_addr = config.getVal("device.listen_addr", default="")
-        # A skin with 413.html refuses a body past CanaryRequest.BODY_LIMIT
-        # with that page, as the modelled server does.
+        # A skin with 413.html and body-limit.txt refuses a body past that
+        # many bytes with that page, as the modelled server does.
         self.body_refusal = None
+        self.body_limit = 0
+        limit_file = os.path.join(self.skindir, "body-limit.txt")
+        if os.path.isfile(limit_file):
+            with open(limit_file, encoding="utf-8") as f:
+                self.body_limit = int(f.read().strip())
         refusal = os.path.join(self.skindir, "413.html")
-        if os.path.isfile(refusal):
+        if self.body_limit > 0 and os.path.isfile(refusal):
             with open(refusal, encoding="utf-8", newline="") as f:
                 self.body_refusal = f.read()
         self.body_refusal_type = (
