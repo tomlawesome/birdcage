@@ -46,8 +46,8 @@ closed() { # closed <host> <port>: nothing accepts a connection there
 }
 
 poll_out() { # poll_out <tries> cmd...: the command's output, retried while it fails
-  local tries="$1" out i; shift
-  for i in $(seq 1 "$tries"); do
+  local tries="$1" out; shift
+  for _ in $(seq 1 "$tries"); do
     if out="$("$@" 2>/dev/null)" && [ -n "$out" ]; then echo "$out"; return 0; fi
     sleep 2
   done
@@ -58,9 +58,9 @@ poll_out() { # poll_out <tries> cmd...: the command's output, retried while it f
 # settled_base prints the highest http alert id once it has stopped moving
 # (two reads 2 s apart agree); settled_count does the same for the count.
 settled_base() {
-  local a b i
+  local a b
   a="$(poll_out 6 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -r '[.alerts[].id] | max // 0'")" || return 1
-  for i in $(seq 1 15); do
+  for _ in $(seq 1 15); do
     sleep 2
     b="$(poll_out 6 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -r '[.alerts[].id] | max // 0'")" || return 1
     [ "$a" = "$b" ] && { echo "$b"; return 0; }
@@ -283,9 +283,9 @@ count_http_once() { # count_http_once <kind> <container>: http alerts so far
   fi
 }
 count_http() { # the count once it has stopped moving (late alerts landed)
-  local a b i
+  local a b
   a="$(poll_out 6 count_http_once "$1" "$2")" || return 1
-  for i in $(seq 1 15); do
+  for _ in $(seq 1 15); do
     sleep 2
     b="$(poll_out 6 count_http_once "$1" "$2")" || return 1
     [ "$a" = "$b" ] && { echo "$b"; return 0; }
