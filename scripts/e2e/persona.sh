@@ -36,6 +36,8 @@ closed() { # closed <host> <port>: nothing accepts a connection there
   ! helper "nc -z -w 2 $1 $2" >/dev/null 2>&1
 }
 
+helper_logs_ready() { docker logs "$E2E_CANARY" 2>&1 | grep -q 'readiness: every enabled module answered'; }
+
 banner() { # banner <host> <port> <send>: the first line the service sends
   helper "{ printf '$3'; sleep 2; } | nc -w 5 $1 $2 | head -n 1 | tr -d '\\r'"
 }
@@ -54,6 +56,13 @@ done
 ok "23, 1433, 3306 and 3389 are closed"
 
 step "the agent's readiness check passes with the reduced port set"
+# Wait for the agent to say readiness finished -- cmd/mockingbird/readiness.go
+# logs "readiness: every enabled module answered within <window> -- agent
+# believes it is ready" -- rather than passing because no warning has been
+# written yet. The window is 60s or so, hence the long poll.
+poll 90 helper_logs_ready \
+  || fail "the agent never logged that every enabled module answered (readiness did not finish, or a module did not answer)" "$E2E_CANARY" "$E2E_OPENCANARY"
+ok "readiness finished: every enabled module answered"
 if docker logs "$E2E_CANARY" 2>&1 | grep -q 'readiness: module'; then
   fail "the agent's readiness check named a module that did not answer" "$E2E_CANARY" "$E2E_OPENCANARY"
 fi

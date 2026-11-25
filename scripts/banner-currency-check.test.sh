@@ -67,5 +67,44 @@ HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 http_proxy=http://1
 if [ "$got" = 0 ]; then echo "ok   fixture run needs no network"; pass=$((pass + 1))
 else echo "FAIL fixture run needs no network: exit $got"; fail=$((fail + 1)); fi
 
+# --- review fixes, round 1 (#141) ---------------------------------------
+# Item 1: the check against the REAL persona files and the REAL suites
+# file, with canned answers matching (or lagging) what the personas pin.
+real_run() { # want name needle fixtures-subdir [extra args...]
+  local want="$1" name="$2" needle="$3" sub="$4" got=0 out
+  shift 4
+  out="$(python3 "$tool" --personas "$here/../build/opencanary/personas" \
+    --suites "$here/banner-currency-suites.json" --fixtures "$sub" "$@" 2>&1)" || got=$?
+  if [ "$got" != "$want" ]; then
+    echo "FAIL $name: exit $got, want $want"; echo "$out" | sed 's/^/       /'
+    fail=$((fail + 1)); return
+  fi
+  if [ "$needle" != "-" ] && ! grep -qF -- "$needle" <<<"$out"; then
+    echo "FAIL $name: output lacks '$needle'"; echo "$out" | sed 's/^/       /'
+    fail=$((fail + 1)); return
+  fi
+  echo "ok   $name"; pass=$((pass + 1))
+}
+real_run 0 "the real persona files at their pinned versions pass" - "$fx/real-current"
+real_run 1 "the real persona files with nginx one behind fail naming nginx" nginx "$fx/real-lagging"
+
+# Item 5: the check caps how much it reads from each API answer. The cap
+# is --max-body-bytes N (default 1048576, 1 MiB), applied to every answer,
+# fixture or network; an answer over it is a failed lookup naming the
+# package ("too large"), exit 1, never a crash and never a pass.
+real_run 1 "an answer over --max-body-bytes is refused naming the package" "openssh" "$fx/real-current" --max-body-bytes 100
+real_run 1 "the refusal says the answer was too large" "too large" "$fx/real-current" --max-body-bytes 100
+big="$(mktemp -d)"
+cp -r "$fx/real-current/." "$big/"
+python3 - "$big/debian/openssh.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d["padding"] = "x" * (1024 * 1024 + 1)
+json.dump(d, open(p, "w"))
+PY
+real_run 1 "an answer over the 1 MiB default cap is refused naming openssh" "too large" "$big"
+rm -rf "$big"
+
 echo "banner-currency-check.test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
