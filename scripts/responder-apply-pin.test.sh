@@ -16,7 +16,21 @@
 #         - values are written exactly: `&`, `|`, `\` and `/` are safe;
 #         - afterwards every pinned key is read back and must hold its pinned
 #           value; anything else exits non-zero;
-#         - lines that are not pinned are untouched, byte for byte.
+#         - lines that are not pinned are untouched, byte for byte, except
+#           the switches below (round 3, item 7);
+#         - ONLY SMB AND HTTP RUN. Every server switch in [Responder Core]
+#           ends Off except SMB and HTTP, whether or not the pin names it:
+#           SQL SMB QUIC RDP Kerberos FTP POP SMTP IMAP HTTP HTTPS DNS LDAP
+#           DCERPC WINRM SNMP MQTT MYSQL (the image's own list). The poisoner
+#           switches MDNS LLMNR NBTNS DHCPv6 and the settings switches
+#           AutoIgnoreAfterSuccess CaptureMultipleCredentials
+#           CaptureMultipleHashFromSameHost are known on/off keys that are left
+#           as the image has them. Any OTHER active key in [Responder Core]
+#           whose value is on/off (On, Off, ON, off, ...), a version's new
+#           server like QUIC or MYSQL once were, makes apply-pin exit
+#           non-zero, name the key on stderr, and leave the file untouched.
+#           Keys with other values (RespondTo, Challenge, ...) and other
+#           sections are not switches here.
 # Runs in lint:scripts (every scripts/*.test.sh).
 set -uo pipefail
 
@@ -41,10 +55,16 @@ apply() { # apply <conf> <ip> [pin]
 sample() { # sample > file
   cat <<'CONF'
 [Responder Core]
+; Poisoners to start
+MDNS = On
+LLMNR = On
+NBTNS = On
+DHCPv6 = Off
 ; Servers to start
 ;SMB = Off
 SQL = On
 SMB = Off
+QUIC = On
 RDP = On
 Kerberos = On
 FTP = On
@@ -59,9 +79,13 @@ DCERPC = On
 WINRM = On
 SNMP = On
 MQTT = On
+MYSQL = On
 
 ; Custom challenge
 Challenge = Random
+AutoIgnoreAfterSuccess = Off
+CaptureMultipleCredentials = On
+CaptureMultipleHashFromSameHost = On
 Database = Responder.db
 SessionLog = Responder-Session.log
 RespondTo =
@@ -124,8 +148,14 @@ check "the other sections are untouched" \
 check "a commented-out pinned key is not edited" "$(tf grep -qx ';SMB = Off' "$work/good.conf")" "the comment line changed"
 check "unpinned keys are untouched" \
   "$(tf bash -c 'for k in Challenge Database SessionLog "Serve-Exe"; do grep -q "^$k = " "$1" || exit 1; done; grep -qx "Challenge = Random" "$1" && grep -qx "SessionLog = Responder-Session.log" "$1"' _ "$work/good.conf")" "an unpinned line changed"
-check "only pinned lines differ from the original" \
-  "$(tf bash -c 'n=$(diff "$1" "$2" | grep -c "^>"); [ "$n" -le "$3" ]' _ "$work/good.orig" "$work/good.conf" "$(pinned "$pin" | wc -l)")" "more lines changed than keys pinned"
+check "only pinned keys and the server switches differ from the original" \
+  "$(tf python3 -I - "$work/good.orig" "$work/good.conf" "$(pinned "$pin" | cut -f1 | tr '\n' ' ')" <<'PY'
+import sys
+a = open(sys.argv[1]).read().split("\n"); b = open(sys.argv[2]).read().split("\n")
+ok = set(sys.argv[3].split()) | set("SQL SMB QUIC RDP Kerberos FTP POP SMTP IMAP HTTP HTTPS DNS LDAP DCERPC WINRM SNMP MQTT MYSQL".split())
+sys.exit(0 if len(a) == len(b) and all(x == y or x.split("=")[0].strip() in ok for x, y in zip(a, b)) else 1)
+PY
+)" "a line outside the pinned keys and the server switches changed"
 
 # ---- fail closed ---------------------------------------------------------------
 sed '/^MQTT = On$/d' "$work/good.orig" > "$work/nokey.conf"; cp "$work/nokey.conf" "$work/nokey.orig"
@@ -198,6 +228,137 @@ check "a duplicated pinned key never leaves a stale value behind on success" "$(
 cp "$work/good.conf" "$work/again.conf"
 apply "$work/again.conf" 198.51.100.9
 check "applying twice is harmless" "$(tf bash -c '[ $1 -eq 0 ] && cmp -s "$2" "$3"' _ $? "$work/good.conf" "$work/again.conf")" "second run failed or changed the file"
+
+
+# ---- round 3, item 7: only SMB and HTTP run -------------------------------------
+# The image's own [Responder Core], keys and spacing as shipped (the comments
+# that carry example addresses are left out).
+real_core() {
+  cat <<'CONF'
+[Responder Core]
+
+; Poisoners to start
+MDNS  = On
+LLMNR = On
+NBTNS = On
+
+#IPv6 conf:
+DHCPv6 = Off
+
+; Servers to start
+SQL      = On
+SMB      = On
+QUIC     = On
+RDP      = On
+Kerberos = On
+FTP      = On
+POP      = On
+SMTP     = On
+IMAP     = On
+HTTP     = On
+HTTPS    = On
+DNS      = On
+LDAP     = On
+DCERPC   = On
+WINRM    = On
+SNMP     = On
+MQTT     = On
+MYSQL    = On 
+
+; Custom challenge.
+Challenge = Random
+Database = Responder.db
+SessionLog = Responder-Session.log
+PoisonersLog = Poisoners-Session.log
+AnalyzeLog = Analyzer-Session.log
+ResponderConfigDump = Config-Responder.log
+RespondTo =
+;RespondToName = WPAD, DEV, PROD, SQLINT
+RespondToName = 
+DontRespondTo = 
+DontRespondToName = ISATAP
+DontRespondToTLD = _dosvc
+AutoIgnoreAfterSuccess = Off
+CaptureMultipleCredentials = On
+CaptureMultipleHashFromSameHost = On
+
+;IPv6 section
+[DHCPv6 Server]
+DHCPv6_Domain = 
+SendRA = Off
+BindToIPv6 = 
+
+[Kerberos]
+KerberosMode = CAPTURE
+
+[HTTP Server]
+Serve-Always = Off
+Serve-Exe = Off
+Serve-Html = Off
+HtmlFilename = files/AccessDenied.html
+ExeFilename = ;files/filetoserve.exe
+WPADScript =
+HTMLToInject =
+
+[HTTPS Server]
+SSLCert = certs/responder.crt
+SSLKey = certs/responder.key
+CONF
+}
+sw() { section_value "$1" "Responder Core" "$2"; } # sw <file> <key>
+SERVERS="SQL SMB QUIC RDP Kerberos FTP POP SMTP IMAP HTTP HTTPS DNS LDAP DCERPC WINRM SNMP MQTT MYSQL"
+real_core > "$work/real.conf"; cp "$work/real.conf" "$work/real.orig"
+apply "$work/real.conf" 198.51.100.9; rc=$?
+check "the image's own conf (with QUIC and MYSQL) is edited without error" "$(tf [ $rc -eq 0 ])" "failed: $(head -c 300 "$work/err")"
+bad=""
+for k in $SERVERS; do
+  want=Off; case "$k" in SMB|HTTP) want=On ;; esac
+  [ "$(sw "$work/real.conf" "$k")" = "$want" ] || bad="$bad $k=$(sw "$work/real.conf" "$k")"
+done
+check "every server key except SMB and HTTP ends Off, SMB and HTTP On" "$(tf [ -z "$bad" ])" "wrong:$bad"
+check "QUIC ends Off even though the pin may not name it" "$(tf [ "$(sw "$work/real.conf" QUIC)" = Off ])" "QUIC = [$(sw "$work/real.conf" QUIC)]"
+check "MYSQL ends Off even though it has a trailing space in the image" "$(tf [ "$(sw "$work/real.conf" MYSQL)" = Off ])" "MYSQL = [$(sw "$work/real.conf" MYSQL)]"
+bad=""
+for kv in MDNS=On LLMNR=On NBTNS=On DHCPv6=Off AutoIgnoreAfterSuccess=Off CaptureMultipleCredentials=On CaptureMultipleHashFromSameHost=On Challenge=Random DontRespondToTLD=_dosvc; do
+  [ "$(sw "$work/real.conf" "${kv%%=*}")" = "${kv#*=}" ] || bad="$bad $kv"
+done
+check "the poisoner and settings switches and the other keys stay as the image has them" "$(tf [ -z "$bad" ])" "changed:$bad"
+check "RespondTo is the holder address in the image's conf" "$(tf [ "$(sw "$work/real.conf" RespondTo)" = 198.51.100.9 ])" "got [$(sw "$work/real.conf" RespondTo)]"
+check "the image's conf keeps its line count" "$(tf [ "$(wc -l < "$work/real.conf")" = "$(wc -l < "$work/real.orig")" ])" "line count changed"
+check "the image's conf: sections after [Responder Core] are untouched" \
+  "$(tf bash -c 'diff <(sed -n "/^;IPv6 section/,\$p" "$1") <(sed -n "/^;IPv6 section/,\$p" "$2") >/dev/null' _ "$work/real.conf" "$work/real.orig")" "a later section changed"
+check "applying twice to the image's conf is harmless" \
+  "$(tf bash -c 'cp "$1" "$2"; env -i PATH=/usr/bin:/bin HOME="$4" bash "$3" apply-pin "$2" 198.51.100.9 >/dev/null 2>&1 && cmp -s "$1" "$2"' _ "$work/real.conf" "$work/real2.conf" "$stack" "$work")" "second run failed or changed the file"
+
+# Any unknown on/off key in [Responder Core] stops the edit, file untouched.
+unknown() { # unknown <label> <line to insert after MQTT>
+  local n; n="unk-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')"
+  python3 -I - "$work/real.orig" "$work/$n.conf" "$2" <<'PY'
+import sys
+t = open(sys.argv[1]).read().replace("\nMYSQL    = On \n", "\nMYSQL    = On \n" + sys.argv[3] + "\n", 1)
+assert sys.argv[3] in t
+open(sys.argv[2], "w").write(t)
+PY
+  cp "$work/$n.conf" "$work/$n.orig"
+  apply "$work/$n.conf" 198.51.100.9; local rc=$?
+  check "an unknown key '$2' in [Responder Core] stops the edit" "$(tf [ $rc -ne 0 ])" "exit 0"
+  check "an unknown key '$2' is named on stderr" "$(tf grep -q "${2%%[ =]*}" "$work/err")" "stderr: $(head -c 200 "$work/err")"
+  check "an unknown key '$2' leaves the file untouched" "$(tf cmp -s "$work/$n.conf" "$work/$n.orig")" "the file changed"
+}
+unknown "FOO On" "FOO = On"
+unknown "BAR Off" "BAR = Off"
+unknown "lower-case off" "NEWSERVER = off"
+unknown "upper-case ON" "NEWSERVER2 = ON"
+unknown "no spaces" "NEWSERVER3=On"
+# An unknown commented-out switch, or a non-switch value, or a key in another section, is fine.
+python3 -I - "$work/real.orig" "$work/benign.conf" <<'PY'
+import sys
+t = open(sys.argv[1]).read().replace("\nMYSQL    = On \n", "\nMYSQL    = On \n;FOO = On\nNewSetting = some text\n", 1)
+t = t.replace("[Kerberos]\n", "[Kerberos]\nNewKerberosSwitch = On\n", 1)
+open(sys.argv[2], "w").write(t)
+PY
+apply "$work/benign.conf" 198.51.100.9
+check "a commented-out switch, a non-switch key and a switch in another section do not stop the edit" "$(tf [ $? -eq 0 ])" "failed: $(head -c 300 "$work/err")"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

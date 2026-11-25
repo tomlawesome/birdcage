@@ -114,7 +114,7 @@ moved "the pinned command line" "$(mutate cmd scripts/testdata/responder-pin.txt
 moved "a config line" "$(mutate conf scripts/testdata/responder-pin.txt 's/^SMB = On/SMB = Off/')"
 moved "a comment in poisoner-stack.sh" "$(mutate stkcom scripts/e2e/poisoner-stack.sh '0,/^# poisoner-stack.sh -- /s//# poisoner-stack.sh - /')"
 moved "a line of the e2e:poisoner job" "$(mutate job .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|')"
-moved "a comment inside the e2e:poisoner job" "$(mutate jobcom .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|dotenv names the tags|dotenv names the tag|')"
+stays "a comment inside the e2e:poisoner job" "$(mutate jobcom .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|dotenv names the tags|dotenv names the tag|')"
 moved "the image digest" "$(mutate digest .gitlab-ci.yml 's|^\(    E2E_POISONER_FIXTURE_DIGEST: .*@sha256:\)[0-9a-f]|\1X|; s|@sha256:X|@sha256:0|')"
 moved "the lint:fixture-scope job" "$(mutate lintjob .gitlab-ci.yml '/^lint:fixture-scope:/,/^[^ #]/ s|GIT_DEPTH: "1"|GIT_DEPTH: "2"|')"
 moved "the .dind block" "$(mutate dind .gitlab-ci.yml '/^\.dind:/,/^[^ #]/ s|pull_policy: if-not-present|pull_policy: always|')"
@@ -126,7 +126,7 @@ FZ="$(fp "$work/colzero")"
 rm -rf "$work/m-colzero2"; cp -a "$work/colzero" "$work/m-colzero2"
 sed -i '/^e2e:poisoner:/,/^[^ #]/ s|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|' "$work/m-colzero2/.gitlab-ci.yml"
 check "a column-0 comment inside the e2e:poisoner job does not end the block" \
-  "$(tf bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] && [ "$1" != "$3" ]' _ "$FZ" "$(fp "$work/m-colzero2")" "$F0")" "edit after the comment did not move the fingerprint (block cut short?)"
+  "$(tf bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" = "$3" ] && [ "$2" != "$3" ]' _ "$FZ" "$(fp "$work/m-colzero2")" "$F0")" "a comment-only edit must leave the fingerprint at F0 and an edit after it must move it"
 moved "the .dind_ready block" "$(mutate dindready .gitlab-ci.yml '/^\.dind_ready:/,/^[^ #]/ s|seq 1 60|seq 1 61|')"
 # A duplicate key cannot hide a change: the last one wins in YAML, so the check refuses.
 dup() { # dup <name> <text...>: base tree with text appended to .gitlab-ci.yml
@@ -143,7 +143,7 @@ for key in 'e2e:poisoner:' '"e2e:poisoner":' "'e2e:poisoner':" 'lint:fixture-sco
   check "a second $key makes check fail even with an Owner's approval" "$(tf fails chkd "$work/d-k")" "check passed"
 done
 dup "unhashed" '.higher_bar:'$'\n  rules: []'
-check "a second unhashed key does not stop the fingerprint" "$(tf fpq "$work/d-unhashed")" "refused"
+check "a second unhashed key makes the fingerprint fail (duplicates are refused anywhere)" "$(tf fails fpq "$work/d-unhashed")" "still printed a fingerprint"
 # Other blocks do not matter.
 stays "a block outside the four" "$(mutate other .gitlab-ci.yml '/^\.higher_bar:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"
 rm -rf "$work/unrelated"; cp -a "$base" "$work/unrelated"
@@ -156,6 +156,111 @@ for f in $FILES; do
 done
 rm -rf "$work/missing"; cp -a "$base" "$work/missing"; sed -i 's/^\.dind:/.dindx:/' "$work/missing/.gitlab-ci.yml"
 check "a missing .dind block makes the fingerprint fail" "$(tf fails fpq "$work/missing")" "still printed a fingerprint"
+
+
+# ---- round 3: a strict YAML parse, fingerprint of the parsed values -----------
+# Each text appended to a copy of .gitlab-ci.yml must make `fingerprint` and
+# `check` exit non-zero (an Owner's approval of F0 is on file, so a pass would be
+# a real hole, not a vacuous one).
+refuse() { # refuse <label> <yaml text appended after a blank line>
+  local n="r3-$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')"
+  rm -rf "$work/$n"; cp -a "$base" "$work/$n"; printf '\n%s\n' "$2" >> "$work/$n/.gitlab-ci.yml"
+  check "$1 makes the fingerprint fail" "$(tf fails fpq "$work/$n")" "still printed a fingerprint"
+  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$F0" > "$work/dnotes.json"
+  check "$1 makes check fail" "$(tf fails chkd "$work/$n")" "check passed"
+}
+refuse "a complex key spelling e2e:poisoner" $'? e2e:poisoner\n: {script: [echo x]}'
+refuse "an anchored e2e:poisoner key" $'&x e2e:poisoner: {script: [echo x]}'
+refuse "a !!str tagged e2e:poisoner key" $'!!str e2e:poisoner: {script: [echo x]}'
+refuse "a double-quoted hex-escaped e2e:poisoner key" '"e2e\x3apoisoner": {script: [echo x]}'
+refuse "a plain duplicate of .dind" $'.dind: {tags: [x]}'
+refuse "a quoted duplicate of .gate" $'".gate": {rules: []}'
+refuse "an integer key" $'42: {script: [echo x]}'
+refuse "a date key" $'2026-11-25: {script: [echo x]}'
+refuse "an unknown tag !custom" $'other:job: !custom {script: [echo x]}'
+refuse "a python object tag" $'other:job: !!python/object/apply:os.system [id]'
+refuse "a !reference whose target holds a !reference" $'.chain-a:\n  script:\n    - !reference [.chain-b, script]\n.chain-b:\n  script:\n    - !reference [.dind, script]\nother:job:\n  script:\n    - !reference [.chain-a, script]\n.gate:\n  rules:\n    - !reference [.chain-a, script]'
+refuse "YAML that will not parse" $'bad: [unclosed\n  : : :'
+# duplicates nested inside a job, hashed or not
+refuse "a duplicate key nested in a hashed job" $'e2e:poisoner2:\n  script: [a]\n  script: [b]'
+rm -rf "$work/nestdup"; cp -a "$base" "$work/nestdup"
+sed -i '0,/^  stage: e2e$/s//  stage: e2e\n  stage: e2e/' "$work/nestdup/.gitlab-ci.yml"
+check "a duplicate key inside e2e:poisoner makes the fingerprint fail" "$(tf fails fpq "$work/nestdup")" "still printed a fingerprint"
+refuse "a duplicate key inside an unhashed job" $'other:job:\n  script: [a]\n  script: [b]'
+# a document that is not a mapping
+rm -rf "$work/notmap"; cp -a "$base" "$work/notmap"; printf -- '- a\n- b\n' > "$work/notmap/.gitlab-ci.yml"
+check "a document that is a list makes the fingerprint fail" "$(tf fails fpq "$work/notmap")" "still printed a fingerprint"
+printf 'just a string\n' > "$work/notmap/.gitlab-ci.yml"
+check "a document that is a scalar makes the fingerprint fail" "$(tf fails fpq "$work/notmap")" "still printed a fingerprint"
+: > "$work/notmap/.gitlab-ci.yml"
+check "an empty document makes the fingerprint fail" "$(tf fails fpq "$work/notmap")" "still printed a fingerprint"
+# a missing hashed key, every one of the six (include too): rename the key
+for k in 'e2e:poisoner' 'lint:fixture-scope' '.dind' '.gate' '.dind_ready' 'include'; do
+  rm -rf "$work/nokey"; cp -a "$base" "$work/nokey"
+  python3 - "$work/nokey/.gitlab-ci.yml" "$k" <<'PY'
+import sys
+p, k = sys.argv[1], sys.argv[2]
+lines = open(p).read().split("\n")
+n = 0
+for i, ln in enumerate(lines):
+    if ln.startswith(k + ":"):
+        lines[i] = "zz-renamed" + ln[len(k):]; n += 1
+assert n == 1, (k, n)
+open(p, "w").write("\n".join(lines))
+PY
+  check "a missing top-level $k makes the fingerprint fail" "$(tf fails fpq "$work/nokey")" "still printed a fingerprint"
+done
+
+# Meaning-preserving edits leave the fingerprint alone.
+stays "GIT_DEPTH quoting and a trailing comment in lint:fixture-scope" \
+  "$(mutate reform1 .gitlab-ci.yml '/^lint:fixture-scope:/,/^[^ #]/ s|GIT_DEPTH: "1"|GIT_DEPTH: '"'1'"'  # same|')"
+stays "extra spaces after a key in e2e:poisoner" \
+  "$(mutate reform2 .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|^  stage: e2e$|  stage:   e2e|')"
+stays "a new comment line at the top of the file" \
+  "$(mutate reform3 .gitlab-ci.yml '1s|^|# a new leading comment\n|')"
+# A change of meaning in a !reference target moves it. The real file's
+# !reference targets (.dev-landing and friends) live in included templates, so a
+# target that is not in this file must be tolerated (F0 above proves it); here a
+# local target is added and pulled into .gate.
+grep -q '!reference' "$base/.gitlab-ci.yml" && refs=ok || refs=none
+check "the real .gitlab-ci.yml uses !reference (so the target tests mean something)" "$(tf [ "$refs" = ok ])" "no !reference in the file"
+rm -rf "$work/refu"; cp -a "$base" "$work/refu"
+python3 - "$work/refu/.gitlab-ci.yml" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+i = s.index("\n.gate: &gate\n") + 1
+open(p, "w").write(s[:i] + '.reftarget:\n  job_rule:\n    - if: $CI_COMMIT_BRANCH == "a"\n\n' + s[i:])
+PY
+check "an added block nothing references does not move the fingerprint" "$(tf bash -c '[ -n "$1" ] && [ "$1" = "$2" ]' _ "$(fp "$work/refu")" "$F0")" "moved"
+rm -rf "$work/refa" "$work/refb"
+for t in a b; do
+  cp -a "$base" "$work/ref$t"
+  python3 - "$work/ref$t/.gitlab-ci.yml" "$t" <<'PY'
+import sys
+p, br = sys.argv[1], sys.argv[2]
+s = open(p).read()
+tgt = '.reftarget:\n  job_rule:\n    - if: $CI_COMMIT_BRANCH == "%s"\n\n' % br
+i = s.index("\n.gate: &gate\n") + 1
+s = s[:i] + tgt + s[i:]
+j = s.index(".gate: &gate\n") + len(".gate: &gate\n")
+s = s[:j] + "  x-ref:\n    - !reference [.reftarget, job_rule]\n" + s[j:]
+open(p, "w").write(s)
+PY
+done
+FA="$(fp "$work/refa")"; FB="$(fp "$work/refb")"
+check "an edit inside a !reference target changes the fingerprint" \
+  "$(tf bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ] && [ "$1" != "$3" ] && [ "$2" != "$3" ]' _ "$FA" "$FB" "$F0")" "refa=$FA refb=$FB F0=$F0"
+# A << merge override of an anchored key is allowed; an unhashed job leaves F0.
+rm -rf "$work/merge"; cp -a "$base" "$work/merge"
+printf '\n.m-base: &mb\n  stage: build\n  variables: {A: "1"}\nm:job:\n  <<: *mb\n  stage: test\n  script: [echo hi]\n' >> "$work/merge/.gitlab-ci.yml"
+stays "an unhashed job that overrides an anchored key with <<" "$(fp "$work/merge")"
+
+# lint:fixture-scope installs PyYAML with hashes, like the other jobs.
+ci="$repo_root/.gitlab-ci.yml"
+check "lint:fixture-scope installs the CI requirements with --require-hashes" \
+  "$(tf bash -c 'sed -n "/^lint:fixture-scope:/,/^[^ #]/p" "$1" | grep -qE "pip install .*--require-hashes .*-r ci/requirements-ci\.txt"' _ "$ci")" "no hashed pip install in the job"
+check "ci/requirements-ci.txt pins pyyaml with a hash" \
+  "$(tf bash -c 'sed -e :a -e "/\\\\\$/{N;s/\\\\\n//;ba}" "$1" | grep -qiE "^pyyaml==[0-9.]+ +--hash=sha256:[0-9a-f]{64}"' _ "$repo_root/ci/requirements-ci.txt")" "no hashed pyyaml pin"
 
 # ---- approvals (item 3) -------------------------------------------------------
 # Members: the owner (level 50) is user 4242; Claude is a Developer.
