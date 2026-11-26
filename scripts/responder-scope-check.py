@@ -36,6 +36,8 @@ FILES = (
     "scripts/testdata/responder-pin.txt",
     "scripts/responder-scope-check.py",
     "scripts/responder-constraints.test.sh",
+    "scripts/e2e/egress-selftest.sh",
+    "scripts/e2e/fixture-pull.sh",
 )
 CI = ".gitlab-ci.yml"
 BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".dind_isolated", ".gate", ".dind_ready", "include")
