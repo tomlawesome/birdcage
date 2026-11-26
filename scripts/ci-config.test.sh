@@ -1014,12 +1014,12 @@ done
 #     registry by digest: .dind_isolated names no docker.io, CI_IMAGE_CACHE_*,
 #     --registry-mirror or --insecure-registry and takes its images from
 #     $CI_REGISTRY_IMAGE; build:isolated-images (ordinary lane, build:images'
-#     rules, a dotenv artifact) builds the job image, the dind mirror and the
-#     e2e helper; e2e:poisoner needs it, has no `apk add`, takes
+#     rules, a dotenv artifact) builds only the e2e helper (the job image and
+#     dind are literal pins from build:isolated-base, note 71929); e2e:poisoner needs it, has no `apk add`, takes
 #     E2E_HELPER_IMAGE_SOURCE and EGRESS_SELFTEST_IMAGE from the dotenv, and
 #     refuses E2E_BACKEND=postgres.
 ei="$(python3 -I - "$ci" <<'PY'
-import json, sys, yaml
+import json, re, sys, yaml
 class L(yaml.SafeLoader):
     pass
 L.add_multi_constructor("!", lambda loader, suffix, node: None)
@@ -1048,13 +1048,26 @@ e = doc.get("e2e:poisoner") or {}
 needs = [(n.get("job") if isinstance(n, dict) else n) for n in (e.get("needs") or [])]
 yn("poisoner-needs-build", "build:isolated-images" in needs)
 yn("poisoner-no-apk-add", "apk add" not in text(e))
+# docker refuses a tag target that is a digest reference, so no pull/tag pair
+# in an isolated job may tag to one: not "$X=$X" (same on both sides), not a
+# target variable named *DIGEST or *SOURCE, not a literal docker tag ... @sha256.
+bad = []
+for jn in ("e2e:poisoner", "build:isolated-images", "build:isolated-base"):
+    jt = text(doc.get(jn) or {})
+    for m in re.finditer(r'"\$\{?([A-Z0-9_]+)\}?=\$\{?([A-Z0-9_]+)\}?"', jt):
+        if m.group(1) == m.group(2) or re.search(r"(DIGEST|SOURCE)$", m.group(1)):
+            bad.append("%s: pair %s=%s" % (jn, m.group(1), m.group(2)))
+    for m in re.finditer(r"docker tag \S+ \S*@(sha256:|\$\{?[A-Z_]*DIGEST)", jt):
+        bad.append("%s: %s" % (jn, m.group(0)))
+yn("no-digest-tag-target", not bad)
+if bad: print("digest-tag-detail=" + "; ".join(bad))
 v = e.get("variables") or {}
 yn("poisoner-helper-source-from-dotenv", "$" in str(v.get("E2E_HELPER_IMAGE_SOURCE", "")))
 yn("poisoner-selftest-image-from-dotenv", "$" in str(v.get("EGRESS_SELFTEST_IMAGE", "")))
 yn("poisoner-refuses-postgres", "E2E_BACKEND" in text(e) and "postgres" in text(e))
 PY
 )" || ei=""
-for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
+for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add no-digest-tag-target poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
   check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
 done
 

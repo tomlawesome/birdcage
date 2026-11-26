@@ -17,7 +17,6 @@
 #                   argument is missing or not a number, or a map is missing,
 #                   empty or unreadable.
 #     --proc-dir D  read uid_map and gid_map from D instead of /proc/self (tests only)
-#          skip installing python3 and py3-yaml (the test host has no apk)
 #     --            everything after it is passed to the check after
 #                   `check --root "$PWD"` instead of the two API URLs
 #                   (e.g. --notes-file N --members-file M; refused when
