@@ -3,6 +3,16 @@
 Dated records of live end-to-end runs (`YYYY-MM-DD.md`), and the checks that
 ask the outside world something on a schedule.
 
+## The poisoner step (#187)
+
+`scripts/e2e/live-check.sh` answers the canary's bait queries with a synthetic
+answerer (`scripts/e2e/live-check/attack.py answer`), not Responder: its own
+container on the internal network (`--memory 128m --cpus 0.5 --cap-drop ALL`),
+UDP 5355 and 137 only, answering the bait name `wpad` with its own address and
+serving nothing. The step passes when a poisoner alert arrives within the
+900 s watch whose `source_ip` is that address. Responder runs only in the CI
+test `e2e:poisoner`.
+
 ## Banner currency (monthly, #141)
 
 `scripts/banner-currency-check.py` reads every persona under

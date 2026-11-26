@@ -53,14 +53,74 @@ prevent.
 
 ## Attack-tool fixtures
 
-Owner, 2026-09-24: attack tooling used by the live checks -- Responder for
+Owner, 2026-09-24: attack tooling used by the e2e journeys -- Responder for
 #86, and anything like it later -- is never built in this repository. Its
 mirror is public, and a ready-to-run recipe for a poisoner is not something
 this project publishes. Such a fixture is built, scanned and kept current in
 the private fixtures project on GitLab (`ai/birdcage-fixtures`, #127) and
-pulled here by digest; the pin in `.gitlab-ci.yml` is the whole of what lives
+pulled here by digest; the digest in `scripts/testdata/responder-pin.txt` (`[image]`) is the whole of what lives
 in this repository, and moving it is the version check. Never a Dockerfile,
 entrypoint or run recipe for such a tool here, not even under `build/e2e-*`.
+
+**Where it runs (owner 99b, #187).** `e2e:poisoner` runs only on a dedicated
+runner VM, tagged `responder-isolated`; no other job carries the tag. The VM
+does nothing else. Its firewall (one `nft -f` file, on the output and forward
+hooks, so dind's containers are covered) lets GitLab and the DNS resolver
+through, drops the private, link-local, shared and multicast ranges (IPv4 and
+IPv6), and allows the public internet, which the job's image and package
+pulls need. Responder poisons only the local segment, so the owner's network
+is what the boundary protects. The runner is a protected project runner, so
+only protected branches reach it. It holds a read-only deploy token for the
+fixtures project in its own `config.toml`, never as a CI variable;
+`scripts/e2e/fixture-pull.sh` logs in with it and fails closed without it, and
+the job token is never a fallback. The job runs on its own `.dind_isolated`
+template: plain docker.io names, no cache mirror (the cache is on the owner's
+network). Its first step, `scripts/e2e/egress-selftest.sh`, proves the rules
+are loaded each run, in the shell and inside dind: a marker rule
+(`ip daddr 192.0.2.1 tcp dport 80 reject with tcp reset`) refuses 192.0.2.1:80
+at once, so curl must exit 7 with "Connection refused" within 3 seconds (not
+time out), and GitLab must answer. Otherwise the job stops before any fixture is pulled. The marker
+proves the rules are loaded, not that every line is right; the owner reads
+`nft list ruleset` once at setup.
+
+**Responder v3.2.2.0 is approved by the owner (96a, 2026-11-25, #187) for
+defensive testing only**: the `e2e:poisoner` journey, which checks that
+birdcage's poisoner detector (#86) catches it. Nothing else may use it. Each
+constraint is a check that fails the pipeline
+(`scripts/responder-constraints.test.sh`), not a comment:
+
+- No tracked file but the digest pin builds, fetches, vendors or configures it.
+- It is pulled only by digest from the private fixtures registry: no tag, no
+  other registry, no build here.
+- It runs only on an internal network the journey creates for it (no route
+  out), with no host network, no published ports, no host path mounted and no
+  extra capabilities. `scripts/e2e/poisoner-stack.sh` refuses to start it
+  otherwise.
+- Only `e2e:poisoner` references it. The live check (`live-check.sh`) uses a
+  synthetic answerer instead of Responder.
+- The container and the network are removed on exit, on success and on failure:
+  the job runs `poisoner-stack.sh run`, which does up, the journey and down
+  under one EXIT trap.
+- Only the SMB and HTTP servers are on, `RespondTo` is the test canary's
+  address alone (the canary holder's Docker-assigned address on the sealed
+  network, written into the image's own config with `docker cp` before it
+  starts), and it binds one named interface. Its command line and config
+  are pinned in `scripts/testdata/responder-pin.txt`; any difference fails CI.
+
+The approval covers this version; moving the digest to another version is a
+reviewed change. Anything that widens what Responder does or where it runs
+(command line, config, network, job, digest or version) is a scope change and
+a project Owner's own note on #187 (97a) with a line reading exactly
+`Approve responder scope <fingerprint>`. `lint:fixture-scope`
+(`scripts/responder-scope-check.py`) computes the sha256 fingerprint over whole
+files (the stack and journey scripts, the pin, the check and its test) and the
+`e2e:poisoner`, `lint:fixture-scope`, `.dind` and `.gate` blocks of
+`.gitlab-ci.yml`, reads the project's members from the API, and fails the
+pipeline unless an author with access level 50 wrote that line. No user id is
+kept in the repository. Agents post as Claude, so none can approve a scope
+change. The check reads #187 and the members with a read-only project access
+token held as a masked, file-type CI variable (each reply capped at 1 MiB), and
+fails closed without it.
 
 ## Coverage is a ratchet, not a target
 

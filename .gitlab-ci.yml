@@ -246,6 +246,23 @@ workflow:
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
 
+# The poisoner job's own Docker-in-Docker (#187, owner 99b). Same image tags
+# and digests as .dind and .dind_service, but plain docker.io names and no
+# CI_IMAGE_CACHE_* mirror (the cache sits on the owner's network, which the
+# isolated runner cannot reach). It extends neither template, and it is not
+# on the shared `docker` runner tag.
+.dind_isolated:
+  image:
+    name: docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144
+    pull_policy: if-not-present
+  services:
+    - name: docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659
+      alias: docker
+      pull_policy: if-not-present
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+
 .dind:
   extends: .dind_service
   image:
@@ -469,6 +486,28 @@ lint:ci:
     - python3 scripts/go-fetch-guard.py
     - scripts/go-fetch-guard.test.sh
 
+# The pinned fixture scope needs a project Owner's own note (#187, owner 97a):
+# the check hashes the stack and journey scripts, the pin, the check itself and
+# its test, and the e2e:poisoner, lint:fixture-scope, .dind and .gate blocks,
+# and fails unless a note on #187 by a member with access level 50 (read from
+# the members API at check time, matched by numeric id, no id kept in this
+# repository) has a line reading exactly `Approve responder scope <fingerprint>`.
+# Agents post as Claude, so none can approve a scope change. RESPONDER_SCOPE_TOKEN is
+# a masked, file-type CI variable holding a read-only project access token
+# (Reporter, read_api, with an expiry); without it the check fails closed.
+lint:fixture-scope:
+  <<: *static_gate
+  stage: lint
+  image: $PYTHON_ALPINE_IMAGE
+  needs: [{job: release_readiness, optional: true}]
+  variables:
+    GIT_DEPTH: "1"
+  before_script:
+    # PyYAML, pinned with hashes, reads .gitlab-ci.yml strictly.
+    - 'pip install --quiet --require-hashes --only-binary :all: -r ci/requirements-ci.txt'
+  script:
+    - python3 -I scripts/responder-scope-check.py check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all"
+
 # ---------------------------------------------------------------------------
 # Every scripts/*.test.sh, in one job (#100). Before this, three of the
 # thirteen suites ran anywhere: the two guard suites in lint:ci and the pip
@@ -502,7 +541,10 @@ lint:scripts:
     # scratch repository.
     # xz: scripts/ensure-shellcheck.test.sh packs and unpacks .tar.xz
     # fixtures, as the real shellcheck release is .tar.xz (#199).
-    - apk add --no-cache bash curl git xz >/dev/null
+    # sed: GNU sed, not busybox's; scripts/responder-scope-check.test.sh edits
+    # files with `0,/re/` addresses and `\n` in replacements, which busybox
+    # sed does not read, so those edits silently hit nothing (#187).
+    - apk add --no-cache bash curl git xz sed >/dev/null
     - 'pip install --quiet --require-hashes --only-binary :all: -r ci/requirements-ci.txt'
   script:
     - |
@@ -2557,9 +2599,15 @@ e2e:portscan:
 # offered address" is therefore checked from the attacker's own side of the
 # wire, which is the only place that could disagree with our code.
 e2e:poisoner:
-  stage: e2e
-  extends: .dind
   <<: *gate
+  stage: e2e
+  extends: .dind_isolated
+  # Responder runs only on the dedicated, network-isolated runner (owner
+  # 99b): its VM firewall drops every private, link-local, shared and
+  # multicast range, so nothing on the owner's network is reachable, and it
+  # holds the fixture's read-only deploy token in its own config. No other
+  # job carries this tag.
+  tags: [responder-isolated]
   # build:images' dotenv names the tags this job points stack.sh at
   # (#98), so the journey tests the bytes that would ship, not a second
   # build of the same source.
@@ -2580,18 +2628,23 @@ e2e:poisoner:
     # builds, scans and publishes it, and this pin is the whole of what
     # lives here (docs/testing.md, "Attack-tool fixtures"). Moving the pin is
     # the version check -- a one-line change, not a rebuild per pipeline.
-    # The pull uses this job's token, so the fixtures project must list
-    # this project under its job-token permissions (#127).
+    # The pull uses the isolated runner's own read-only deploy token
+    # (held in that runner's own config, never
+    # a CI variable); the job token is not used and has no access.
     E2E_POISONER_FIXTURE_IMAGE: poisoner-fixture:pinned
-    # Responder v3.2.2.0, built and published once in the private fixtures
-    # project (#127). Move this digest to move the version -- the check.
-    E2E_POISONER_FIXTURE_DIGEST: $CI_REGISTRY/ai/birdcage-fixtures/poisoner-fixture@sha256:d57449276d70bd1209888c43d8bac274c7b50563fc8d85ad5498ed90ea7c7033
+    # The self-test's probe image: plain docker.io, pinned by digest, has
+    # curl. It is the golang image the repo already pins (GOLANG_IMAGE).
+    EGRESS_SELFTEST_IMAGE: golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d
   before_script:
     - *dind_ready
     # The scripts are bash (arrays, and `set -u` around optional
     # variables); docker:29-cli ships busybox ash only.
-    - apk add --no-cache bash >/dev/null
+    - apk add --no-cache bash curl >/dev/null
   script:
+    # First: prove the runner's boundary is loaded (the TEST-NET marker is
+    # refused at once, and GitLab answers), in the shell and in dind, before
+    # any fixture is pulled or started.
+    - scripts/e2e/egress-selftest.sh
     # This job's own daemon starts empty, so this pulls the images
     # build:images pushed, by digest (#112).
     - scripts/ci-ensure-image.sh "$BIRDCAGE_BUILD_IMAGE" "$BIRDCAGE_BUILD_DIGEST"
@@ -2599,18 +2652,36 @@ e2e:poisoner:
     - scripts/ci-ensure-image.sh "$OPENCANARY_BUILD_IMAGE" "$OPENCANARY_BUILD_DIGEST"
     - scripts/ci-ensure-image.sh "$HOLDER_BUILD_IMAGE" "$HOLDER_BUILD_DIGEST"
     - eval "$(scripts/e2e/stack.sh up)"
-    # The poisoner fixture is pulled by digest from the fixtures project
-    # and tagged for the harness -- the same recovery pull the two build
-    # images get above, which also does the registry login.
-    - scripts/ci-ensure-image.sh "$E2E_POISONER_FIXTURE_IMAGE" "$E2E_POISONER_FIXTURE_DIGEST"
-    - eval "$(scripts/e2e/poisoner-stack.sh up)"
-    - scripts/e2e/poisoner.sh
-    # Issue #124: reuses this same canary and fixture -- poisoner.sh has
-    # already proved the canary is baiting; this pushes a live settings
-    # change to it and proves the change reaches the running container,
-    # with no restart, rather than standing up a second four-container
-    # stack to prove the same push in isolation.
-    - scripts/e2e/agent-settings.sh
+    # The poisoner fixture is pulled by the pinned digest from the fixtures
+    # project, logged in with the runner's deploy token, and tagged for the
+    # harness. It fails closed if the runner has no token.
+    - scripts/e2e/fixture-pull.sh "$E2E_POISONER_FIXTURE_IMAGE" "$(bash scripts/e2e/poisoner-stack.sh pinned-ref "$CI_REGISTRY")"
+    # One command, one EXIT trap (#187): up, poisoner.sh, then
+    # agent-settings.sh (issue #124: it reuses this same canary and fixture --
+    # poisoner.sh has already proved the canary is baiting; this pushes a live
+    # settings change to it and proves the change reaches the running
+    # container, with no restart, rather than standing up a second
+    # four-container stack for the same push), then down. The container and
+    # its network are removed however it ends.
+    # The stack runs under env -i with an explicit list, so nothing that
+    # build:images' dotenv or the project settings set (BASH_ENV, ENV, a
+    # replacement digest) reaches it; the fixture digest is the pin's alone.
+    - |
+      env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="$DOCKER_HOST" DOCKER_TLS_CERTDIR="$DOCKER_TLS_CERTDIR" \
+        DOCKER_TLS_VERIFY="$DOCKER_TLS_VERIFY" DOCKER_CERT_PATH="$DOCKER_CERT_PATH" \
+        CI_REGISTRY="$CI_REGISTRY" \
+        E2E_PREFIX="$E2E_PREFIX" E2E_STACK="$E2E_STACK" E2E_NET="$E2E_NET" E2E_BIRDCAGE="$E2E_BIRDCAGE" \
+        E2E_CANARY="$E2E_CANARY" E2E_HOLDER="$E2E_HOLDER" E2E_OPENCANARY="$E2E_OPENCANARY" \
+        E2E_OPENCANARY_IMAGE_REF="$E2E_OPENCANARY_IMAGE_REF" E2E_BACKEND="$E2E_BACKEND" \
+        E2E_DASHBOARD_MODE="$E2E_DASHBOARD_MODE" E2E_CLIENT_CERT_TTL="$E2E_CLIENT_CERT_TTL" \
+        E2E_CANARY_ID="$E2E_CANARY_ID" E2E_CANARY_NAME="$E2E_CANARY_NAME" E2E_CANARY_LANE="$E2E_CANARY_LANE" \
+        BIRDCAGE_URL="$BIRDCAGE_URL" BIRDCAGE_INGEST_URL="$BIRDCAGE_INGEST_URL" BIRDCAGE_ENROL_URL="$BIRDCAGE_ENROL_URL" \
+        E2E_BIRDCAGE_IMAGE="$E2E_BIRDCAGE_IMAGE" E2E_MOCKINGBIRD_IMAGE="$E2E_MOCKINGBIRD_IMAGE" \
+        E2E_OPENCANARY_IMAGE="$E2E_OPENCANARY_IMAGE" E2E_HOLDER_IMAGE="$E2E_HOLDER_IMAGE" \
+        E2E_POISONER_FIXTURE_IMAGE="$E2E_POISONER_FIXTURE_IMAGE" \
+        MOCKINGBIRD_BUILD_IMAGE="$MOCKINGBIRD_BUILD_IMAGE" MOCKINGBIRD_BUILD_DIGEST="$MOCKINGBIRD_BUILD_DIGEST" \
+        OPENCANARY_BUILD_IMAGE="$OPENCANARY_BUILD_IMAGE" OPENCANARY_BUILD_DIGEST="$OPENCANARY_BUILD_DIGEST" \
+        bash scripts/e2e/poisoner-stack.sh run
   after_script:
     # poisoner-stack.sh down first: it removes containers attached to the
     # network stack.sh down is about to remove, the same ordering
