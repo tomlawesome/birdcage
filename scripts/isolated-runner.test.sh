@@ -119,7 +119,8 @@ check "the job's text never hands the job token or the registry password to the 
 # ---- 3. the egress self-test, static -----------------------------------------------------------
 check "scripts/e2e/egress-selftest.sh exists and is executable" "$(tf bash -c '[ -x "$1" ]' _ "$self")" "missing or not executable"
 lits="$( [ -f "$self" ] && grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$self" | sort -u | tr '\n' ' ')"
-check "the self-test names only 192.0.2.1 among IPv4 literals, and names it" "$(tf bash -c '[ -f "$2" ] && [ "$1" = "192.0.2.1 " ]' _ "$lits" "$self")" "literals: [$lits]"
+check "the self-test names the marker 192.0.2.1 and at most one drop address from the RFC 5737 ranges, no other IPv4 literal (#187)" \
+  "$(tf bash -c '[ -f "$2" ] && grep -qw 192.0.2.1 <<<"$1" && [ "$(wc -w <<<"$1")" -le 2 ] && ! tr " " "\n" <<<"$1" | grep -vxE "|192\.0\.2\.1|192\.0\.2\.[2-9]|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+" | grep -q .' _ "$lits" "$self")" "literals: [$lits]"
 check "the self-test's only IPv6 literal, if any, is 2001:db8::1 (no localhost)" \
   "$(tf bash -c '[ -f "$1" ] && ! sed "s/2001:db8::1//g" "$1" | grep -qiE "([0-9a-f]{1,4}:){2,}[0-9a-f]{0,4}|\[::|::1|localhost"' _ "$self")" "another IPv6 literal or localhost"
 check "the self-test probes with curl --max-time 3 on http://192.0.2.1/" "$(tf bash -c '[ -f "$1" ] && grep -qE "curl .*--max-time +3 .*http://192\.0\.2\.1/" "$1"' _ "$self")" "no curl --max-time 3 http://192.0.2.1/"
@@ -136,12 +137,16 @@ cat > "$work/ebin/curl" <<'STUB'
 #!/usr/bin/env bash
 printf 'curl %s\n' "$*" >> "$STUB_LOG"
 case "$*" in
+  *192.0.2.[2-9]*|*198.51.100.*|*203.0.113.*)
+    [ "${STUB_DROP_RC:-28}" = 0 ] || printf '%s\n' "curl: (${STUB_DROP_RC:-28}) Failed to connect after 3001 ms: Connection timed out" >&2
+    exit "${STUB_DROP_RC:-28}" ;;
   *192.0.2.1*|*2001:db8::1*)
     # a proxy in the environment answers for everything unless --noproxy '*'
     if [ -n "${http_proxy:-}${ALL_PROXY:-}${HTTP_PROXY:-}" ] && [[ "$*" != *"--noproxy"* ]]; then exit 0; fi
     [ -z "${STUB_MARK_DELAY:-}" ] || sleep "$STUB_MARK_DELAY"
     [ "${STUB_MARK_RC:-7}" = 0 ] || printf '%s\n' "curl: (${STUB_MARK_RC:-7}) ${STUB_MARK_MSG-Failed to connect to 192.0.2.1 port 80 after 0 ms: Connection refused}" >&2
     exit "${STUB_MARK_RC:-7}" ;;
+  *registry.example.test*) exit "${STUB_REG_RC:-0}" ;;
   *) exit "${STUB_SRV_RC:-0}" ;;
 esac
 STUB
@@ -150,10 +155,14 @@ cat > "$work/ebin/docker" <<'STUB'
 printf 'docker %s\n' "$*" >> "$STUB_LOG"
 [ "$1" = run ] || exit 0
 case "$*" in
+  *192.0.2.[2-9]*|*198.51.100.*|*203.0.113.*)
+    [ "${STUB_DDROP_RC:-28}" = 0 ] || printf '%s\n' "curl: (${STUB_DDROP_RC:-28}) Failed to connect after 3001 ms: Connection timed out" >&2
+    exit "${STUB_DDROP_RC:-28}" ;;
   *192.0.2.1*|*2001:db8::1*)
     if [ -n "${STUB_PROXY_IN_CONTAINER:-}" ] && [[ "$*" != *"--noproxy"* ]]; then exit 0; fi
     [ "${STUB_DMARK_RC:-7}" = 0 ] || printf '%s\n' "curl: (${STUB_DMARK_RC:-7}) ${STUB_DMARK_MSG-Failed to connect to 192.0.2.1 port 80 after 0 ms: Connection refused}" >&2
     exit "${STUB_DMARK_RC:-7}" ;;
+  *registry.example.test*) exit "${STUB_DREG_RC:-0}" ;;
   *) exit "${STUB_DSRV_RC:-0}" ;;
 esac
 STUB
@@ -162,17 +171,17 @@ PROBE_REF="docker.io/library/alpine@sha256:$(printf '%064d' 2)"
 st() { # st <path-dir> [VAR=val...]
   local d="$1"; shift
   : > "$work/elog"
-  env -i PATH="$d:/usr/bin:/bin" HOME="$work" STUB_LOG="$work/elog" CI_SERVER_URL="https://gitlab.example.test" EGRESS_SELFTEST_IMAGE="$PROBE_REF" "$@" \
+  env -i PATH="$d:/usr/bin:/bin" HOME="$work" STUB_LOG="$work/elog" CI_SERVER_URL="https://gitlab.example.test" CI_REGISTRY="registry.example.test" EGRESS_SELFTEST_IMAGE="$PROBE_REF" "$@" \
     timeout 30 bash "$self" >"$work/eout" 2>"$work/eerr"
 }
 if [ -f "$self" ]; then
   st "$work/ebin"; rc=$?
-  check "marker exit 7 in the shell and in dind, server reachable in both: passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 200 "$work/eerr")"
+  check "marker refused, a drop address timing out, server and registry reachable, in the shell and in dind: passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 200 "$work/eerr")"
   check "it probed 192.0.2.1 and the server URL locally and in dind, with docker run --rm and the pinned image" \
-    "$(tf bash -c 'grep -c "^curl .*192\.0\.2\.1" "$1" | grep -qx 1 && grep -c "^curl .*https://gitlab\.example\.test" "$1" | grep -qx 1 && grep -E "^docker run --rm " "$1" | grep -c "$2" | grep -qx 2 && grep -E "^docker run --rm " "$1" | grep -q "192\.0\.2\.1" && grep -E "^docker run --rm " "$1" | grep -q "https://gitlab\.example\.test"' _ "$work/elog" "$PROBE_REF")" "calls: $(tr '\n' ';' < "$work/elog")"
-  check "the local marker probe uses --max-time 3" "$(tf bash -c 'grep "^curl .*192\.0\.2\.1" "$1" | grep -qE -- "--max-time +3"' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
-  check "no address other than the marker and the server is probed" \
-    "$(tf bash -c '! grep -oE "([0-9]{1,3}\.){3}[0-9]{1,3}" "$1" | grep -vx "192.0.2.1" | grep -q .' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
+    "$(tf bash -c 'grep -c "^curl .*192\.0\.2\.1/" "$1" | grep -qx 1 && grep -c "^curl .*https://gitlab\.example\.test" "$1" | grep -qx 1 && grep -E "^docker run --rm " "$1" | grep -c "$2" | grep -qE "^[2-9]$" && grep -E "^docker run --rm " "$1" | grep -q "192\.0\.2\.1" && grep -E "^docker run --rm " "$1" | grep -q "https://gitlab\.example\.test"' _ "$work/elog" "$PROBE_REF")" "calls: $(tr '\n' ';' < "$work/elog")"
+  check "the local marker probe uses --max-time 3" "$(tf bash -c 'grep "^curl .*192\.0\.2\.1/" "$1" | grep -qE -- "--max-time +3"' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
+  check "no address other than the marker, one RFC 5737 drop address, the server and the registry is probed" \
+    "$(tf bash -c '! grep -oE "([0-9]{1,3}\.){3}[0-9]{1,3}" "$1" | grep -vxE "192\.0\.2\.[1-9]|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+" | grep -q . && [ "$(grep -oE "([0-9]{1,3}\.){3}[0-9]{1,3}" "$1" | sort -u | wc -l)" -le 2 ]' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
   for rc7 in 0 28 6 1 56; do
     st "$work/ebin" STUB_MARK_RC="$rc7"; rc=$?
     check "a local marker probe exiting $rc7 (not 7) fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
@@ -212,7 +221,7 @@ if [ -f "$self" ]; then
   st "$work/ebin" http_proxy=http://proxy.example.test:3128 ALL_PROXY=http://proxy.example.test:3128 HTTP_PROXY=http://proxy.example.test:3128 STUB_PROXY_IN_CONTAINER=1; rc=$?
   check "proxy variables in the environment do not turn the marker into a pass" "$(tf [ $rc -eq 0 ])" "rc $rc: a proxy answered for the marker: $(head -c 200 "$work/eerr")"
   check "every curl call, local and in dind, carries --noproxy '*' and -sS" \
-    "$(tf bash -c 'grep -E "^(curl|docker run)" "$1" | grep -c "curl" | grep -qx 4 && ! grep -E "^(curl|docker run)" "$1" | grep -vE -- "--noproxy +.?\*.?( |$)" | grep -q . && ! grep -E "^(curl|docker run)" "$1" | grep -vE -- " -[a-zA-Z]*s[a-zA-Z]*S| -[a-zA-Z]*S[a-zA-Z]*s" | grep -q .' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
+    "$(tf bash -c '[ "$(grep -E "^(curl|docker run)" "$1" | grep -c "curl")" -ge 4 ] && ! grep -E "^(curl|docker run)" "$1" | grep -vE -- "--noproxy +.?\*.?( |$)" | grep -q . && ! grep -E "^(curl|docker run)" "$1" | grep -vE -- " -[a-zA-Z]*s[a-zA-Z]*S| -[a-zA-Z]*S[a-zA-Z]*s" | grep -q .' _ "$work/elog")" "calls: $(tr '\n' ';' < "$work/elog")"
   st "$work/ebin" STUB_MARK_RC=0
   check "...and a failure says the isolation is broken or the boundary is not loaded" "$(tf bash -c 'grep -qiE "isolat|boundary" "$1" "$2"' _ "$work/eerr" "$work/eout")" "stderr: $(head -c 200 "$work/eerr")"
   st "$work/ebin" STUB_SRV_RC=6; rc=$?
@@ -260,12 +269,15 @@ d = doc.get(".dind") or {}
 ds = doc.get(".dind_service") or {}
 img = lambda x: ((x.get("image") or {}).get("name") if isinstance(x.get("image"), dict) else x.get("image")) or ""
 svc = lambda x: ((x.get("services") or [{}])[0] or {}).get("name", "") if isinstance(x.get("services"), list) and x.get("services") else ""
-tail = lambda n: n.split("/")[-1]
-plain = re.compile(r"^(docker\.io/)?(library/)?docker:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$")
-print("IMG_PLAIN=%s" % bool(plain.match(img(t))))
-print("SVC_PLAIN=%s" % bool(plain.match(svc(t))))
-print("IMG_SAME=%s" % (bool(img(t)) and tail(img(t)) == tail(img(d))))
-print("SVC_SAME=%s" % (bool(svc(t)) and tail(svc(t)) == tail(svc(ds))))
+dig = lambda n: (re.findall(r"sha256:[0-9a-f]{64}", n) or [""])[0]
+tblob = json.dumps(t, default=str)
+print("T_NODOCKERIO=%s" % ("docker.io" not in tblob))
+print("IMG_REG=%s" % bool(re.match(r"^\$\{?CI_REGISTRY_IMAGE\}?/\S*@?\$\{?[A-Z_]*DIGEST[A-Z_]*\}?$|^\$\{?CI_REGISTRY_IMAGE\}?/\S+$", img(t)) and "DIGEST" in img(t).upper()))
+print("SVC_REG=%s" % bool(re.match(r"^\$\{?CI_REGISTRY_IMAGE\}?/\S+$", svc(t)) and "DIGEST" in svc(t).upper()))
+bj = doc.get("build:isolated-images") or {}
+btxt = json.dumps(bj, default=str)
+print("SRC_CLI=%s" % (bool(dig(img(d))) and dig(img(d)) in btxt))
+print("SRC_DIND=%s" % (bool(dig(svc(ds))) and dig(svc(ds)) in btxt))
 s0 = (t.get("services") or [{}])[0] if isinstance(t.get("services"), list) and t.get("services") else {}
 print("ALIAS=%s" % s0.get("alias"))
 vars_ = {}
@@ -280,10 +292,11 @@ PY
 check "e2e:poisoner extends .dind_isolated" "$(tf grep -qx 'EXTENDS=.dind_isolated' <<<"$iso")" "$(grep ^EXTENDS <<<"$iso")"
 check "...and neither .dind nor .dind_service is in its extends chain" "$(tf bash -c '! grep ^CHAIN= <<<"$1" | grep -qE "(=|,)\.dind(_service)?(,|$)"' _ "$iso")" "$(grep ^CHAIN <<<"$iso")"
 check "nothing in the job or its templates names CI_IMAGE_CACHE_, --registry-mirror or --insecure-registry" "$(tf grep -qx 'CACHE=False' <<<"$iso")" "a cache or mirror setting is inherited"
-check ".dind_isolated's cli image is a plain docker.io name pinned by digest" "$(tf grep -qx 'IMG_PLAIN=True' <<<"$iso")" "not plain"
-check ".dind_isolated's dind service is a plain docker.io name pinned by digest" "$(tf grep -qx 'SVC_PLAIN=True' <<<"$iso")" "not plain"
-check ".dind_isolated's cli tag and digest are .dind's" "$(tf grep -qx 'IMG_SAME=True' <<<"$iso")" "differs from .dind"
-check ".dind_isolated's dind service tag and digest are .dind_service's" "$(tf grep -qx 'SVC_SAME=True' <<<"$iso")" "differs from .dind_service"
+check ".dind_isolated names no docker.io image anywhere (#187)" "$(tf grep -qx 'T_NODOCKERIO=True' <<<"$iso")" "docker.io is named"
+check ".dind_isolated's cli image comes from \$CI_REGISTRY_IMAGE by a digest variable (#187)" "$(tf grep -qx 'IMG_REG=True' <<<"$iso")" "not a registry digest variable"
+check ".dind_isolated's dind service comes from \$CI_REGISTRY_IMAGE by a digest variable (#187)" "$(tf grep -qx 'SVC_REG=True' <<<"$iso")" "not a registry digest variable"
+check "build:isolated-images builds its cli image FROM .dind's pinned digest (#187)" "$(tf grep -qx 'SRC_CLI=True' <<<"$iso")" "digest of .dind not used"
+check "build:isolated-images builds its dind mirror FROM .dind_service's pinned digest (#187)" "$(tf grep -qx 'SRC_DIND=True' <<<"$iso")" "digest of .dind_service not used"
 check ".dind_isolated keeps alias docker, DOCKER_HOST and an empty DOCKER_TLS_CERTDIR" \
   "$(tf bash -c 'grep -qx "ALIAS=docker" <<<"$1" && grep -qx "DOCKER_HOST=tcp://docker:2375" <<<"$1" && grep -qE "^TLS=(.. *|\x27\x27)$" <<<"$1"' _ "$iso")" "$(grep -E '^(ALIAS|DOCKER_HOST|TLS)' <<<"$iso" | tr '\n' ' ')"
 check ".dind_isolated is not on the shared docker runner tag" "$(tf bash -c '! grep ^TAGS= <<<"$1" | grep -q "\"docker\""' _ "$iso")" "carries the docker tag"
