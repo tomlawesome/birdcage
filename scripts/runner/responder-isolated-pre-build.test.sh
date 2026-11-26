@@ -192,7 +192,7 @@ uidcase() { # uidcase <label> <want-exit> <uid-arg|-> <proc-name> : honest tree,
   local label="$1" want="$2" uid="$3" proc="$4" args
   args=("$work/mount" "$HONEST_API" 51)
   [ "$uid" = - ] || args+=("$uid")
-  args+=(--no-apk --proc-dir "$work/proc-$proc" -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json")
+  args+=(--proc-dir "$work/proc-$proc" -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json")
   pre "$work/approved" -- "${args[@]}"; rc=$?
   check "uid proof: $label exits $want" "$(tf [ $rc -eq "$want" ])" "rc $rc: $(head -c 200 "$work/err")"
 }

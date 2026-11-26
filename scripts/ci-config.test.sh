@@ -1043,7 +1043,7 @@ yn("build-ordinary-lane", bool(b) and ".dind_isolated" not in ext(b) and "respon
 yn("build-rules-as-build-images", bool(b) and b.get("rules") is not None and b.get("rules") == (doc.get("build:images") or {}).get("rules"))
 yn("build-dotenv", bool(b) and "dotenv" in ((b.get("artifacts") or {}).get("reports") or {}))
 bt = text(b) + json.dumps(b.get("variables") or {})
-yn("build-three-images", bool(b) and bt.count("push") >= 3 and "dind" in bt and "helper" in bt.lower())
+yn("build-helper-only", bool(b) and "helper" in bt.lower() and "ISOLATED_CLI_DIGEST" not in bt and "ISOLATED_DIND_DIGEST" not in bt and "isolated/dind" not in bt and "isolated/cli" not in bt)
 e = doc.get("e2e:poisoner") or {}
 needs = [(n.get("job") if isinstance(n, dict) else n) for n in (e.get("needs") or [])]
 yn("poisoner-needs-build", "build:isolated-images" in needs)
@@ -1054,7 +1054,7 @@ yn("poisoner-selftest-image-from-dotenv", "$" in str(v.get("EGRESS_SELFTEST_IMAG
 yn("poisoner-refuses-postgres", "E2E_BACKEND" in text(e) and "postgres" in text(e))
 PY
 )" || ei=""
-for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-three-images poisoner-needs-build poisoner-no-apk-add poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
+for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
   check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
 done
 
