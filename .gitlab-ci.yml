@@ -2656,14 +2656,28 @@ e2e:portscan:
 # offered address" is therefore checked from the attacker's own side of the
 # wire, which is the only place that could disagree with our code.
 e2e:poisoner:
-  <<: *gate
   stage: e2e
   extends: .dind_isolated
-  # Responder runs only on the dedicated, network-isolated runner (owner
-  # 99b): its VM firewall drops every private, link-local, shared and
-  # multicast range, so nothing on the owner's network is reachable, and it
-  # holds the fixture's read-only deploy token in its own config. No other
-  # job carries this tag.
+  # Real Responder is on demand (#187, owner decision 103a): a manual job,
+  # never blocking a merge, offered only in pipelines that can reach the
+  # protected runner -- merge requests into dev, preview or main, and dev,
+  # preview and main pushes. e2e:poisoner-synthetic runs the same journey in
+  # every pipeline; scripts/ci-e2e-guard.py allows this job to be manual only
+  # while that stand-in is at the `.gate` hop.
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main")'
+      when: manual
+    - if: '$CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH == "main"'
+      when: manual
+  allow_failure: true
+  # Responder runs only on the dedicated user's own rootless Docker and
+  # runner service on the runner host (docs/testing.md, "Where it runs"): its
+  # nft output hook drops every private, link-local, shared and multicast
+  # range for that user, so nothing on the owner's network is reachable, and
+  # the runner holds the fixture's read-only deploy token in its own config.
+  # No other job carries this tag.
   tags: [responder-isolated]
   # build:images' dotenv names the tags this job points stack.sh at
   # (#98), so the journey tests the bytes that would ship, not a second
@@ -2743,6 +2757,43 @@ e2e:poisoner:
     # poisoner-stack.sh down first: it removes containers attached to the
     # network stack.sh down is about to remove, the same ordering
     # e2e:portscan's own after_script keeps.
+    - scripts/e2e/poisoner-stack.sh down
+    - scripts/e2e/stack.sh down
+
+# The same poisoner journey on the ordinary docker lane, in every pipeline
+# the other e2e journeys run in (#187, owner decision 103a). The answerer is
+# the helper image's synthetic one (scripts/e2e/live-check/attack.py answer),
+# selected by E2E_POISONER_MODE=synthetic: it answers the canary's bait names
+# with its own address on the sealed network and serves nothing, so no
+# attack-tool fixture is pulled and no token is needed. poisoner.sh's
+# detector checks are the same as the manual job's.
+e2e:poisoner-synthetic:
+  stage: e2e
+  extends: .dind
+  <<: *gate
+  needs:
+    - job: build:images
+      artifacts: true
+  variables:
+    E2E_PREFIX: birdcage-e2e-poisoner-syn-$CI_JOB_ID
+    E2E_BIRDCAGE_IMAGE: $BIRDCAGE_BUILD_IMAGE
+    E2E_MOCKINGBIRD_IMAGE: $MOCKINGBIRD_BUILD_IMAGE
+    E2E_OPENCANARY_IMAGE: $OPENCANARY_BUILD_IMAGE
+    E2E_HOLDER_IMAGE: $HOLDER_BUILD_IMAGE
+    E2E_POISONER_MODE: synthetic
+  before_script:
+    - *dind_ready
+    # bash for the scripts; docker:29-cli ships busybox ash only.
+    - apk add --no-cache bash curl >/dev/null
+  script:
+    - scripts/ci-ensure-image.sh "$BIRDCAGE_BUILD_IMAGE" "$BIRDCAGE_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$MOCKINGBIRD_BUILD_IMAGE" "$MOCKINGBIRD_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$OPENCANARY_BUILD_IMAGE" "$OPENCANARY_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$HOLDER_BUILD_IMAGE" "$HOLDER_BUILD_DIGEST"
+    - eval "$(scripts/e2e/stack.sh up)"
+    # One command, one EXIT trap: up, poisoner.sh, agent-settings.sh, down.
+    - bash scripts/e2e/poisoner-stack.sh run
+  after_script:
     - scripts/e2e/poisoner-stack.sh down
     - scripts/e2e/stack.sh down
 

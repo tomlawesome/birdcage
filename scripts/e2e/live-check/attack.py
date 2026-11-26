@@ -563,6 +563,7 @@ def cmd_answer(address, names):
     print("answer: listening on udp 5355 and 137 for %d bait name(s), answering %s" % (len(bait), address),
           flush=True)
     handlers = {llmnr: answer_llmnr, nbns: answer_nbns}
+    protocol = {llmnr: "llmnr", nbns: "nbt-ns"}
     while True:
         ready, _, _ = select.select(list(handlers), [], [])
         for sock in ready:
@@ -573,6 +574,12 @@ def cmd_answer(address, names):
                     sock.sendto(reply, peer)
                 except OSError as e:
                     print("answer: could not reply to %s: %s" % (peer[0], e.strerror), flush=True)
+                else:
+                    # One line per answer, worded as a poisoner logs it, so
+                    # scripts/e2e/poisoner.sh and agent-settings.sh judge this
+                    # answerer and the live fixture by the same log line
+                    # (#187, decision 103a). The bait name is not printed.
+                    print("answer: Poisoned answer sent to %s (%s)" % (peer[0], protocol[sock]), flush=True)
                     continue
                 print("answer: answered a bait query from %s" % peer[0], flush=True)
 

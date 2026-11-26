@@ -62,28 +62,75 @@ pulled here by digest; the digest in `scripts/testdata/responder-pin.txt` (`[ima
 in this repository, and moving it is the version check. Never a Dockerfile,
 entrypoint or run recipe for such a tool here, not even under `build/e2e-*`.
 
-**Where it runs (owner 99b, #187).** `e2e:poisoner` runs only on a dedicated
-runner VM, tagged `responder-isolated`; no other job carries the tag. The VM
-does nothing else. Its firewall (one `nft -f` file, on the output and forward
-hooks, so dind's containers are covered) lets GitLab and the DNS resolver
-through, drops the private, link-local, shared and multicast ranges (IPv4 and
-IPv6), and allows the public internet, which the job's image and package
-pulls need. Responder poisons only the local segment, so the owner's network
-is what the boundary protects. The runner is a protected project runner, so
-only protected branches reach it. It holds a read-only deploy token for the
-fixtures project in its own `config.toml`, never as a CI variable;
-`scripts/e2e/fixture-pull.sh` logs in with it and fails closed without it, and
-the job token is never a fallback. The job runs on its own `.dind_isolated`
-template: plain docker.io names, no cache mirror (the cache is on the owner's
-network). Its first step, `scripts/e2e/egress-selftest.sh`, proves the rules
-are loaded each run, in the shell and inside dind: a marker rule
-(`ip daddr 192.0.2.1 tcp dport 80 reject with tcp reset`) refuses 192.0.2.1:80
-at once, so curl must exit 7 with a failed connect to 192.0.2.1 port 80 and
-"Connection refused" within 3 seconds (not a timeout, a routing error or a
-drop's "Operation not permitted"; curl 8.x prints the errno only with `-v`,
-which the probe passes), and GitLab must answer. Otherwise the job stops before any fixture is pulled. The marker
-proves the rules are loaded, not that every line is right; the owner reads
-`nft list ruleset` once at setup.
+**Where it runs (owner 102 and 103a, #187).** Real Responder runs only in
+`e2e:poisoner`, an on-demand job: `when: manual` and `allow_failure: true`, so
+it never blocks a merge, and offered only in pipelines that can reach the
+protected runner (merge requests into `dev`, `preview` or `main`, and `dev`,
+`preview` and `main` pushes). It is tagged `responder-isolated`; no other job
+carries the tag.
+
+That runner is a dedicated user on the runner host, with its own rootless
+Docker and its own gitlab-runner service and `config.toml`, outside the
+shared runners' config. It shares no group with the shared runners' user and
+cannot read that user's runtime directory, so a container escape lands inside
+this user's rootless user namespace with no host capabilities, and cannot
+reach the shared runners' Docker or their jobs. The journey's network is
+`--internal` (no route out), and rootless networking carries only TCP and UDP
+through a userspace stack, so Responder's link-layer multicast and broadcast
+never reach a physical segment. The firewall is one `nft -f` file on the
+**output hook only**, every rule qualified with `meta skuid <that user>`: it
+lets GitLab and the DNS resolver through, drops the private, link-local,
+shared and multicast ranges (IPv4 and IPv6), and allows the public internet,
+which the job's image and package pulls need. There is no forward hook:
+rootless networking forwards nothing on the host, and `skuid` cannot match a
+forwarded packet. Responder poisons only the local segment, so the owner's
+network is what the boundary protects.
+
+The runner is a protected project runner, so only protected branches reach
+it. It holds a read-only deploy token for the fixtures project in its own
+`config.toml`, never as a CI variable; `scripts/e2e/fixture-pull.sh` logs in
+with it and fails closed without it, and the job token is never a fallback.
+The job runs on its own `.dind_isolated` template: plain docker.io names, no
+cache mirror (the cache is on the owner's network).
+
+Two runner-side proofs run on every job:
+
+- *The firewall is loaded.* The first step, `scripts/e2e/egress-selftest.sh`,
+  probes a marker rule in the shell and inside dind
+  (`meta skuid <that user> ip daddr 192.0.2.1 tcp dport 80 reject with tcp reset`):
+  192.0.2.1:80 must be refused at
+  once, so curl must exit 7 with a failed connect to 192.0.2.1 port 80 and
+  "Connection refused" within 3 seconds (not a timeout, a routing error or a
+  drop's "Operation not permitted"; curl 8.x prints the errno only with `-v`,
+  which the probe passes), and GitLab must answer. Otherwise the job stops
+  before any fixture is pulled. The marker proves the rules are loaded, not
+  that every line is right; the owner reads `nft list ruleset` once at setup.
+- *The job is on the dedicated daemon.* The pre-build script (below) takes
+  that user's host UID as its fourth argument and refuses unless the first
+  line of the job container's `/proc/self/uid_map` and of its `gid_map` is
+  exactly `0 <uid> 1` (whitespace normalised): container root is that one
+  host user and nothing else is mapped. A shared daemon's subordinate range
+  (`0 100000 65536`), the host's own root (`0 0 4294967295`), a missing,
+  empty or unreadable map, or a missing or non-numeric UID is refused.
+
+What this gives up against a VM of its own (99b) is kernel separation. The
+residual risks: a kernel-level escape could reach the other runners on the
+host; the UID-scoped rules live in the host's shared ruleset, so an editing
+mistake there affects every runner; and any protected-branch job carrying the
+tag can read the read-only fixtures deploy token.
+
+**The synthetic journey (103a).** `e2e:poisoner-synthetic` runs the same
+journey, `scripts/e2e/poisoner-stack.sh run` (`poisoner.sh`, then
+`agent-settings.sh`), in every pipeline the other e2e journeys run in, on the
+ordinary docker lane. `E2E_POISONER_MODE=synthetic` replaces the fixture with
+the helper image's synthetic answerer (`scripts/e2e/live-check/attack.py
+answer`, as `live-check.sh` runs it) on the same sealed network: it answers
+the canary's bait names with its own address, logs each answer, and serves
+nothing. It pulls no fixture, needs no deploy token and never touches the
+isolated runner. `poisoner.sh`'s detector checks are the same in both modes;
+`live` is the default, and any other mode is refused before docker is
+touched. `scripts/ci-e2e-guard.py` allows `e2e:poisoner` to be manual only
+while this stand-in runs at the `.gate` hop.
 
 **Responder v3.2.2.0 is approved by the owner (96a, 2026-11-25, #187) for
 defensive testing only**: the `e2e:poisoner` journey, which checks that
@@ -98,8 +145,8 @@ constraint is a check that fails the pipeline
   out), with no host network, no published ports, no host path mounted and no
   extra capabilities. `scripts/e2e/poisoner-stack.sh` refuses to start it
   otherwise.
-- Only `e2e:poisoner` references it. The live check (`live-check.sh`) uses a
-  synthetic answerer instead of Responder.
+- Only `e2e:poisoner` references it. The live check (`live-check.sh`) and
+  `e2e:poisoner-synthetic` use a synthetic answerer instead of Responder.
 - The container and the network are removed on exit, on success and on failure:
   the job runs `poisoner-stack.sh run`, which does up, the journey and down
   under one EXIT trap.
@@ -144,11 +191,12 @@ only the second enforces:
    and a read_api token file, and sets
 
    ```
-   pre_build_script = "/bin/sh /opt/scope-check/responder-isolated-pre-build.sh /opt/scope-check https://<gitlab-host>/api/v4 51"
+   pre_build_script = "/bin/sh /opt/scope-check/responder-isolated-pre-build.sh /opt/scope-check https://<gitlab-host>/api/v4 51 <uid>"
    ```
 
-   with `<gitlab-host>` filled in with this GitLab instance's host name by
-   the owner (it is not written in the repository). It runs before any
+   with `<gitlab-host>` filled in with this GitLab instance's host name and
+   `<uid>` with the dedicated user's host UID, both by the owner (neither is
+   written in the repository). It runs before any
    repository script and trusts only that line and the
    mount: job and pipeline variables outrank GitLab's predefined ones
    (`CI_JOB_NAME`, `CI_API_V4_URL`, `CI_PROJECT_DIR`, `PATH`, the proxy

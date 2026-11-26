@@ -24,11 +24,21 @@
 # include is not an ai/agent-infra file pinned to a commit sha, or that sets
 # GIT_STRATEGY or GIT_CHECKOUT anywhere.
 #
-#   /bin/sh responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> [--no-apk] [-- <check args>...]
+# Before the check it proves the job runs under the dedicated user's own
+# rootless Docker (#187, owner decision 103a): the first line of the job
+# container's /proc/self/uid_map and of its gid_map must each be exactly
+# `0 <uid> 1` (whitespace normalised), so container root is that one host
+# user and no other host id is mapped in. A shared daemon's subordinate range
+# (`0 100000 65536`) or the host's own root (`0 0 4294967295`) is refused, as
+# is a missing, empty or unreadable map. It fails closed.
+#
+#   /bin/sh responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--no-apk] [--proc-dir D] [-- <check args>...]
 #     <mount-dir>  holds responder-scope-check.py and the token file `token`
 #     <api-base>   the GitLab API, e.g. https://gitlab.example.test/api/v4
 #     <project-id> the project's numeric id
+#     <uid>        the dedicated user's host UID
 #     --no-apk     skip installing python3 and py3-yaml (test hosts have no apk)
+#     --proc-dir D read uid_map and gid_map from D, not /proc/self (tests only)
 #     --           pass the rest to the check after `check --root <tree>`
 #                  instead of the notes and members URLs (tests only; refused
 #                  when GITLAB_CI=true, as the check itself refuses files there)
@@ -38,9 +48,10 @@
 #     script, responder-scope-check.py (both copied from the default branch)
 #     and `token` (a read-only project access token: Reporter, read_api, with
 #     an expiry);
-#   - pre_build_script = "/bin/sh /opt/scope-check/responder-isolated-pre-build.sh /opt/scope-check https://<gitlab-host>/api/v4 51"
+#   - pre_build_script = "/bin/sh /opt/scope-check/responder-isolated-pre-build.sh /opt/scope-check https://<gitlab-host>/api/v4 51 <uid>"
 #     with <gitlab-host> filled in with this GitLab instance's host name (it
-#     is not written in the repository);
+#     is not written in the repository) and <uid> with the dedicated user's
+#     host UID (`id -u` as that user);
 #   - pin the job image by digest in `allowed_images`, so the /bin/sh,
 #     /sbin/apk and /usr/bin/python3 this runs are the image's own;
 #   - set disable_cache = true (a precondition): with the build cache on, a
@@ -60,11 +71,18 @@ set -eu
 
 fail() { echo "responder-isolated-pre-build: refusing job '${CI_JOB_NAME:-<unset>}': $1" >&2; exit 1; }
 
-[ "$#" -ge 3 ] || fail "usage: responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> [--no-apk] [-- <check args>...]"
-mount="$1" api="$2" project="$3"
-shift 3
+usage="usage: responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--no-apk] [--proc-dir D] [-- <check args>...]"
+[ "$#" -ge 4 ] || fail "$usage"
+mount="$1" api="$2" project="$3" uid="$4"
+shift 4
+case "$uid" in ''|*[!0-9]*) fail "the UID '$uid' is not a number ($usage)" ;; esac
 apk=1
 if [ "${1:-}" = "--no-apk" ]; then apk=0; shift; fi
+proc=/proc/self
+if [ "${1:-}" = "--proc-dir" ]; then
+  [ "$#" -ge 2 ] || fail "--proc-dir needs a directory"
+  proc="$2"; shift 2
+fi
 files=0
 if [ "$#" -gt 0 ]; then
   [ "$1" = "--" ] || fail "unknown argument '$1'"
@@ -75,6 +93,20 @@ fi
 
 case "$project" in ''|*[!0-9]*) fail "the project id '$project' is not a number" ;; esac
 case "$api" in http://*|https://*) ;; *) fail "the API base '$api' is not an http(s) URL" ;; esac
+# The rootless proof: container root is the dedicated user, one id wide.
+# map_is_one <words of the map's first line>: exactly `0 <uid> 1`.
+map_is_one() { [ "$#" -eq 3 ] && [ "$1" = 0 ] && [ "$2" = "$uid" ] && [ "$3" = 1 ]; }
+for map in uid_map gid_map; do
+  [ -r "$proc/$map" ] || fail "cannot read $proc/$map, so this job is not proved to run under the dedicated user"
+  first=""
+  IFS= read -r first < "$proc/$map" || [ -n "$first" ] || fail "$proc/$map is empty"
+  set -f
+  # shellcheck disable=SC2086 # unquoted on purpose: word splitting normalises the whitespace
+  map_is_one $first \
+    || fail "$proc/$map starts '$first', not '0 $uid 1': this is not the dedicated user's rootless Docker"
+  set +f
+done
+
 [ -f "$mount/responder-scope-check.py" ] || fail "no fixed copy of the check at $mount/responder-scope-check.py"
 
 tree="$(pwd -P)"
