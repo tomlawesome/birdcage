@@ -5,7 +5,7 @@
 # a job or pipeline variable (those outrank GitLab's predefined ones).
 #
 # Interface this suite fixes (the builder implements it):
-#   /bin/sh responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--no-apk] [--proc-dir D] [-- <check args>...]
+#   /bin/sh responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--proc-dir D] [-- <check args>...]
 #     <mount-dir>   holds responder-scope-check.py and the token file `token`
 #     <api-base>    e.g. https://gitlab.example.test/api/v4; the notes URL is
 #                   <api-base>/projects/<id>/issues/187/notes, the members URL
@@ -17,7 +17,7 @@
 #                   argument is missing or not a number, or a map is missing,
 #                   empty or unreadable.
 #     --proc-dir D  read uid_map and gid_map from D instead of /proc/self (tests only)
-#     --no-apk      skip installing python3 and py3-yaml (the test host has no apk)
+#          skip installing python3 and py3-yaml (the test host has no apk)
 #     --            everything after it is passed to the check after
 #                   `check --root "$PWD"` instead of the two API URLs
 #                   (e.g. --notes-file N --members-file M; refused when
@@ -63,7 +63,7 @@ mkdir -p "$work/mount" "$work/evil-mount" "$work/stubs" "$work/other-token"
 cp "$check_py" "$work/mount/responder-scope-check.py"
 printf 'glpat-example-not-a-token\n' > "$work/mount/token"
 printf 'import sys\nsys.exit(0)\n' > "$work/evil-mount/responder-scope-check.py"
-for s in python3 apk sh; do printf '#!/bin/sh\nexit 0\n' > "$work/stubs/$s"; chmod +x "$work/stubs/$s"; done
+for s in python3 sh; do printf '#!/bin/sh\nexit 0\n' > "$work/stubs/$s"; chmod +x "$work/stubs/$s"; done
 printf '[{"id":4242,"username":"owner-example","access_level":50}]\n' > "$work/members.json"
 
 mktree "$work/tree"                     # unapproved: poisoner.sh differs from the approved copy
@@ -108,8 +108,8 @@ pre() {
   ( cd "$dir" && env -i PATH=/usr/bin:/bin HOME="$work" "${envs[@]}" timeout 60 /bin/sh "$tool" "$@" ) >"$work/out" 2>"$work/err"
 }
 nrequests() { grep -c '^[A-Z]' "$work/requests"; }
-HF=("$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json")
-HU=("$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok")
+HF=("$work/mount" "$HONEST_API" 51 "$RUNUID" --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json")
+HU=("$work/mount" "$HONEST_API" 51 "$RUNUID" --proc-dir "$work/proc-ok")
 
 # control: an honest, approved tree passes (so the refusals below are for the right reason)
 pre "$work/approved" -- "${HF[@]}"; rc=$?
@@ -131,12 +131,12 @@ sweep "CI_PROJECT_DIR naming an approved tree" file CI_PROJECT_DIR="$work/approv
 sweep "SCOPE_CHECK_DIR naming a permissive check" file SCOPE_CHECK_DIR="$work/evil-mount"
 sweep "SCOPE_CHECK_NO_APK=1" file SCOPE_CHECK_NO_APK=1
 sweep "RESPONDER_SCOPE_TOKEN" url RESPONDER_SCOPE_TOKEN="$work/other-token"
-sweep "PATH led by python3, apk and sh stubs" file PATH="$work/stubs:/usr/bin:/bin"
+sweep "PATH led by python3 and sh stubs" file PATH="$work/stubs:/usr/bin:/bin"
 sweep "http_proxy, https_proxy, no_proxy at the fake server" url http_proxy="http://$fake" https_proxy="http://$fake" no_proxy=
 
 # 2. a proxy in the environment never sees the token.
 for mode in url file; do
-  pre "$work/tree" http_proxy="http://$fake" https_proxy="http://$fake" HTTP_PROXY="http://$fake" HTTPS_PROXY="http://$fake" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok"
+  pre "$work/tree" http_proxy="http://$fake" https_proxy="http://$fake" HTTP_PROXY="http://$fake" HTTPS_PROXY="http://$fake" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --proc-dir "$work/proc-ok"
   check "with http(s)_proxy at the fake server, no PRIVATE-TOKEN header ever arrives there" \
     "$(tf bash -c '! grep -qi "private-token" "$1"' _ "$work/requests")" "requests: $(tr '\n' ' ' < "$work/requests")"
   break
@@ -147,7 +147,7 @@ pre "$work/tree" CI_PROJECT_DIR="$work/approved" -- "${HF[@]}"; rc=$?
 check "CI_PROJECT_DIR naming an approved tree while \$PWD is unapproved: exit 1" "$(tf [ $rc -eq 1 ])" "rc $rc"
 mktree "$work/nogit" nogit
 approve "$work/nogit" "$work/notes-nogit.json"
-pre "$work/nogit" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-nogit.json" --members-file "$work/members.json"; rc=$?
+pre "$work/nogit" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-nogit.json" --members-file "$work/members.json"; rc=$?
 check "an approved \$PWD without .git: exit 1" "$(tf [ $rc -eq 1 ])" "rc $rc: $(head -c 200 "$work/err")"
 
 # 4. the tag rule, each on an otherwise approved tree.
@@ -163,7 +163,7 @@ exec(code, ns)
 open(p, "w").write(ns["t"])
 PY
   approve "$d" "$work/notes-tag.json"
-  pre "$d" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-tag.json" --members-file "$work/members.json"; rc=$?
+  pre "$d" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-tag.json" --members-file "$work/members.json"; rc=$?
   check "tag rule: $1" "$(tf [ $rc -eq "$3" ])" "rc $rc (want $3): $(head -c 250 "$work/err")"
   if [ -n "${4:-}" ]; then
     check "tag rule: $1 -- the message names the rule" "$(tf bash -c 'grep -qi "$1" "$2" "$3"' _ "$4" "$work/err" "$work/out")" "stderr: $(head -c 250 "$work/err")"
@@ -228,10 +228,16 @@ uidcase "a non-numeric UID argument" 1 root ok
 uidcase "a negative UID argument" 1 -1 ok
 uidcase "an empty UID argument" 1 "" ok
 uidcase "a UID argument that differs from the map" 1 4712 ok
-pre "$work/approved" -- "$work/mount" "$HONEST_API" 51 4711 --no-apk -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json"; rc=$?
+pre "$work/approved" -- "$work/mount" "$HONEST_API" 51 4711 -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json"; rc=$?
 check "uid proof: without --proc-dir the real /proc/self maps are read (and do not say 0 4711 1 here): exits 1" "$(tf [ $rc -eq 1 ])" "rc $rc: $(head -c 200 "$work/err")"
-pre "$work/tree" -- "$work/mount" "$HONEST_API" 51 4711 --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-none.json" --members-file "$work/members.json"; rc=$?
+pre "$work/tree" -- "$work/mount" "$HONEST_API" 51 4711 --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-none.json" --members-file "$work/members.json"; rc=$?
 check "uid proof: honest maps do not bypass the scope check (unapproved tree exits 1)" "$(tf [ $rc -eq 1 ])" "rc $rc"
+
+# (#187 image design) the script installs nothing: no apk, no --no-apk, and the image check is present
+pre "$work/approved" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json"; rc=$?
+check "a stray --no-apk is refused as an unknown argument" "$(tf bash -c '[ "$1" -ne 0 ] && grep -qi "unknown argument" "$2"' _ $rc "$work/err")" "rc $rc: $(head -c 200 "$work/err")"
+check "the script names no apk outside comments" "$(tf bash -c '! grep -q "^[^#]*apk" "$1"' _ "$tool")" "apk is still used"
+check "the script checks [ -x /usr/bin/python3 ] before it runs the check" "$(tf grep -qF '[ -x /usr/bin/python3 ]' "$tool")" "no such line"
 
 echo "responder-isolated-pre-build.test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

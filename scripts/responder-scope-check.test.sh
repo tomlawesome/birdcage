@@ -121,7 +121,7 @@ moved "a line of the e2e:poisoner job" "$(mutate job .gitlab-ci.yml '/^e2e:poiso
 stays "a comment inside the e2e:poisoner job" "$(mutate jobcom .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|dotenv names the tags|dotenv names the tag|')"
 moved "the image digest in the pin" "$(mutate digest scripts/testdata/responder-pin.txt 's|^\(digest = sha256:\)[0-9a-f]|\1X|; s|sha256:X|sha256:0|')"
 moved "the e2e:poisoner runner tag" "$(mutate runnertag .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|tags: \[responder-isolated\]|tags: [light]|')"
-moved "the .dind_isolated block" "$(mutate dindiso .gitlab-ci.yml '/^\.dind_isolated:/,/^[^ #]/ s|29\.6\.2-cli|29.6.3-cli|')"
+moved "the .dind_isolated block" "$(mutate dindiso .gitlab-ci.yml '/^\.dind_isolated:/,/^[^ #]/ s|@sha256:[0-9a-f]\{64\}|@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff|')"
 moved "the lint:fixture-scope job" "$(mutate lintjob .gitlab-ci.yml '/^lint:fixture-scope:/,/^[^ #]/ s|GIT_DEPTH: "1"|GIT_DEPTH: "2"|')"
 moved "the .dind block" "$(mutate dind .gitlab-ci.yml '/^\.dind:/,/^[^ #]/ s|pull_policy: if-not-present|pull_policy: always|')"
 moved "the .gate block" "$(mutate gate .gitlab-ci.yml '/^\.gate:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"
@@ -133,7 +133,8 @@ rm -rf "$work/m-colzero2"; cp -a "$work/colzero" "$work/m-colzero2"
 sed -i '/^e2e:poisoner:/,/^[^ #]/ s|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|' "$work/m-colzero2/.gitlab-ci.yml"
 check "a column-0 comment inside the e2e:poisoner job does not end the block" \
   "$(tf bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" = "$3" ] && [ "$2" != "$3" ]' _ "$FZ" "$(fp "$work/m-colzero2")" "$F0")" "a comment-only edit must leave the fingerprint at F0 and an edit after it must move it"
-moved "the build:isolated-images block (#187)" "$(mutate bisol .gitlab-ci.yml '/^build:isolated-images:/ a\  variables: {SCOPE_CHECK_PROBE: "1"}')"
+moved "the build:isolated-images block (#187)" "$(mutate bisol .gitlab-ci.yml '/^build:isolated-images:/,/^[^ #]/ { /^  <<: \*gate$/ a\  resource_group: scope-check-probe
+}')"
 moved "the .dind_ready block" "$(mutate dindready .gitlab-ci.yml '/^\.dind_ready:/,/^[^ #]/ s|seq 1 60|seq 1 61|')"
 # A duplicate key cannot hide a change: the last one wins in YAML, so the check refuses.
 dup() { # dup <name> <text...>: base tree with text appended to .gitlab-ci.yml

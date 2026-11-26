@@ -106,7 +106,7 @@ print("EGRESS_IMAGE=%s" % v)
 PY
 )"
 check "the first script step is the isolation self-test" "$(tf grep -qE '^FIRST=.*scripts/e2e/egress-selftest\.sh' <<<"$order")" "$(grep ^FIRST <<<"$order")"
-check "the job sets EGRESS_SELFTEST_IMAGE to a pinned plain docker.io name" "$(tf grep -qE '^EGRESS_IMAGE=(docker\.io/)?(library/)?[a-z0-9./-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$' <<<"$order")" "$(grep ^EGRESS_IMAGE <<<"$order")"
+check "the job sets EGRESS_SELFTEST_IMAGE to the project-registry helper by its digest variable (#187)" "$(tf grep -qE '^EGRESS_IMAGE=\$\{?CI_REGISTRY_IMAGE\}?/[A-Za-z0-9._/-]+@\$\{?[A-Z_]*DIGEST\}?$' <<<"$order")" "$(grep ^EGRESS_IMAGE <<<"$order")"
 check "the job installs no netcat" "$(tf grep -qx 'NETCAT=False' <<<"$order")" "apk adds netcat"
 check "the self-test runs once" "$(tf grep -qx 'SELFTEST_N=1' <<<"$order")" "$(grep ^SELFTEST_N <<<"$order")"
 check "before_script pulls and starts nothing" "$(tf grep -qx 'HEAVY_BEFORE=False' <<<"$order")" "before_script runs a pull or stack call"
@@ -272,12 +272,20 @@ svc = lambda x: ((x.get("services") or [{}])[0] or {}).get("name", "") if isinst
 dig = lambda n: (re.findall(r"sha256:[0-9a-f]{64}", n) or [""])[0]
 tblob = json.dumps(t, default=str)
 print("T_NODOCKERIO=%s" % ("docker.io" not in tblob))
-print("IMG_REG=%s" % bool(re.match(r"^\$\{?CI_REGISTRY_IMAGE\}?/\S*@?\$\{?[A-Z_]*DIGEST[A-Z_]*\}?$|^\$\{?CI_REGISTRY_IMAGE\}?/\S+$", img(t)) and "DIGEST" in img(t).upper()))
-print("SVC_REG=%s" % bool(re.match(r"^\$\{?CI_REGISTRY_IMAGE\}?/\S+$", svc(t)) and "DIGEST" in svc(t).upper()))
-bj = doc.get("build:isolated-images") or {}
-btxt = json.dumps(bj, default=str)
-print("SRC_CLI=%s" % (bool(dig(img(d))) and dig(img(d)) in btxt))
-print("SRC_DIND=%s" % (bool(dig(svc(ds))) and dig(svc(ds)) in btxt))
+lit = re.compile(r"^\$\{?CI_REGISTRY_IMAGE\}?/isolated/(cli|dind)@sha256:[0-9a-f]{64}$")
+print("IMG_LIT=%s" % bool(lit.match(img(t)) and "$" not in img(t).split("@", 1)[1]))
+print("SVC_LIT=%s" % bool(lit.match(svc(t)) and "$" not in svc(t).split("@", 1)[1]))
+def jb(n): return json.dumps(doc.get(n) or {}, default=str)
+bb, bi, ep = jb("build:isolated-base"), jb("build:isolated-images"), doc.get("e2e:poisoner") or {}
+print("BASE_EXISTS=%s" % bool(doc.get("build:isolated-base")))
+print("SRC_CLI=%s" % (bool(dig(img(d))) and dig(img(d)) in bb))
+print("SRC_DIND=%s" % (bool(dig(svc(ds))) and dig(svc(ds)) in bb))
+print("BASE_MANUAL=%s" % ((doc.get("build:isolated-base") or {}).get("when") == "manual" or "manual" in bb))
+print("BASE_NOTAG=%s" % ("responder-isolated" not in bb))
+print("BASE_NODOTENV=%s" % ("dotenv" not in bb))
+print("IMAGES_NOCLI=%s" % ("29.6.2-cli" not in bi and not (dig(img(d)) and dig(img(d)) in bi) and not (dig(svc(ds)) and dig(svc(ds)) in bi)))
+nd = ep.get("needs") or []
+print("POIS_NOBASE=%s" % ("build:isolated-base" not in json.dumps(nd, default=str)))
 s0 = (t.get("services") or [{}])[0] if isinstance(t.get("services"), list) and t.get("services") else {}
 print("ALIAS=%s" % s0.get("alias"))
 vars_ = {}
@@ -293,10 +301,14 @@ check "e2e:poisoner extends .dind_isolated" "$(tf grep -qx 'EXTENDS=.dind_isolat
 check "...and neither .dind nor .dind_service is in its extends chain" "$(tf bash -c '! grep ^CHAIN= <<<"$1" | grep -qE "(=|,)\.dind(_service)?(,|$)"' _ "$iso")" "$(grep ^CHAIN <<<"$iso")"
 check "nothing in the job or its templates names CI_IMAGE_CACHE_, --registry-mirror or --insecure-registry" "$(tf grep -qx 'CACHE=False' <<<"$iso")" "a cache or mirror setting is inherited"
 check ".dind_isolated names no docker.io image anywhere (#187)" "$(tf grep -qx 'T_NODOCKERIO=True' <<<"$iso")" "docker.io is named"
-check ".dind_isolated's cli image comes from \$CI_REGISTRY_IMAGE by a digest variable (#187)" "$(tf grep -qx 'IMG_REG=True' <<<"$iso")" "not a registry digest variable"
-check ".dind_isolated's dind service comes from \$CI_REGISTRY_IMAGE by a digest variable (#187)" "$(tf grep -qx 'SVC_REG=True' <<<"$iso")" "not a registry digest variable"
-check "build:isolated-images builds its cli image FROM .dind's pinned digest (#187)" "$(tf grep -qx 'SRC_CLI=True' <<<"$iso")" "digest of .dind not used"
-check "build:isolated-images builds its dind mirror FROM .dind_service's pinned digest (#187)" "$(tf grep -qx 'SRC_DIND=True' <<<"$iso")" "digest of .dind_service not used"
+check ".dind_isolated's cli image is \$CI_REGISTRY_IMAGE/isolated/cli@ a literal sha256 digest, no variable (#187)" "$(tf grep -qx 'IMG_LIT=True' <<<"$iso")" "not a literal digest"
+check ".dind_isolated's dind service is \$CI_REGISTRY_IMAGE/isolated/dind@ a literal sha256 digest, no variable (#187)" "$(tf grep -qx 'SVC_LIT=True' <<<"$iso")" "not a literal digest"
+check "a build:isolated-base job exists (#187)" "$(tf grep -qx 'BASE_EXISTS=True' <<<"$iso")" "missing"
+check "build:isolated-base builds its cli image FROM .dind's pinned digest (#187)" "$(tf grep -qx 'SRC_CLI=True' <<<"$iso")" "digest of .dind not used"
+check "build:isolated-base mirrors .dind_service's pinned digest (#187)" "$(tf grep -qx 'SRC_DIND=True' <<<"$iso")" "digest of .dind_service not used"
+check "build:isolated-base is manual, off the responder-isolated tag, with no dotenv report (#187)" "$(tf bash -c 'grep -qx BASE_MANUAL=True <<<"$1" && grep -qx BASE_NOTAG=True <<<"$1" && grep -qx BASE_NODOTENV=True <<<"$1"' _ "$iso")" "$(grep ^BASE_ <<<"$iso" | tr '\n' ' ')"
+check "build:isolated-images builds only the helper: no docker cli or dind digest (#187)" "$(tf grep -qx 'IMAGES_NOCLI=True' <<<"$iso")" "still builds the cli or dind image"
+check "e2e:poisoner does not need build:isolated-base (#187)" "$(tf grep -qx 'POIS_NOBASE=True' <<<"$iso")" "needs it"
 check ".dind_isolated keeps alias docker, DOCKER_HOST and an empty DOCKER_TLS_CERTDIR" \
   "$(tf bash -c 'grep -qx "ALIAS=docker" <<<"$1" && grep -qx "DOCKER_HOST=tcp://docker:2375" <<<"$1" && grep -qE "^TLS=(.. *|\x27\x27)$" <<<"$1"' _ "$iso")" "$(grep -E '^(ALIAS|DOCKER_HOST|TLS)' <<<"$iso" | tr '\n' ' ')"
 check ".dind_isolated is not on the shared docker runner tag" "$(tf bash -c '! grep ^TAGS= <<<"$1" | grep -q "\"docker\""' _ "$iso")" "carries the docker tag"

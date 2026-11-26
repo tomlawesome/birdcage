@@ -189,6 +189,12 @@ for bad in ("registry-mirror", "insecure-registry", "docker.io", "CI_IMAGE_CACHE
         flag("C4", ".gitlab-ci.yml", 0, ".dind_isolated names %s" % bad)
 if "CI_REGISTRY_IMAGE" not in tpl_text:
     flag("C4", ".gitlab-ci.yml", 0, ".dind_isolated does not take its images from $CI_REGISTRY_IMAGE")
+_tpl = doc.get(".dind_isolated") or {}
+_im = _tpl.get("image"); _im = _im.get("name") if isinstance(_im, dict) else _im
+_sv = _tpl.get("services") or [{}]; _sv = (_sv[0] or {}).get("name") if isinstance(_sv, list) else ""
+for _what, _n in ((".dind_isolated image", _im), (".dind_isolated service", _sv)):
+    if not re.search(r"@sha256:[0-9a-f]{64}$", _n or ""):
+        flag("C4", ".gitlab-ci.yml", 0, "%s name does not end in a literal @sha256: digest (no variable)" % _what)
 # 4b. (#187, 103a) the synthetic journey runs in every pipeline and must carry
 # no Responder code and no fixture reference: it may call poisoner-stack.sh
 # (which switches on E2E_POISONER_MODE=synthetic) but never names the fixture
