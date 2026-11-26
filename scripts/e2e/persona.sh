@@ -167,18 +167,12 @@ ok "route-config.json and en_GB.json answer 200 with the .json headers"
 
 step "a login through the page is an http login alert with the typed username, and the page says it failed"
 # The page is OMV's Angular app, so this needs a real browser: Playwright's
-# image on the compose network, with the playwright npm modules mounted the
-# way scripts/e2e/live-check.sh does it.
+# image on the compose network. pw-run.sh copies the script and the
+# playwright npm modules into the container with docker cp rather than
+# bind-mounting runner paths, which a remote dind daemon does not have.
 PW_IMAGE="${E2E_PW_IMAGE:-mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579}"
-PW_MODULES="${E2E_PLAYWRIGHT:-$(cd "$(dirname "$0")/../.." && pwd)/frontend/node_modules}"
-[ -d "$PW_MODULES/playwright" ] || fail "playwright is not installed at $PW_MODULES (run npm ci in frontend/, or set E2E_PLAYWRIGHT to a node_modules holding the playwright and playwright-core that frontend/package-lock.json pins, 1.65.1)"
 omv_user="omv-e2e-$$"
-docker run --rm --network "$E2E_NET" --user root \
-  -v "$(cd "$(dirname "$0")" && pwd):/shot:ro" \
-  -v "$PW_MODULES/playwright:/pw/node_modules/playwright:ro" \
-  -v "$PW_MODULES/playwright-core:/pw/node_modules/playwright-core:ro" \
-  -e NODE_PATH=/pw/node_modules "$PW_IMAGE" \
-  node /shot/persona-omv-login.cjs "http://$E2E_CANARY" "$omv_user" 'hunter2-e2e' \
+E2E_PW_IMAGE="$PW_IMAGE" "$(dirname "$0")/pw-run.sh" "$E2E_PREFIX-persona-browser" "$(dirname "$0")/persona-omv-login.cjs" "http://$E2E_CANARY" "$omv_user" 'hunter2-e2e' \
   || fail "the browser journey on the nas login page failed" "$E2E_OPENCANARY"
 ok "the page showed the failed-login message with no failing request"
 poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.synthetic == false and (tojson | contains(\"$omv_user\")) and (tojson | contains(\"hunter2-e2e\")))] | length > 0'" \

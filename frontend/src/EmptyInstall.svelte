@@ -27,7 +27,7 @@
     <span class="k">each</span>
     <span>
       <b>Name the canary and the lane it watches.</b><br />
-      <code>birdcage agent enrol --name canary-lan --lane lan</code>
+      <code>birdcage agent enrol --name canary-lan --lane lan --address 192.0.2.30</code>
       <span class="why">prints one <code>docker run</code> to paste on the canary host, and how long its token lasts. The trace starts with its first heartbeat.</span>
     </span>
   </li>

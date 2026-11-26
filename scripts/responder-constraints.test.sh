@@ -42,7 +42,7 @@ files = [f for f in subprocess.check_output(["git", "-C", root, "ls-files"], tex
 SELF = "scripts/responder-constraints.test.sh"
 GOLD = "scripts/testdata/responder-pin.txt"
 # spec 98 item 6: the scope check, its test and the CI job that runs it name Responder by necessity
-SCOPE_CHECK = re.compile(r"^scripts/responder-scope-check(\.test)?\.(py|sh)$")
+SCOPE_CHECK = re.compile(r"^(scripts/responder-scope-check(\.test)?\.(py|sh)|scripts/runner/responder-isolated-pre-build(\.test)?\.sh)$")
 SCOPE_JOB = "lint:fixture-scope"
 # round 2: the offline test of the pin apply holds sample Responder.conf lines by necessity; this one file only
 APPLY = "scripts/responder-apply-pin.test.sh"

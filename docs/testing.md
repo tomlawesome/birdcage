@@ -78,8 +78,10 @@ template: plain docker.io names, no cache mirror (the cache is on the owner's
 network). Its first step, `scripts/e2e/egress-selftest.sh`, proves the rules
 are loaded each run, in the shell and inside dind: a marker rule
 (`ip daddr 192.0.2.1 tcp dport 80 reject with tcp reset`) refuses 192.0.2.1:80
-at once, so curl must exit 7 with "Connection refused" within 3 seconds (not
-time out), and GitLab must answer. Otherwise the job stops before any fixture is pulled. The marker
+at once, so curl must exit 7 with a failed connect to 192.0.2.1 port 80 and
+"Connection refused" within 3 seconds (not a timeout, a routing error or a
+drop's "Operation not permitted"; curl 8.x prints the errno only with `-v`,
+which the probe passes), and GitLab must answer. Otherwise the job stops before any fixture is pulled. The marker
 proves the rules are loaded, not that every line is right; the owner reads
 `nft list ruleset` once at setup.
 
@@ -113,14 +115,80 @@ reviewed change. Anything that widens what Responder does or where it runs
 a project Owner's own note on #187 (97a) with a line reading exactly
 `Approve responder scope <fingerprint>`. `lint:fixture-scope`
 (`scripts/responder-scope-check.py`) computes the sha256 fingerprint over whole
-files (the stack and journey scripts, the pin, the check and its test) and the
-`e2e:poisoner`, `lint:fixture-scope`, `.dind` and `.gate` blocks of
-`.gitlab-ci.yml`, reads the project's members from the API, and fails the
-pipeline unless an author with access level 50 wrote that line. No user id is
-kept in the repository. Agents post as Claude, so none can approve a scope
-change. The check reads #187 and the members with a read-only project access
-token held as a masked, file-type CI variable (each reply capped at 1 MiB), and
-fails closed without it.
+files (the stack and journey scripts and the scripts they source or run --
+`agent-settings.sh`, `journey.sh`, `delivered-conf.sh` -- the egress self-test,
+the fixture pull, the pin, the check and its test, and the runner's
+pre-build script) and the `e2e:poisoner`, `lint:fixture-scope`, `.dind` and
+`.gate` blocks of `.gitlab-ci.yml`, reads the project's members from the API,
+and fails the pipeline unless an author with access level 50 wrote that line.
+No user id is kept in the repository. Agents post as Claude, so none can
+approve a scope change. The check reads #187 and the members with a read-only
+project access token held as a masked, file-type CI variable (each reply capped
+at 1 MiB), and fails closed without it.
+
+**Two layers hold the scope (#258 SEC-5/SEC-7).** The check runs twice, and
+only the second enforces:
+
+1. *The pipeline (feedback).* `lint:fixture-scope` tells a merge request early
+   that its scope is not approved. A change could edit the checkout's copy of
+   the check in the same commit, so the job never runs it: it always runs the
+   copy on a protected ref (`git fetch --depth=1 origin refs/heads/<ref>`,
+   then `git show FETCH_HEAD:scripts/responder-scope-check.py`), and refuses on
+   a failed fetch or a missing, empty or over-1-MiB file. The ref is
+   `$CI_MERGE_REQUEST_TARGET_BRANCH_NAME` on a merge-request pipeline, else
+   `$CI_COMMIT_BRANCH`, and must be `batch-a`, `batch-b`, `dev`, `preview` or
+   `main`; any other branch, or none, is refused.
+2. *The isolated runner (enforcement).* The runner's `config.toml` mounts
+   `/opt/scope-check` read-only, holding a fixed copy of the check, the
+   pre-build script (reference copy `scripts/runner/responder-isolated-pre-build.sh`)
+   and a read_api token file, and sets
+
+   ```
+   pre_build_script = "/bin/sh /opt/scope-check/responder-isolated-pre-build.sh /opt/scope-check https://<gitlab-host>/api/v4 51"
+   ```
+
+   with `<gitlab-host>` filled in with this GitLab instance's host name by
+   the owner (it is not written in the repository). It runs before any
+   repository script and trusts only that line and the
+   mount: job and pipeline variables outrank GitLab's predefined ones
+   (`CI_JOB_NAME`, `CI_API_V4_URL`, `CI_PROJECT_DIR`, `PATH`, the proxy
+   variables), so it reads no input from the environment. It resets `PATH`,
+   calls `/sbin/apk` and `/usr/bin/python3` by absolute path, checks the
+   current directory (which must hold `.git`), and runs the fixed copy under
+   `env -i` with only `PATH` and the token file. The job name is not a gate;
+   the check always runs, and it also applies the tag rule to the checkout's
+   `.gitlab-ci.yml` (extends resolved, default tags applied): it refuses when a
+   job other than `e2e:poisoner` carries the tag `responder-isolated`, when
+   `e2e:poisoner` lacks it, when an `include:` entry is anything but a file
+   from `ai/agent-infra` pinned to a full commit sha, or when `GIT_STRATEGY`
+   or `GIT_CHECKOUT` is set anywhere in the file (any `variables:` block,
+   rules, workflow rules or a matrix). The owner pins the job image by
+   digest in `config.toml`'s `allowed_images`, so the shell, apk and python3
+   it runs are that image's own. Nothing in the repository can change the
+   fixed copy. **Whenever the check or the pre-build script changes, the
+   owner copies the files to `/opt/scope-check` on the runner again**; until
+   then the runner refuses `e2e:poisoner`. The runner layer is installed
+   before the batch-b into dev merge can run `e2e:poisoner`.
+
+   **Precondition: `disable_cache = true`** in the runner's `config.toml`
+   section. With the build cache on, a job whose `GIT_STRATEGY` is `none`
+   (set by a pipeline variable, which no YAML rule can see) would find the
+   previous, approved checkout still on disk: the check would pass over that
+   old tree while the new job lines run. With the cache off there is no old
+   tree, so such a job has no `.git` and the pre-build script refuses it.
+
+**Approving a change to the check itself.** A change that edits
+`scripts/responder-scope-check.py` or its `FILES` list is judged twice, by
+two different copies of the check, so it needs **two Owner notes on #187**:
+first the fingerprint the *old* check (the target branch's copy, which the
+merge request pipeline runs) computes over the new tree, then, once it has
+merged and the owner has copied the new check to the runner, the fingerprint
+the *new* check computes over the same tree. Each copy only accepts its own.
+
+**Approving a bumped include pin.** The tag rule cannot see inside the
+included `ai/agent-infra` files, so the owner approves a new `ref:` only
+after reading the included file at that commit for any job carrying the tag
+`responder-isolated` (or setting `GIT_STRATEGY`/`GIT_CHECKOUT`).
 
 ## Coverage is a ratchet, not a target
 

@@ -6,8 +6,9 @@
   responder-scope-check.py check --root DIR --api-url URL --members-url URL
 
 The fingerprint is a sha256 over whole files (scripts/e2e/poisoner-stack.sh,
-poisoner.sh, egress-selftest.sh and fixture-pull.sh, the pin, this script and
-responder-constraints.test.sh) and the .gitlab-ci.yml top-level keys
+poisoner.sh, egress-selftest.sh, fixture-pull.sh, agent-settings.sh, journey.sh
+and delivered-conf.sh, scripts/runner/responder-isolated-pre-build.sh, the pin,
+this script and responder-constraints.test.sh) and the .gitlab-ci.yml top-level keys
 e2e:poisoner, lint:fixture-scope, .dind, .dind_isolated, .gate, .dind_ready and
 include, plus the pipeline-wide default, variables and workflow (default and
 workflow hash as null when absent; variables must exist). The YAML is read with
@@ -17,7 +18,10 @@ brings one already set, is refused) and hashed as sorted JSON of what it
 means, with the templates the blocks extend and the local `!reference` targets
 they use. Comments and spelling do not count.
 
-`check` passes only when a note on the issue carries a line reading exactly
+`check` first applies the tag rule: only e2e:poisoner carries the tag
+responder-isolated (extends resolved, default tags applied, no tag from a
+variable), e2e:poisoner does, every include is a file from ai/agent-infra
+pinned to a full commit sha, and GIT_STRATEGY and GIT_CHECKOUT are set nowhere. Then it passes only when a note on the issue carries a line reading exactly
 `Approve responder scope <fingerprint>`, written by a user whose id is in the
 members list with access level 50 (Owner). No user id is kept in the
 repository. Live mode reads the token from the file named by
@@ -42,6 +46,13 @@ FILES = (
     "scripts/responder-constraints.test.sh",
     "scripts/e2e/egress-selftest.sh",
     "scripts/e2e/fixture-pull.sh",
+    # #258 SEC-5/SEC-7: these run beside the live fixture (the poisoner
+    # stack and journey source or run them) or guard the isolated runner before any repo
+    # script runs.
+    "scripts/e2e/agent-settings.sh",
+    "scripts/e2e/journey.sh",
+    "scripts/e2e/delivered-conf.sh",
+    "scripts/runner/responder-isolated-pre-build.sh",
 )
 CI = ".gitlab-ci.yml"
 BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".dind_isolated", ".gate", ".dind_ready", "include")
@@ -264,6 +275,104 @@ def ci_digest_input(root):
                       allow_nan=False).encode()
 
 
+# The tag rule (#258 SEC-7, ruling SEC round 2): only e2e:poisoner may reach
+# the isolated runner, and it must. Read from the checkout's .gitlab-ci.yml
+# with extends resolved and default tags applied. An include could add a job
+# this file does not show, so the only include allowed is a project file
+# pinned to a full commit sha (the include block is also fingerprinted).
+TAG = "responder-isolated"
+POISONER = "e2e:poisoner"
+GIT_VARS = ("GIT_STRATEGY", "GIT_CHECKOUT")
+INCLUDE_PROJECT = "ai/agent-infra"
+NOT_JOBS = {"default", "include", "stages", "variables", "workflow", "image", "services",
+            "cache", "before_script", "after_script", "spec"}
+
+
+def resolve_ref(doc, ref):
+    cur = doc
+    for part in ref:
+        if not isinstance(cur, dict) or not isinstance(part, str) or part not in cur:
+            raise Refuse("tag rule: a !reference %s that this file does not hold" % list(ref))
+        cur = cur[part]
+    return cur
+
+
+def resolved_job(doc, name, stack=()):
+    if name in stack:
+        raise Refuse("tag rule: extends loops through %s" % name)
+    job = doc.get(name)
+    if not isinstance(job, dict):
+        return {}  # a template from a pinned include: not visible here
+    out = {}
+    ext = job.get("extends", [])
+    for parent in (ext if isinstance(ext, list) else [ext]):
+        if not isinstance(parent, str):
+            raise Refuse("tag rule: %s extends something that is not a job name" % name)
+        out.update(resolved_job(doc, parent, stack + (name,)))
+    out.update({k: v for k, v in job.items() if k != "extends"})
+    return out
+
+
+def job_tags(doc, name):
+    job = resolved_job(doc, name)
+    if "tags" in job:
+        tags = job["tags"]
+    else:
+        inherit = job.get("inherit", {})
+        inherit = inherit.get("default", True) if isinstance(inherit, dict) else True
+        default = doc.get("default") if isinstance(doc.get("default"), dict) else {}
+        use = inherit is True or (isinstance(inherit, list) and "tags" in inherit)
+        tags = default.get("tags", []) if use else []
+    if isinstance(tags, Ref):
+        tags = resolve_ref(doc, tags)
+    if tags is None:
+        tags = []
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        raise Refuse("tag rule: the tags of %s are not a plain list of names" % name)
+    if any("$" in t for t in tags):
+        raise Refuse("tag rule: %s takes its tags from a variable, which a pipeline could set to %s" % (name, TAG))
+    return tags
+
+
+def git_overrides(value, where="the top level"):
+    """Where GIT_STRATEGY or GIT_CHECKOUT is set as a key, anywhere: in any
+    variables block (top level, default, a job, a template, rules, workflow)
+    or a parallel matrix. Either can leave an earlier, approved checkout in
+    place while new job lines run (#258 SEC-7 F1)."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in GIT_VARS:
+                raise Refuse("tag rule: %s sets %s, which could keep a stale approved checkout "
+                             "while new job lines run; refusing" % (where, k))
+            git_overrides(v, k if where == "the top level" else where)
+    elif isinstance(value, list):
+        for v in value:
+            git_overrides(v, where)
+
+
+def tag_rule(root):
+    doc, _, _ = load_ci(root)
+    git_overrides(doc)
+    inc = doc.get("include", [])
+    for entry in (inc if isinstance(inc, list) else [inc]):
+        if not (isinstance(entry, dict) and set(entry) == {"project", "ref", "file"}
+                and entry["project"] == INCLUDE_PROJECT
+                and isinstance(entry["ref"], str) and len(entry["ref"]) == 40
+                and all(c in "0123456789abcdef" for c in entry["ref"])):
+            raise Refuse("tag rule: %s includes something other than a file from %s pinned to a commit sha, "
+                         "so a job tagged %s could come from outside it" % (CI, INCLUDE_PROJECT, TAG))
+    if POISONER not in doc:
+        raise Refuse("tag rule: no %s job" % POISONER)
+    for name in doc:
+        if name in NOT_JOBS or name.startswith(".") or not isinstance(doc[name], dict):
+            continue
+        has = TAG in job_tags(doc, name)
+        if name == POISONER and not has:
+            raise Refuse("tag rule: %s does not carry the tag %s" % (POISONER, TAG))
+        if name != POISONER and has:
+            raise Refuse("tag rule: %s carries the tag %s; only %s may" % (name, TAG, POISONER))
+
+
 def fingerprint(root):
     digest = hashlib.sha256()
     for rel in FILES:
@@ -371,6 +480,7 @@ def main(argv):
         if args.cmd == "fingerprint":
             print(fp)
             return 0
+        tag_rule(args.root)
         if args.notes_file and args.members_url or args.api_url and args.members_file:
             raise Refuse("give both lists as files or both as URLs")
         if os.environ.get("GITLAB_CI") == "true" and (args.notes_file or args.members_file):

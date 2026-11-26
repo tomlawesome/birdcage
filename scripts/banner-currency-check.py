@@ -5,7 +5,12 @@ Every persona file under --personas (base.json skipped) says which distro
 package each banner was modelled on: modelled_on = {distro, suite, banners:
 {conf key: {package, version, url}}}. This asks the distro for the suite's
 current version of each package and fails listing every banner whose pinned
-version is not that one, or whose suite is not in --suites.
+version is not that one, or whose suite is not in --suites. It also fails a
+banner the lure actually sends (conf[<key>]) that disagrees with its record
+(#258): a banner with any digit must contain the record's upstream version
+(repack suffix such as +dfsg dropped), and a "Debian-<rev>" or "Ubuntu-<rev>"
+in it must be the record's Debian revision. So bumping the record alone does
+not silence the job while the lure keeps a stale banner.
 
   Debian current = highest version listed under <suite> or <suite>-security
                    (sources.debian.org /api/src/<pkg>/).
@@ -183,6 +188,19 @@ def ubuntu_current(pkg, suite, fixtures, limit):
 
 # --- main ------------------------------------------------------------------
 
+def conf_mismatch(banner, pinned):
+    """Why the conf banner disagrees with the record's version, or None."""
+    v = pinned.split(":", 1)[1] if ":" in pinned else pinned
+    upstream, _, rev = v.rpartition("-") if "-" in v else (v, "", "")
+    base = re.split(r"[+~]", upstream)[0]
+    if re.search(r"[0-9]", banner) and base not in banner:
+        return f"does not name upstream {base}"
+    m = re.search(r"(?:Debian|Ubuntu)-(\S+)", banner)
+    if m and m.group(1) != rev:
+        return f"carries revision {m.group(1)}, not {rev}"
+    return None
+
+
 def read_json(path, what):
     try:
         return json.loads(Path(path).read_text())
@@ -214,8 +232,14 @@ def check(personas_dir, suites_file, fixtures, limit=DEFAULT_MAX_BODY):
             pkgs = ", ".join(sorted({b.get("package", "?") for b in mo["banners"].values()}))
             failures.append(f"{name}: {distro} suite {suite!r} is not a supported suite {supported}; packages: {pkgs}")
             continue
+        conf = persona.get("conf") if isinstance(persona.get("conf"), dict) else {}
         for key, b in sorted(mo["banners"].items()):
             pkg, pinned = b.get("package"), b.get("version")
+            banner = conf.get(key)
+            if isinstance(banner, str) and isinstance(pinned, str):
+                why = conf_mismatch(banner, pinned)
+                if why:
+                    failures.append(f"{name} {key}: conf banner {banner!r} {why}; the {pkg} record says {pinned}")
             ck = (distro, suite, pkg)
             if ck not in cache:
                 try:

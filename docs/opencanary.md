@@ -11,7 +11,8 @@ record lives here.
 
 - The emulated services and their log lines: ssh, ftp, http, redis
   (telnet and mysql parse, but are off, below), smb (the parse of `logdata`, `internal/store/visitor.go`
-  `triedFor`), portscan, snmp, vnc. The self-test grades of proof (#46)
+  `triedFor`). snmp alerts come from the agent's own UDP listener, not an OpenCanary module (`snmp.enabled` is false; table below).
+  The self-test grades of proof (#46)
   rest on those lines carrying the probe's marker. The http flags
   `log_unimplemented_method_requests` and `log_redirect_request` (both
   true in `build/opencanary/opencanary.conf`) make HEAD, OPTIONS and other

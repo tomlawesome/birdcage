@@ -49,6 +49,11 @@ run 1 "a suite the API has never heard of fails" sarge personas-unknown-suite
 run 1 "a suite no longer supported fails" bookworm personas-eol
 run 1 "a package the API does not know fails naming it" nosuchpkg personas-bad-package
 
+# #258 PF3-F1: the record says deb13u4 (current) but the persona's conf banner
+# the lure actually sends still says deb13u3; the check must go red naming
+# the conf key, not only compare the record.
+run 1 "a conf banner older than its up-to-date modelled_on record fails naming ssh.version" ssh.version personas-stale-conf
+
 # The lagging run must not list a package that is current.
 out="$(python3 "$tool" --personas "$fx/personas-lagging" --suites "$fx/suites.json" --fixtures "$fx/api" 2>&1 || true)"
 if grep -qF vsftpd <<<"$out" || grep -qF proftpd <<<"$out"; then

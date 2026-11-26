@@ -148,7 +148,7 @@ chmod 0644 /var/lib/birdcage/ca/ca.pem
 
 ### Rolling back after an upgrade
 
-Birdcage v0.4.7's sign-in library (gauntlet) rewrites the accounts document
+Birdcage's sign-in library (gauntlet, v0.4.7 in this release) rewrites the accounts document
 from version 10 to version 11 on the first save after the upgrade (any
 sign-in). Older builds refuse version 11. **After this upgrade, going back
 to an earlier birdcage image locks every account out unless the accounts

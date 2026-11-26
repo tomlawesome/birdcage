@@ -179,6 +179,22 @@ if [ -f "$self" ]; then
     st "$work/ebin" STUB_DMARK_RC="$rc7"; rc=$?
     check "a marker probe inside dind exiting $rc7 (not 7) fails the self-test" "$(tf [ $rc -ne 0 ])" "passed"
   done
+  # #258 D-F2: curl 8.x prints this for a refused connect, not "Connection refused"
+  # curl 8.x with -v: the errno is on a "* connect to ... failed:" line, then the final line
+  V8='* connect to 192.0.2.1 port 80 from 192.0.2.9 port 40000 failed: '
+  RC8="${V8}Connection refused"$'\n'"curl: (7) Failed to connect to 192.0.2.1 port 80 after 0 ms: Could not connect to server"
+  st "$work/ebin" STUB_MARK_MSG="$RC8"; rc=$?
+  check "a local marker probe with curl 8.x wording ('Could not connect to server') passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 200 "$work/eerr")"
+  st "$work/ebin" STUB_DMARK_MSG="$RC8"; rc=$?
+  check "a dind marker probe with curl 8.x wording ('Could not connect to server') passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 200 "$work/eerr")"
+  # an OUTPUT drop (not the tcp-reset reject) makes connect() fail at once with EPERM: exit 7, same final line
+  for why in "Permission denied" "Operation not permitted"; do
+    EP="${V8}${why}"$'\n'"curl: (7) Failed to connect to 192.0.2.1 port 80 after 0 ms: Could not connect to server"
+    st "$work/ebin" STUB_MARK_MSG="$EP"; rc=$?
+    check "a local marker probe that exits 7 with 'failed: $why' (no 'Connection refused') fails" "$(tf [ $rc -ne 0 ])" "passed"
+    st "$work/ebin" STUB_DMARK_MSG="$EP"; rc=$?
+    check "a dind marker probe that exits 7 with 'failed: $why' (no 'Connection refused') fails" "$(tf [ $rc -ne 0 ])" "passed"
+  done
   NR="Failed to connect to 192.0.2.1 port 80 after 1 ms: No route to host"
   CC="Couldn't connect to server"
   st "$work/ebin" STUB_MARK_MSG="curl: (7) $NR"; rc=$?

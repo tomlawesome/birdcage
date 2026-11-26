@@ -524,8 +524,12 @@ func (s *Service) wrap(dashboard, admin http.Handler) http.Handler {
 	// move the session's idle expiry (#190). Everything else counts as activity.
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// An EventSource cannot send the mark and reconnects on its own, so
-		// the stream is always background.
-		if r.Header.Get(BackgroundHeader) == "1" || (r.Method == http.MethodGet && r.URL.Path == "/api/stream") {
+		// the stream is always background. The mark counts only on a GET with
+		// no Authorization header (#258 SEC-8): the dashboard's own polls are
+		// cookie GETs, and a marked Bearer request or a marked write must
+		// still record its use and move the idle expiry.
+		marked := r.Header.Get(BackgroundHeader) == "1" && r.Method == http.MethodGet && r.Header.Get("Authorization") == ""
+		if marked || (r.Method == http.MethodGet && r.URL.Path == "/api/stream") {
 			background.ServeHTTP(w, r)
 			return
 		}
