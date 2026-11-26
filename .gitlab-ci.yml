@@ -246,11 +246,13 @@ workflow:
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
 
-# The poisoner job's own Docker-in-Docker (#187, owner 99b). Same image tags
-# and digests as .dind and .dind_service, but plain docker.io names and no
-# CI_IMAGE_CACHE_* mirror (the cache sits on the owner's network, which the
-# isolated runner cannot reach). It extends neither template, and it is not
-# on the shared `docker` runner tag.
+# The poisoner job's own Docker-in-Docker (#187, owner 99b, note 71929). The
+# job image and the dind service are build:isolated-base candidates (built
+# from .dind's and .dind_service's pinned images) in this project's registry,
+# pinned here by literal digest; no docker.io and no CI_IMAGE_CACHE_* mirror
+# (the cache sits on the owner's network, which the isolated runner cannot
+# reach). It extends neither template, and it is not on the shared `docker`
+# runner tag.
 .dind_isolated:
   # Both images from this project's registry, by literal digest (#187, note
   # 71929): the Responder runner's firewall lets through only the GitLab host
@@ -2822,11 +2824,14 @@ e2e:poisoner:
     # ci-ensure-image.sh: it logs in with the job token.
     - |
       for pair in "$BIRDCAGE_BUILD_IMAGE=$BIRDCAGE_BUILD_DIGEST" "$MOCKINGBIRD_BUILD_IMAGE=$MOCKINGBIRD_BUILD_DIGEST" \
-                  "$OPENCANARY_BUILD_IMAGE=$OPENCANARY_BUILD_DIGEST" "$HOLDER_BUILD_IMAGE=$HOLDER_BUILD_DIGEST" \
-                  "$E2E_HELPER_IMAGE_SOURCE=$E2E_HELPER_IMAGE_SOURCE"; do
+                  "$OPENCANARY_BUILD_IMAGE=$OPENCANARY_BUILD_DIGEST" "$HOLDER_BUILD_IMAGE=$HOLDER_BUILD_DIGEST"; do
         docker pull -q "${pair#*=}" >/dev/null && docker tag "${pair#*=}" "${pair%%=*}" \
           || { echo "e2e:poisoner: pulling ${pair#*=} failed"; exit 1; }
       done
+      # The helper is only pulled: stack.sh's build_helper_image tags it as
+      # its helper (a digest reference cannot be a tag target).
+      docker pull -q "$E2E_HELPER_IMAGE_SOURCE" >/dev/null \
+        || { echo "e2e:poisoner: pulling $E2E_HELPER_IMAGE_SOURCE failed"; exit 1; }
     - eval "$(scripts/e2e/stack.sh up)"
     # The poisoner fixture is pulled by the pinned digest from the fixtures
     # project, logged in with the runner's deploy token, and tagged for the
