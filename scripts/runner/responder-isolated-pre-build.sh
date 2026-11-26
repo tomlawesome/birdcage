@@ -52,6 +52,17 @@
 #     with <gitlab-host> filled in with this GitLab instance's host name (it
 #     is not written in the repository) and <uid> with the dedicated user's
 #     host UID (`id -u` as that user);
+#   - in the runner section's `environment`, the three credentials (never CI
+#     variables; the job token is never a fallback): FIXTURE_REG_USER and
+#     FIXTURE_REG_TOKEN (read-only deploy token, fixtures project, for
+#     scripts/e2e/fixture-pull.sh), BIRDCAGE_REG_USER and BIRDCAGE_REG_TOKEN
+#     (read_registry deploy token, this project, for e2e:poisoner's login
+#     inside dind), and DOCKER_AUTH_CONFIG (the runner's own login to
+#     <registry-host>, for the job image and the dind service);
+#   - the dedicated user's firewall: nft output hook only, every rule matching
+#     `meta skuid <uid>`, letting through <gitlab-host> on 443, <registry-host>
+#     on 443 and the host's DNS resolver, and dropping everything else (the
+#     owner writes in both host names; neither is in the repository);
 #   - pin the job image by digest in `allowed_images`, so the /bin/sh,
 #     /sbin/apk and /usr/bin/python3 this runs are the image's own;
 #   - set disable_cache = true (a precondition): with the build cache on, a

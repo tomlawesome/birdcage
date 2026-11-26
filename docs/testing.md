@@ -78,20 +78,39 @@ reach the shared runners' Docker or their jobs. The journey's network is
 `--internal` (no route out), and rootless networking carries only TCP and UDP
 through a userspace stack, so Responder's link-layer multicast and broadcast
 never reach a physical segment. The firewall is one `nft -f` file on the
-**output hook only**, every rule qualified with `meta skuid <that user>`: it
-lets GitLab and the DNS resolver through, drops the private, link-local,
-shared and multicast ranges (IPv4 and IPv6), and allows the public internet,
-which the job's image and package pulls need. There is no forward hook:
+**output hook only**, every rule qualified with `meta skuid <that user>`, and
+it is strict: it lets through the GitLab host (`<gitlab-host>`) on 443, its
+registry (`<registry-host>`) on 443 and the host's DNS resolver, and drops
+everything else, the public internet included. The owner writes the two
+host names into the rules; neither is in the repository. There is no forward hook:
 rootless networking forwards nothing on the host, and `skuid` cannot match a
 forwarded packet. Responder poisons only the local segment, so the owner's
 network is what the boundary protects.
 
 The runner is a protected project runner, so only protected branches reach
-it. It holds a read-only deploy token for the fixtures project in its own
-`config.toml`, never as a CI variable; `scripts/e2e/fixture-pull.sh` logs in
-with it and fails closed without it, and the job token is never a fallback.
-The job runs on its own `.dind_isolated` template: plain docker.io names, no
-cache mirror (the cache is on the owner's network).
+it. Its `config.toml` holds three credentials in the runner section's
+`environment`, never as CI variables, and the job token is never a fallback
+for any of them:
+
+- `FIXTURE_REG_USER`/`FIXTURE_REG_TOKEN`: a read-only deploy token for the
+  fixtures project; `scripts/e2e/fixture-pull.sh` logs in with it and fails
+  closed without it.
+- `BIRDCAGE_REG_USER`/`BIRDCAGE_REG_TOKEN`: a read_registry deploy token for
+  this project; `e2e:poisoner` logs in to `$CI_REGISTRY` inside dind with it
+  before any pull, and fails closed without it.
+- `DOCKER_AUTH_CONFIG`: the runner's own login to `<registry-host>`, for
+  pulling the job image and the dind service.
+
+Because nothing but GitLab and its registry is reachable, every image the job
+uses comes from this project's registry by digest. `build:isolated-images`
+(the ordinary lane, `build:images`' rules) pushes three and records their
+digests in a dotenv: the job image (`.dind`'s pinned docker cli plus bash and
+curl), a mirror of `.dind_service`'s pinned dind image, and the e2e helper
+(the layer `scripts/e2e/stack.sh`'s `build_helper_image` builds). The job
+runs on `.dind_isolated`, which names only the first two: no docker.io, no
+cache mirror, no insecure registry. It sets `E2E_HELPER_IMAGE_SOURCE` and
+`EGRESS_SELFTEST_IMAGE` to the helper, installs nothing, and refuses
+`E2E_BACKEND=postgres` (the Postgres image is on docker.io).
 
 Two runner-side proofs run on every job:
 
@@ -102,7 +121,10 @@ Two runner-side proofs run on every job:
   once, so curl must exit 7 with a failed connect to 192.0.2.1 port 80 and
   "Connection refused" within 3 seconds (not a timeout, a routing error or a
   drop's "Operation not permitted"; curl 8.x prints the errno only with `-v`,
-  which the probe passes), and GitLab must answer. Otherwise the job stops
+  which the probe passes). A second documentation address, 192.0.2.2 on
+  443, must be dropped (curl exits 28): a refusal or any answer fails, since
+  only GitLab and its registry may answer. GitLab (`$CI_SERVER_URL`) and the
+  registry (`https://$CI_REGISTRY/v2/`) must answer. Otherwise the job stops
   before any fixture is pulled. The marker proves the rules are loaded, not
   that every line is right; the owner reads `nft list ruleset` once at setup.
 - *The job is on the dedicated daemon.* The pre-build script (below) takes
@@ -165,8 +187,8 @@ a project Owner's own note on #187 (97a) with a line reading exactly
 files (the stack and journey scripts and the scripts they source or run --
 `agent-settings.sh`, `journey.sh`, `delivered-conf.sh` -- the egress self-test,
 the fixture pull, the pin, the check and its test, and the runner's
-pre-build script) and the `e2e:poisoner`, `lint:fixture-scope`, `.dind` and
-`.gate` blocks of `.gitlab-ci.yml`, reads the project's members from the API,
+pre-build script) and the `e2e:poisoner`, `build:isolated-images`,
+`lint:fixture-scope`, `.dind`, `.dind_isolated` and `.gate` blocks of `.gitlab-ci.yml`, reads the project's members from the API,
 and fails the pipeline unless an author with access level 50 wrote that line.
 No user id is kept in the repository. Agents post as Claude, so none can
 approve a scope change. The check reads #187 and the members with a read-only

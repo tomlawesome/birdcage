@@ -9,8 +9,8 @@ The fingerprint is a sha256 over whole files (scripts/e2e/poisoner-stack.sh,
 poisoner.sh, egress-selftest.sh, fixture-pull.sh, agent-settings.sh, journey.sh
 and delivered-conf.sh, scripts/runner/responder-isolated-pre-build.sh, the pin,
 this script and responder-constraints.test.sh) and the .gitlab-ci.yml top-level keys
-e2e:poisoner, lint:fixture-scope, .dind, .dind_isolated, .gate, .dind_ready and
-include, plus the pipeline-wide default, variables and workflow (default and
+e2e:poisoner, build:isolated-images, lint:fixture-scope, .dind, .dind_isolated,
+.gate, .dind_ready and include, plus the pipeline-wide default, variables and workflow (default and
 workflow hash as null when absent; variables must exist). The YAML is read with
 a strict parser (a duplicate or non-string key anywhere, an unknown tag, a
 missing key, a parse error, or in a hashed mapping a << that follows a key or
@@ -55,7 +55,7 @@ FILES = (
     "scripts/runner/responder-isolated-pre-build.sh",
 )
 CI = ".gitlab-ci.yml"
-BLOCKS = ("e2e:poisoner", "lint:fixture-scope", ".dind", ".dind_isolated", ".gate", ".dind_ready", "include")
+BLOCKS = ("e2e:poisoner", "build:isolated-images", "lint:fixture-scope", ".dind", ".dind_isolated", ".gate", ".dind_ready", "include")
 # Pipeline-wide keys: each can change what a job runs (BASH_ENV, hooks, rule
 # variables). default and workflow may be absent (hashed as null); variables
 # must be there.
