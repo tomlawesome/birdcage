@@ -5,11 +5,18 @@
 # a job or pipeline variable (those outrank GitLab's predefined ones).
 #
 # Interface this suite fixes (the builder implements it):
-#   /bin/sh responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> [--no-apk] [-- <check args>...]
+#   /bin/sh responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--no-apk] [--proc-dir D] [-- <check args>...]
 #     <mount-dir>   holds responder-scope-check.py and the token file `token`
 #     <api-base>    e.g. https://gitlab.example.test/api/v4; the notes URL is
 #                   <api-base>/projects/<id>/issues/187/notes, the members URL
 #                   <api-base>/projects/<id>/members/all
+#     <uid>         the dedicated user's host UID (decision 103a, #187). The job
+#                   container's /proc/self/uid_map and gid_map must each START
+#                   with exactly `0 <uid> 1` (whitespace normalised): container
+#                   root is that one host user and no more. Refused when the
+#                   argument is missing or not a number, or a map is missing,
+#                   empty or unreadable.
+#     --proc-dir D  read uid_map and gid_map from D instead of /proc/self (tests only)
 #     --no-apk      skip installing python3 and py3-yaml (the test host has no apk)
 #     --            everything after it is passed to the check after
 #                   `check --root "$PWD"` instead of the two API URLs
@@ -50,6 +57,8 @@ approve() { # approve <dir> <notes-file>: a note by an Owner approving <dir>'s f
   printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$(fpof "$1")" > "$2"
 }
 
+RUNUID=4711
+mkdir -p "$work/proc-ok"; printf '         0       %s          1\n' "$RUNUID" > "$work/proc-ok/uid_map"; cp "$work/proc-ok/uid_map" "$work/proc-ok/gid_map"
 mkdir -p "$work/mount" "$work/evil-mount" "$work/stubs" "$work/other-token"
 cp "$check_py" "$work/mount/responder-scope-check.py"
 printf 'glpat-example-not-a-token\n' > "$work/mount/token"
@@ -99,8 +108,8 @@ pre() {
   ( cd "$dir" && env -i PATH=/usr/bin:/bin HOME="$work" "${envs[@]}" timeout 60 /bin/sh "$tool" "$@" ) >"$work/out" 2>"$work/err"
 }
 nrequests() { grep -c '^[A-Z]' "$work/requests"; }
-HF=("$work/mount" "$HONEST_API" 51 --no-apk -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json")
-HU=("$work/mount" "$HONEST_API" 51 --no-apk)
+HF=("$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json")
+HU=("$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok")
 
 # control: an honest, approved tree passes (so the refusals below are for the right reason)
 pre "$work/approved" -- "${HF[@]}"; rc=$?
@@ -127,7 +136,7 @@ sweep "http_proxy, https_proxy, no_proxy at the fake server" url http_proxy="htt
 
 # 2. a proxy in the environment never sees the token.
 for mode in url file; do
-  pre "$work/tree" http_proxy="http://$fake" https_proxy="http://$fake" HTTP_PROXY="http://$fake" HTTPS_PROXY="http://$fake" -- "$work/mount" "$HONEST_API" 51 --no-apk
+  pre "$work/tree" http_proxy="http://$fake" https_proxy="http://$fake" HTTP_PROXY="http://$fake" HTTPS_PROXY="http://$fake" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok"
   check "with http(s)_proxy at the fake server, no PRIVATE-TOKEN header ever arrives there" \
     "$(tf bash -c '! grep -qi "private-token" "$1"' _ "$work/requests")" "requests: $(tr '\n' ' ' < "$work/requests")"
   break
@@ -138,7 +147,7 @@ pre "$work/tree" CI_PROJECT_DIR="$work/approved" -- "${HF[@]}"; rc=$?
 check "CI_PROJECT_DIR naming an approved tree while \$PWD is unapproved: exit 1" "$(tf [ $rc -eq 1 ])" "rc $rc"
 mktree "$work/nogit" nogit
 approve "$work/nogit" "$work/notes-nogit.json"
-pre "$work/nogit" -- "$work/mount" "$HONEST_API" 51 --no-apk -- --notes-file "$work/notes-nogit.json" --members-file "$work/members.json"; rc=$?
+pre "$work/nogit" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-nogit.json" --members-file "$work/members.json"; rc=$?
 check "an approved \$PWD without .git: exit 1" "$(tf [ $rc -eq 1 ])" "rc $rc: $(head -c 200 "$work/err")"
 
 # 4. the tag rule, each on an otherwise approved tree.
@@ -154,7 +163,7 @@ exec(code, ns)
 open(p, "w").write(ns["t"])
 PY
   approve "$d" "$work/notes-tag.json"
-  pre "$d" -- "$work/mount" "$HONEST_API" 51 --no-apk -- --notes-file "$work/notes-tag.json" --members-file "$work/members.json"; rc=$?
+  pre "$d" -- "$work/mount" "$HONEST_API" 51 "$RUNUID" --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-tag.json" --members-file "$work/members.json"; rc=$?
   check "tag rule: $1" "$(tf [ $rc -eq "$3" ])" "rc $rc (want $3): $(head -c 250 "$work/err")"
   if [ -n "${4:-}" ]; then
     check "tag rule: $1 -- the message names the rule" "$(tf bash -c 'grep -qi "$1" "$2" "$3"' _ "$4" "$work/err" "$work/out")" "stderr: $(head -c 250 "$work/err")"
@@ -174,6 +183,55 @@ for jn in build:images e2e:poisoner some-other-job; do
 done
 pre "$work/approved" -- "${HF[@]}"; rc=$?
 check "CI_JOB_NAME unset on an honest approved tree exits 0" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 200 "$work/err")"
+
+# 6. the rootless proof (#187, 103a): uid_map and gid_map must start with `0 <uid> 1`.
+mkproc() { # mkproc <name> <uid_map text> <gid_map text>
+  mkdir -p "$work/proc-$1"; printf '%b' "$2" > "$work/proc-$1/uid_map"; printf '%b' "$3" > "$work/proc-$1/gid_map"
+}
+uidcase() { # uidcase <label> <want-exit> <uid-arg|-> <proc-name> : honest tree, file mode
+  local label="$1" want="$2" uid="$3" proc="$4" args
+  args=("$work/mount" "$HONEST_API" 51)
+  [ "$uid" = - ] || args+=("$uid")
+  args+=(--no-apk --proc-dir "$work/proc-$proc" -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json")
+  pre "$work/approved" -- "${args[@]}"; rc=$?
+  check "uid proof: $label exits $want" "$(tf [ $rc -eq "$want" ])" "rc $rc: $(head -c 200 "$work/err")"
+}
+mkproc ok '0 4711 1\n' '0 4711 1\n'
+mkproc spaces '  0\t 4711   1  \n' '0   4711\t1\n'
+mkproc shared '0 100000 65536\n' '0 100000 65536\n'
+mkproc hostroot '0 0 4294967295\n' '0 0 4294967295\n'
+mkproc otheruid '0 4712 1\n' '0 4711 1\n'
+mkproc wider '0 4711 2\n' '0 4711 1\n'
+mkproc empty '' ''
+mkproc gidbad '0 4711 1\n' '0 100000 65536\n'
+mkproc gidroot '0 4711 1\n' '0 0 4294967295\n'
+mkproc gidempty '0 4711 1\n' ''
+mkproc second '0 4711 1\n1 100000 65536\n' '0 4711 1\n'
+mkdir -p "$work/proc-unreadable-uid" "$work/proc-unreadable-gid"
+printf '0 4711 1\n' > "$work/proc-unreadable-gid/uid_map"
+printf '0 4711 1\n' > "$work/proc-unreadable-uid/gid_map"
+uidcase "the honest map" 0 4711 ok
+uidcase "whitespace-normalised maps" 0 4711 spaces
+uidcase "a second line after a correct first line is ignored" 0 4711 second
+uidcase "a shared-daemon style map (0 100000 65536)" 1 4711 shared
+uidcase "the host's own root map (0 0 4294967295)" 1 4711 hostroot
+uidcase "a uid_map naming another UID" 1 4711 otheruid
+uidcase "a uid_map with a range wider than 1" 1 4711 wider
+uidcase "empty maps" 1 4711 empty
+uidcase "a missing gid_map (unreadable)" 1 4711 unreadable-gid
+uidcase "a missing uid_map (unreadable)" 1 4711 unreadable-uid
+uidcase "a good uid_map with a shared-daemon gid_map" 1 4711 gidbad
+uidcase "a good uid_map with a host-root gid_map (0 0 4294967295)" 1 4711 gidroot
+uidcase "a good uid_map with an empty gid_map" 1 4711 gidempty
+uidcase "the UID argument missing" 1 - ok
+uidcase "a non-numeric UID argument" 1 root ok
+uidcase "a negative UID argument" 1 -1 ok
+uidcase "an empty UID argument" 1 "" ok
+uidcase "a UID argument that differs from the map" 1 4712 ok
+pre "$work/approved" -- "$work/mount" "$HONEST_API" 51 4711 --no-apk -- --notes-file "$work/notes-approved.json" --members-file "$work/members.json"; rc=$?
+check "uid proof: without --proc-dir the real /proc/self maps are read (and do not say 0 4711 1 here): exits 1" "$(tf [ $rc -eq 1 ])" "rc $rc: $(head -c 200 "$work/err")"
+pre "$work/tree" -- "$work/mount" "$HONEST_API" 51 4711 --no-apk --proc-dir "$work/proc-ok" -- --notes-file "$work/notes-none.json" --members-file "$work/members.json"; rc=$?
+check "uid proof: honest maps do not bypass the scope check (unapproved tree exits 1)" "$(tf [ $rc -eq 1 ])" "rc $rc"
 
 echo "responder-isolated-pre-build.test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -961,5 +961,53 @@ refused "an empty scripts/responder-scope-check.py" empty CI_COMMIT_BRANCH=main
 refused "a scripts/responder-scope-check.py over 1 MiB" big CI_COMMIT_BRANCH=main
 refused "an origin that cannot be fetched from" nonexistent CI_COMMIT_BRANCH=main
 
+# 9. (#187, owner decision 103a) Real Responder is an on-demand job on the
+#    protected runner; a synthetic stand-in runs in every pipeline.
+#    e2e:poisoner: manual, allow_failure, only in pipelines that reach the
+#    protected runner (batch to dev MRs; dev, preview, main pushes), still on
+#    the responder-isolated tag and .dind_isolated.
+#    e2e:poisoner-synthetic: no responder-isolated tag, not .dind_isolated,
+#    runs the poisoner journey (scripts/e2e/poisoner.sh, through
+#    poisoner-stack.sh run) in synthetic mode (E2E_POISONER_MODE=synthetic),
+#    with no fixture pull or fixture image, on the same rules as the other
+#    e2e journeys (e2e:persona).
+pz="$(python3 -I - "$ci" <<'PY'
+import json, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+def ext(j):
+    e = j.get("extends") or []
+    return [e] if isinstance(e, str) else list(e)
+def text(j):
+    return "\n".join(l for k in ("before_script", "script") for l in (j.get(k) or []) if isinstance(l, str)) + json.dumps(j.get("variables") or {})
+j = doc.get("e2e:poisoner") or {}
+rules = [r for r in (j.get("rules") or []) if isinstance(r, dict)]
+live = [r for r in rules if r.get("when") != "never"]
+print("live-rules=%s" % ("yes" if live else "no"))
+print("live-all-manual=%s" % ("yes" if live and all(r.get("when") == "manual" for r in live) else "no"))
+print("live-allow-failure=%s" % ("yes" if j.get("allow_failure") is True else "no"))
+rt = json.dumps(rules)
+print("live-protected-only=%s" % ("yes" if all(b in rt for b in ("dev", "preview", "main")) and "CI_MERGE_REQUEST_TARGET_BRANCH_NAME" in rt else "no"))
+print("live-tag=%s" % ("yes" if j.get("tags") == ["responder-isolated"] else "no"))
+print("live-isolated=%s" % ("yes" if ".dind_isolated" in ext(j) else "no"))
+z = doc.get("e2e:poisoner-synthetic")
+print("syn-exists=%s" % ("yes" if isinstance(z, dict) else "no"))
+z = z if isinstance(z, dict) else {}
+print("syn-no-tag=%s" % ("yes" if z and "responder-isolated" not in (z.get("tags") or []) else "no"))
+print("syn-not-isolated=%s" % ("yes" if z and ".dind_isolated" not in ext(z) else "no"))
+zt = text(z)
+print("syn-journey=%s" % ("yes" if "poisoner.sh" in zt or "poisoner-stack.sh run" in zt else "no"))
+print("syn-mode=%s" % ("yes" if "E2E_POISONER_MODE" in zt and "synthetic" in zt else "no"))
+print("syn-no-fixture=%s" % ("yes" if z and "fixture-pull" not in zt and "E2E_POISONER_FIXTURE_IMAGE" not in zt else "no"))
+pr = (doc.get("e2e:persona") or {}).get("rules")
+print("syn-rules-as-e2e=%s" % ("yes" if z and pr is not None and z.get("rules") == pr else "no"))
+PY
+)" || pz=""
+for k in live-rules live-all-manual live-allow-failure live-protected-only live-tag live-isolated syn-exists syn-no-tag syn-not-isolated syn-journey syn-mode syn-no-fixture syn-rules-as-e2e; do
+  check "poisoner jobs (103a): $k" "$(tf grep -qx "$k=yes" <<< "$pz")" "$(grep "^$k=" <<< "$pz" || echo "no report")"
+done
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

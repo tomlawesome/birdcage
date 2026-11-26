@@ -179,14 +179,28 @@ for f in (".gitlab-ci.yml", "scripts/responder-scope-check.py"):
         if re.search(r"owner[-_]id", line, re.I):
             flag("C8", f, n, "a hard-coded owner id")
 
+# 4b. (#187, 103a) the synthetic journey runs in every pipeline and must carry
+# no Responder code and no fixture reference: it may call poisoner-stack.sh
+# (which switches on E2E_POISONER_MODE=synthetic) but never names the fixture
+# image, its registry project, the pull script or Responder itself.
+SYN_JOB = "e2e:poisoner-synthetic"
+syn = doc.get(SYN_JOB)
+if not isinstance(syn, dict):
+    flag("C4", ".gitlab-ci.yml", 0, "no %s job" % SYN_JOB)
+else:
+    syn_text = json.dumps(syn, default=str)
+    if re.search(r"poisoner-fixture|FIXTURE_IMAGE|fixture-pull|birdcage-fixtures|responder|lgandx|DEPLOY_TOKEN", syn_text, re.I):
+        flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture or Responder" % SYN_JOB)
+    if "responder-isolated" in syn_text or ".dind_isolated" in syn_text:
+        flag("C4", ".gitlab-ci.yml", 0, "%s uses the isolated runner" % SYN_JOB)
 # 4. only e2e:poisoner references it.
 ref4 = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|agent-settings\.sh|birdcage-fixtures|responder", re.I)
 for name, j in doc.items():
-    if name in ("e2e:poisoner", SCOPE_JOB):
+    if name in ("e2e:poisoner", SCOPE_JOB, SYN_JOB):
         continue
     if ref4.search(json.dumps(j, default=str)):
         flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture" % name)
-allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
+allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/ci-config\.test\.sh|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
     if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST) or allow4.match(f) or SCOPE_CHECK.match(f):
