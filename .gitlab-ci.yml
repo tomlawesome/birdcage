@@ -252,16 +252,19 @@ workflow:
 # isolated runner cannot reach). It extends neither template, and it is not
 # on the shared `docker` runner tag.
 .dind_isolated:
-  # Every image from this project's registry, by the digests
-  # build:isolated-images recorded (#187): the Responder runner's firewall
-  # lets through only the GitLab host and its registry on 443, and the
-  # resolver. The runner pulls these two with DOCKER_AUTH_CONFIG from its own
-  # config.toml. No mirror, no insecure registry, no other registry.
+  # Both images from this project's registry, by literal digest (#187, note
+  # 71929): the Responder runner's firewall lets through only the GitLab host
+  # and its registry on 443, and the resolver. Pinned by the owner
+  # (docs/testing.md, "The trusted job image"); the same two digests are in
+  # the runner's allowed_images/allowed_services. Candidates come from
+  # build:isolated-base. The runner pulls them with DOCKER_AUTH_CONFIG from
+  # its own config.toml. No mirror, no insecure registry, no other registry.
+  # The all-zero digests are placeholders until the first candidate is pinned.
   image:
-    name: $CI_REGISTRY_IMAGE/isolated/cli@$ISOLATED_CLI_DIGEST
+    name: $CI_REGISTRY_IMAGE/isolated/cli@sha256:0000000000000000000000000000000000000000000000000000000000000000
     pull_policy: if-not-present
   services:
-    - name: $CI_REGISTRY_IMAGE/isolated/dind@$ISOLATED_DIND_DIGEST
+    - name: $CI_REGISTRY_IMAGE/isolated/dind@sha256:0000000000000000000000000000000000000000000000000000000000000000
       alias: docker
       pull_policy: if-not-present
   variables:
@@ -1496,13 +1499,13 @@ build:images:
       dotenv: release.env
     expire_in: 1 day
 
-# The images e2e:poisoner runs on (#187): the Responder runner's firewall
-# reaches only the GitLab host and its registry, so its job image, its dind
-# service and the e2e helper come from this project's registry, by digest.
-# The job image is .dind's pinned cli plus bash and curl; the dind image is
-# .dind_service's pinned one, mirrored unchanged; the helper is the layer
-# scripts/e2e/stack.sh's build_helper_image builds (keep the two lines the
-# same). Each is pushed and its digest recorded in isolated.env.
+# The helper e2e:poisoner runs inside dind (#187): the Responder runner's
+# firewall reaches only the GitLab host and its registry, so the e2e helper
+# comes from this project's registry, by the digest recorded in isolated.env.
+# It is the layer scripts/e2e/stack.sh's build_helper_image builds (keep the
+# two lines the same). It runs only inside dind, behind the firewall, and is
+# not part of the scope check's trust base, so it stays per pipeline; the job
+# image and dind are pinned in .dind_isolated (build:isolated-base).
 build:isolated-images:
   <<: *gate
   stage: test
@@ -1516,29 +1519,66 @@ build:isolated-images:
     - |
       set -eu
       echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
-      : > isolated.env
-      # push_isolated <name> <dotenv key>: push isolated-<name>:local, record its digest
-      push_isolated() {
-        tag="$CI_REGISTRY_IMAGE/isolated/$1:ci-$CI_PIPELINE_ID"
-        docker tag "isolated-$1:local" "$tag"
-        digest="$(scripts/publish-image.sh "$tag" "$(docker image inspect --format '{{.Id}}' "isolated-$1:local")")"
-        echo "$2=$digest" >> isolated.env
-      }
-      printf 'FROM %s\nRUN apk add --no-cache bash curl\n' \
-        "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144" \
-        | docker build --provenance=false --sbom=false --tag isolated-cli:local -
-      push_isolated cli ISOLATED_CLI_DIGEST
-      docker pull -q "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" >/dev/null
-      docker tag "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" isolated-dind:local
-      push_isolated dind ISOLATED_DIND_DIGEST
       printf 'FROM %s\nRUN apk add --no-cache curl openssl sqlite jq\n' "$ALPINE_IMAGE" \
         | docker build --provenance=false --sbom=false --tag isolated-helper:local -
-      push_isolated helper ISOLATED_HELPER_DIGEST
+      tag="$CI_REGISTRY_IMAGE/isolated/helper:ci-$CI_PIPELINE_ID"
+      docker tag isolated-helper:local "$tag"
+      digest="$(scripts/publish-image.sh "$tag" "$(docker image inspect --format '{{.Id}}' isolated-helper:local)")"
+      echo "ISOLATED_HELPER_DIGEST=$digest" > isolated.env
       cat isolated.env
   artifacts:
     reports:
       dotenv: isolated.env
     expire_in: 1 day
+
+# Candidates for the isolated runner's trusted job image and dind service
+# (#187, note 71929: build a candidate, then promote it by pinning its
+# digest). On demand only, on the ordinary lane: .dind's pinned docker cli
+# plus bash, curl, python3 and PyYAML (the scope check's interpreter, so the
+# pre-build script installs nothing), and .dind_service's pinned dind image,
+# mirrored. Each is pushed under a base-<pipeline> tag, outside the cleanup
+# policy's ci-.* sweep, so a pinned digest is never collected. Nothing here
+# is trusted until the owner writes the printed digests into .dind_isolated
+# and the runner's allowed_images/allowed_services and approves the new scope
+# fingerprint; that is why this block is not fingerprinted.
+build:isolated-base:
+  stage: test
+  extends: .dind
+  needs: []
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main")'
+      when: manual
+    - if: '$CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH == "main"'
+      when: manual
+  allow_failure: true
+  before_script:
+    - *dind_ready
+    # bash for scripts/publish-image.sh; docker:29-cli ships busybox ash.
+    - apk add --no-cache bash >/dev/null
+  script:
+    - |
+      set -eu
+      echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
+      : > isolated-base.env
+      # push_base <name> <key>: push isolated-<name>:local as base-<pipeline>, record its digest
+      push_base() {
+        tag="$CI_REGISTRY_IMAGE/isolated/$1:base-$CI_PIPELINE_ID"
+        docker tag "isolated-$1:local" "$tag"
+        digest="$(scripts/publish-image.sh "$tag" "$(docker image inspect --format '{{.Id}}' "isolated-$1:local")")"
+        echo "$2=$digest" | tee -a isolated-base.env
+      }
+      printf 'FROM %s\nRUN apk add --no-cache bash curl python3 py3-yaml\n' \
+        "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144" \
+        | docker build --provenance=false --sbom=false --tag isolated-cli:local -
+      push_base cli ISOLATED_CLI_DIGEST
+      docker pull -q "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" >/dev/null
+      docker tag "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" isolated-dind:local
+      push_base dind ISOLATED_DIND_DIGEST
+  artifacts:
+    paths: [isolated-base.env]
+    expire_in: 30 days
 
 test:image:birdcage:
   stage: test
@@ -2730,8 +2770,8 @@ e2e:poisoner:
   tags: [responder-isolated]
   # build:images' dotenv names the tags this job points stack.sh at
   # (#98), so the journey tests the bytes that would ship, not a second
-  # build of the same source. build:isolated-images' dotenv names this job's
-  # own image, its dind service and the helper (#187).
+  # build of the same source. build:isolated-images' dotenv names the
+  # helper only (#187); the job image and dind are pinned in .dind_isolated.
   needs:
     - job: build:images
       artifacts: true

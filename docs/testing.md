@@ -102,15 +102,40 @@ for any of them:
   pulling the job image and the dind service.
 
 Because nothing but GitLab and its registry is reachable, every image the job
-uses comes from this project's registry by digest. `build:isolated-images`
-(the ordinary lane, `build:images`' rules) pushes three and records their
-digests in a dotenv: the job image (`.dind`'s pinned docker cli plus bash and
-curl), a mirror of `.dind_service`'s pinned dind image, and the e2e helper
-(the layer `scripts/e2e/stack.sh`'s `build_helper_image` builds). The job
-runs on `.dind_isolated`, which names only the first two: no docker.io, no
-cache mirror, no insecure registry. It sets `E2E_HELPER_IMAGE_SOURCE` and
-`EGRESS_SELFTEST_IMAGE` to the helper, installs nothing, and refuses
-`E2E_BACKEND=postgres` (the Postgres image is on docker.io).
+uses comes from this project's registry by digest. The job image and the dind
+service are pinned by literal digest in `.dind_isolated` (no docker.io, no
+cache mirror, no insecure registry): they are built on demand by
+`build:isolated-base` and promoted by the owner (below). Only the e2e helper
+is per pipeline: `build:isolated-images` (the ordinary lane, `build:images`'
+rules) builds it from the layer `scripts/e2e/stack.sh`'s `build_helper_image`
+builds and records its digest in a dotenv. The helper runs only inside dind,
+behind the firewall, and is not part of the scope check's trust base. The job
+sets `E2E_HELPER_IMAGE_SOURCE` and `EGRESS_SELFTEST_IMAGE` to the helper,
+installs nothing, and refuses `E2E_BACKEND=postgres` (the Postgres image is
+on docker.io).
+
+**The trusted job image (note 71929).** The image the pre-build script and
+the scope check run in is never rebuilt per pipeline: whoever controls a
+pipeline must control nothing the check runs on. `build:isolated-base`
+(manual, ordinary lane, not fingerprinted, since its output is untrusted until
+pinned) builds a candidate: `.dind`'s pinned docker cli plus bash, curl,
+python3 and PyYAML, and a mirror of `.dind_service`'s pinned dind image. It
+pushes both under `base-<pipeline>` tags (outside the cleanup policy's `ci-.*`
+sweep, so a pinned digest is never collected) and prints
+`ISOLATED_CLI_DIGEST=` and `ISOLATED_DIND_DIGEST=` (also kept as the
+`isolated-base.env` artifact for 30 days). To promote a candidate:
+
+1. write the two digests into `.dind_isolated` (`isolated/cli@sha256:...` and
+   `isolated/dind@sha256:...`) in a merge request;
+2. the owner writes the same two into the runner's `config.toml`:
+   `allowed_images = ["<registry-host>/<project-path>/isolated/cli@sha256:<cli digest>"]`
+   and `allowed_services = ["<registry-host>/<project-path>/isolated/dind@sha256:<dind digest>"]`,
+   checks that they equal the ones in `.dind_isolated`, and approves the new
+   scope fingerprint on #187 (`.dind_isolated` is fingerprinted);
+3. if the pre-build script changed, the owner copies it to `/opt/scope-check`
+   again.
+
+Superseded `base-*` tags are deleted by hand once a new pin lands.
 
 Two runner-side proofs run on every job:
 
@@ -223,7 +248,9 @@ only the second enforces:
    mount: job and pipeline variables outrank GitLab's predefined ones
    (`CI_JOB_NAME`, `CI_API_V4_URL`, `CI_PROJECT_DIR`, `PATH`, the proxy
    variables), so it reads no input from the environment. It resets `PATH`,
-   calls `/sbin/apk` and `/usr/bin/python3` by absolute path, checks the
+   calls `/usr/bin/python3` by absolute path and installs nothing (no package
+   mirror is reachable; python3 and PyYAML are the pinned image's own, and a
+   job image without them is refused by name), checks the
    current directory (which must hold `.git`), and runs the fixed copy under
    `env -i` with only `PATH` and the token file. The job name is not a gate;
    the check always runs, and it also applies the tag rule to the checkout's
@@ -232,9 +259,10 @@ only the second enforces:
    `e2e:poisoner` lacks it, when an `include:` entry is anything but a file
    from `ai/agent-infra` pinned to a full commit sha, or when `GIT_STRATEGY`
    or `GIT_CHECKOUT` is set anywhere in the file (any `variables:` block,
-   rules, workflow rules or a matrix). The owner pins the job image by
-   digest in `config.toml`'s `allowed_images`, so the shell, apk and python3
-   it runs are that image's own. Nothing in the repository can change the
+   rules, workflow rules or a matrix). The owner pins the job image and the
+   dind service by the digests in `.dind_isolated`, in `config.toml`'s
+   `allowed_images` and `allowed_services`, so the shell and python3 it runs
+   are that image's own. Nothing in the repository can change the
    fixed copy. **Whenever the check or the pre-build script changes, the
    owner copies the files to `/opt/scope-check` on the runner again**; until
    then the runner refuses `e2e:poisoner`. The runner layer is installed

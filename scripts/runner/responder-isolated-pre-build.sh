@@ -15,7 +15,7 @@
 # It trusts only config.toml and the read-only mount. Job and pipeline
 # variables outrank GitLab's predefined ones (CI_JOB_NAME, CI_API_V4_URL,
 # CI_PROJECT_ID, CI_PROJECT_DIR, PATH, http(s)_proxy...), so it reads no input
-# from the environment: PATH is reset first, apk and python3 are called by
+# from the environment: PATH is reset first, python3 is called by
 # absolute path, the check runs under `env -i` with only PATH and the token
 # file, and the tree is the current directory, which must hold .git.
 # CI_JOB_NAME appears only in a refusal message, never as a gate: the check
@@ -32,12 +32,11 @@
 # (`0 100000 65536`) or the host's own root (`0 0 4294967295`) is refused, as
 # is a missing, empty or unreadable map. It fails closed.
 #
-#   /bin/sh responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--no-apk] [--proc-dir D] [-- <check args>...]
+#   /bin/sh responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--proc-dir D] [-- <check args>...]
 #     <mount-dir>  holds responder-scope-check.py and the token file `token`
 #     <api-base>   the GitLab API, e.g. https://gitlab.example.test/api/v4
 #     <project-id> the project's numeric id
 #     <uid>        the dedicated user's host UID
-#     --no-apk     skip installing python3 and py3-yaml (test hosts have no apk)
 #     --proc-dir D read uid_map and gid_map from D, not /proc/self (tests only)
 #     --           pass the rest to the check after `check --root <tree>`
 #                  instead of the notes and members URLs (tests only; refused
@@ -63,8 +62,10 @@
 #     `meta skuid <uid>`, letting through <gitlab-host> on 443, <registry-host>
 #     on 443 and the host's DNS resolver, and dropping everything else (the
 #     owner writes in both host names; neither is in the repository);
-#   - pin the job image by digest in `allowed_images`, so the /bin/sh,
-#     /sbin/apk and /usr/bin/python3 this runs are the image's own;
+#   - pin the job image and the dind service by the digests written in
+#     .dind_isolated, in `allowed_images` and `allowed_services`; /bin/sh,
+#     python3 and PyYAML are that image's own, and nothing is installed (no
+#     package mirror is reachable);
 #   - set disable_cache = true (a precondition): with the build cache on, a
 #     job with GIT_STRATEGY none from a pipeline variable would find the
 #     previous, approved checkout on disk and pass the check over that old
@@ -82,13 +83,11 @@ set -eu
 
 fail() { echo "responder-isolated-pre-build: refusing job '${CI_JOB_NAME:-<unset>}': $1" >&2; exit 1; }
 
-usage="usage: responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--no-apk] [--proc-dir D] [-- <check args>...]"
+usage="usage: responder-isolated-pre-build.sh <mount-dir> <api-base> <project-id> <uid> [--proc-dir D] [-- <check args>...]"
 [ "$#" -ge 4 ] || fail "$usage"
 mount="$1" api="$2" project="$3" uid="$4"
 shift 4
 case "$uid" in ''|*[!0-9]*) fail "the UID '$uid' is not a number ($usage)" ;; esac
-apk=1
-if [ "${1:-}" = "--no-apk" ]; then apk=0; shift; fi
 proc=/proc/self
 if [ "${1:-}" = "--proc-dir" ]; then
   [ "$#" -ge 2 ] || fail "--proc-dir needs a directory"
@@ -123,10 +122,10 @@ done
 tree="$(pwd -P)"
 [ -e "$tree/.git" ] || fail "$tree holds no .git, so it is not the job's checkout"
 
-if [ "$apk" = 1 ]; then
-  env -i PATH="$PATH" /sbin/apk add --no-cache python3 py3-yaml >/dev/null \
-    || fail "could not install python3 and py3-yaml"
-fi
+# The interpreter is the pinned image's own; a wrong image fails readably.
+[ -x /usr/bin/python3 ] || fail "the job image has no /usr/bin/python3: it is not the pinned isolated/cli image"
+env -i PATH="$PATH" /usr/bin/python3 -I -c 'import yaml' 2>/dev/null \
+  || fail "the job image's python3 has no PyYAML: it is not the pinned isolated/cli image"
 
 if [ "$files" = 1 ]; then
   exec env -i PATH="$PATH" RESPONDER_SCOPE_TOKEN="$mount/token" /usr/bin/python3 -I "$mount/responder-scope-check.py" \
