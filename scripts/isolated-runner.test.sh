@@ -340,5 +340,69 @@ check "fixture-pull.sh never mentions the job token or the registry password" \
 check "fixture-pull.sh passes the token only through --password-stdin" \
   "$(tf bash -c '[ -f "$1" ] && grep -q -- "--password-stdin" "$1" && ! grep -qE -- "(-p|--password)[ =]" "$1"' _ "$pull")" "no --password-stdin, or a --password argument"
 
+# ---- 3b. the egress self-test, registry-only runner (#187, owner 2026-11-26) ------------------------
+# The runner's firewall allows only GitLab, its registry and the resolver. The
+# self-test must pass ONLY when: the marker 192.0.2.1:80 is refused at once; a
+# second documentation address (RFC 5737, not the marker) on 443 is DROPPED
+# (curl exits 28, timed out: a refusal or any answer fails, because something
+# would then be answering for an address that must go nowhere); and both the
+# server ($CI_SERVER_URL) and the registry ($CI_REGISTRY) answer. Each of
+# marker and drop address is exercised in the four outcomes reject / drop /
+# answer / other failure; and a registry that does not answer must fail. All of
+# it in the shell and in dind. The stubs below print real curl 8.x wording.
+mkdir -p "$work/rbin"
+cat > "$work/rbin/probe" <<'STUB'
+#!/usr/bin/env bash
+# probe <args of a curl command line>: behaves per the STUB_* mode of the address in it
+args="$*"
+printf '%s\n' "$args" >> "$STUB_LOG"
+mode=ok
+case "$args" in
+  *192.0.2.1[/:\ ]*|*192.0.2.1) mode="${STUB_MARK:-reject}"; addr=192.0.2.1; port=80 ;;
+  *registry.example.test*) mode="${STUB_REG:-ok}"; addr=registry.example.test; port=443 ;;
+  *gitlab.example.test*) mode="${STUB_SRV:-ok}"; addr=gitlab.example.test; port=443 ;;
+  *192.0.2.[2-9]*|*198.51.100.*|*203.0.113.*)
+    mode="${STUB_DROP:-timeout}"; addr="$(grep -oE '(192\.0\.2\.[2-9]|198\.51\.100\.[0-9]+|203\.0\.113\.[0-9]+)' <<< "$args" | head -1)"; port=443 ;;
+  *) mode=ok ;;
+esac
+case "$mode" in
+  reject)  printf '* connect to %s port %s from 192.0.2.99 port 40000 failed: Connection refused\ncurl: (7) Failed to connect to %s port %s after 0 ms: Could not connect to server\n' "$addr" "$port" "$addr" "$port" >&2; exit 7 ;;
+  timeout) printf '* connect to %s port %s failed: Connection timed out\ncurl: (28) Failed to connect to %s port %s after 3001 ms: Timeout was reached\n' "$addr" "$port" "$addr" "$port" >&2; exit 28 ;;
+  answer|ok) exit 0 ;;
+  other)   printf 'curl: (6) Could not resolve host: %s\n' "$addr" >&2; exit 6 ;;
+esac
+exit 0
+STUB
+printf '#!/usr/bin/env bash\nexec "$(dirname "$0")/probe" "$@"\n' > "$work/rbin/curl"
+printf '#!/usr/bin/env bash\n[ "$1" = run ] || exit 0\nexec "$(dirname "$0")/probe" "$@"\n' > "$work/rbin/docker"
+chmod +x "$work/rbin/probe" "$work/rbin/curl" "$work/rbin/docker"
+rst() { # rst [VAR=val...]
+  : > "$work/rlog"
+  env -i PATH="$work/rbin:/usr/bin:/bin" HOME="$work" STUB_LOG="$work/rlog" CI_SERVER_URL="https://gitlab.example.test" CI_REGISTRY="registry.example.test" \
+    EGRESS_SELFTEST_IMAGE="$PROBE_REF" "$@" timeout 30 bash "$self" >"$work/reout" 2>"$work/reerr"
+}
+if [ -f "$self" ]; then
+  rst; rc=$?
+  check "registry-only: marker refused, a second documentation address dropped, server and registry answering: passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 250 "$work/reerr")"
+  check "...it probed the marker, a second documentation address, the server and the registry" \
+    "$(tf bash -c 'grep -q "192\.0\.2\.1" "$1" && grep -qE "(192\.0\.2\.[2-9]|198\.51\.100\.|203\.0\.113\.)" "$1" && grep -q "gitlab\.example\.test" "$1" && grep -q "registry\.example\.test" "$1"' _ "$work/rlog")" "calls: $(tr '\n' ';' < "$work/rlog")"
+  check "...the drop address is probed on 443" "$(tf bash -c 'grep -E "(192\.0\.2\.[2-9]|198\.51\.100\.|203\.0\.113\.)" "$1" | grep -q 443' _ "$work/rlog")" "calls: $(tr '\n' ';' < "$work/rlog")"
+  for outcome in timeout answer other; do
+    rst STUB_MARK="$outcome"; rc=$?
+    check "registry-only: a marker that gives '$outcome' instead of a refusal fails" "$(tf [ $rc -ne 0 ])" "passed"
+  done
+  for outcome in reject answer other; do
+    rst STUB_DROP="$outcome"; rc=$?
+    check "registry-only: a second documentation address that gives '$outcome' instead of a drop fails" "$(tf [ $rc -ne 0 ])" "passed"
+  done
+  rst STUB_REG=other; rc=$?
+  check "registry-only: a registry that does not answer fails" "$(tf [ $rc -ne 0 ])" "passed"
+  check "...and says so (names the registry)" "$(tf bash -c 'grep -qi registry "$1" "$2"' _ "$work/reerr" "$work/reout")" "stderr: $(head -c 200 "$work/reerr")"
+  rst STUB_SRV=other; rc=$?
+  check "registry-only: a server that does not answer fails" "$(tf [ $rc -ne 0 ])" "passed"
+  rst CI_REGISTRY=; rc=$?
+  check "registry-only: an empty CI_REGISTRY fails (no registry to prove)" "$(tf [ $rc -ne 0 ])" "passed"
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

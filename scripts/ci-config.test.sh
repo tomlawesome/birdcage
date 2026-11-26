@@ -1009,5 +1009,54 @@ for k in live-rules live-all-manual live-allow-failure live-protected-only live-
   check "poisoner jobs (103a): $k" "$(tf grep -qx "$k=yes" <<< "$pz")" "$(grep "^$k=" <<< "$pz" || echo "no report")"
 done
 
+# 10. (#187, owner 2026-11-26) The Responder runner reaches GitLab and its
+#     registry only, so e2e:poisoner gets every image from the project
+#     registry by digest: .dind_isolated names no docker.io, CI_IMAGE_CACHE_*,
+#     --registry-mirror or --insecure-registry and takes its images from
+#     $CI_REGISTRY_IMAGE; build:isolated-images (ordinary lane, build:images'
+#     rules, a dotenv artifact) builds the job image, the dind mirror and the
+#     e2e helper; e2e:poisoner needs it, has no `apk add`, takes
+#     E2E_HELPER_IMAGE_SOURCE and EGRESS_SELFTEST_IMAGE from the dotenv, and
+#     refuses E2E_BACKEND=postgres.
+ei="$(python3 -I - "$ci" <<'PY'
+import json, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+def ext(j):
+    e = j.get("extends") or []
+    return [e] if isinstance(e, str) else list(e)
+def text(j):
+    return "\n".join(l for k in ("before_script", "script", "after_script") for l in (j.get(k) or []) if isinstance(l, str))
+def yn(name, ok): print("%s=%s" % (name, "yes" if ok else "no"))
+d = json.dumps(doc.get(".dind_isolated") or {})
+yn("tpl-no-docker-io", d != "{}" and "docker.io" not in d)
+yn("tpl-no-image-cache", "CI_IMAGE_CACHE" not in d)
+yn("tpl-no-registry-mirror", "registry-mirror" not in d)
+yn("tpl-no-insecure-registry", "insecure-registry" not in d)
+yn("tpl-from-project-registry", "CI_REGISTRY_IMAGE" in d)
+b = doc.get("build:isolated-images")
+yn("build-exists", isinstance(b, dict))
+b = b if isinstance(b, dict) else {}
+yn("build-ordinary-lane", bool(b) and ".dind_isolated" not in ext(b) and "responder-isolated" not in (b.get("tags") or []))
+yn("build-rules-as-build-images", bool(b) and b.get("rules") is not None and b.get("rules") == (doc.get("build:images") or {}).get("rules"))
+yn("build-dotenv", bool(b) and "dotenv" in ((b.get("artifacts") or {}).get("reports") or {}))
+bt = text(b) + json.dumps(b.get("variables") or {})
+yn("build-three-images", bool(b) and bt.count("push") >= 3 and "dind" in bt and "helper" in bt.lower())
+e = doc.get("e2e:poisoner") or {}
+needs = [(n.get("job") if isinstance(n, dict) else n) for n in (e.get("needs") or [])]
+yn("poisoner-needs-build", "build:isolated-images" in needs)
+yn("poisoner-no-apk-add", "apk add" not in text(e))
+v = e.get("variables") or {}
+yn("poisoner-helper-source-from-dotenv", "$" in str(v.get("E2E_HELPER_IMAGE_SOURCE", "")))
+yn("poisoner-selftest-image-from-dotenv", "$" in str(v.get("EGRESS_SELFTEST_IMAGE", "")))
+yn("poisoner-refuses-postgres", "E2E_BACKEND" in text(e) and "postgres" in text(e))
+PY
+)" || ei=""
+for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-three-images poisoner-needs-build poisoner-no-apk-add poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
+  check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
+done
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -179,6 +179,16 @@ for f in (".gitlab-ci.yml", "scripts/responder-scope-check.py"):
         if re.search(r"owner[-_]id", line, re.I):
             flag("C8", f, n, "a hard-coded owner id")
 
+# 4c. (#187, registry-only runner) the isolated template reaches nothing but
+# the project registry: no mirror, no insecure-registry flag, no docker.io.
+tpl_text = json.dumps(doc.get(".dind_isolated") or {}, default=str)
+if not (doc.get(".dind_isolated") or {}):
+    flag("C4", ".gitlab-ci.yml", 0, "no .dind_isolated template")
+for bad in ("registry-mirror", "insecure-registry", "docker.io", "CI_IMAGE_CACHE"):
+    if bad in tpl_text:
+        flag("C4", ".gitlab-ci.yml", 0, ".dind_isolated names %s" % bad)
+if "CI_REGISTRY_IMAGE" not in tpl_text:
+    flag("C4", ".gitlab-ci.yml", 0, ".dind_isolated does not take its images from $CI_REGISTRY_IMAGE")
 # 4b. (#187, 103a) the synthetic journey runs in every pipeline and must carry
 # no Responder code and no fixture reference: it may call poisoner-stack.sh
 # (which switches on E2E_POISONER_MODE=synthetic) but never names the fixture

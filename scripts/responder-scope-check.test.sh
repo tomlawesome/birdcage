@@ -133,6 +133,7 @@ rm -rf "$work/m-colzero2"; cp -a "$work/colzero" "$work/m-colzero2"
 sed -i '/^e2e:poisoner:/,/^[^ #]/ s|^    E2E_POISONER_FIXTURE_IMAGE: .*|    E2E_POISONER_FIXTURE_IMAGE: other:pinned|' "$work/m-colzero2/.gitlab-ci.yml"
 check "a column-0 comment inside the e2e:poisoner job does not end the block" \
   "$(tf bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" = "$3" ] && [ "$2" != "$3" ]' _ "$FZ" "$(fp "$work/m-colzero2")" "$F0")" "a comment-only edit must leave the fingerprint at F0 and an edit after it must move it"
+moved "the build:isolated-images block (#187)" "$(mutate bisol .gitlab-ci.yml '/^build:isolated-images:/,/^[^ #]/ s|stage: test|stage: build|')"
 moved "the .dind_ready block" "$(mutate dindready .gitlab-ci.yml '/^\.dind_ready:/,/^[^ #]/ s|seq 1 60|seq 1 61|')"
 # A duplicate key cannot hide a change: the last one wins in YAML, so the check refuses.
 dup() { # dup <name> <text...>: base tree with text appended to .gitlab-ci.yml
