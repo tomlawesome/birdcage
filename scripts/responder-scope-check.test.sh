@@ -12,11 +12,12 @@
 #         scripts/testdata/responder-pin.txt, scripts/responder-scope-check.py,
 #         scripts/responder-constraints.test.sh, scripts/e2e/egress-selftest.sh and
 #         scripts/e2e/fixture-pull.sh (every byte), and the
-#         .gitlab-ci.yml blocks for e2e:poisoner, lint:fixture-scope, .dind
-#         and .gate (every line, comments included). A block ends at the next
-#         top-level key -- a column-0 comment inside it does not end it. Any
-#         one-byte change to a covered file or block changes the fingerprint;
-#         a change to any other block does not. A missing covered file or
+#         .gitlab-ci.yml keys e2e:poisoner, lint:fixture-scope, .dind,
+#         .dind_isolated, .gate, .dind_ready and include (round 3 onward: parsed
+#         values, so comments and spelling do not count; round 4 adds default,
+#         variables and workflow). Any one-byte change to a covered file, or a
+#         change of meaning in a covered key, changes the fingerprint; a change
+#         to any other key does not. A missing covered file or
 #         block exits non-zero.
 #   responder-scope-check.py check --root DIR --notes-file N.json --members-file M.json
 #       exit 0 only if some note in N (GitLab notes list) was written by a
@@ -29,7 +30,7 @@
 #       live mode: token from the file named by $RESPONDER_SCOPE_TOKEN. No
 #       token, an empty token, any HTTP or network error, a non-list reply or
 #       a reply over 1 MiB (either URL) all exit non-zero (fail closed).
-#   Round 2: `.dind_ready` is a fifth hashed block. A hashed key that appears
+#   Round 2: `.dind_ready` is a hashed block too. A hashed key that appears
 #   more than once in .gitlab-ci.yml (quoted or not: e2e:poisoner,
 #   "e2e:poisoner" and 'e2e:poisoner' are one key) makes `fingerprint` and
 #   `check` exit non-zero. With GITLAB_CI=true, `check` refuses --notes-file
@@ -148,7 +149,7 @@ done
 dup "unhashed" '.higher_bar:'$'\n  rules: []'
 check "a second unhashed key makes the fingerprint fail (duplicates are refused anywhere)" "$(tf fails fpq "$work/d-unhashed")" "still printed a fingerprint"
 # Other blocks do not matter.
-stays "a block outside the four" "$(mutate other .gitlab-ci.yml '/^\.higher_bar:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"
+stays "a block outside the hashed keys" "$(mutate other .gitlab-ci.yml '/^\.higher_bar:/,/^[^ #]/ s|- if: \$CI_COMMIT_BRANCH == "preview"|- if: $CI_COMMIT_BRANCH == "previewx"|')"
 rm -rf "$work/unrelated"; cp -a "$base" "$work/unrelated"
 printf '\nunrelated:job:\n  script:\n    - echo hi\n' >> "$work/unrelated/.gitlab-ci.yml"
 stays "another job" "$(fp "$work/unrelated")"
@@ -198,7 +199,7 @@ printf 'just a string\n' > "$work/notmap/.gitlab-ci.yml"
 check "a document that is a scalar makes the fingerprint fail" "$(tf fails fpq "$work/notmap")" "still printed a fingerprint"
 : > "$work/notmap/.gitlab-ci.yml"
 check "an empty document makes the fingerprint fail" "$(tf fails fpq "$work/notmap")" "still printed a fingerprint"
-# a missing hashed key, every one of the six (include too): rename the key
+# a missing hashed key, every one of the seven (include too): rename the key
 for k in 'e2e:poisoner' 'lint:fixture-scope' '.dind' '.dind_isolated' '.gate' '.dind_ready' 'include'; do
   rm -rf "$work/nokey"; cp -a "$base" "$work/nokey"
   python3 - "$work/nokey/.gitlab-ci.yml" "$k" <<'PY'

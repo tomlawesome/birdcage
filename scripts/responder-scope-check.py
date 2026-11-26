@@ -5,13 +5,17 @@
   responder-scope-check.py check --root DIR --notes-file N.json --members-file M.json
   responder-scope-check.py check --root DIR --api-url URL --members-url URL
 
-The fingerprint is a sha256 over whole files (poisoner-stack.sh, poisoner.sh,
-the pin, this script and responder-constraints.test.sh) and the .gitlab-ci.yml
-top-level keys e2e:poisoner, lint:fixture-scope, .dind, .gate, .dind_ready and
-include, read with a strict YAML parser (a duplicate or non-string key anywhere,
-an unknown tag, a missing key or a parse error is refused) and hashed as sorted
-JSON of what they mean, with the templates they extend and the local
-`!reference` targets they use. Comments and spelling do not count.
+The fingerprint is a sha256 over whole files (scripts/e2e/poisoner-stack.sh,
+poisoner.sh, egress-selftest.sh and fixture-pull.sh, the pin, this script and
+responder-constraints.test.sh) and the .gitlab-ci.yml top-level keys
+e2e:poisoner, lint:fixture-scope, .dind, .dind_isolated, .gate, .dind_ready and
+include, plus the pipeline-wide default, variables and workflow (default and
+workflow hash as null when absent; variables must exist). The YAML is read with
+a strict parser (a duplicate or non-string key anywhere, an unknown tag, a
+missing key, a parse error, or in a hashed mapping a << that follows a key or
+brings one already set, is refused) and hashed as sorted JSON of what it
+means, with the templates the blocks extend and the local `!reference` targets
+they use. Comments and spelling do not count.
 
 `check` passes only when a note on the issue carries a line reading exactly
 `Approve responder scope <fingerprint>`, written by a user whose id is in the

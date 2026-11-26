@@ -23,7 +23,7 @@
 #   3. scripts/e2e/egress-selftest.sh (no arguments; needs CI_SERVER_URL and
 #      EGRESS_SELFTEST_IMAGE, a digest-pinned reference: `@sha256:<64 hex>`,
 #      else it fails). Revised policy (runner design 2): the boundary drops
-#      private ranges, and 192.0.2.1:80 is rejected at once ("no route").
+#      private ranges, and 192.0.2.1:80 is rejected at once with a TCP reset ("Connection refused").
 #      It checks twice, in the job shell and inside dind:
 #      - local: `curl -sS --noproxy '*' --max-time 3 http://192.0.2.1/` must
 #        exit 7 AND its stderr (captured, 2>&1) must say "Connection refused"
