@@ -254,7 +254,7 @@ docker run -d --name smb-lure --restart unless-stopped \
   smb-lure:latest
 ```
 
-Port 445 then sits on the canary's own address beside telnet, ssh and
+Port 445 then sits on the canary's own address beside ftp, ssh and
 http: one enrolment, one address, and a machine offering all four *is* a
 small NAS. The lure publishes no port of its own.
 
@@ -484,8 +484,9 @@ the canary flip from **pending** to registered; from then on it's an
 ordinary canary, subject to the daily schedule like any other.
 
 The SMB lure and SNMP are on that list too, once the agent's heartbeat
-reports them (#243), because neither port is in the profile list. SNMP is
-marked like tftp and sip: the marker rides in the community string. SMB
+reports them (#243): SNMP is not in the persona port list, and 445 is there
+only as the SMB lure, which is checked separately. SNMP is marked: the
+marker rides in the community string. SMB
 is a reachability check: the agent sends one SMB2 NEGOTIATE to the lure
 on 445, needs a reply starting `\xfeSMB`, and reports "reachable" itself;
 a lure that does not answer reports nothing, so the run fails and the

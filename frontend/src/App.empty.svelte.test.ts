@@ -57,6 +57,17 @@ describe('the empty install (#168 S3): nothing enrolled', () => {
     expect(band.querySelectorAll('path, rect, circle')).toHaveLength(0)
   })
 
+  it('shows an enrol command the Go side accepts: --address is required for a honeypot (#258 PF2-F1)', async () => {
+    stub('empty')
+    render(App)
+    await screen.findByRole('img', { name: /The trace/ })
+    const enrol = Array.from(document.querySelectorAll('code'))
+      .map((c) => c.textContent ?? '')
+      .find((t) => t.includes('birdcage agent enrol'))
+    expect(enrol).toBeTruthy()
+    expect(enrol).toMatch(/--address\s+\S+/)
+  })
+
   it('shows three numbered steps with their commands', async () => {
     stub('empty')
     render(App)

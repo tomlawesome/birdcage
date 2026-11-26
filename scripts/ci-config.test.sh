@@ -807,5 +807,159 @@ check "self-test: an unquoted 'pip install --only-binary :all:' line is caught" 
   "$(tf bash -c 'grep -q "j:before_script" <<< "$1"' _ "$(script_nonstrings "$st2/bad.yml")")" "not caught"
 check "self-test: a quoted line and a nested list of strings pass" "$(tf [ -z "$(script_nonstrings "$st2/good.yml")" ])" "$(script_nonstrings "$st2/good.yml")"
 
+# 6. (#258 D-F3) A job on the fast gate (extends .dev-landing-check: 5-minute
+#    timeout, "under 40 s" rule) must not run a suite whose script under test
+#    waits 40 s or more on purpose (`timeout 90 git fetch` in fetch-omv-source.sh).
+slow="$(python3 -I - "$ci" "$repo_root" <<'PY'
+import os, re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+root = sys.argv[2]
+for name, job in doc.items():
+    if not isinstance(job, dict):
+        continue
+    ext = job.get("extends") or []
+    if isinstance(ext, str):
+        ext = [ext]
+    if ".dev-landing-check" not in ext:
+        continue
+    text = "\n".join(l for k in ("before_script", "script") for l in (job.get(k) or []) if isinstance(l, str))
+    for suite in re.findall(r"scripts/[\w./-]+\.test\.sh", text):
+        tested = os.path.join(root, suite[:-len(".test.sh")] + ".sh")
+        if not os.path.exists(tested):
+            continue
+        for m in re.finditer(r"\btimeout\s+(\d+)\b", open(tested).read()):
+            if int(m.group(1)) >= 40:
+                print("%s runs %s, whose script waits %ss" % (name, suite, m.group(1)))
+PY
+)"
+check "no fast-gate job runs a suite whose script waits 40 s or more" "$(tf [ -z "$slow" ])" "$(tr '\n' ';' <<< "$slow")"
+
+# 7. (#258 PF4-F2) e2e:persona's browser step mounts frontend/node_modules/
+#    playwright (scripts/e2e/persona.sh refuses without it), and the job needs
+#    only build:images, so the job must install it itself (npm ci) or be handed
+#    it through E2E_PLAYWRIGHT.
+pers="$(python3 -I - "$ci" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+j = doc["e2e:persona"]
+text = "\n".join(l for k in ("before_script", "script") for l in (j.get(k) or []) if isinstance(l, str))
+print("npm-ci" if "npm ci" in text else "no-npm-ci")
+print("var" if "E2E_PLAYWRIGHT" in (j.get("variables") or {}) else "no-var")
+PY
+)"
+check "e2e:persona installs playwright (npm ci) or sets E2E_PLAYWRIGHT for persona.sh" \
+  "$(tf bash -c 'grep -qx "npm-ci" <<< "$1" || grep -qx "var" <<< "$1"' _ "$pers")" "neither npm ci in the job nor E2E_PLAYWRIGHT; persona.sh needs frontend/node_modules/playwright"
+
+# 8. (#258 SEC-7) lint:fixture-scope never runs the checkout's own
+#    scripts/responder-scope-check.py (a change could neuter it in the same
+#    commit): it always runs the copy on a protected ref, fetched with
+#    `git fetch --depth=1 origin refs/heads/<ref>` and read with
+#    `git show FETCH_HEAD:scripts/responder-scope-check.py`. The ref is the MR
+#    target branch, else CI_COMMIT_BRANCH, and must be batch-a, batch-b, dev,
+#    preview or main; anything else, no branch at all, or a blank MR target
+#    (CI_MERGE_REQUEST_IID set) is refused. A failed fetch, a missing, empty or
+#    over-1-MiB file is refused. No URL, host or token is involved.
+#    How it is tested: the job's own lines run in a scratch git repo whose
+#    `origin` is a local bare repo (one per scenario). PATH holds only a stub
+#    python3 and pip plus symlinks to the few real tools the lines use, so no
+#    real python3 is needed there; the stub records, in $MARK_DIR/ran, the
+#    "# MARK:" line of the file it was handed and exits with its "# EXIT:" line.
+fx="$(mktemp -d)"; trap 'rm -rf "$st" "$st2" "$fx"' EXIT
+python3 -I - "$ci" "$fx/job.sh" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+job = yaml.load(open(sys.argv[1]), Loader=L)["lint:fixture-scope"]
+lines = [l for k in ("before_script", "script") for l in (job.get(k) or []) if isinstance(l, str)]
+open(sys.argv[2], "w").write("\n".join(lines) + "\n")
+PY
+mkdir -p "$fx/bin" "$fx/tree/scripts"
+for tool_ in git sh mktemp wc cat grep sed head tail rm mkdir cp tr cut awk date dirname basename env ls touch test true false expr sort uniq; do
+  p_="$(command -v "$tool_" 2>/dev/null)"; case "$p_" in /*) ln -sf "$p_" "$fx/bin/$tool_" ;; esac
+done
+printf '#!/bin/sh\nexit 0\n' > "$fx/bin/pip"
+cat > "$fx/bin/python3" <<'STUB'
+#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = -c ]; then echo inline > "$MARK_DIR/inline"; exit 0; fi
+done
+f=""
+for a in "$@"; do case "$a" in -*) ;; *) f="$a"; break ;; esac; done
+[ -f "$f" ] || exit 2
+m="$(sed -n 's/^# MARK: //p' "$f" | head -1)"; e="$(sed -n 's/^# EXIT: //p' "$f" | head -1)"
+printf '%s\n' "$m" > "$MARK_DIR/ran"
+exit "${e:-0}"
+STUB
+chmod +x "$fx/bin/pip" "$fx/bin/python3"
+printf '# MARK: local\n# EXIT: 0\n' > "$fx/tree/scripts/responder-scope-check.py"
+mkorigin() { # mkorigin <name> <ok|fail|missing|empty|big>: a bare repo with the five protected branches (and feature/x)
+  local name="$1" kind="$2" w="$fx/w-$1" b
+  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
+  for b in batch-a batch-b dev preview main feature/x; do
+    git -C "$w" checkout -q --orphan "$b"
+    git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
+    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    mkdir -p "$w/scripts"
+    case "$kind" in
+      ok)      printf '# MARK: fetched:%s\n# EXIT: 0\n' "$b" > "$w/scripts/responder-scope-check.py" ;;
+      fail)    printf '# MARK: fetched:%s\n# EXIT: 1\n' "$b" > "$w/scripts/responder-scope-check.py" ;;
+      missing) printf 'nothing here\n' > "$w/scripts/other.txt" ;;
+      empty)   : > "$w/scripts/responder-scope-check.py" ;;
+      big)     { printf '# MARK: fetched:%s\n# EXIT: 0\n#' "$b"; head -c $((1024 * 1024 + 10)) /dev/zero | tr '\0' x; printf '\n'; } > "$w/scripts/responder-scope-check.py" ;;
+    esac
+    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$b" >/dev/null 2>&1
+  done
+  git clone -q --bare "$w" "$fx/origin-$name.git" 2>/dev/null
+}
+for k in ok fail missing empty big; do mkorigin "$k" "$k"; done
+runjob() { # runjob <origin-kind> [VAR=val...] -> exit code of the job's lines in a scratch git repo
+  local kind="$1"; shift
+  rm -rf "$fx/run"; mkdir -p "$fx/run/mark"; cp -a "$fx/tree/." "$fx/run/"; cp "$repo_root/.gitlab-ci.yml" "$fx/run/"
+  git -C "$fx/run" init -q; git -C "$fx/run" remote add origin "$fx/origin-$kind.git"
+  ( cd "$fx/run" && timeout 60 env -i PATH="$fx/bin" HOME="$fx" MARK_DIR="$fx/run/mark" RESPONDER_SCOPE_TOKEN="$fx/none" "$@" /bin/sh -e "$fx/job.sh" ) >"$fx/job.out" 2>&1
+}
+ran() { cat "$fx/run/mark/ran" 2>/dev/null | head -1; }
+nopy() { PATH="$fx/bin" command -v python3 | grep -qx "$fx/bin/python3"; }
+check "check 8 runs with only the stub python3 on the job's PATH" "$(tf nopy)" "a real python3 is reachable"
+
+# refusals: nothing may run, and the checkout's copy never does
+refused() { # refused <label> <kind> [VAR=val...]
+  local label="$1" kind="$2"; shift 2
+  runjob "$kind" "$@" && rc=0 || rc=$?
+  check "$label: exit 1, and no copy of the check runs" "$(tf bash -c '[ "$1" -eq 1 ] && [ ! -e "$2/ran" ]' _ $rc "$fx/run/mark")" "job exit $rc, ran: $(ran): $(tail -c 200 "$fx/job.out")"
+}
+refused "a branch pipeline on a feature branch" ok CI_COMMIT_BRANCH=feature/x
+refused "no branch variable at all" ok
+refused "a blank MR target with CI_MERGE_REQUEST_IID set (CI_COMMIT_BRANCH=main)" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME= CI_COMMIT_BRANCH=main
+refused "an MR target of my-branch" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=my-branch
+refused "an MR target of feature/x, which exists on origin" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=feature/x
+
+# each protected ref is accepted, fetched, and its copy (not the checkout's) is what runs
+for br in batch-a batch-b dev preview main; do
+  runjob ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
+  check "MR target $br: the copy fetched from refs/heads/$br runs, not the checkout's" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:$3" ]' _ $rc "$(ran)" "$br")" "job exit $rc, ran: '$(ran)': $(tail -c 200 "$fx/job.out")"
+done
+for br in dev main; do
+  runjob ok CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
+  check "a branch pipeline on $br fetches refs/heads/$br and runs that copy" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:$3" ]' _ $rc "$(ran)" "$br")" "job exit $rc, ran: '$(ran)': $(tail -c 200 "$fx/job.out")"
+done
+runjob ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=batch-b CI_COMMIT_BRANCH=feature/x && rc=0 || rc=$?
+check "the MR target wins over CI_COMMIT_BRANCH" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:batch-b" ]' _ $rc "$(ran)")" "job exit $rc, ran: '$(ran)'"
+
+# a failing fetched check fails the job even though the checkout's copy exits 0
+runjob fail CI_COMMIT_BRANCH=main && rc=0 || rc=$?
+check "a fetched check that fails makes the job exit 1 (the checkout's copy exits 0)" "$(tf bash -c '[ "$1" -eq 1 ] && [ "$2" = "fetched:main" ]' _ $rc "$(ran)")" "job exit $rc, ran: '$(ran)'"
+refused "a ref with no scripts/responder-scope-check.py" missing CI_COMMIT_BRANCH=main
+refused "an empty scripts/responder-scope-check.py" empty CI_COMMIT_BRANCH=main
+refused "a scripts/responder-scope-check.py over 1 MiB" big CI_COMMIT_BRANCH=main
+refused "an origin that cannot be fetched from" nonexistent CI_COMMIT_BRANCH=main
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

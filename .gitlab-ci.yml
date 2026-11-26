@@ -505,8 +505,44 @@ lint:fixture-scope:
   before_script:
     # PyYAML, pinned with hashes, reads .gitlab-ci.yml strictly.
     - 'pip install --quiet --require-hashes --only-binary :all: -r ci/requirements-ci.txt'
+    # git, for fetching the check from a protected ref below; the python
+    # alpine image has none.
+    - command -v git >/dev/null || apk add --no-cache git >/dev/null
   script:
-    - python3 -I scripts/responder-scope-check.py check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all"
+    # #258 SEC-7: a change could weaken the checkout's own copy of the check
+    # in the same commit, so the job never runs it. It always runs the copy on
+    # a protected ref: `git fetch --depth=1 origin refs/heads/<ref>` and
+    # `git show FETCH_HEAD:scripts/responder-scope-check.py`, refusing on a
+    # failed fetch or a missing, empty or over-1-MiB file. The ref is the
+    # merge request's target branch, else the pipeline's own branch, and must
+    # be batch-a, batch-b, dev, preview or main; anything else, no branch at
+    # all, or an MR pipeline with no target name is refused.
+    # The notes and members URLs come from CI_API_V4_URL and CI_PROJECT_ID,
+    # which a merge request's own variables can override. That is accepted on
+    # this feedback layer: the code that judges now comes from a protected
+    # ref, and the isolated runner's pre_build_script
+    # (scripts/runner/responder-isolated-pre-build.sh), which takes the API
+    # base from config.toml alone, is the layer that enforces.
+    - |
+      target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
+      if [ -n "${CI_MERGE_REQUEST_IID:-}" ] && [ -z "$target" ]; then
+        echo "lint:fixture-scope: a merge-request pipeline with no target branch name; refusing"; exit 1
+      fi
+      [ -n "$target" ] || target="${CI_COMMIT_BRANCH:-}"
+      case "$target" in
+        batch-a|batch-b|dev|preview|main) ;;
+        *) echo "lint:fixture-scope: branch '$target' is not batch-a, batch-b, dev, preview or main, so there is no protected copy of the check to run; refusing"; exit 1 ;;
+      esac
+      git fetch --quiet --depth=1 origin "refs/heads/$target" \
+        || { echo "lint:fixture-scope: could not fetch refs/heads/$target; refusing"; exit 1; }
+      check="$(mktemp)"
+      git show "FETCH_HEAD:scripts/responder-scope-check.py" > "$check" \
+        || { echo "lint:fixture-scope: $target has no scripts/responder-scope-check.py; refusing"; exit 1; }
+      size="$(wc -c < "$check")"
+      [ "$size" -gt 0 ] || { echo "lint:fixture-scope: the check on $target is empty; refusing"; exit 1; }
+      [ "$size" -le 1048576 ] || { echo "lint:fixture-scope: the check on $target is over 1 MiB; refusing"; exit 1; }
+      echo "lint:fixture-scope: running the check from $target"
+      python3 -I "$check" check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all"
 
 # ---------------------------------------------------------------------------
 # Every scripts/*.test.sh, in one job (#100). Before this, three of the
@@ -612,8 +648,7 @@ test:release-scripts:
         scripts/image-tag-policy.test.sh \
         scripts/policy-version.test.sh \
         scripts/ci-ensure-image.test.sh \
-        scripts/ensure-cosign.test.sh \
-        scripts/fetch-omv-source.test.sh; do
+        scripts/ensure-cosign.test.sh; do
         echo "--- $suite"
         if bash "$suite"; then :; else failed="$failed $suite"; fi
       done
@@ -621,6 +656,21 @@ test:release-scripts:
         echo "failed on the release image:$failed"
         exit 1
       fi
+
+# The release-image suites that wait on purpose, so they cannot meet
+# .fast_gate's 40-second rule (#258 D-F3): fetch-omv-source.test.sh points
+# git at a server that never answers and the script's `timeout 90 git fetch`
+# waits it out. Same image and packages as test:release-scripts; not
+# .fast_gate and not .dev-landing-check, so not on the push that lands on dev.
+test:release-scripts:slow:
+  stage: lint
+  image: $DOCKER_CLI_IMAGE
+  <<: *static_gate
+  needs: [{job: release_readiness, optional: true}]
+  before_script:
+    - apk add --no-cache $RELEASE_APK_PACKAGES git >/dev/null
+  script:
+    - bash scripts/fetch-omv-source.test.sh
 
 lint:agent-deps:
   stage: lint
@@ -2513,8 +2563,15 @@ e2e:persona:
   before_script:
     - *dind_ready
     # The scripts are bash (arrays, and `set -u` around optional
-    # variables); docker:29-cli ships busybox ash only.
-    - apk add --no-cache bash >/dev/null
+    # variables); docker:29-cli ships busybox ash only. nodejs and npm for
+    # the install below, which this image does not have either.
+    - apk add --no-cache bash nodejs npm >/dev/null
+    # persona.sh's browser step (scripts/e2e/pw-run.sh) copies
+    # frontend/node_modules/playwright and playwright-core into the
+    # Playwright container with docker cp, and nothing this job needs
+    # leaves them behind (#258 PF4-F2). The locked install with no install
+    # scripts, as lint:knip does it; the browser is in the Playwright image.
+    - (cd frontend && npm ci --ignore-scripts)
   script:
     # This job's own daemon starts empty, so this pulls the images
     # build:images pushed, by digest (#112).

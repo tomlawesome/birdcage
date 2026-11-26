@@ -1,0 +1,17 @@
+{
+ "name": "nas",
+ "conf": {"ssh.version": "SSH-2.0-OpenSSH_10.0p1 Debian-7+deb13u3"},
+ "modelled_on": {
+  "distro": "debian",
+  "suite": "trixie",
+  "checked": "2026-11-25",
+  "banners": {
+   "ssh.version": {
+    "package": "openssh",
+    "version": "1:10.0p1-7+deb13u4",
+    "url": "https://example.invalid/openssh"
+   }
+  }
+ },
+ "ports": [22]
+}

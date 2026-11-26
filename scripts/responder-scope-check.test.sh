@@ -77,11 +77,13 @@ check "the lint:fixture-scope job reads the members from the API" \
   "$(tf bash -c 'sed -n "/^lint:fixture-scope:/,/^[^ #]/p" "$1/.gitlab-ci.yml" | grep -q -e "--members-url"' _ "$repo_root")" "no --members-url in the job"
 
 # ---- a scoped tree: the real covered files ------------------------------------
-FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh scripts/e2e/egress-selftest.sh scripts/e2e/fixture-pull.sh"
+FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh scripts/e2e/egress-selftest.sh scripts/e2e/fixture-pull.sh scripts/e2e/agent-settings.sh scripts/e2e/journey.sh scripts/e2e/delivered-conf.sh scripts/runner/responder-isolated-pre-build.sh"
+# #258 SEC-5/SEC-7: the last four also run beside the live fixture or guard the isolated runner; the
+# runner script is created in this temp tree when the repository does not have it yet.
 base="$work/base"
-mkdir -p "$base/scripts/e2e" "$base/scripts/testdata"
+mkdir -p "$base/scripts/e2e" "$base/scripts/testdata" "$base/scripts/runner"
 cp "$repo_root/.gitlab-ci.yml" "$base/"
-for f in $FILES; do cp "$repo_root/$f" "$base/$f"; done
+for f in $FILES; do if [ -f "$repo_root/$f" ]; then cp "$repo_root/$f" "$base/$f"; else printf '#!/bin/sh\n# placeholder\n' > "$base/$f"; fi; done
 
 F0="$(fp "$base")"
 check "the fingerprint is 64 lower-case hex" "$(tf bash -c '[[ "$1" =~ ^[0-9a-f]{64}$ ]]' _ "$F0")" "got [$F0]"
@@ -483,6 +485,46 @@ else
   check "live mode refuses a notes reply over 1 MiB" 1 "the loopback test server did not start"
   check "live mode refuses a members reply over 1 MiB" 1 "the loopback test server did not start"
 fi
+
+
+# ---- #258 SEC-7 round 3: GIT_STRATEGY/GIT_CHECKOUT anywhere, and the include project ----------
+# On an otherwise APPROVED tree (the fingerprint of the edited copy is approved by
+# an Owner), the tag rule must still refuse: GIT_STRATEGY or GIT_CHECKOUT in any
+# variables: block (top level, default, a job, an extends template, rules, workflow)
+# keeps a stale approved checkout in place while new job lines run; an include
+# whose project is not exactly ai/agent-infra could bring in a job this file
+# does not show, even with a 40-hex ref.
+printf '[{"id":4242,"username":"owner-example","access_level":50}]\n' > "$work/r3-members.json"
+r3case() { # r3case <label> <python editing t> <needle>
+  local d="$work/r3-$RANDOM"
+  rm -rf "$d"; cp -a "$base" "$d"
+  python3 -I - "$d/.gitlab-ci.yml" "$2" <<'PY'
+import sys
+p, code = sys.argv[1], sys.argv[2]
+ns = {"t": open(p).read()}
+exec(code, ns)
+open(p, "w").write(ns["t"])
+PY
+  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$(fp "$d")" > "$work/r3-notes.json"
+  local out rc=0
+  out="$(tool python3 -I "$tool" check --root "$d" --notes-file "$work/r3-notes.json" --members-file "$work/r3-members.json" 2>&1)" || rc=$?
+  check "tag rule: $1 is refused" "$(tf [ "$rc" -ne 0 ])" "an approved tree with this edit passed (exit 0)"
+  check "tag rule: $1 -- the refusal names $3" "$(tf grep -qiF -- "$3" <<<"$out")" "output: $(head -c 200 <<<"$out")"
+}
+r3case "GIT_STRATEGY in the top-level variables" 'import re; t = re.sub(r"(?m)^variables:\n", "variables:\n  GIT_STRATEGY: none\n", t, count=1)' GIT_STRATEGY
+r3case "GIT_CHECKOUT in the top-level variables" 'import re; t = re.sub(r"(?m)^variables:\n", "variables:\n  GIT_CHECKOUT: \"false\"\n", t, count=1)' GIT_CHECKOUT
+r3case "GIT_STRATEGY in default:" 'import re; t = re.sub(r"(?m)^default:\n", "default:\n  variables:\n    GIT_STRATEGY: none\n", t, count=1)' GIT_STRATEGY
+r3case "GIT_STRATEGY in a job's variables" 't += "\nsomejob:\n  script: [echo hi]\n  variables:\n    GIT_STRATEGY: none\n"' GIT_STRATEGY
+r3case "GIT_CHECKOUT in e2e:poisoner's own variables" 'import re; t = re.sub(r"(?m)^(e2e:poisoner:\n(?:(?:  .*|#.*|)\n)*?  variables:\n)", r"\1    GIT_CHECKOUT: \"false\"\n", t, count=1)' GIT_CHECKOUT
+r3case "GIT_STRATEGY in an extends template" 't += "\n.tmpl:\n  variables:\n    GIT_STRATEGY: none\n\nuser:\n  extends: .tmpl\n  script: [echo hi]\n"' GIT_STRATEGY
+r3case "GIT_STRATEGY in a job's rules: variables" 't += "\nruled:\n  script: [echo hi]\n  rules:\n    - if: $CI_COMMIT_BRANCH\n      variables:\n        GIT_STRATEGY: none\n"' GIT_STRATEGY
+r3case "GIT_STRATEGY in workflow rules variables" 'import re; t = re.sub(r"(?m)^  - when: always\n", "", t); t = re.sub(r"(?m)^    - when: always\n", "    - when: always\n      variables:\n        GIT_STRATEGY: none\n", t, count=1)' GIT_STRATEGY
+r3case "an include of a project other than ai/agent-infra, with a 40-hex ref" 'import re; t = re.sub(r"(?m)^  - project: ai/agent-infra\n", "  - project: other-group/other-repo\n", t, count=1)' ai/agent-infra
+# the real file, approved, still passes (no false refusal)
+Fr="$(fp "$base")"
+printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$Fr" > "$work/r3-notes.json"
+check "tag rule: the real .gitlab-ci.yml, approved, still passes" \
+  "$(tf chk "$base" "$work/r3-notes.json" "$work/r3-members.json")" "refused the real file"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

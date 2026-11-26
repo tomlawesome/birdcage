@@ -8,8 +8,9 @@
 # rules are loaded without sending a packet anywhere. This checks, in the job
 # shell and again inside dind (the dind containers' traffic is forwarded, a
 # different hook):
-#   - curl to http://192.0.2.1/ exits 7 with "Connection refused" at once
-#     (the rule rejects with a tcp reset), not a timeout;
+#   - curl to http://192.0.2.1/ exits 7 at once with a failed connect to
+#     192.0.2.1 port 80 and "Connection refused" (the rule rejects with a tcp
+#     reset), not a timeout, a routing error or a drop;
 #   - curl to $CI_SERVER_URL exits 0.
 # Anything else stops the job before a fixture is pulled. The probe image is
 # $EGRESS_SELFTEST_IMAGE, a digest-pinned plain docker.io image with curl.
@@ -27,14 +28,22 @@ esac
 
 # probe_marker <where> <command...> -- the marker rule (ip daddr 192.0.2.1
 # tcp dport 80 reject with tcp reset) answers at once, so curl must exit 7
-# with "Connection refused", within 3 seconds. A timeout, a "no route", an
-# answer from a proxy or anything else means the rules are not what they
-# should be.
+# (couldn't connect) within 3 seconds, with its own "Failed to connect to
+# 192.0.2.1 port 80" line and "Connection refused", the errno of the tcp
+# reset: curl 7.x prints it in that final line, curl 8.x (which ends with
+# "Could not connect to server") only in -v's "* connect to ... failed:
+# Connection refused" (#258). An OUTPUT drop fails just as fast with
+# "Operation not permitted", so the errno is what proves the reset rule.
+# A routing error (no route, unreachable), a timeout, an answer from a
+# proxy or anything else means the rules are not what they should be.
 probe_marker() {
   local where="$1" out rc start=$SECONDS
   shift
   out="$("$@" 2>&1)"; rc=$?
-  [ "$rc" = 7 ] && [[ "$out" == *"Connection refused"* ]] && [ $((SECONDS - start)) -lt 3 ] \
+  [ "$rc" = 7 ] && [ $((SECONDS - start)) -lt 3 ] \
+    && [[ "$out" == *"Failed to connect to 192.0.2.1 port 80"* ]] \
+    && [[ "$out" == *"Connection refused"* ]] \
+    && ! grep -qiE 'no route|unreachable|timed out' <<< "$out" \
     || fail "the isolation boundary is not loaded ($where: a connect to 192.0.2.1 gave curl exit $rc, not a prompt 'Connection refused'); refusing to start the fixture"
 }
 reach() {
@@ -42,10 +51,10 @@ reach() {
 }
 
 # --noproxy '*': a proxy in the environment must not answer for the probes.
-probe_marker "the job shell" curl -sS --noproxy '*' --max-time 3 http://192.0.2.1/
+probe_marker "the job shell" curl -sS -v --noproxy '*' --max-time 3 http://192.0.2.1/
 curl -sS -o /dev/null --noproxy '*' --max-time 10 "$CI_SERVER_URL"; reach "the job shell" $?
 
 docker pull -q "$EGRESS_SELFTEST_IMAGE" >/dev/null || fail "could not pull the probe image $EGRESS_SELFTEST_IMAGE"
-probe_marker "dind" docker run --rm "$EGRESS_SELFTEST_IMAGE" curl -sS --noproxy '*' --max-time 3 http://192.0.2.1/
+probe_marker "dind" docker run --rm "$EGRESS_SELFTEST_IMAGE" curl -sS -v --noproxy '*' --max-time 3 http://192.0.2.1/
 docker run --rm "$EGRESS_SELFTEST_IMAGE" curl -sS -o /dev/null --noproxy '*' --max-time 10 "$CI_SERVER_URL"; reach "dind" $?
 echo "egress-selftest: boundary loaded (192.0.2.1 refused), GitLab reachable, in the shell and in dind"
