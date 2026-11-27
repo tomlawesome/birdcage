@@ -22,6 +22,7 @@ import {
   settle,
   stubBox,
   stubBrowser,
+  stubCredentials,
   stubMotion,
   stubServer,
   until,
@@ -427,5 +428,182 @@ describe('arriving (section 6)', () => {
     render(Door, { session: session({ resumable: true, username: 'ana' }), onenter: () => {} })
     await settle()
     expect(cageCalls('to').some((a) => 'grow' in (a[0] as object))).toBe(false)
+  })
+})
+
+// ------------------------------------------------- the refusal, widened
+// A refusal is a 429, or a 401 of any kind except step-expired and
+// sign-in-required, in answer to a request from any door form.
+describe('what counts as a refusal (section 4, in full)', () => {
+  const widened = scenarios.flatMap((sc) => [
+    { name: `${sc.name}, 429`, sc, reply: (() => problem('rate-limited', 429)) as Answer },
+    { name: `${sc.name}, a 401 of another kind`, sc, reply: (() => problem('unauthorized', 401)) as Answer },
+  ])
+
+  it.each(widened)('$name: one ask, one shock, zap for 0.8 s', async ({ sc, reply }) => {
+    const { fill, press } = await sc.reach(reply)
+    await fill()
+    await press()
+    expect(cageCalls('ask')).toHaveLength(1)
+    expect(cageCalls('shock')).toHaveLength(1)
+    expect(zapped()).toBe(true)
+    await advance(799)
+    expect(zapped()).toBe(true)
+    await advance(1)
+    expect(zapped()).toBe(false)
+  })
+
+  it.each(widened)('$name, reduced motion: no shock, no zap', async ({ sc, reply }) => {
+    stubBrowser()
+    const { fill, press } = await sc.reach(reply)
+    await fill()
+    await press()
+    expect(cageCalls('shock')).toHaveLength(0)
+    expect(cageCalls('ask')).toHaveLength(0)
+    expect(zapped()).toBe(false)
+  })
+
+  it('new password, 429: the too-many message as today', async () => {
+    const { fill, press } = await scenarios[4].reach(() => problem('rate-limited', 429))
+    await fill()
+    await press()
+    expect(alertText()).toContain(TOO_MANY)
+  })
+
+  it('sign in, a 401 of another kind: the failure message as today', async () => {
+    const { fill, press } = await scenarios[0].reach(() => problem('unauthorized', 401))
+    await fill()
+    await press()
+    expect(alertText()).toContain(FAILED)
+  })
+})
+
+describe('refused passkeys and the wait for the prompt (sections 3 and 4)', () => {
+  async function toPasskey(finish: Answer) {
+    const creds = stubCredentials()
+    const cred = await creds.get()
+    const prompt = deferred<unknown>()
+    creds.get.mockImplementation(() => prompt.promise as never)
+    stubServer({
+      'POST /api/auth/login': secondFactorReply(['passkey']),
+      'POST /api/auth/login/factor/begin': jsonReply({ publicKey: { challenge: 'AQID' } }),
+      'POST /api/auth/login/factor': finish,
+    })
+    render(Door, { session: session(), onenter: () => {} })
+    await settle()
+    await type(ph('account'), 'ana')
+    await type(ph('password'), 'pw-fake-1')
+    await fireEvent.click(button('Enter'))
+    await until(() => screen.queryByRole('button', { name: 'Use your passkey' }))
+    return { prompt, cred }
+  }
+
+  it('while the browser prompt is up the button reads Waiting…, is disabled, and the door is not rested or shocked', async () => {
+    await toPasskey(() => problem('invalid-credentials', 401))
+    await fireEvent.click(button('Use your passkey'))
+    await until(() => screen.queryByRole('button', { name: 'Waiting…' }))
+    expect(button('Waiting…').hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByText('Please wait…')).toBeNull()
+    expect(cageCalls('shock')).toHaveLength(0)
+  })
+
+  it('the server request is the one that is waited for: with the finish request unanswered the button keeps its words and the cage has been asked', async () => {
+    const gate = deferred<Response>()
+    const { prompt, cred } = await toPasskey(() => gate.promise)
+    await fireEvent.click(button('Use your passkey'))
+    await until(() => screen.queryByRole('button', { name: 'Waiting…' }))
+    prompt.resolve(cred)
+    await until(() => screen.queryByRole('button', { name: 'Use your passkey' }))
+    const b = button('Use your passkey')
+    expect(b.hasAttribute('disabled')).toBe(true)
+    expect(b.closest('form')!.getAttribute('aria-busy')).toBe('true')
+    expect(cageCalls('ask').length).toBeGreaterThan(0)
+    expect(cageCalls('shock')).toHaveLength(0)
+  })
+
+  it('a refused passkey (401 at the finish) shocks once and zaps', async () => {
+    const { prompt, cred } = await toPasskey(() => problem('invalid-credentials', 401))
+    await fireEvent.click(button('Use your passkey'))
+    await until(() => screen.queryByRole('button', { name: 'Waiting…' }))
+    prompt.resolve(cred)
+    await settle()
+    expect(cageCalls('shock')).toHaveLength(1)
+    expect(zapped()).toBe(true)
+  })
+
+  it('a passkey prompt the person cancels is not a refusal', async () => {
+    const { prompt } = await toPasskey(() => problem('invalid-credentials', 401))
+    await fireEvent.click(button('Use your passkey'))
+    await until(() => screen.queryByRole('button', { name: 'Waiting…' }))
+    prompt.resolve(null)
+    await settle()
+    expect(cageCalls('shock')).toHaveLength(0)
+    expect(zapped()).toBe(false)
+  })
+})
+
+describe('what is not a refusal (section 4)', () => {
+  it('a timed-out code step (401 step-expired): back to sign in with the timed-out message, one rest, no shock, no zap', async () => {
+    const { fill, press } = await scenarios[1].reach(() => problem('step-expired', 401))
+    await fill()
+    await press()
+    expect(await screen.findByText(/Your sign-in timed out\. Enter your password again\./)).toBeTruthy()
+    expect(screen.getByPlaceholderText('account')).toBeTruthy()
+    expect(cageCalls('rest')).toHaveLength(1)
+    expect(cageCalls('shock')).toHaveLength(0)
+    expect(zapped()).toBe(false)
+  })
+
+  it('a timed-out expired screen (401 sign-in-required): on to the full sign-in, one rest, no shock, no zap', async () => {
+    const { fill, press } = await scenarios[3].reach(() => problem('sign-in-required', 401))
+    await fill()
+    await press()
+    expect(screen.getByPlaceholderText('account')).toBeTruthy()
+    expect(cageCalls('rest')).toHaveLength(1)
+    expect(cageCalls('shock')).toHaveLength(0)
+    expect(zapped()).toBe(false)
+  })
+
+  it('first run, a 400: its detail as today, one rest, no shock, no zap', async () => {
+    const { fill, press } = await scenarios[2].reach(() => problem('invalid-request', 400, 'The password is too short.'))
+    await fill()
+    await press()
+    expect(alertText()).toContain('The password is too short.')
+    expect(cageCalls('rest')).toHaveLength(1)
+    expect(cageCalls('shock')).toHaveLength(0)
+    expect(zapped()).toBe(false)
+  })
+
+  it('new password, a 400: its detail as today, one rest, no shock, no zap', async () => {
+    const { fill, press } = await scenarios[4].reach(() => problem('invalid-request', 400, 'That password is too common.'))
+    await fill()
+    await press()
+    expect(alertText()).toContain('That password is too common.')
+    expect(cageCalls('rest')).toHaveLength(1)
+    expect(cageCalls('shock')).toHaveLength(0)
+    expect(zapped()).toBe(false)
+  })
+
+  it('first run, a 409 (an account exists): on by the session, one rest, no shock, no zap', async () => {
+    const { fill, press } = await scenarios[2].reach(() => problem('conflict', 409))
+    await fill()
+    await press()
+    expect(await screen.findByRole('heading', { name: 'Add a second step' })).toBeTruthy()
+    expect(cageCalls('rest')).toHaveLength(1)
+    expect(cageCalls('shock')).toHaveLength(0)
+    expect(zapped()).toBe(false)
+  })
+})
+
+describe('a form that fails its own check (section 4)', () => {
+  it.each(scenarios)('$name, nothing typed: nothing is sent, and neither ask nor shock is called', async (sc) => {
+    const answer = vi.fn(() => problem('invalid-credentials', 401))
+    const { press } = await sc.reach(answer)
+    await press()
+    expect(answer).not.toHaveBeenCalled()
+    expect(screen.queryAllByRole('alert').length).toBeGreaterThan(0)
+    expect(cageCalls('ask')).toHaveLength(0)
+    expect(cageCalls('shock')).toHaveLength(0)
+    expect(zapped()).toBe(false)
   })
 })

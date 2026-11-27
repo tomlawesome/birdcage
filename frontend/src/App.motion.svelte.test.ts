@@ -309,3 +309,30 @@ describe('the door opening onto the dashboard (W-S2, with the new timing)', () =
     expect(screen.getByRole('button', { name: 'Enter' })).toBeTruthy()
   })
 })
+
+describe('expiring while the dashboard is up (section 8)', () => {
+  it('puts the door back at once and does not forget the dashboard, now or later', async () => {
+    let n = 0
+    stubServer({
+      'GET /api/auth/session': [jsonReply(signedIn()), jsonReply(session({ resumable: true }))],
+      ...dashboard(),
+      'GET /api/trace': () => (n++ === 0 ? jsonReply(quiet.trace) : new Response('', { status: 401 })),
+    })
+    render(App)
+    await until(() => screen.queryByRole('button', { name: 'ana (admin)' }))
+    await until(dashboardShown)
+    await fireEvent.click(screen.getByRole('button', { name: '24 h' }))
+    await until(() => door())
+    await settle()
+    expect(door()).not.toBeNull()
+    expect(leaving()).toBe(false)
+    expect(dashboardShown()).toBe(true)
+    await advance(559)
+    expect(dashboardShown()).toBe(true)
+    await advance(1)
+    expect(dashboardShown()).toBe(true)
+    await advance(3000)
+    expect(dashboardShown()).toBe(true)
+    expect(door()).not.toBeNull()
+  })
+})
