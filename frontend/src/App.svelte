@@ -66,9 +66,20 @@
   // The account name this tab had, for the expired screen: gauntlet does
   // not send it once the session has timed out.
   let knownName: string | undefined = undefined
-  // The door opening onto the dashboard (ADR-0017 decision 2).
-  let leaving = $state(false)
+  // The door opening onto the dashboard (ADR-0017 decisions 2 and 10,
+  // issue #261 section 7): 'hold' while it stays shut for the first
+  // fetch (at most 1.5 s), 'open' while it parts, gone 810 ms later.
+  let entering = $state<'hold' | 'open' | null>(null)
+  let leaving = $derived(entering === 'open')
+  let holdTimer: ReturnType<typeof setTimeout> | undefined
   let leaveTimer: ReturnType<typeof setTimeout> | undefined
+  /** Opens the door once the first fetch has settled; null otherwise. */
+  let firstSettled: (() => void) | null = null
+  // The door closing over the dashboard (section 8): what was drawn
+  // stays underneath until the close has finished, then is forgotten.
+  let closing = $state(false)
+  let clearTimer: ReturnType<typeof setTimeout> | undefined
+  let doorArrival = $state<'cold' | 'close'>('cold')
   // Bumped each time arrive() shows the door, so the {#key} below mounts
   // a fresh Door: one that entered keeps screen 'in' for good, and the
   // door coming back inside its fade window would otherwise stay blank.
@@ -93,16 +104,35 @@
     signOutFailed = false
     if (s.username) knownName = s.username
     session = { ...s, username: s.username ?? knownName }
-    if (doorFor(s) === 'in') phase = 'in'
-    else {
+    if (doorFor(s) === 'in') {
+      // Signing in again before the last close had finished: the old
+      // session's data goes now, before anything new is fetched.
+      if (closing) clearDashboard()
+      phase = 'in'
+    } else {
+      // The dashboard was up (or still showing through an opening door):
+      // the door closes over it.
+      const over = phase === 'in' || phase === 'checking' || entering !== null || closing
       phase = 'door'
-      forgetDashboard()
+      // At once: no reply that left before the door came back is applied.
+      epoch++
       // The door coming back is not the door leaving: the new instance
-      // must not mount faded, and the old fade's timer must not cut a
-      // later enter() short.
+      // must not mount open, and the old timers must not cut a later
+      // enter() short.
       doorVisit++
-      leaving = false
+      entering = null
+      firstSettled = null
+      clearTimeout(holdTimer)
       clearTimeout(leaveTimer)
+      clearTimeout(clearTimer)
+      if (over && !stillMotion()) {
+        doorArrival = 'close'
+        closing = true
+        clearTimer = setTimeout(clearDashboard, 560)
+      } else {
+        doorArrival = 'cold'
+        clearDashboard()
+      }
     }
   }
 
@@ -111,9 +141,11 @@
   // door replaced is drawn again behind it.
   let epoch = 0
 
-  /** Nothing of the last session's dashboard stays in memory. */
-  function forgetDashboard() {
-    epoch++
+  /** Nothing of the last session's dashboard stays in memory (the epoch
+   * was bumped when the door came back). */
+  function clearDashboard() {
+    clearTimeout(clearTimer)
+    closing = false
     loaderState = initialLoaderState
     history = null
     historyFailed = false
@@ -143,14 +175,23 @@
 
   const stillMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  /** The door says the account is in: open it onto the dashboard (the
-   * last session's data went when the door showed). */
+  /** The door says the account is in: the first fetch starts at once;
+   * the door opens when it settles, or 1.5 s from now if sooner, and is
+   * removed 810 ms after it starts to open (the last session's data went
+   * when the door showed). Still: the door goes at once. */
   function enter(s: SessionState) {
     arrive(s)
-    if (stillMotion()) return
-    leaving = true
-    // The bars slide apart over 700 ms and the door fades with them.
-    leaveTimer = setTimeout(() => (leaving = false), 750)
+    if (stillMotion() || phase !== 'in') return
+    const open = () => {
+      if (entering !== 'hold') return
+      clearTimeout(holdTimer)
+      firstSettled = null
+      entering = 'open'
+      leaveTimer = setTimeout(() => (entering = null), 810)
+    }
+    entering = 'hold'
+    firstSettled = open
+    holdTimer = setTimeout(open, 1500)
   }
 
   // The name chip's menu (owner 28a, docs/design/sign-in-screens.md,
@@ -212,8 +253,10 @@
     arrive({ ...SIGNED_OUT, ssoAvailable: session?.ssoAvailable ?? false })
   }
 
-  let doorShown = $derived(phase === 'door' || leaving)
-  let shellShown = $derived(phase === 'in' || phase === 'checking' || (phase === 'door' && session !== null && doorFor(session) === 'expired'))
+  let doorShown = $derived(phase === 'door' || entering !== null)
+  let shellShown = $derived(
+    phase === 'in' || phase === 'checking' || closing || (phase === 'door' && session !== null && doorFor(session) === 'expired'),
+  )
 
   // The whole router (lib/route.ts): which of the app's two places is
   // showing. Read once at mount and re-read on every hashchange, so the
@@ -379,6 +422,8 @@
       } catch {
         if (current()) loaderState = onFetchError(loaderState)
       } finally {
+        // The first fetch since signing in has settled: the door may open.
+        if (gen === epoch) firstSettled?.()
         await historyLoad
         await mailLoad
         await canaryLoad
@@ -637,7 +682,7 @@
 
 {#if doorShown && session}
   {#key doorVisit}
-    <Door {session} onenter={enter} {leaving} />
+    <Door {session} onenter={enter} {leaving} arrival={doorArrival} />
   {/key}
 {/if}
 
