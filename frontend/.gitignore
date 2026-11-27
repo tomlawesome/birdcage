@@ -22,3 +22,7 @@ scripts/.out
 # door-compare.mjs's screenshots (issue #8) -- same, regenerate with
 # `npm run compare:door`.
 .door-compare
+
+# visitors-compare.mjs's screenshots (issue #257) -- same, regenerate with
+# `npm run compare:visitors`.
+.visitors-compare

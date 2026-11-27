@@ -748,7 +748,7 @@ lint:govulncheck:
   image: $GOLANG_IMAGE
   <<: *static_gate
   script:
-    - GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+    - GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
     - GOTOOLCHAIN=local govulncheck ./...
 
 # gitleaks (#28, owner approval 2026-09-27): the released MIT binary, not
@@ -1140,6 +1140,9 @@ test:frontend:
     - npm run compare:canary
     # Issue #8's sign-in door against the round-18 mock-up itself.
     - npm run compare:door
+    # #257 (ADR-0020): the visitors page's three round-20 scenes, against
+    # references captured from the build.
+    - npm run compare:visitors
     - npm run build
   # Surfaces the total in the job list, and feeds GitLab the per-line
   # cobertura report so coverage shows on the merge request diff rather

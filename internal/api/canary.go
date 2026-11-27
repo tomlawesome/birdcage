@@ -155,7 +155,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := canaryPageCanary{canaryWithSelfTest: canaryWithSelfTest{Canary: *found}}
+	out := canaryPageCanary{canaryWithSelfTest: canaryWithSelfTest{Canary: *found, EnrolledAt: found.EnrolledAt}}
 	results, ok, err := store.SelfTestServiceResults(r.Context(), h.db, found.ID)
 	if err != nil {
 		// A failed lookup is a store fault, not an absent self-test:

@@ -93,6 +93,11 @@ accepted:
     held-at: "29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659"
     reason: "docker 29.6.2 cli/dind held on purpose: 29.7.0 and later can fail pushes (moby/moby#53293, open on 2026-11-17); staying misses 29.7-29.10 fixes in CI-only images; move when that issue closes or a release names the fix (inventory row 197)"
     review-by: "2026-12-27"
+  # #204 round 2, 2026-11-27: a major Postgres version is not a tag bump.
+  - pin: "image:postgres:18-alpine"
+    held-at: "18-alpine"
+    reason: "postgres 19 is a major version with a data-directory format change; staying on 18 costs nothing CI uses (throwaway service containers) and 18 is still supported; move as its own change, with the test:go and coverage-floor runs against 19"
+    review-by: "2026-12-27"
 
 # An `unchecked:` entry needs pin, reason and review-by, like a hold: one
 # without a date, or past it, excuses nothing (#215).
