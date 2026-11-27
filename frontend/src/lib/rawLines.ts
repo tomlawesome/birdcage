@@ -11,6 +11,10 @@ export interface RawLine {
   port: string | null
 }
 
+/** At most this many of an address's newest hits are drawn; the rest are
+ *  counted in one "and N earlier in this range" line (RawLines, Events). */
+export const RAW_MAX = 20
+
 export function rawLinesFor(trace: TraceResponse, canaries: Canary[], ip: string): RawLine[] {
   const ports = new Map(canaries.map((c) => [c.id, c.ports]))
   return trace.canaries

@@ -9,7 +9,7 @@
   // Page one of the list, the canaries and the trace come from App's one
   // loader, so the poll and the event stream refresh this page in place;
   // the pick is kept by address across a refresh.
-  import { tick } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { fetchVisitors } from './lib/api'
   import type { Canary, Range, TraceResponse, Visitor } from './lib/types'
   import { computeEventRow } from './lib/sentence'
@@ -37,7 +37,18 @@
     trace,
     range,
     rangeLabel,
-  }: { visitors: Visitor[]; nextBefore: string | null; canaries: Canary[]; trace: TraceResponse; range: Range; rangeLabel: string } = $props()
+    onlist,
+  }: {
+    visitors: Visitor[]
+    nextBefore: string | null
+    canaries: Canary[]
+    trace: TraceResponse
+    range: Range
+    rangeLabel: string
+    /** Every address loaded so far (page one and each "older" page), so
+     *  App's footer counts what the hero and group line count. */
+    onlist?: (list: Visitor[] | null) => void
+  } = $props()
 
   // The pages after the first, appended by "older ▸". A new range starts
   // the list again.
@@ -56,6 +67,8 @@
     const seen = new Set(visitors.map((v) => v.source_ip))
     return [...visitors, ...older.filter((v) => !seen.has(v.source_ip) && (seen.add(v.source_ip), true))]
   })
+  $effect(() => onlist?.(list))
+  onDestroy(() => onlist?.(null))
   let cursor = $derived(olderNext === undefined ? nextBefore : olderNext)
 
   async function loadOlder() {

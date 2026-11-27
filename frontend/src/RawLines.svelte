@@ -5,13 +5,10 @@
   // (#257). `top` places it on the cage's 1600x1000 canvas; without it
   // the block is in the flow, as the dossier draws it.
   import { formatClock } from './lib/sentence'
-  import type { RawLine } from './lib/rawLines'
+  import { RAW_MAX, type RawLine } from './lib/rawLines'
 
   let { all, top, dossier = false }: { all: RawLine[]; top?: number; dossier?: boolean } = $props()
 
-  // At most this many of an address's newest hits are drawn; the rest are
-  // counted in one "and N earlier in this range" line.
-  const RAW_MAX = 20
   let lines = $derived(all.slice(0, RAW_MAX))
 </script>
 

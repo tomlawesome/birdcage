@@ -11,7 +11,7 @@
   // never the browser clock or a visitor's own last_at.
   import type { Canary, Range, TraceResponse, Visitor } from './lib/types'
   import { buildEventRows, computeEventsHeading, QUIET_LINE, type EventRow } from './lib/sentence'
-  import { rawLinesFor, type RawLine } from './lib/rawLines'
+  import { RAW_MAX, rawLinesFor, type RawLine } from './lib/rawLines'
   import RawLines from './RawLines.svelte'
   import { isSilent } from './lib/sentence/eventRow'
 
@@ -53,8 +53,6 @@
   function toggleRaw(key: string) {
     open = open.includes(key) ? open.filter((k) => k !== key) : [...open, key]
   }
-  // At most this many of an address's newest hits are drawn (RawLines.svelte).
-  const RAW_MAX = 20
   const RAW_LINE_H = 19
   const RAW_PAD = 20
   function ipOf(key: string): string | undefined {

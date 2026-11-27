@@ -27,7 +27,7 @@
   import { onMount, tick } from 'svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
-  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse } from './lib/types'
+  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, Visitor } from './lib/types'
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
@@ -244,6 +244,9 @@
   // #257: the visitors read's paging cursor, kept beside the loader's data
   // (which holds the list itself) for the visitors page's "older" pill.
   let visitorsNext: string | null = $state(null)
+  // Every address the visitors page has loaded, older pages included
+  // (VisitorsPage's onlist); the footer counts these, as the hero does.
+  let visitorsLoaded: Visitor[] | null = $state(null)
 
   // Issue #56's fourth read. Kept out of the Promise.all below on
   // purpose: the state history is a section of the page, not the page,
@@ -488,7 +491,7 @@
           ? canaryFooter({ page: canaryPage, trace, visitors, history })
           : null
         : route.name === 'visitors'
-          ? visitorsFooter(visitors, activeRange)
+          ? visitorsFooter(visitorsLoaded ?? visitors, activeRange)
           : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
   )
 
@@ -632,7 +635,7 @@
       <!-- #257: the visitors page. Until the first read lands (or while it
            fails) only the neutral group line shows; the footer says why. -->
       {#if data && trace}
-        <VisitorsPage {visitors} nextBefore={visitorsNext} {canaries} {trace} range={activeRange} rangeLabel={RANGE_LABELS[activeRange]} />
+        <VisitorsPage {visitors} nextBefore={visitorsNext} {canaries} {trace} range={activeRange} rangeLabel={RANGE_LABELS[activeRange]} onlist={(l) => (visitorsLoaded = l)} />
       {:else}
         <div class="vgrp">visitors &middot; {RANGE_LABELS[activeRange]}</div>
       {/if}
