@@ -246,28 +246,62 @@ for code in 2 127; do
   sq_expect "squawk: squawk exiting $code fails" fail "" SQUAWK_CRASH=$code
 done
 
-# 9. the tracked manifest lists exactly the 0001-0034 migrations, hashes matching.
-mfile="$repo_root/$manifest"
-if [ -r "$mfile" ]; then
-  got="$(awk '{n=$2; sub(/^\*/,"",n); sub(/.*\//,"",n); print n}' "$mfile" | LC_ALL=C sort)"
-  want="$(cd "$repo_root/$mig" && ls ./*.sql | sed 's|^\./||' | LC_ALL=C sort)"
-  [ "$got" = "$want" ] && check "tracked manifest lists exactly the migrations in the directory" 0 "" \
-    || check "tracked manifest lists exactly the migrations in the directory" 1 "manifest: $(wc -l <<< "$got") names, directory: $(wc -l <<< "$want")"
-  nums="$(cut -c1-4 <<< "$got" | tr '\n' ' ')"
+# 9. the tracked manifest is pinned to the grandfathered set, 0001-0034, and to
+# nothing else: whatever other migrations sit in the directory (0035 and later)
+# play no part, so adding an entry is a visible, deliberate change.
+# pin_manifest <label> <manifest file> <migrations dir>: emits the pin checks.
+pin_manifest() {
+  local label="$1" mf="$2" md="$3" names nums count bad
+  if [ ! -r "$mf" ]; then
+    check "$label: manifest has exactly 34 entries" 1 "$mf missing or unreadable"
+    check "$label: manifest entries are migrations 0001-0034, one each, in order" 1 "$mf missing or unreadable"
+    check "$label: every manifest hash matches its migration" 1 "$mf missing or unreadable"
+    return
+  fi
+  names="$(awk '{n=$2; sub(/^\*/,"",n); sub(/.*\//,"",n); print n}' "$mf")"
+  count="$(grep -c . <<< "$names")"
+  [ "$count" -eq 34 ] && check "$label: manifest has exactly 34 entries" 0 "" \
+    || check "$label: manifest has exactly 34 entries" 1 "$count entries"
+  nums="$(cut -c1-4 <<< "$names" | tr '\n' ' ')"
   [ "$nums" = "$(seq -f '%04g' 1 34 | tr '\n' ' ')" ] \
-    && check "tracked manifest is exactly migrations 0001-0034" 0 "" \
-    || check "tracked manifest is exactly migrations 0001-0034" 1 "numbers: $nums"
-  bad=""
-  while read -r h n; do
-    n="${n#\*}"; n="${n##*/}"
-    [ "$(sha256sum "$repo_root/$mig/$n" 2>/dev/null | cut -d' ' -f1)" = "$h" ] || bad="$bad $n"
-  done < "$mfile"
-  [ -z "$bad" ] && check "every tracked manifest hash matches its migration" 0 "" \
-    || check "every tracked manifest hash matches its migration" 1 "mismatch:$bad"
+    && check "$label: manifest entries are migrations 0001-0034, one each, in order" 0 "" \
+    || check "$label: manifest entries are migrations 0001-0034, one each, in order" 1 "numbers: $nums"
+  bad="$(cd "$md" 2>/dev/null && sha256sum -c "$mf" 2>&1 | grep -v ': OK$')"
+  [ -z "$bad" ] && check "$label: every manifest hash matches its migration" 0 "" \
+    || check "$label: every manifest hash matches its migration" 1 "$(head -3 <<< "$bad" | tr '\n' '|')"
+}
+mfile="$repo_root/$manifest"
+pin_manifest "tracked" "$mfile" "$repo_root/$mig"
+
+# 10. a later migration, even a clean one, does not touch the pin: copy the real
+# directory, add 0035 (not in the manifest), and the pin still holds; the job
+# passes when squawk finds nothing in 0035 and fails when it does.
+cp_real() { # builds $dir/w: real migrations + real manifest + 0035_next.sql
+  mkrepo
+  rm -f "$dir/w/$mig"/*.sql
+  cp "$repo_root/$mig"/*.sql "$dir/w/$mig/"
+  cp "$mfile" "$dir/w/$manifest"
+  echo 'select 35;' > "$dir/w/$mig/0035_next.sql"
+  ( cd "$dir/w" && gitq add -A && gitq commit -q -m real )
+}
+if [ -r "$mfile" ]; then
+  cp_real
+  pin_manifest "with an extra 0035 present" "$dir/w/$manifest" "$dir/w/$mig"
+  sq_expect "squawk: real manifest, clean extra 0035 migration passes" pass ""
+  cp_real
+  sq_expect "squawk: real manifest, extra 0035 migration with findings fails" fail 0035_next.sql
 else
-  check "tracked manifest lists exactly the migrations in the directory" 1 "$manifest missing or unreadable"
-  check "tracked manifest is exactly migrations 0001-0034" 1 "$manifest missing or unreadable"
-  check "every tracked manifest hash matches its migration" 1 "$manifest missing or unreadable"
+  check "with an extra 0035 present: manifest pin holds" 1 "$manifest missing or unreadable"
+fi
+
+# 11. a file name with an embedded newline must not slip past the name pattern
+# (grep -E on a piped name matches line by line, so "0035_ok.sql<NL>x.sql" passes).
+mkrepo
+if echo 'select 3;' > "$dir/w/$mig/0035_ok.sql"$'\n'"x.sql" 2>/dev/null \
+   && [ "$(find "$dir/w/$mig" -name '0035_ok.sql*' -printf x)" = x ]; then
+  sq_expect "squawk: a migration name with an embedded newline fails" fail ""
+else
+  echo "skip squawk: a migration name with an embedded newline fails (cannot create such a file here)"
 fi
 
 echo "$pass passed, $fail failed"
