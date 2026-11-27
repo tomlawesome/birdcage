@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Birdcage · design round 20</title>
+<style>
+  body { margin: 0; padding: 40px; background: #06080e; color: #e9eefb; font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; } h1 span { color: #9db8e8; }
+  h2.calls { font-size: 15px; margin: 28px 0 6px; color: #97a4c4; }
+  p { color: #97a4c4; max-width: 80ch; }
+  ul { color: #97a4c4; max-width: 80ch; padding-left: 22px; } ul b { color: #e9eefb; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; margin-top: 28px; }
+  .dir h2 { font-size: 16px; margin: 0 0 4px; } .dir h2 small { color: #55628a; font-weight: 400; font-family: ui-monospace, monospace; font-size: 12px; margin-left: 8px; }
+  .dir p { font-size: 13.5px; margin: 0 0 12px; }
+  .dir img { width: 100%; display: block; margin-bottom: 12px; border-bottom: 1px solid rgba(160,185,230,.26); }
+  .dir a { display: block; color: #9db8e8; text-decoration: none; font: 13px ui-monospace, monospace; padding: 3px 0; }
+  .dir .one { font-weight: 600; margin-bottom: 4px; }
+  .dir.dropped { opacity: .38; } .dir.dropped h2::after { content: " · dropped"; color: #55628a; font-weight: 400; font-size: 12px; }
+  .dir.accepted h2::after { content: " · accepted, decision 108"; color: #37b364; font-weight: 400; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Birdcage <span>· design round 20 · the Visitors page (#257)</span></h1>
+<p>Round 19 took Visitors out of the chrome until it had a read API; it has one now. The shell, the event row and the reflow are carried forward unchanged. One call: what does a page of its own show that the cage page's event rows do not, and how? Three answers below, each proving the same four scenes on the same data.</p>
+<h2 class="calls">Shared by all three</h2>
+<ul>
+  <li><b>The way in.</b> The count in the status strip is the link; <b>VISITORS</b> returns to the rail under the cage and its canaries. Both keep the range chips as set.</li>
+  <li><b>Newest last-seen first</b>, as the API returns it; the same hero sentence and paragraph on every direction.</li>
+  <li><b>90 days</b> hatch the days before the cage went up on 12 August, so an empty left half is never read as a quiet one.</li>
+  <li><b>The empty list</b> is a sentence in green, not a table with no rows.</li>
+</ul>
+<div class="grid">
+  <div class="dir dropped">
+    <h2>The register · facts in columns<small>AQ</small></h2>
+    <p>One line per address under a header row: last seen, address, kind, canaries with hits each, hits, first seen, what it tried, what it said it was. Scannable; sortable later without a redesign.</p>
+    <img src="shots/aq-night.png" alt="The register: the sweep night as a table of eight columns">
+    <a class="one" href="direction-aq-register.html">direction-aq-register.html ▸</a>
+    <a href="direction-aq-register.html#aq-night">scene 1 · the sweep night · 14 d</a>
+    <a href="direction-aq-register.html#aq-ninety">scene 2 · the whole life of the cage · 90 d</a>
+    <a href="direction-aq-register.html#aq-quiet">scene 3 · the quiet day</a>
+    <a href="direction-aq-register.html#aq-wayin">scene 4 · the way in</a>
+  </div>
+  <div class="dir accepted">
+    <h2>One address at a time · list and dossier<small>AR</small></h2>
+    <p>A compact list on the left; the picked address's dossier on the right: the sentence, a four-lane picture of which canary, when and how often, the facts, then raw lines. Deepest per address.</p>
+    <img src="shots/ar-night.png" alt="One address at a time: the list and the sweep's dossier">
+    <a class="one" href="direction-ar-dossier.html">direction-ar-dossier.html ▸</a>
+    <a href="direction-ar-dossier.html#ar-night">scene 1 · the sweep night · 14 d</a>
+    <a href="direction-ar-dossier.html#ar-ninety">scene 2 · the whole life of the cage · 90 d</a>
+    <a href="direction-ar-dossier.html#ar-quiet">scene 3 · the quiet day</a>
+    <a href="direction-ar-dossier.html#ar-wayin">scene 4 · the way in</a>
+  </div>
+  <div class="dir dropped">
+    <h2>The rows, continued · the cage's events with their facts<small>AS</small></h2>
+    <p>The cage page's event rows, verbatim, each with a second line of facts and a small when-strip whose right edge is now. The cage shows the newest few of these; this page shows them all.</p>
+    <img src="shots/as-night.png" alt="The rows, continued: the cage's event rows with facts and when strips">
+    <a class="one" href="direction-as-rows-continued.html">direction-as-rows-continued.html ▸</a>
+    <a href="direction-as-rows-continued.html#as-night">scene 1 · the sweep night · 14 d</a>
+    <a href="direction-as-rows-continued.html#as-ninety">scene 2 · the whole life of the cage · 90 d</a>
+    <a href="direction-as-rows-continued.html#as-quiet">scene 3 · the quiet day</a>
+    <a href="direction-as-rows-continued.html#as-wayin">scene 4 · the way in</a>
+  </div>
+</div>
+</body>
+</html>

@@ -130,3 +130,28 @@ the whole account.
   job 63180 · CanaryPage.admin.svelte.test.ts:53 and
   src/door/bars.draw.test.ts:66, each "Test timed out in 5000ms", under the
   same load. Neither file changed in batch-a's recent fixes.
+- 2026-11-27 · a81c1e4 plus the uncommitted #257 amendment · local full
+  `npx vitest run` on a shared host · src/door/bars.draw.test.ts "animates
+  frame by frame" failed once; passed alone and in the next full run.
+
+## "clicking the cage from a canary page returns to the cage" (App.chrome, #168)
+
+- 2026-11-27 · fe64f21 (feat/257-visitors) · local full `npx vitest run`
+  on a shared host · App.chrome.svelte.test.ts:86 failed once in a full run
+  (seen by the #257 test writer); passed alone. Cause not obvious: a
+  `waitFor` meeting its 1 s default under load would fit, but that is a
+  guess from one sighting. Not touched.
+
+## "after the door shows and the session resumes" (App.signout.more)
+
+- 2026-11-27 · a81c1e4 plus the uncommitted #257 amendment · local full
+  `npx vitest run` on a shared host · failed once; passed alone and in the
+  next full run. Not diagnosed. First sighting.
+
+## TestCanaryEnrolStoresThePersona/server (cmd/birdcage)
+
+- 2026-11-27 · a81c1e4 plus the uncommitted #257 amendment · local
+  `go test ./...` on a shared host (load average about 28) while vitest
+  ran alongside · the subtest was still running at 9m15s when the package
+  hit the 10 m timeout. Passed alone straight after (12 s). Not diagnosed.
+  First sighting.

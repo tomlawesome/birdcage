@@ -70,7 +70,7 @@ describe('no tab row, one rail (#168 S2)', () => {
     const { container } = render(App)
     await ready(container)
     const names = entriesOf(rail(container)).map((e) => e.textContent?.trim())
-    expect(names).toEqual(['the cage', ...ids(quiet)])
+    expect(names.map((n) => (n === 'VISITORS' ? 'visitors' : n))).toEqual(['the cage', ...ids(quiet), 'visitors'])
   })
 
   it('clicking a canary entry opens that canary page', async () => {
@@ -95,17 +95,18 @@ describe('no tab row, one rail (#168 S2)', () => {
 })
 
 describe('names that are gone (#168 S2)', () => {
-  it('Visitors, Audit log, Settings and THE TRACE are in no button, link or navigation', async () => {
+  it('Audit log, Settings and THE TRACE are in no button, link or navigation; Visitors only as the rail entry (#257)', async () => {
     stubFetch()
     const { container } = render(App)
     await ready(container)
     for (const el of container.querySelectorAll('nav, nav *, button, a')) {
       const own = (el.textContent ?? '').trim()
       if (el.tagName !== 'NAV' && own.length > 40) continue
+      if (/^visitors$/i.test(own) && el.getAttribute('href') === '#/visitors') continue
       expect(own).not.toMatch(/^(visitors|audit log|settings|the trace)$/i)
     }
     for (const nav of container.querySelectorAll('nav')) {
-      expect(nav.textContent).not.toMatch(/visitors|audit log|settings|the trace/i)
+      expect(nav.textContent).not.toMatch(/audit log|settings|the trace/i)
     }
     expect(screen.queryByRole('navigation', { name: 'Views' })).toBeNull()
   })

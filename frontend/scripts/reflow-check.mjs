@@ -529,10 +529,10 @@ try {
     const ctx = `12 canaries @${vp.width}x${vp.height}`
     const page = await browser.newPage({ viewport: vp })
     await openScene(page, vp, twelveData())
-    await ready(page, '.deck a:nth-child(13)')
+    await ready(page, '.deck a:nth-child(14)')
     const n = await page.locator('.deck a').count()
     await checkRailFirst(ctx, page)
-    if (n !== 13) fail(ctx, `rail has ${n} entries, want 13 (the cage and 12 canaries)`)
+    if (n !== 14) fail(ctx, `rail has ${n} entries, want 14 (the cage, 12 canaries and VISITORS)`)
     for (let i = 0; i < n; i++) {
       const link = page.locator('.deck a').nth(i)
       await link.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }))
