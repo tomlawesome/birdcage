@@ -49,7 +49,8 @@ Its rules:
 
 Palette: lane and kind colours validated in round 1
 (`round-1/README.md`); no new colour since. ADR-0017 adds one: red for a
-caught signal, on the sign-in door only.
+caught signal and for the shock of a refused sign-in (its decision 9),
+on the sign-in door only.
 
 ## Consequences
 
