@@ -311,7 +311,7 @@ describe('the door opening onto the dashboard (W-S2, with the new timing)', () =
 })
 
 describe('expiring while the dashboard is up (section 8)', () => {
-  it('puts the door back at once and does not forget the dashboard, now or later', async () => {
+  it('puts the door back at once and forgets the dashboard only when the close has finished', async () => {
     let n = 0
     stubServer({
       'GET /api/auth/session': [jsonReply(signedIn()), jsonReply(session({ resumable: true }))],
@@ -330,9 +330,10 @@ describe('expiring while the dashboard is up (section 8)', () => {
     await advance(559)
     expect(dashboardShown()).toBe(true)
     await advance(1)
-    expect(dashboardShown()).toBe(true)
+    // Nothing of the session that expired stays in the page behind the door.
+    expect(dashboardShown()).toBe(false)
     await advance(3000)
-    expect(dashboardShown()).toBe(true)
+    expect(dashboardShown()).toBe(false)
     expect(door()).not.toBeNull()
   })
 })
