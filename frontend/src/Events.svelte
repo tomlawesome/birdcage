@@ -9,8 +9,10 @@
   // Takes canaries, visitors and trace as props from App.svelte's one
   // loader (issue #39); no fetching here. "now" comes from trace.now,
   // never the browser clock or a visitor's own last_at.
-  import type { Canary, Range, TraceHit, TraceResponse, Visitor } from './lib/types'
-  import { buildEventRows, computeEventsHeading, formatClock, portForService, QUIET_LINE, type EventRow } from './lib/sentence'
+  import type { Canary, Range, TraceResponse, Visitor } from './lib/types'
+  import { buildEventRows, computeEventsHeading, QUIET_LINE, type EventRow } from './lib/sentence'
+  import { rawLinesFor, type RawLine } from './lib/rawLines'
+  import RawLines from './RawLines.svelte'
   import { isSilent } from './lib/sentence/eventRow'
 
   import { MAINTENANCE_END_LABEL, MAINTENANCE_SET_LABEL, sendAdminWrite, writeErrorText, type AdminWrite } from './lib/adminWrite'
@@ -51,20 +53,16 @@
   function toggleRaw(key: string) {
     open = open.includes(key) ? open.filter((k) => k !== key) : [...open, key]
   }
-  // At most this many of an address's newest hits are drawn; the rest are
-  // counted in one "and N earlier in this range" line.
+  // At most this many of an address's newest hits are drawn (RawLines.svelte).
   const RAW_MAX = 20
   const RAW_LINE_H = 19
   const RAW_PAD = 20
   function ipOf(key: string): string | undefined {
     return visitors.find((v) => `${v.source_ip}-${v.kind}-${v.last_at}` === key)?.source_ip
   }
-  function rawLinesOf(key: string): { hit: TraceHit; from: string; port: string | null }[] {
+  function rawLinesOf(key: string): RawLine[] {
     const ip = ipOf(key)
-    if (!ip) return []
-    return trace.canaries
-      .flatMap((tc) => tc.hits.filter((h) => h.visitor === ip).map((hit) => ({ hit, from: tc.id, port: portForService(canaryById.get(tc.id)?.ports ?? '', hit.service) })))
-      .sort((a, b) => (a.hit.at < b.hit.at ? 1 : a.hit.at > b.hit.at ? -1 : 0))
+    return ip ? rawLinesFor(trace, canaries, ip) : []
   }
   // A row's top is ROW_H per row above it plus the height of every open
   // raw-lines block above it.
@@ -149,13 +147,7 @@
       {/if}
     </div>
     {#if open.includes(row.key)}
-      {@const all = rawLinesOf(row.key)}
-      {@const lines = all.slice(0, RAW_MAX)}
-      <div class="raw" style:--top="{rowsTop + (i + 1) * ROW_H + offsets[i]}px">
-        {#each lines as l, n (n)}<div class="l"><span>{formatClock(l.hit.at)}</span><span class="c-{l.from.replace(/^canary-/, '')}">{l.from}</span><span class="g">{l.hit.service}{l.port ? ` :${l.port}` : ''}</span><b>{l.hit.tried}</b></div>{/each}
-        {#if all.length > RAW_MAX}<div class="more">and {all.length - RAW_MAX} earlier in this range</div>{/if}
-        <div class="more">{lines.length} {lines.length === 1 ? 'line' : 'lines'} · this address's hits in the chosen range, newest first · what the canary logged, verbatim</div>
-      </div>
+      <RawLines all={rawLinesOf(row.key)} top={rowsTop + (i + 1) * ROW_H + offsets[i]} />
     {/if}
   {/each}
 {/if}
@@ -305,43 +297,6 @@
     font: 11px var(--sans);
     color: var(--ink-3);
   }
-  .raw {
-    box-sizing: border-box;
-    padding: 10px 0 10px 146px;
-    border-bottom: 1px solid var(--hair);
-    font: 11px/1.7 var(--mono);
-    color: var(--ink-2);
-  }
-  .raw .l {
-    display: grid;
-    grid-template-columns: 92px 110px 90px 1fr;
-    column-gap: 16px;
-  }
-  .raw .l b {
-    color: var(--ink);
-    font-weight: 600;
-  }
-  .raw .l .g {
-    color: var(--ink-3);
-  }
-  .raw .l .c-lan {
-    color: var(--lan);
-  }
-  .raw .l .c-srv {
-    color: var(--srv);
-  }
-  .raw .l .c-iot {
-    color: var(--iot);
-  }
-  .raw .l .c-guest {
-    color: var(--guest);
-  }
-  .raw .more {
-    color: var(--ink-3);
-    font-style: italic;
-    font-family: var(--sans);
-    margin-top: 4px;
-  }
   .legend {
     margin-top: 26px;
     font: 11px var(--sans);
@@ -407,12 +362,6 @@
       height: 70px;
       min-height: 0;
       margin-left: 0;
-    }
-    .raw {
-      position: absolute;
-      top: var(--top);
-      left: 54px;
-      right: 80px;
     }
     .legend {
       position: absolute;

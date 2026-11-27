@@ -23,7 +23,7 @@
   // the door shows and no dashboard route is requested. A 401 from any
   // read later brings the door back -- over the dimmed dashboard when the
   // session can be resumed, the full sign-in otherwise.
-  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchTrace, fetchVisitors, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
+  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
   import { onMount, tick } from 'svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
@@ -31,7 +31,8 @@
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
-  import { cageHref, canaryHref, parseRoute, type Route } from './lib/route'
+  import { cageHref, canaryHref, parseRoute, visitorsHref, type Route } from './lib/route'
+  import { visitorsFooter } from './lib/visitors'
   import { canaryFooter } from './lib/canary/sentence'
   import Band from './lib/band/Band.svelte'
   import Tiles from './Tiles.svelte'
@@ -39,6 +40,7 @@
   import History from './History.svelte'
   import EmptyInstall from './EmptyInstall.svelte'
   import CanaryPage from './CanaryPage.svelte'
+  import VisitorsPage from './VisitorsPage.svelte'
 
   const RANGES = ['15m', '1h', '24h', '14d', '90d'] as const
   type RangeKey = (typeof RANGES)[number]
@@ -49,7 +51,8 @@
     '14d': '14 d',
     '90d': '90 d',
   }
-  let activeRange: RangeKey = $state('14d')
+  // A fixture scene of the 90 d view opens with that chip on (#257).
+  let activeRange: RangeKey = $state(fixtureRange() ?? '14d')
 
   const REFRESH_MS = 30_000
 
@@ -238,6 +241,9 @@
   let canaryRuns: RunsResponse | null = $state(null)
 
   let loaderState: LoaderState = $state(initialLoaderState)
+  // #257: the visitors read's paging cursor, kept beside the loader's data
+  // (which holds the list itself) for the visitors page's "older" pill.
+  let visitorsNext: string | null = $state(null)
 
   // Issue #56's fourth read. Kept out of the Promise.all below on
   // purpose: the state history is a section of the page, not the page,
@@ -373,7 +379,10 @@
         })
       try {
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
-        if (current()) loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
+        if (current()) {
+          loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
+          visitorsNext = v.next_before ?? null
+        }
       } catch {
         if (current()) loaderState = onFetchError(loaderState)
       } finally {
@@ -478,7 +487,9 @@
         ? canaryPage
           ? canaryFooter({ page: canaryPage, trace, visitors, history })
           : null
-        : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
+        : route.name === 'visitors'
+          ? visitorsFooter(visitors, activeRange)
+          : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
   )
 
   // The strip's mail item (issue #55). Measured against trace.now, the
@@ -510,6 +521,13 @@
   })
 </script>
 
+<!-- #257 (ADR-0020): the status strip's count is one of the visitors page's
+     two ways in -- a link on every other page, the chip the range chips use
+     on the page itself. -->
+{#snippet visitorsSlot(n: number)}
+  {#if route.name === 'visitors'}<span class="vl on">{n} visitors</span>{:else}<a class="vl" href={visitorsHref}>{n} visitors</a>{/if}
+{/snippet}
+
 {#if shellShown}
 <div class="scene">
   <div class="wordmark" aria-label="Birdcage">BIRD<em>CAGE</em></div>
@@ -531,32 +549,32 @@
       <span class="dim">no data yet</span>
     {:else if canaries.length === 0}
       <span><span class="dot off" aria-hidden="true"></span>NOTHING ENROLLED</span>
-      <span>0 visitors</span>
+      {@render visitorsSlot(0)}
     {:else if status.kind === 'silent'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="mute">{status.silentName} silent {status.silentFor}</span></span
       >
-      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      {@render visitorsSlot(status.visitorCount)}
     {:else if status.kind === 'critical'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="crit">{status.label}</span></span
       >
-      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      {@render visitorsSlot(status.visitorCount)}
     {:else if status.kind === 'degraded'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="degr">{status.label}</span></span
       >
-      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      {@render visitorsSlot(status.visitorCount)}
     {:else if status.kind === 'live'}
       <span><span class="dot" aria-hidden="true"></span>LIVE &middot; {status.total} agents</span>
       {#if status.flagCount > 0}<span class="flag">&#9873; <b>{status.flagCount}</b></span>{/if}
-      <span>{status.visitorCount} visitors</span>
+      {@render visitorsSlot(status.visitorCount)}
     {:else}
       <span><span class="dot" aria-hidden="true"></span>QUIET &middot; {status.okCount} of {status.total} phoning home</span>
-      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      {@render visitorsSlot(status.visitorCount)}
     {/if}
     <!-- issue #55: after the visitors count, in the strip's own voice
          and its existing classes -- muted for "off" and "ok", the alarm
@@ -596,14 +614,29 @@
         aria-current={route.name === 'canary' && route.id === c.id ? 'page' : undefined}>{c.id}</a
       >
     {/each}
+    <!-- #257: VISITORS returns to the rail under the cage and its canaries. -->
+    <a
+      href={visitorsHref}
+      class="pg"
+      class:on={route.name === 'visitors'}
+      aria-current={route.name === 'visitors' ? 'page' : undefined}>visitors</a
+    >
   </nav>
 
-  <main aria-label={route.name === 'canary' ? route.id : 'the cage'}>
+  <main aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : 'the cage'} class:flow={route.name === 'visitors'}>
     <!-- The sentence (#38), the band (#37), the tiles and the events
          (#38) -- but only once the first fetch has landed (issue #39):
          no data yet draws only this state line, in the concept's voice,
          at the hero sentence's position. -->
-    {#if !data}
+    {#if route.name === 'visitors'}
+      <!-- #257: the visitors page. Until the first read lands (or while it
+           fails) only the neutral group line shows; the footer says why. -->
+      {#if data && trace}
+        <VisitorsPage {visitors} nextBefore={visitorsNext} {canaries} {trace} range={activeRange} rangeLabel={RANGE_LABELS[activeRange]} />
+      {:else}
+        <div class="vgrp">visitors &middot; {RANGE_LABELS[activeRange]}</div>
+      {/if}
+    {:else if !data}
       <div class="state-line">{#if loaderState.phase === 'error'}the cage is not answering &middot; retrying in 30 s{:else}listening for the cage&hellip;{/if}</div>
     {:else if route.name === 'canary'}
       <!-- Issue #118: one canary's own page. The shell above is
@@ -649,7 +682,9 @@
   </main>
 
   <footer class="foot" aria-label="Summary">
-    {#if data && loaderState.phase === 'stale'}
+    {#if route.name === 'visitors' && (loaderState.phase === 'error' || loaderState.phase === 'stale')}
+      <span>the visitors could not be read &middot; retrying in 30 s</span>
+    {:else if data && loaderState.phase === 'stale'}
       <span>the cage is not answering</span>
     {:else if data && route.name === 'cage' && canaries.length === 0}
       <span><b>nothing enrolled</b> · nothing watched yet — the cage is empty, not quiet</span>
@@ -794,6 +829,24 @@
     color: var(--repeat);
     font-weight: 700;
   }
+  /* #257: the count as the way in (round 20 AR), and as the chip on the
+     visitors page itself. */
+  .status .vl {
+    color: var(--ink);
+    text-decoration: underline dotted var(--accent);
+    text-underline-offset: 3px;
+  }
+  .status .vl.on {
+    text-decoration: none;
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 4px;
+    padding: 2px 9px;
+  }
+  .status .vl:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
   .status .who-box {
     position: relative;
   }
@@ -900,8 +953,14 @@
   .deck a.lane-guest {
     color: var(--guest);
   }
-  .deck a:first-child.on {
+  .deck a:first-child.on,
+  .deck a.pg.on {
     color: var(--ink);
+  }
+  /* #257: VISITORS, set apart from the cage and its canaries. */
+  .deck a.pg {
+    margin-top: 14px;
+    text-transform: uppercase;
   }
   .deck a.on {
     font-size: 12px;
@@ -921,6 +980,18 @@
   main {
     padding: 60px 80px 0 54px;
     min-height: calc(100vh - 60px - 40px);
+  }
+  /* #257: the visitors page is in the flow at every size, so the footer
+     follows its last block rather than the bottom of the window. */
+  main.flow {
+    min-height: 0;
+  }
+  .vgrp {
+    padding-top: 10px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
   }
   .top {
     display: grid;
