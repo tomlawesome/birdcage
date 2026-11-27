@@ -607,3 +607,28 @@ describe('a form that fails its own check (section 4)', () => {
     expect(zapped()).toBe(false)
   })
 })
+
+describe('one screen to the next (section 5)', () => {
+  it('the fading copy of the old form never holds the typed password, cannot be reached, and is gone 0.11 s later', async () => {
+    stubServer({ 'POST /api/auth/login': secondFactorReply(['totp']) })
+    render(Door, { session: session(), onenter: () => {} })
+    await settle()
+    // No stylesheet is loaded here: give the form the fade door.css gives it.
+    ;(document.querySelector('form') as HTMLElement).style.setProperty('transition-duration', '0.22s')
+    await type(ph('account'), 'ana')
+    await type(ph('password'), 'pw-fake-1')
+    await fireEvent.click(button('Enter'))
+    await until(() => document.querySelector('form.outgoing'))
+    const copy = document.querySelector('form.outgoing') as HTMLFormElement
+    const values = [...copy.querySelectorAll('input')].map((i) => i.value)
+    expect(values).toContain('ana')
+    expect(values).not.toContain('pw-fake-1')
+    // The same number of dots, so the form looks as it did.
+    expect(copy.querySelector<HTMLInputElement>('input[type=password]')?.value).toHaveLength('pw-fake-1'.length)
+    expect(copy.getAttribute('aria-hidden')).toBe('true')
+    expect(copy.inert).toBe(true)
+    await advance(110)
+    expect(document.querySelector('form.outgoing')).toBeNull()
+    expect(screen.queryByPlaceholderText('6-digit code')).not.toBeNull()
+  })
+})

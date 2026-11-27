@@ -193,7 +193,9 @@
     const from = form.querySelectorAll('input, canvas')
     ghost.querySelectorAll('input, canvas').forEach((el, i) => {
       const src = from[i]
-      if (el instanceof HTMLInputElement && src instanceof HTMLInputElement) el.value = src.value
+      // A password is never copied (cloning copies what was typed): the
+      // same number of dots looks the same.
+      if (el instanceof HTMLInputElement && src instanceof HTMLInputElement) el.value = src.type === 'password' ? '•'.repeat(src.value.length) : src.value
       else if (el instanceof HTMLCanvasElement && src instanceof HTMLCanvasElement)
         try {
           el.getContext('2d')?.drawImage(src, 0, 0)
