@@ -13,6 +13,7 @@
   .step { margin-top: 48px; } .step h2 { font-size: 18px; margin: 0 0 4px; } .step p { margin: 0 0 12px; }
   .pair { display: grid; gap: 12px; } .pair figure { margin: 0; overflow-x: auto; }
   .pair img { width: 100%; min-width: 900px; display: block; border: 1px solid rgba(160,185,230,.13); }
+  .step p a { color: #9db8e8; } .dropped { opacity: .35; }
   figcaption { color: #55628a; font: 12px ui-monospace, monospace; padding-bottom: 6px; }
   @media (max-width: 700px) { body { padding: 20px 16px; } }
 </style>
@@ -26,7 +27,7 @@
   <li><b>Sign in.</b> Type anything as the password and press Enter. Watch the posts while it checks. An empty password is refused.</li>
   <li><b>Enter.</b> Press Enter on the code screen: the door opens.</li>
   <li><b>Leave.</b> On the dashboard, bottom left: sign out, or let the session expire.</li>
-  <li><b>Compare.</b> Bottom right: <b>motion</b> switches between today and proposed, <b>speed</b> plays it at a quarter, <b>refusal</b> tries the variant where a refused sign-in cuts the posts.</li>
+  <li><b>Compare.</b> Bottom right: <b>motion</b> switches between today and proposed, <b>speed</b> plays it at a quarter, <b>refusal</b> chooses what the bars do when a sign-in is refused.</li>
 </ol>
 <p>Below, each change photographed at quarter speed. The live page is the thing to judge; these are the record.</p>
 
@@ -34,8 +35,8 @@
   <div class="pair"><figure><figcaption>proposed</figcaption><img src="shots/1-arrive.jpg" alt=""></figure></div></div>
 <div class="step"><h2>Password accepted, on to the code</h2><p>A bead climbs each post while the server is asked. The wordmark glides instead of jumping.</p>
   <div class="pair"><figure><figcaption>today</figcaption><img src="shots/today-2-password-accepted.jpg" alt=""></figure><figure><figcaption>proposed</figcaption><img src="shots/2-password-accepted.jpg" alt=""></figure></div></div>
-<div class="step"><h2>Refused</h2><p>The words fade in and the form makes room. The second strip is the variant: the posts are cut and mend.</p>
-  <div class="pair"><figure><figcaption>proposed · quiet</figcaption><img src="shots/3-refused.jpg" alt=""></figure><figure><figcaption>proposed · caught</figcaption><img src="shots/3b-refused-caught.jpg" alt=""></figure></div></div>
+<div class="step"><h2>Refused</h2><p>The words fade in and the form makes room. Quiet: the bars do nothing. Shock: red runs out through the whole cage from the posts and fades back, in about a second. <a href="direction-ao-door-motion.html?refused=quiet#signin">Try quiet</a> · <a href="direction-ao-door-motion.html?refused=shock#signin">Try shock</a> (leave the password empty and press Enter).</p>
+  <div class="pair"><figure><figcaption>proposed · quiet</figcaption><img src="shots/3-refused.jpg" alt=""></figure><figure><figcaption>proposed · shock</figcaption><img src="shots/3c-refused-shock.jpg" alt=""></figure><figure class="dropped"><figcaption>dropped · caught: the posts are cut and mend</figcaption><img src="shots/3b-refused-caught.jpg" alt=""></figure></div></div>
 <div class="step"><h2>Entering</h2><p>Today the form lingers over the dashboard while everything fades. Proposed: the form goes first, the dashboard shows between the posts, the halves part.</p>
   <div class="pair"><figure><figcaption>today</figcaption><img src="shots/today-4-enter.jpg" alt=""></figure><figure><figcaption>proposed</figcaption><img src="shots/4-enter.jpg" alt=""></figure></div></div>
 <div class="step"><h2>Signing out</h2><p>Today a cut. Proposed: the cage closes from the sides.</p>

@@ -18,6 +18,7 @@ const SCENES = [
   ['1-arrive', '', null, null, 1100, 8],
   ['2-password-accepted', '', 'signin', type('#password', 'correct horse'), 1100, 8],
   ['3-refused', '', 'signin', type('#password', ''), 1500, 8],
+  ['3c-refused-shock', 'refused=shock', 'signin', type('#password', ''), 1500, 8],
   ['3b-refused-caught', 'refused=caught', 'signin', type('#password', ''), 1900, 8],
   ['4-enter', '', 'code', type('#code', '123456'), 1300, 8],
   ['5-sign-out', '', 'in', go('signin'), 1100, 8],

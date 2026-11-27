@@ -40,7 +40,12 @@ sides, and the two amber posts answer what the person does.
   climbs each post from the button's height until the answer comes.
 - **Refused.** The words fade in, the form makes room, the password line
   flashes once. Ink, never red (ADR-0017 decision 8).
-- **Refused, caught** (a variant, off by default). As above, and the
+- **Refused, shock** (a variant, added on the owner's idea). As quiet,
+  and red runs out from the posts through every bar, then fades back to
+  the cage as it was. One flash, about a second, never repeated. Nothing
+  breaks and the words stay ink. This would change ADR-0017 decision 5:
+  red would also mean the cage refused a sign-in.
+- **Refused, caught** (a variant, dropped; see the verdicts). As above, and the
   posts are cut where the bead had reached, beat red and mend, like any
   signal the cage stops. This would change ADR-0017 decisions 5 and 6:
   the posts would no longer be the one thing that never breaks, and the
@@ -60,7 +65,7 @@ sides, and the two amber posts answer what the person does.
 
 Bottom left steps through every screen. Bottom right: **motion**
 (today / proposed), **speed** (full / quarter), **refusal** (quiet /
-caught). The forms work: any password is accepted, an empty one is
+shock / caught). The forms work: any password is accepted, an empty one is
 refused. The waits stand in for the server (about half a second for a
 password, less for a code).
 
@@ -83,8 +88,20 @@ a little late, and the pulses run slow while it does.
 ## Open for the owner
 
 - Is the motion right, taken as a whole?
-- Refused: quiet, or caught on the posts?
+- Refused: quiet, or the shock?
 
 ## Owner verdicts
 
-None yet.
+2026-11-27, on the refusal, after seeing quiet and caught:
+
+> I kind of like the idea of the whole cage getting a shock to red, and
+> back to show the incorrect pass.
+
+> 1b is horrible either way, 1a is a potential
+
+(1a is quiet, 1b is caught.)
+
+- **Caught: dropped.**
+- **Shock: added to this round as a third refusal** for the owner to
+  judge against quiet. Open.
+- The motion as a whole: open.

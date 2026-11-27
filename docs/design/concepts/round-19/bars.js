@@ -35,9 +35,12 @@
     growTime: () => (GROW_LAG * Math.max(...bars.map((b) => b.n)) + GROW_ONE) * 1000,
     ask(y) { asking = true; beadY = y; nextBead = B; this.set({ bead: 1 }); },   // beads climb the posts from height y
     rest() { asking = false; return this.to({ bead: 0 }, 180); },               // answered: no more beads
+    shock() { asking = false; this.set({ bead: 0 }); shockT = B; },             // refused: red runs out through every bar from the posts, and back
     cut() { asking = false; const y = Math.max(H * .14, beads.length ? beadY - (B - beads[beads.length - 1].t0) * BEAD : beadY - 60); this.set({ bead: 0 }); for (const b of bars) if (b.n === 0) cuts.push({ bar: b, stop: y, tc: T }); },
   };
   const BEAD = 700, BEAD_LEN = 90, BEAD_EVERY = .55; // px a second, px long, seconds apart
+  let shockT = -1e9; const SHOCK_LAG = .011; // seconds later for each bar further from the form
+  const shockAt = (b) => { const u = B - shockT - b.n * SHOCK_LAG; return u <= 0 ? 0 : u < .05 ? u / .05 : u < .15 ? 1 : Math.max(0, 1 - (u - .15) / .55) ** 2; };
   function stage(now, dt) {
     for (const t of tweens) { if (now < t.t0) continue; t.from ??= S[t.k]; const u = t.dur ? Math.min(1, (now - t.t0) / t.dur) : 1; S[t.k] = t.from + (t.to - t.from) * t.ease(u); if (u >= 1) { t.done = true; t.res(); } }
     tweens = tweens.filter((t) => !t.done);
@@ -142,6 +145,12 @@
         if (!TODAY) { x.fillStyle = `rgba(${VOID},${Math.max(S.side, bx > L && bx < R ? S.mid : 0)})`; x.fillRect(bx - 5, y - gap, 10, gap * 2); }
         x.strokeStyle = `rgba(${RED},${Math.min(1, .35 + A)})`; x.lineWidth = 1.5; x.beginPath(); x.moveTo(bx - 5, y - gap); x.lineTo(bx + 5, y - gap); x.moveTo(bx - 5, y + gap); x.lineTo(bx + 5, y + gap); x.stroke();
       }
+    }
+    if (B - shockT < 2) for (const b of bars) { // round 19, refused=shock: the whole cage goes red and comes back
+      const s = shockAt(b), y0 = top(b); if (s <= 0 || y0 >= H) continue;
+      const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, `rgba(${RED},${.95 * s})`); g.addColorStop(.7, `rgba(${RED},${.6 * s})`); g.addColorStop(1, `rgba(${RED},${.4 * s})`);
+      if (b.n === 0) { x.shadowColor = `rgba(${RED},${.9 * s})`; x.shadowBlur = 16; }
+      x.strokeStyle = g; x.lineWidth = b.n === 0 ? 1.9 : 1.5; path(b, b.n === 0 ? null : near(b), y0, H); x.stroke(); x.shadowBlur = 0;
     }
   }
   size(); addEventListener('resize', size);

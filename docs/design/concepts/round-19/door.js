@@ -1,8 +1,8 @@
 // Round 19: how the door moves from one state to the next. The screens are round 18's.
-// ?motion=today plays what the app does now (round 18's page-switching); ?refused=caught cuts the posts on a refusal.
+// ?motion=today plays what the app does now (round 18's page-switching); ?refused=shock or =caught: what the bars do on a refusal.
 const $ = (s) => document.querySelector(s);
 const Q = new URLSearchParams(location.search);
-const TODAY = Q.get('motion') === 'today', CAUGHT = Q.get('refused') === 'caught';
+const TODAY = Q.get('motion') === 'today', CAUGHT = Q.get('refused') === 'caught', SHOCK = Q.get('refused') === 'shock';
 const STILL = matchMedia('(prefers-reduced-motion: reduce)').matches || Q.has('t');
 const STATES = ['signin', 'refused', 'code', 'locked', 'firstrun', 'choose', 'prove', 'codes', 'expired', 'in'];
 const FORM = { signin: '#f-signin', refused: '#f-signin', locked: '#f-signin', code: '#f-code', firstrun: '#f-firstrun', choose: '#f-choose', prove: '#f-prove', codes: '#f-codes', expired: '#f-expired' };
@@ -48,9 +48,10 @@ async function swap(next) {
 }
 
 // Refused: the words fade in, the form makes room, the password line flashes once. Never red text.
+// With ?refused=shock red runs out through the whole cage from the posts and fades back (the owner's idea).
 // With ?refused=caught the posts are cut where the bead had reached, beat red and mend, like any signal the cage stops.
 async function refuse(next = 'refused') {
-  if (!TODAY && !STILL) { if (CAUGHT) cage.cut(); else cage.rest(); }
+  if (!TODAY && !STILL) { if (CAUGHT) cage.cut(); else if (SHOCK) cage.shock(); else cage.rest(); }
   await swap(next);
   const pw = $('#password'); pw.value = ''; pw.classList.remove('flash'); flush(pw); if (!TODAY) pw.classList.add('flash');
 }
