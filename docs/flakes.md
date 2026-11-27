@@ -130,6 +130,11 @@ the whole account.
   job 63180 · CanaryPage.admin.svelte.test.ts:53 and
   src/door/bars.draw.test.ts:66, each "Test timed out in 5000ms", under the
   same load. Neither file changed in batch-a's recent fixes.
+- 2026-11-27 · 470bcaf (feature/261-door-motion) · local `npm test` on a
+  shared host under heavy load · App.behind.svelte.test.ts:31 and
+  App.signout.more.svelte.test.ts:41, each "Test timed out in 5000ms"; both
+  files took 45 to 55 s to run. Both passed with a 60 s timeout, and the
+  whole suite passed straight after, unchanged.
 
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local)
 
@@ -137,3 +142,6 @@ the whole account.
   of three App test files on a shared host under heavy load · "Unable to
   find role="main" and name "the cage"" after 1328 ms: the lookup's own 1 s
   wait ran out. The file passed alone straight after, unchanged.
+- 2026-11-27 · 470bcaf · local `npm test`, the same run as the 5 s
+  timeouts above · the same lookup failed again; the file passed alone (12
+  of 12) and in the next full run, unchanged.
