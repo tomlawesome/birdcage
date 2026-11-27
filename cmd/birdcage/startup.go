@@ -443,6 +443,24 @@ func loadStartupConfig(getenv func(string) string, configLog, httpLog, ingestLog
 	}
 	configLog.Info(fmt.Sprintf("%s=%d", envFindingsRetentionDays, cfg.findingsRetentionDays))
 
+	// Issue #49 slice 1 keep periods.
+	for _, k := range []struct {
+		env  string
+		def  int
+		into *int
+	}{
+		{envAlertsKeepDays, defaultAlertsKeepDays, &cfg.alertsKeepDays},
+		{envMailKeepDays, defaultMailKeepDays, &cfg.mailKeepDays},
+		{envHistoryKeepDays, defaultHistoryKeepDays, &cfg.historyKeepDays},
+	} {
+		days, err := parseKeepDays(k.env, getenv(k.env), k.def)
+		if err != nil {
+			return startupConfig{}, &startupError{configLog, err.Error()}
+		}
+		*k.into = days
+		configLog.Info(fmt.Sprintf("%s=%d", k.env, days))
+	}
+
 	cfg.dashboardHostEnv = getenv(envDashboardHost)
 
 	cfg.internalRangesEnv = getenv(envInternalRanges)
@@ -762,6 +780,38 @@ func buildDashboardServer(cfg startupConfig, birdcageCA *ca.CA, handler http.Han
 	return httpServer, unixPath, nil
 }
 
+// The keep periods' defaults, in days (issue #49): alerts 180, sent mail
+// 30, agent history 365.
+const (
+	defaultAlertsKeepDays  = 180
+	defaultMailKeepDays    = 30
+	defaultHistoryKeepDays = 365
+)
+
+// parseKeepDays reads one keep-period setting as BIRDCAGE_FINDINGS_RETENTION_DAYS
+// is read: unset or empty gives def; digits only; 0 keeps for good; a number
+// over 366000 counts as 0 (it is not an error, however many digits it has).
+// Anything else is refused, naming the setting.
+func parseKeepDays(name, raw string, def int) (int, error) {
+	if raw == "" {
+		return def, nil
+	}
+	if strings.TrimLeft(raw, "0123456789") != "" {
+		return 0, fmt.Errorf("%s=%q must be a whole number of days, 0 or more (0 keeps for good); refusing to start", name, raw)
+	}
+	days, err := strconv.Atoi(raw)
+	if errors.Is(err, strconv.ErrRange) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("%s=%q must be a whole number of days, 0 or more (0 keeps for good); refusing to start", name, raw)
+	}
+	if days > store.MaxKeepDays {
+		return 0, nil
+	}
+	return days, nil
+}
+
 // buildIngestServers builds the HTTPS ingest and enrolment listeners
 // issue #32/#47 gate on BIRDCAGE_INGEST_ADDR -- both nil, with today's
 // "disabled" Info line, when it is unset. Once set, both listeners mint
@@ -811,7 +861,7 @@ func buildIngestServers(cfg startupConfig, database *db.DB, birdcageCA *ca.CA, h
 	// both WithClientCertTTL implementations already ignore ttl <= 0,
 	// so passing it unconditionally is safe whether or not the test
 	// knob is in use.
-	ingestOpts := []ingest.Option{ingest.WithClientCertSigner(birdcageCA), ingest.WithFindingsRetentionDays(cfg.findingsRetentionDays)}
+	ingestOpts := []ingest.Option{ingest.WithClientCertSigner(birdcageCA), ingest.WithFindingsRetentionDays(cfg.findingsRetentionDays), ingest.WithInternalRanges(cfg.internalRanges)}
 	enrolOpts := []enrol.Option{}
 	if cfg.testClientCertTTL > 0 {
 		ingestOpts = append(ingestOpts, ingest.WithClientCertTTL(cfg.testClientCertTTL))

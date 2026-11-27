@@ -61,6 +61,10 @@ const (
 // exists. A settings row like accountmarkers.go's, not an operator setting.
 const markerAlertsProtectedBackfilled = "alerts_protected_backfilled"
 
+// MaxKeepDays is the largest keep period that prunes anything; a longer one
+// counts as 0 (keep for good).
+const MaxKeepDays = maxRetentionDays
+
 // RetentionPolicy is the three keep periods (whole days; 0 keeps for
 // good, over 366000 counts as 0) plus the parsed BIRDCAGE_INTERNAL_RANGES
 // the one-off protected-mark backfill needs.
