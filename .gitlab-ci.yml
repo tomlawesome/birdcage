@@ -803,7 +803,7 @@ lint:static-scan:
   needs: [{job: release_readiness, optional: true}]
   image: $GOLANG_IMAGE
   <<: [*static_gate, *git_safe]
-  timeout: 2m
+  timeout: 5m
   before_script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # $GOLANG_IMAGE has no xz, which the shellcheck .tar.xz needs: the

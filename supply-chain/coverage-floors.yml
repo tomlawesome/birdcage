@@ -425,10 +425,24 @@ floors:
   internal/neverblock: 100    # 100.0% measured, 2026-09-26 (#33), against
                               # both SQLite and a real Postgres.
   internal/opencanary: 100
-  internal/runcmd: 93         # New package (#54): builds the docker lines
+  internal/persona: 100       # 100.0% measured with -race, 2026-11-27 (#258).
+                              # New package (#141, ADR-0019: the lure persona
+                              # loader and renderer); first floor. The
+                              # persona-file tests drive the real personas,
+                              # errors_test.go the Names/Load/Render refusals.
+  internal/runcmd: 99         # New package (#54): builds the docker lines
                               # printed for enrolment and for the one-paste
                               # upgrade command. 93.9% locally, 2026-09-30,
                               # once every write failure was tested (#152).
+                              # Raised from 93 to 99 on 2026-11-27 (#258): it
+                              # had slipped to 92.3% (image getters, the
+                              # conf-write failures, the share-count refusal,
+                              # the set-token lines and the unknown-kind
+                              # refusal had no test) and runcmd_test.go now
+                              # covers them, 99.4% measured with -race. What
+                              # is left is the SMB-lure write inside
+                              # writeUnknownSMBLureBlock, which cannot fail
+                              # with its fixed three placeholder shares.
   internal/scan: 100          # 100.0% measured, 2026-09-22 (#108, slice 1
                               # commit 2). The Grype subprocess wrapper and
                               # its failure classification -- every branch

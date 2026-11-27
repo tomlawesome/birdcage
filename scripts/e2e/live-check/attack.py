@@ -555,8 +555,16 @@ def cmd_answer(address, names):
     llmnr = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     llmnr.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     llmnr.bind(("", 5355))
+    # Join the LLMNR group (RFC 4795) on this container's own interface, named
+    # by its address. INADDR_ANY makes the kernel pick the interface by route
+    # lookup, and the sealed --internal network has no default or multicast
+    # route, so that fails with ENODEV (errno 19).
+    try:
+        local = socket.inet_aton(socket.gethostbyname(socket.gethostname()))
+    except OSError:
+        local = bytes(4)
     llmnr.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
-                     bytes([224, 0, 0, 252]) + bytes(4))  # the LLMNR group, RFC 4795
+                     bytes([224, 0, 0, 252]) + local)
     nbns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     nbns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     nbns.bind(("", 137))
