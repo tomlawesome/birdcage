@@ -15,6 +15,8 @@
   .dir img { width: 100%; display: block; margin-bottom: 12px; border-bottom: 1px solid rgba(160,185,230,.26); }
   .dir a { display: block; color: #9db8e8; text-decoration: none; font: 13px ui-monospace, monospace; padding: 3px 0; }
   .dir .one { font-weight: 600; margin-bottom: 4px; }
+  .dir.dropped { opacity: .38; } .dir.dropped h2::after { content: " · dropped"; color: #55628a; font-weight: 400; font-size: 12px; }
+  .dir.accepted h2::after { content: " · accepted, decision 108"; color: #37b364; font-weight: 400; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -28,7 +30,7 @@
   <li><b>The empty list</b> is a sentence in green, not a table with no rows.</li>
 </ul>
 <div class="grid">
-  <div class="dir">
+  <div class="dir dropped">
     <h2>The register · facts in columns<small>AQ</small></h2>
     <p>One line per address under a header row: last seen, address, kind, canaries with hits each, hits, first seen, what it tried, what it said it was. Scannable; sortable later without a redesign.</p>
     <img src="shots/aq-night.png" alt="The register: the sweep night as a table of eight columns">
@@ -38,7 +40,7 @@
     <a href="direction-aq-register.html#aq-quiet">scene 3 · the quiet day</a>
     <a href="direction-aq-register.html#aq-wayin">scene 4 · the way in</a>
   </div>
-  <div class="dir">
+  <div class="dir accepted">
     <h2>One address at a time · list and dossier<small>AR</small></h2>
     <p>A compact list on the left; the picked address's dossier on the right: the sentence, a four-lane picture of which canary, when and how often, the facts, then raw lines. Deepest per address.</p>
     <img src="shots/ar-night.png" alt="One address at a time: the list and the sweep's dossier">
@@ -48,9 +50,9 @@
     <a href="direction-ar-dossier.html#ar-quiet">scene 3 · the quiet day</a>
     <a href="direction-ar-dossier.html#ar-wayin">scene 4 · the way in</a>
   </div>
-  <div class="dir">
+  <div class="dir dropped">
     <h2>The rows, continued · the cage's events with their facts<small>AS</small></h2>
-    <p>The cage page's event rows, verbatim, each with a second line of facts and a small when-strip whose right edge is now. The cage shows the newest few of these; this page shows them all. Recommended.</p>
+    <p>The cage page's event rows, verbatim, each with a second line of facts and a small when-strip whose right edge is now. The cage shows the newest few of these; this page shows them all.</p>
     <img src="shots/as-night.png" alt="The rows, continued: the cage's event rows with facts and when strips">
     <a class="one" href="direction-as-rows-continued.html">direction-as-rows-continued.html ▸</a>
     <a href="direction-as-rows-continued.html#as-night">scene 1 · the sweep night · 14 d</a>

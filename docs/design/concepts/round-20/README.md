@@ -152,4 +152,13 @@ under the reflow's static rows; "5 days · 6 days" on the repeat row.
 
 ## Owner verdicts
 
-(none yet)
+- 2026-11-27, decision 108: direction AR, "One address at a time".
+  AR is accepted: the build ports from `direction-ar-dossier.html`
+  (list on the left, the picked address's dossier on the right with the
+  four-lane when picture, the facts grid and raw lines). AQ (the
+  register) and AS (the rows, continued) are dropped; AQ leaves behind
+  the idea of a sortable facts table, AS the per-row when strip, both
+  as feature ideas for later. The shared proposals (the two ways in,
+  newest last-seen first, hatched pre-enrolment days, the empty list as
+  a sentence) go with AR. Recorded in
+  `docs/adr/0020-visitors-page-one-address-at-a-time.md`.
