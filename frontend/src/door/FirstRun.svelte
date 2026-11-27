@@ -15,6 +15,7 @@
     TOO_MANY,
     type Message,
   } from './messages'
+  import { pressed, useMotion } from './motion'
 
   let {
     oncreated,
@@ -34,6 +35,7 @@
   let busy = $state(false)
   let msg: Message | null = $state(null)
   let setupEl: HTMLInputElement | undefined = $state()
+  const motion = useMotion()
 
   onMount(() => setupEl?.focus({ preventScroll: true }))
 
@@ -49,15 +51,19 @@
   async function submit(e: Event) {
     e.preventDefault()
     if (busy) return
+    const button = pressed(e)
     const problem = check()
     if (problem) return void (msg = { text: problem })
     busy = true
     msg = null
+    motion.ask(button)
     try {
       await sendJSON('POST', '/api/auth/register', { username, password, setupCode })
       await oncreated(password)
+      motion.answered()
     } catch (err) {
       const status = statusOf(err)
+      motion.answered(err)
       if (status === 401) msg = { text: 'Incorrect setup code.' }
       else if (status === 400) msg = { text: detailOf(err) || FAILED }
       else if (status === 409) await onconflict()
@@ -69,7 +75,7 @@
   }
 </script>
 
-<form class="f-firstrun f-wide" novalidate onsubmit={submit}>
+<form class="f-firstrun f-wide" novalidate aria-busy={busy} onsubmit={submit}>
   <h1>Create the admin account</h1>
   <p class="subtitle">No account exists yet. The setup code is in the server log.</p>
   <label
@@ -93,5 +99,5 @@
     /></label
   >
   <Alert {msg} />
-  <button class="submit" disabled={busy}>{busy ? 'Please wait…' : 'Create account'}</button>
+  <button class="submit" disabled={busy}>Create account</button>
 </form>

@@ -5,7 +5,9 @@
    display-toggling of nine stacked forms is gone because only the current
    screen is rendered. The tokens are app.css's, not redefined here.
    Left out: the .proto navigation (mock-up furniture), the corridor
-   round's .rail and the amber box the bars variant switched off. */
+   round's .rail and the amber box the bars variant switched off.
+   The motion (issue #261) is round 20's motion.css, scoped the same way
+   (body.ao became .door, body.ao.zap .door.zap and so on), at the end. */
 
 .door {
   position: fixed;
@@ -19,18 +21,17 @@
      800-weight wordmark is drawn synthesised where no such face exists. */
   font-synthesis: initial;
   color: var(--ink);
-  background: var(--void);
-  transition: background-color 0.45s ease 0.25s;
+  /* The dark is painted on the canvas with the bars (bars.ts), so it
+     parts with them; the door itself has no background. */
+  transition: backdrop-filter 0.5s ease;
 }
 /* Over the dimmed dashboard: the mock-up draws the shell at opacity .2
-   and saturate(.5) on the void, which is the same as the void at .8 over
-   a half-saturated backdrop. */
-.door[data-state='expired'] {
-  background: rgba(6, 8, 14, 0.8);
+   and saturate(.5) on the void, which is the same as the void at .8 (the
+   canvas) over a half-saturated backdrop. Lit while the door opens. */
+.door[data-state='expired']:not(.lit) {
   backdrop-filter: saturate(0.5);
 }
 .door.leaving {
-  background: transparent;
   pointer-events: none;
 }
 
@@ -42,11 +43,6 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  transition: opacity 0.35s ease 0.35s;
-}
-.door.leaving .screen {
-  opacity: 0;
-  pointer-events: none;
 }
 .door .stack {
   position: relative;
@@ -55,13 +51,6 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  animation: door-rise 0.3s ease-out;
-}
-@keyframes door-rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
 }
 .door .wm-box {
   display: inline-block;
@@ -341,13 +330,119 @@
   z-index: -1;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .door .stack,
-  .door .bars {
-    animation: none !important;
+/* ---- round 20: how the door moves (motion.css) ------------------------ */
+/* the column: away while the dashboard shows, risen at the door */
+.door .stack {
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition:
+    opacity 0.26s ease,
+    transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.door.at-door .stack {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.door.leaving .stack {
+  transform: none;
+  transition: opacity 0.14s ease;
+}
+/* one screen to the next; .outgoing is the copy of the old form */
+.door form {
+  transition:
+    opacity 0.22s ease,
+    transform 0.26s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.door form.out {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition-duration: 0.11s;
+}
+.door form.pre {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: none;
+}
+.door .outgoing * {
+  animation: none !important;
+}
+/* asking the server */
+.door .submit {
+  transition: opacity 0.12s ease;
+}
+.door form[aria-busy='true'] .submit {
+  opacity: 0.45;
+  pointer-events: none;
+}
+/* refused */
+.door .error {
+  animation: door-say 0.24s ease-out;
+}
+@keyframes door-say {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
   }
+}
+.door input.flash {
+  animation: door-flash 0.9s ease-out;
+}
+@keyframes door-flash {
+  from {
+    border-bottom-color: var(--ink);
+  }
+}
+/* the shock: the form's light dips twice, like a lamp on the same supply */
+.door.zap .stack {
+  animation: door-zap 0.6s linear;
+}
+@keyframes door-zap {
+  0% {
+    filter: brightness(1);
+    translate: 0;
+  }
+  6% {
+    filter: brightness(0.4);
+    translate: -5px;
+  }
+  14% {
+    filter: brightness(1.15);
+    translate: 4px;
+  }
+  22% {
+    filter: brightness(0.62);
+    translate: -3px;
+  }
+  30% {
+    translate: 2px;
+  }
+  38% {
+    filter: brightness(1.05);
+    translate: -1px;
+  }
+  50% {
+    translate: 0;
+  }
+  100% {
+    filter: brightness(1);
+    translate: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
   .door,
-  .door .screen {
+  .door .stack,
+  .door form,
+  .door .submit {
     transition: none;
+  }
+  .door .stack,
+  .door .bars,
+  .door .error,
+  .door input.flash,
+  .door.zap .stack {
+    animation: none !important;
   }
 }
