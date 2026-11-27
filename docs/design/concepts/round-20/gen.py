@@ -11,7 +11,7 @@ from datetime import timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 R19 = {}
-exec(open(os.path.join(HERE, '..', 'round-19', 'gen.py')).read().split('for letter, name, fname, scenes in')[0], R19)
+exec(open(os.path.join(HERE, '..', 'round-19', 'gen.py')).read().split('for letter, name, fname, scenes in')[0], R19)  # noqa: S102 -- runs a tracked sibling file at a fixed path, no external input; importing it would re-run its file-writing loop
 for _n in ('NOW', 'QUIET_DAY', 'NIGHT_DAY', 'lane', 'kind', 'NIGHT_HITS', 'set_width', 'trace', 'axis', 'BAND', 'CSS',
            'STATUS', 'night_tiles', 'rows', 'raw_block', 'EVENTS_NIGHT', 'RAW_SWEEP', 'dots', 'page', 'scene', 'NIGHT_SUB', 'repeat'):
     globals()[_n] = R19[_n]
