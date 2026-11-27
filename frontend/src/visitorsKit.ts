@@ -6,7 +6,7 @@ import night from './dev/fixtures/night.json'
 import quiet from './dev/fixtures/canary-quiet.json'
 import type { Visitor } from './lib/types'
 
-export const signedIn = { setupRequired: false, ssoAvailable: false, authenticated: true, hasLocalPassword: true, ssoConnected: false, mustChangePassword: false, mustEnrolSecondFactor: false, mustEnrolPasskey: false, hasTOTP: true, username: 'avery', role: 'admin' }
+const signedIn = { setupRequired: false, ssoAvailable: false, authenticated: true, hasLocalPassword: true, ssoConnected: false, mustChangePassword: false, mustEnrolSecondFactor: false, mustEnrolPasskey: false, hasTOTP: true, username: 'avery', role: 'admin' }
 
 export const nightVisitors = night.visitors.visitors as Visitor[]
 export const SWEEP = nightVisitors[0] // 203.0.113.42, still arriving

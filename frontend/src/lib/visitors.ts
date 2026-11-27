@@ -7,7 +7,7 @@ import { calendarDaysBetween, formatClock, formatClockShort, numberToWords, stam
 
 const D = 86_400
 
-export const RANGE_SECONDS: Record<Range, number> = { '15m': 900, '1h': 3600, '24h': D, '14d': 14 * D, '90d': 90 * D }
+const RANGE_SECONDS: Record<Range, number> = { '15m': 900, '1h': 3600, '24h': D, '14d': 14 * D, '90d': 90 * D }
 
 /** The range in the hero's and the footer's words: "fourteen days". */
 const RANGE_WORDS: Record<Range, string> = {
@@ -107,13 +107,13 @@ export function canariesInLaneOrder(v: Visitor, canaries: Canary[]): { id: strin
 
 /** When the cage went up: the earliest enrolled_at over /api/canaries
  * (#257 amendment). */
-export function enrolledAt(canaries: Canary[]): string | null {
+function enrolledAt(canaries: Canary[]): string | null {
   const times = canaries.map((c) => c.enrolled_at).filter((t): t is string => !!t && Date.parse(t) > 0)
   return times.length ? times.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null
 }
 
 // ---------------------------------------------------------------- the when picture
-export const PICTURE_W = 760
+const PICTURE_W = 760
 const LABEL_W = 110
 const LANE_TOP = 10
 const LANE_GAP = 22
