@@ -179,7 +179,7 @@ sq_expect() {
   for v in "X=1" \
            "CI_PIPELINE_SOURCE=merge_request_event CI_MERGE_REQUEST_TARGET_BRANCH_NAME=dev CI_MERGE_REQUEST_DIFF_BASE_SHA=0000000000000000000000000000000000000000" \
            "CI_PIPELINE_SOURCE=push CI_COMMIT_BRANCH=dev"; do
-    # shellcheck disable=SC2086
+    # shellcheck disable=SC2086 # $v is split on purpose: it holds NAME=value words for env
     runsq "$bad" $v "$@"
     [ -z "$first_out" ] && { first_rc=$rc; first_out="$out"; }
     if { [ "$want" = pass ] && [ "$rc" -ne 0 ]; } || { [ "$want" = fail ] && [ "$rc" -eq 0 ]; }; then
@@ -220,7 +220,7 @@ sq_expect "squawk: changed listed migration with no findings passes" pass ""
 # 5. missing manifest: fail with a clear message.
 mkrepo; rm -f "$dir/w/$manifest"
 sq_expect "squawk: missing manifest fails" fail ""
-grep -qi 'manifest\|baseline\|grandfather' <<< "$out" && check "squawk: missing manifest gives a clear message" 0 "" \
+grep -qiE 'manifest|baseline|grandfather' <<< "$out" && check "squawk: missing manifest gives a clear message" 0 "" \
   || check "squawk: missing manifest gives a clear message" 1 "log: $(tail -3 <<< "$out")"
 
 # 6. empty or unreadable manifest: fail (no findings, so only the manifest can fail it).
@@ -263,7 +263,9 @@ pin_manifest() {
   [ "$count" -eq 34 ] && check "$label: manifest has exactly 34 entries" 0 "" \
     || check "$label: manifest has exactly 34 entries" 1 "$count entries"
   nums="$(cut -c1-4 <<< "$names" | tr '\n' ' ')"
-  [ "$nums" = "$(seq -f '%04g' 1 34 | tr '\n' ' ')" ] \
+  want_nums=""; i=1
+  while [ "$i" -le 34 ]; do want_nums="$want_nums$(printf '%04d' "$i") "; i=$((i + 1)); done # POSIX: busybox seq has no -f
+  [ "$nums" = "$want_nums" ] \
     && check "$label: manifest entries are migrations 0001-0034, one each, in order" 0 "" \
     || check "$label: manifest entries are migrations 0001-0034, one each, in order" 1 "numbers: $nums"
   bad="$(cd "$md" 2>/dev/null && sha256sum -c "$mf" 2>&1 | grep -v ': OK$')"
@@ -298,7 +300,7 @@ fi
 # (grep -E on a piped name matches line by line, so "0035_ok.sql<NL>x.sql" passes).
 mkrepo
 if echo 'select 3;' > "$dir/w/$mig/0035_ok.sql"$'\n'"x.sql" 2>/dev/null \
-   && [ "$(find "$dir/w/$mig" -name '0035_ok.sql*' -printf x)" = x ]; then
+   && [ "$(n=0; for f in "$dir/w/$mig"/0035_ok.sql*; do [ -e "$f" ] && n=$((n + 1)); done; echo "$n")" = 1 ]; then
   sq_expect "squawk: a migration name with an embedded newline fails" fail ""
 else
   echo "skip squawk: a migration name with an embedded newline fails (cannot create such a file here)"
