@@ -261,12 +261,12 @@ workflow:
   # the runner's allowed_images/allowed_services. Candidates come from
   # build:isolated-base. The runner pulls them with DOCKER_AUTH_CONFIG from
   # its own config.toml. No mirror, no insecure registry, no other registry.
-  # The all-zero digests are placeholders until the first candidate is pinned.
+  # Pinned from build:isolated-base job 68105 (d178ac2).
   image:
-    name: $CI_REGISTRY_IMAGE/isolated/cli@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    name: $CI_REGISTRY_IMAGE/isolated/cli@sha256:df9c2a472ff04af5f0b3622dcb6d9a6d79c5cf7344367b417cfc78136132ceab
     pull_policy: if-not-present
   services:
-    - name: $CI_REGISTRY_IMAGE/isolated/dind@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    - name: $CI_REGISTRY_IMAGE/isolated/dind@sha256:eefa750a6f8bd3adbbdc400659d6d3bb5b2210eaaf022a4006a96913eae4a38f
       alias: docker
       pull_policy: if-not-present
   variables:
