@@ -88,7 +88,7 @@ export function clampOffset(v: number, barIndex: number, side: number): number {
  * the dark between the posts (mid) and behind the bars (side), the
  * posts' extra light (glow), how far the bars have risen (grow), and how
  * strongly the beads show (bead). */
-export interface Stage {
+interface Stage {
   open: number
   mid: number
   side: number
@@ -96,7 +96,7 @@ export interface Stage {
   grow: number
   bead: number
 }
-export type Ease = 'lin' | 'out' | 'inout'
+type Ease = 'lin' | 'out' | 'inout'
 
 /** What startBars returns: the mock-up's `window.cage`. */
 export interface Cage {
