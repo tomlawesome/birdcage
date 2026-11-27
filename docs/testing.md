@@ -53,14 +53,240 @@ prevent.
 
 ## Attack-tool fixtures
 
-Owner, 2026-09-24: attack tooling used by the live checks -- Responder for
+Owner, 2026-09-24: attack tooling used by the e2e journeys -- Responder for
 #86, and anything like it later -- is never built in this repository. Its
 mirror is public, and a ready-to-run recipe for a poisoner is not something
 this project publishes. Such a fixture is built, scanned and kept current in
 the private fixtures project on GitLab (`ai/birdcage-fixtures`, #127) and
-pulled here by digest; the pin in `.gitlab-ci.yml` is the whole of what lives
+pulled here by digest; the digest in `scripts/testdata/responder-pin.txt` (`[image]`) is the whole of what lives
 in this repository, and moving it is the version check. Never a Dockerfile,
 entrypoint or run recipe for such a tool here, not even under `build/e2e-*`.
+
+**Where it runs (owner 102 and 103a, #187).** Real Responder runs only in
+`e2e:poisoner`, an on-demand job: `when: manual` and `allow_failure: true`, so
+it never blocks a merge, and offered only in pipelines that can reach the
+protected runner (merge requests into `dev`, `preview` or `main`, and `dev`,
+`preview` and `main` pushes). It is tagged `responder-isolated`; no other job
+carries the tag.
+
+That runner is a dedicated user on the runner host, with its own rootless
+Docker and its own gitlab-runner service and `config.toml`, outside the
+shared runners' config. It shares no group with the shared runners' user and
+cannot read that user's runtime directory, so a container escape lands inside
+this user's rootless user namespace with no host capabilities, and cannot
+reach the shared runners' Docker or their jobs. The journey's network is
+`--internal` (no route out), and rootless networking carries only TCP and UDP
+through a userspace stack, so Responder's link-layer multicast and broadcast
+never reach a physical segment. The firewall is one `nft -f` file on the
+**output hook only**, every rule qualified with `meta skuid <that user>`, and
+it is strict: it lets through the GitLab host (`<gitlab-host>`) on 443, its
+registry (`<registry-host>`) on 443 and the host's DNS resolver, and drops
+everything else, the public internet included. The owner writes the two
+host names into the rules; neither is in the repository. There is no forward hook:
+rootless networking forwards nothing on the host, and `skuid` cannot match a
+forwarded packet. Responder poisons only the local segment, so the owner's
+network is what the boundary protects.
+
+The runner is a protected project runner, so only protected branches reach
+it. Its `config.toml` holds three credentials in the runner section's
+`environment`, never as CI variables, and the job token is never a fallback
+for any of them:
+
+- `FIXTURE_REG_USER`/`FIXTURE_REG_TOKEN`: a read-only deploy token for the
+  fixtures project; `scripts/e2e/fixture-pull.sh` logs in with it and fails
+  closed without it.
+- `BIRDCAGE_REG_USER`/`BIRDCAGE_REG_TOKEN`: a read_registry deploy token for
+  this project; `e2e:poisoner` logs in to `$CI_REGISTRY` inside dind with it
+  before any pull, and fails closed without it.
+- `DOCKER_AUTH_CONFIG`: the runner's own login to `<registry-host>`, for
+  pulling the job image and the dind service.
+
+Because nothing but GitLab and its registry is reachable, every image the job
+uses comes from this project's registry by digest. The job image and the dind
+service are pinned by literal digest in `.dind_isolated` (no docker.io, no
+cache mirror, no insecure registry): they are built on demand by
+`build:isolated-base` and promoted by the owner (below). Only the e2e helper
+is per pipeline: `build:isolated-images` (the ordinary lane, `build:images`'
+rules) builds it from the layer `scripts/e2e/stack.sh`'s `build_helper_image`
+builds and records its digest in a dotenv. The helper runs only inside dind,
+behind the firewall, and is not part of the scope check's trust base. The job
+sets `E2E_HELPER_IMAGE_SOURCE` and `EGRESS_SELFTEST_IMAGE` to the helper,
+installs nothing, and refuses `E2E_BACKEND=postgres` (the Postgres image is
+on docker.io).
+
+**The trusted job image (note 71929).** The image the pre-build script and
+the scope check run in is never rebuilt per pipeline: whoever controls a
+pipeline must control nothing the check runs on. `build:isolated-base`
+(manual, ordinary lane, not fingerprinted, since its output is untrusted until
+pinned) builds a candidate: `.dind`'s pinned docker cli plus bash, curl,
+python3 and PyYAML, and `.dind_service`'s pinned dind image rebuilt as one platform. It
+pushes both under `sha-<commit>` tags (outside the cleanup policy's `ci-.*`
+sweep, so a pinned digest is never collected) and prints
+`ISOLATED_CLI_DIGEST=` and `ISOLATED_DIND_DIGEST=` (also kept as the
+`isolated-base.env` artifact for 30 days). To promote a candidate:
+
+1. write the two digests into `.dind_isolated` (`isolated/cli@sha256:...` and
+   `isolated/dind@sha256:...`) in a merge request;
+2. the owner writes the same two into the runner's `config.toml`:
+   `allowed_images = ["<registry-host>/<project-path>/isolated/cli@sha256:<cli digest>"]`
+   and `allowed_services = ["<registry-host>/<project-path>/isolated/dind@sha256:<dind digest>"]`,
+   checks that they equal the ones in `.dind_isolated`, and approves the new
+   scope fingerprint on #187 (`.dind_isolated` is fingerprinted);
+3. if the pre-build script changed, the owner copies it to `/opt/scope-check`
+   again.
+
+Superseded `sha-*` tags under `isolated/cli` and `isolated/dind` are deleted by hand once a new pin lands.
+
+Two runner-side proofs run on every job:
+
+- *The firewall is loaded.* The first step, `scripts/e2e/egress-selftest.sh`,
+  probes a marker rule in the shell and inside dind
+  (`meta skuid <that user> ip daddr 192.0.2.1 tcp dport 80 reject with tcp reset`):
+  192.0.2.1:80 must be refused at
+  once, so curl must exit 7 with a failed connect to 192.0.2.1 port 80 and
+  "Connection refused" within 3 seconds (not a timeout, a routing error or a
+  drop's "Operation not permitted"; curl 8.x prints the errno only with `-v`,
+  which the probe passes). A second documentation address, 192.0.2.2 on
+  443, must be dropped (curl exits 28): a refusal or any answer fails, since
+  only GitLab and its registry may answer. GitLab (`$CI_SERVER_URL`) and the
+  registry (`https://$CI_REGISTRY/v2/`) must answer. Otherwise the job stops
+  before any fixture is pulled. The marker proves the rules are loaded, not
+  that every line is right; the owner reads `nft list ruleset` once at setup.
+- *The job is on the dedicated daemon.* The pre-build script (below) takes
+  that user's host UID as its fourth argument and refuses unless the first
+  line of the job container's `/proc/self/uid_map` and of its `gid_map` is
+  exactly `0 <uid> 1` (whitespace normalised): container root is that one
+  host user and nothing else is mapped. A shared daemon's subordinate range
+  (`0 100000 65536`), the host's own root (`0 0 4294967295`), a missing,
+  empty or unreadable map, or a missing or non-numeric UID is refused.
+
+What this gives up against a VM of its own (99b) is kernel separation. The
+residual risks: a kernel-level escape could reach the other runners on the
+host; the UID-scoped rules live in the host's shared ruleset, so an editing
+mistake there affects every runner; and any protected-branch job carrying the
+tag can read the read-only fixtures deploy token.
+
+**The synthetic journey (103a).** `e2e:poisoner-synthetic` runs the same
+journey, `scripts/e2e/poisoner-stack.sh run` (`poisoner.sh`, then
+`agent-settings.sh`), in every pipeline the other e2e journeys run in, on the
+ordinary docker lane. `E2E_POISONER_MODE=synthetic` replaces the fixture with
+the helper image's synthetic answerer (`scripts/e2e/live-check/attack.py
+answer`, as `live-check.sh` runs it) on the same sealed network: it answers
+the canary's bait names with its own address, logs each answer, and serves
+nothing. It pulls no fixture, needs no deploy token and never touches the
+isolated runner. `poisoner.sh`'s detector checks are the same in both modes;
+`live` is the default, and any other mode is refused before docker is
+touched. `scripts/ci-e2e-guard.py` allows `e2e:poisoner` to be manual only
+while this stand-in runs at the `.gate` hop.
+
+**Responder v3.2.2.0 is approved by the owner (96a, 2026-11-25, #187) for
+defensive testing only**: the `e2e:poisoner` journey, which checks that
+birdcage's poisoner detector (#86) catches it. Nothing else may use it. Each
+constraint is a check that fails the pipeline
+(`scripts/responder-constraints.test.sh`), not a comment:
+
+- No tracked file but the digest pin builds, fetches, vendors or configures it.
+- It is pulled only by digest from the private fixtures registry: no tag, no
+  other registry, no build here.
+- It runs only on an internal network the journey creates for it (no route
+  out), with no host network, no published ports, no host path mounted and no
+  extra capabilities. `scripts/e2e/poisoner-stack.sh` refuses to start it
+  otherwise.
+- Only `e2e:poisoner` references it. The live check (`live-check.sh`) and
+  `e2e:poisoner-synthetic` use a synthetic answerer instead of Responder.
+- The container and the network are removed on exit, on success and on failure:
+  the job runs `poisoner-stack.sh run`, which does up, the journey and down
+  under one EXIT trap.
+- Only the SMB and HTTP servers are on, `RespondTo` is the test canary's
+  address alone (the canary holder's Docker-assigned address on the sealed
+  network, written into the image's own config with `docker cp` before it
+  starts), and it binds one named interface. Its command line and config
+  are pinned in `scripts/testdata/responder-pin.txt`; any difference fails CI.
+
+The approval covers this version; moving the digest to another version is a
+reviewed change. Anything that widens what Responder does or where it runs
+(command line, config, network, job, digest or version) is a scope change and
+a project Owner's own note on #187 (97a) with a line reading exactly
+`Approve responder scope <fingerprint>`. `lint:fixture-scope`
+(`scripts/responder-scope-check.py`) computes the sha256 fingerprint over whole
+files (the stack and journey scripts and the scripts they source or run --
+`agent-settings.sh`, `journey.sh`, `delivered-conf.sh` -- the egress self-test,
+the fixture pull, the pin, the check and its test, and the runner's
+pre-build script) and the `e2e:poisoner`, `build:isolated-images`,
+`lint:fixture-scope`, `.dind`, `.dind_isolated` and `.gate` blocks of `.gitlab-ci.yml`, reads the project's members from the API,
+and fails the pipeline unless an author with access level 50 wrote that line.
+No user id is kept in the repository. Agents post as Claude, so none can
+approve a scope change. The check reads #187 and the members with a read-only
+project access token held as a masked, file-type CI variable (each reply capped
+at 1 MiB), and fails closed without it.
+
+**Two layers hold the scope (#258 SEC-5/SEC-7).** The check runs twice, and
+only the second enforces:
+
+1. *The pipeline (feedback).* `lint:fixture-scope` tells a merge request early
+   that its scope is not approved. A change could edit the checkout's copy of
+   the check in the same commit, so the job never runs it: it always runs the
+   copy on a protected ref (`git fetch --depth=1 origin refs/heads/<ref>`,
+   then `git show FETCH_HEAD:scripts/responder-scope-check.py`), and refuses on
+   a failed fetch or a missing, empty or over-1-MiB file. The ref is
+   `$CI_MERGE_REQUEST_TARGET_BRANCH_NAME` on a merge-request pipeline, else
+   `$CI_COMMIT_BRANCH`, and must be `batch-a`, `batch-b`, `dev`, `preview` or
+   `main`; any other branch, or none, is refused.
+2. *The isolated runner (enforcement).* The runner's `config.toml` mounts
+   `/opt/scope-check` read-only, holding a fixed copy of the check, the
+   pre-build script (reference copy `scripts/runner/responder-isolated-pre-build.sh`)
+   and a read_api token file, and sets
+
+   ```
+   pre_build_script = "/bin/sh /opt/scope-check/responder-isolated-pre-build.sh /opt/scope-check https://<gitlab-host>/api/v4 51 <uid>"
+   ```
+
+   with `<gitlab-host>` filled in with this GitLab instance's host name and
+   `<uid>` with the dedicated user's host UID, both by the owner (neither is
+   written in the repository). It runs before any
+   repository script and trusts only that line and the
+   mount: job and pipeline variables outrank GitLab's predefined ones
+   (`CI_JOB_NAME`, `CI_API_V4_URL`, `CI_PROJECT_DIR`, `PATH`, the proxy
+   variables), so it reads no input from the environment. It resets `PATH`,
+   calls `/usr/bin/python3` by absolute path and installs nothing (no package
+   mirror is reachable; python3 and PyYAML are the pinned image's own, and a
+   job image without them is refused by name), checks the
+   current directory (which must hold `.git`), and runs the fixed copy under
+   `env -i` with only `PATH` and the token file. The job name is not a gate;
+   the check always runs, and it also applies the tag rule to the checkout's
+   `.gitlab-ci.yml` (extends resolved, default tags applied): it refuses when a
+   job other than `e2e:poisoner` carries the tag `responder-isolated`, when
+   `e2e:poisoner` lacks it, when an `include:` entry is anything but a file
+   from `ai/agent-infra` pinned to a full commit sha, or when `GIT_STRATEGY`
+   or `GIT_CHECKOUT` is set anywhere in the file (any `variables:` block,
+   rules, workflow rules or a matrix). The owner pins the job image and the
+   dind service by the digests in `.dind_isolated`, in `config.toml`'s
+   `allowed_images` and `allowed_services`, so the shell and python3 it runs
+   are that image's own. Nothing in the repository can change the
+   fixed copy. **Whenever the check or the pre-build script changes, the
+   owner copies the files to `/opt/scope-check` on the runner again**; until
+   then the runner refuses `e2e:poisoner`. The runner layer is installed
+   before the batch-b into dev merge can run `e2e:poisoner`.
+
+   **Precondition: `disable_cache = true`** in the runner's `config.toml`
+   section. With the build cache on, a job whose `GIT_STRATEGY` is `none`
+   (set by a pipeline variable, which no YAML rule can see) would find the
+   previous, approved checkout still on disk: the check would pass over that
+   old tree while the new job lines run. With the cache off there is no old
+   tree, so such a job has no `.git` and the pre-build script refuses it.
+
+**Approving a change to the check itself.** A change that edits
+`scripts/responder-scope-check.py` or its `FILES` list is judged twice, by
+two different copies of the check, so it needs **two Owner notes on #187**:
+first the fingerprint the *old* check (the target branch's copy, which the
+merge request pipeline runs) computes over the new tree, then, once it has
+merged and the owner has copied the new check to the runner, the fingerprint
+the *new* check computes over the same tree. Each copy only accepts its own.
+
+**Approving a bumped include pin.** The tag rule cannot see inside the
+included `ai/agent-infra` files, so the owner approves a new `ref:` only
+after reading the included file at that commit for any job carrying the tag
+`responder-isolated` (or setting `GIT_STRATEGY`/`GIT_CHECKOUT`).
 
 ## Coverage is a ratchet, not a target
 

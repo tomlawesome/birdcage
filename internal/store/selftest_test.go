@@ -745,3 +745,70 @@ func TestMatchSelfTest_RawMarkerPassesAfterClaimedSiblings(t *testing.T) {
 		}
 	})
 }
+
+// TestSelfTestGradeIsUnchangedWithOnlyFtpSshHttp (#141 slice 4): a canary
+// serving only 21/22/80, the ports every persona keeps, reaches the same
+// grade, health and per-service results a canary with the old ten-port
+// set did. Telnet and mysql (the proofs that went away) were GradeMarked
+// like ftp, ssh and http, so nothing weaker takes their place.
+func TestSelfTestGradeIsUnchangedWithOnlyFtpSshHttp(t *testing.T) {
+	ports := map[string][]SelfTestTarget{
+		"full":    {{"ftp", 21}, {"ssh", 22}, {"telnet", 23}, {"http", 80}, {"mysql", 3306}},
+		"reduced": {{"ftp", 21}, {"ssh", 22}, {"http", 80}},
+	}
+	type outcome struct {
+		health  string
+		passed  bool
+		grades  map[string]Grade
+		allPass bool
+	}
+	got := map[string]outcome{}
+	for label, targets := range ports {
+		forEachEngine(t, func(t *testing.T, database *db.DB) {
+			insertCanary(t, database, Canary{ID: "canary-a", Name: "a", Lane: "l", Ports: "21,22,80", EnrolledAt: time.Now()})
+			idx := NewSelfTestIndex()
+			now := time.Now().UTC()
+			cmd, err := MintSelfTestCommand(context.Background(), database, idx, "canary-a", "192.0.2.10",
+				targets, now, now.Add(10*time.Minute))
+			if err != nil {
+				t.Fatalf("MintSelfTestCommand: %v", err)
+			}
+			for _, tg := range mustDecodeParams(t, cmd).Targets {
+				alert := AlertInsert{InstanceID: "canary-a", Service: tg.Service, DestPort: tg.DestPort, Raw: `{"probe":"` + tg.Marker + `"}`}
+				if matched, err := MatchSelfTest(context.Background(), database, idx, alert, now); err != nil || !matched {
+					t.Fatalf("MatchSelfTest(%s) = %v, %v, want true, nil", tg.Service, matched, err)
+				}
+			}
+			after := now.Add(time.Minute)
+			if err := RecordHeartbeat(context.Background(), database, "canary-a", after); err != nil {
+				t.Fatalf("RecordHeartbeat: %v", err)
+			}
+			canaries, err := ListCanaries(context.Background(), database, after, 24*time.Hour, "")
+			if err != nil {
+				t.Fatalf("ListCanaries: %v", err)
+			}
+			c := findCanary(t, canaries, "canary-a")
+			results, ok, err := SelfTestServiceResults(context.Background(), database, "canary-a")
+			if err != nil || !ok {
+				t.Fatalf("SelfTestServiceResults = %v, %v", ok, err)
+			}
+			o := outcome{health: c.Status, passed: c.LastSelfTestPassed != nil && *c.LastSelfTestPassed, grades: map[string]Grade{}, allPass: true}
+			for _, r := range results {
+				o.grades[r.Service] = r.Grade
+				o.allPass = o.allPass && r.Passed
+			}
+			got[label] = o
+		})
+	}
+	for _, label := range []string{"full", "reduced"} {
+		o := got[label]
+		if o.health != string(StateOK) || !o.passed || !o.allPass {
+			t.Errorf("%s: health=%q passed=%v allPass=%v, want ok, true, true", label, o.health, o.passed, o.allPass)
+		}
+	}
+	for _, svc := range []string{"ftp", "ssh", "http"} {
+		if got["reduced"].grades[svc] != got["full"].grades[svc] || got["reduced"].grades[svc] != GradeMarked {
+			t.Errorf("%s grade: reduced %q, full %q, want both %q", svc, got["reduced"].grades[svc], got["full"].grades[svc], GradeMarked)
+		}
+	}
+}

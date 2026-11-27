@@ -199,7 +199,10 @@ export function buildBandModel(trace: TraceResponse, containerWidth: number): Ba
   })
 
   const layout = placeRises(rises, x0, x1, BAND_TOP)
-  const axisY = bandY[bandY.length - 1] + 42
+  // No canaries: no band row to hang the axis from; sit it where the empty
+  // scene (round-19 ap-empty) does, one row below the note.
+  const lastY = bandY.length > 0 ? bandY[bandY.length - 1] : BAND_TOP + 36
+  const axisY = lastY + 42
 
   return {
     x0,
@@ -217,7 +220,7 @@ export function buildBandModel(trace: TraceResponse, containerWidth: number): Ba
     captions: axisCaptions(segs, x0, x1),
     now: nowLabel(now, x1),
     axisY,
-    brink: { x: x1, yTop: layout.top, yBottom: bandY[bandY.length - 1] + 40 },
+    brink: { x: x1, yTop: layout.top, yBottom: lastY + 40 },
     top: layout.top,
     // Below the day-caption row (axisY + 16) with a little room for its
     // text height -- matches where the shots' axis captions actually end.

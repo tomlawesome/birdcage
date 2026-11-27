@@ -132,11 +132,10 @@
   /* Page coordinates, like Band.svelte's: the line sits at LINE_Y from
      the top of the scene whatever the labels above it climb to. */
   .line {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
+    position: relative;
     pointer-events: none;
+    min-width: 0;
+    overflow: hidden;
   }
   .line-svg {
     display: block;
@@ -174,5 +173,15 @@
   :global(.line-svg .bl.dim) {
     fill: var(--ink-3);
     font-size: 9.5px;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .line {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      overflow: visible;
+    }
   }
 </style>

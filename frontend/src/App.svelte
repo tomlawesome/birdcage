@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Issue #36: the chrome -- wordmark, tabs, range chips, status, the
-  // sideways deck, the footer sentence slot, the "i" button. Issue #38
+  // Issue #36: the chrome -- wordmark, range chips, status, the
+  // sideways rail (#168 S2: the cage, then one entry per canary), the footer sentence slot, the "i" button. Issue #38
   // fills the status pill, the footer sentence and the hero/sub sentence
   // with the real rules (frontend/src/lib/sentence), and adds the tiles
   // and events that render below the chrome. Issue #39: this is the one
@@ -31,12 +31,13 @@
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
-  import { cageHref, parseRoute, type Route } from './lib/route'
+  import { cageHref, canaryHref, parseRoute, type Route } from './lib/route'
   import { canaryFooter } from './lib/canary/sentence'
   import Band from './lib/band/Band.svelte'
   import Tiles from './Tiles.svelte'
   import Events from './Events.svelte'
   import History from './History.svelte'
+  import EmptyInstall from './EmptyInstall.svelte'
   import CanaryPage from './CanaryPage.svelte'
 
   const RANGES = ['15m', '1h', '24h', '14d', '90d'] as const
@@ -49,12 +50,6 @@
     '90d': '90 d',
   }
   let activeRange: RangeKey = $state('14d')
-
-  const TABS = ['the cage', 'visitors', 'audit log']
-  let activeTab = $state(0)
-
-  const DECK = ['THE TRACE', 'VISITORS', 'AUDIT LOG', 'SETTINGS']
-  let activeDeck = $state(0)
 
   const REFRESH_MS = 30_000
 
@@ -311,7 +306,10 @@
     const current = () => range === activeRange && gen === epoch
     let inFlight = false
     let again = false
-    const load = async () => {
+    // `background`: the poll and a pushed event's refresh mark their reads so
+    // the server does not count them as activity (#190); the first load, a
+    // range change, a write's refetch and the return to the tab do not.
+    const load = async (background = false) => {
       if (inFlight) return
       inFlight = true
       // Same tick, same in-flight guard and the same "drop a response for
@@ -321,7 +319,7 @@
       // Narrowed to one canary on its own page: the section there is a
       // thread of that canary's states, not the fleet's.
       const historyCanary = currentRoute.name === 'canary' ? currentRoute.id : undefined
-      const historyLoad = fetchHistory(range, historyCanary)
+      const historyLoad = fetchHistory(range, historyCanary, background)
         .then((h) => {
           if (!current()) return
           history = h
@@ -332,7 +330,7 @@
         })
       const canaryLoad =
         currentRoute.name === 'canary'
-          ? fetchCanary(currentRoute.id, range)
+          ? fetchCanary(currentRoute.id, range, background)
               .then((p) => {
                 if (!current()) return
                 canaryPage = p
@@ -350,7 +348,7 @@
       // canary page, the same reasoning historyLoad already follows.
       const runsLoad =
         currentRoute.name === 'canary'
-          ? fetchCanaryRuns(currentRoute.id)
+          ? fetchCanaryRuns(currentRoute.id, background)
               .then((r) => {
                 if (current()) canaryRuns = r
               })
@@ -364,7 +362,7 @@
       // check. Range-free itself -- "is mail working" is not a question
       // about a window -- but still guarded, so a slow response landing
       // after the operator changed range cannot overwrite a newer one.
-      const mailLoad = fetchMail()
+      const mailLoad = fetchMail(background)
         .then((m) => {
           if (current()) mail = m
         })
@@ -374,7 +372,7 @@
           // every time a poll blips would be noise.
         })
       try {
-        const [c, v, t] = await Promise.all([fetchCanaries(range), fetchVisitors(range), fetchTrace(range)])
+        const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
         if (current()) loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
       } catch {
         if (current()) loaderState = onFetchError(loaderState)
@@ -390,13 +388,13 @@
         }
       }
     }
-    triggerRefresh = load
+    triggerRefresh = () => void load(true)
     triggerWriteRefresh = () => {
       if (inFlight) again = true
       else void load()
     }
     load()
-    const interval = setInterval(load, REFRESH_MS)
+    const interval = setInterval(() => void load(true), REFRESH_MS)
     return () => clearInterval(interval)
   })
 
@@ -429,10 +427,43 @@
     return () => source.close()
   })
 
+  // The about sheet (#168 S2): a modal dialog from the (i) button. It
+  // takes focus when it opens, keeps Tab inside, and hands focus back to
+  // the button when it closes. The version is the stamp every canary read
+  // already carries; an image cannot know its own digest, so none is shown.
+  let aboutOpen = $state(false)
+  let ibtnEl: HTMLButtonElement | undefined = $state()
+  let sheetEl: HTMLElement | undefined = $state()
+  let closeEl: HTMLButtonElement | undefined = $state()
+  async function openAbout() {
+    aboutOpen = true
+    await tick()
+    closeEl?.focus()
+  }
+  function closeAbout() {
+    aboutOpen = false
+    ibtnEl?.focus()
+  }
+  function aboutKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      closeAbout()
+    } else if (e.key === 'Tab' && sheetEl) {
+      const items = Array.from(sheetEl.querySelectorAll<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])'))
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const at = document.activeElement
+      if (e.shiftKey && (at === first || at === sheetEl)) (e.preventDefault(), last.focus())
+      else if (!e.shiftKey && at === last) (e.preventDefault(), first.focus())
+    }
+  }
+
   let data = $derived(loaderState.data)
   let canaries = $derived(data?.canaries ?? [])
   let visitors = $derived(data?.visitors ?? [])
   let trace = $derived(data?.trace ?? null)
+  let aboutVersion = $derived(canaries.find((c) => c.birdcage_version)?.birdcage_version)
 
   let status = $derived(data ? computeStatus(canaries, visitors, activeRange) : null)
   let sentence = $derived(
@@ -483,29 +514,6 @@
 <div class="scene">
   <div class="wordmark" aria-label="Birdcage">BIRD<em>CAGE</em></div>
 
-  <nav class="tabs" aria-label="Sections">
-    {#each TABS as tab, i (tab)}
-      <button
-        type="button"
-        class:on={i === activeTab && route.name === 'cage'}
-        aria-current={i === activeTab && route.name === 'cage'}
-        onclick={() => {
-          activeTab = i
-          // The cage tab is also the way back from a canary page.
-          if (i === 0 && route.name === 'canary') location.hash = cageHref
-        }}
-      >
-        {tab}
-      </button>
-      <!-- The crumb sits directly after "the cage", the way the concept
-           puts it: this page is a place inside that tab, not a fifth
-           tab of its own. -->
-      {#if i === 0 && route.name === 'canary'}
-        <span class="crumb">&rsaquo; <b>{route.id}</b></span>
-      {/if}
-    {/each}
-  </nav>
-
   <div class="status" aria-label="Status" role="status">
     <div class="ranges" role="group" aria-label="Time range">
       {#each RANGES as range (range)}
@@ -521,31 +529,34 @@
     </div>
     {#if status === null}
       <span class="dim">no data yet</span>
+    {:else if canaries.length === 0}
+      <span><span class="dot off" aria-hidden="true"></span>NOTHING ENROLLED</span>
+      <span>0 visitors</span>
     {:else if status.kind === 'silent'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="mute">{status.silentName} silent {status.silentFor}</span></span
       >
-      <span>&#9678; {status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
     {:else if status.kind === 'critical'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="crit">{status.label}</span></span
       >
-      <span>&#9678; {status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
     {:else if status.kind === 'degraded'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="degr">{status.label}</span></span
       >
-      <span>&#9678; {status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
     {:else if status.kind === 'live'}
       <span><span class="dot" aria-hidden="true"></span>LIVE &middot; {status.total} agents</span>
       {#if status.flagCount > 0}<span class="flag">&#9873; <b>{status.flagCount}</b></span>{/if}
-      <span>&#9678; {status.visitorCount} visitors</span>
+      <span>{status.visitorCount} visitors</span>
     {:else}
       <span><span class="dot" aria-hidden="true"></span>QUIET &middot; {status.okCount} of {status.total} phoning home</span>
-      <span>&#9678; {status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
     {/if}
     <!-- issue #55: after the visitors count, in the strip's own voice
          and its existing classes -- muted for "off" and "ok", the alarm
@@ -575,15 +586,19 @@
     {/if}
   </div>
 
-  <nav class="deck" aria-label="Views">
-    {#each DECK as item, i (item)}
-      <button type="button" class:on={i === activeDeck} aria-current={i === activeDeck} onclick={() => (activeDeck = i)}>
-        {item}
-      </button>
+  <nav class="deck" aria-label="Pages">
+    <a href={cageHref} class:on={route.name === 'cage'} aria-current={route.name === 'cage' ? 'page' : undefined}>the cage</a>
+    {#each canaries as c (c.id)}
+      <a
+        href={canaryHref(c.id)}
+        class="lane-{c.lane}"
+        class:on={route.name === 'canary' && route.id === c.id}
+        aria-current={route.name === 'canary' && route.id === c.id ? 'page' : undefined}>{c.id}</a
+      >
     {/each}
   </nav>
 
-  <main aria-label={route.name === 'canary' ? route.id : TABS[activeTab]}>
+  <main aria-label={route.name === 'canary' ? route.id : 'the cage'}>
     <!-- The sentence (#38), the band (#37), the tiles and the events
          (#38) -- but only once the first fetch has landed (issue #39):
          no data yet draws only this state line, in the concept's voice,
@@ -602,18 +617,33 @@
         </div>
       {/if}
     {:else if sentence && trace}
-      <div class="grp">{grpLine.lead}{#if grpLine.flagged}<span class="r">{grpLine.flagged}</span>{grpLine.tail}{/if}</div>
-      <div class="hero">
-        {#each sentence.hero as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
-          >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
+      <div class="top">
+        <div class="head">
+          <div class="grp">{grpLine.lead}{#if grpLine.flagged}<span class="r">{grpLine.flagged}</span>{grpLine.tail}{/if}</div>
+          <div class="hero">
+            {#each sentence.hero as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
+              >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
+          </div>
+          <div class="sub">
+            {#each sentence.sub as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
+              >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
+          </div>
+          {#if canaries.length === 0}
+            <!-- The empty install's intro takes the sub's place, under the headline (round-19 ap-empty). -->
+            <div class="sub lede">
+              The cage is empty, not quiet: nothing is being watched. Three commands on the machine running birdcage put
+              the first canary on the trace.
+            </div>
+          {/if}
+        </div>
+        <Band {trace} />
       </div>
-      <div class="sub">
-        {#each sentence.sub as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
-          >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
-      </div>
-      <Band {trace} />
+      {#if canaries.length === 0}
+        <EmptyInstall />
+      {:else}
       <Tiles {canaries} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
       <History {history} failed={historyFailed} range={activeRange} />
+      {/if}
       <Events {canaries} {visitors} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
     {/if}
   </main>
@@ -621,6 +651,8 @@
   <footer class="foot" aria-label="Summary">
     {#if data && loaderState.phase === 'stale'}
       <span>the cage is not answering</span>
+    {:else if data && route.name === 'cage' && canaries.length === 0}
+      <span><b>nothing enrolled</b> · nothing watched yet — the cage is empty, not quiet</span>
     {:else if footer}
       <!-- One span, like gen.py: .foot is a flex row, and flex items drop
            the spaces between the segments. -->
@@ -631,7 +663,45 @@
     {/if}
   </footer>
 
-  <button type="button" class="ibtn" aria-label="About birdcage">i</button>
+  <button type="button" class="ibtn" aria-label="About birdcage" aria-haspopup="dialog" bind:this={ibtnEl} onclick={openAbout}>i</button>
+
+  {#if aboutOpen}
+    <div class="about-dim" role="presentation" onclick={closeAbout}></div>
+    <div
+      class="sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label="About birdcage"
+      tabindex="-1"
+      bind:this={sheetEl}
+      onkeydown={aboutKey}
+    >
+      <button type="button" class="x" bind:this={closeEl} onclick={closeAbout}>esc &middot; close</button>
+      <h2>BIRD<em>CAGE</em></h2>
+      <div class="v">{aboutVersion ? `birdcage ${aboutVersion}` : 'birdcage'}</div>
+      <p>
+        A cage of canaries that report what touches them. Birdcage reports; blocking is mikroview's.
+        {#if session?.username}Signed in as <b>{session.username}</b>{#if session.role}, {session.role}{/if}.{/if}
+      </p>
+      <h3>how to read the page</h3>
+      <p>
+        The band is time, newest at the right, one line per canary in its lane colour. A rise on a line is a visitor
+        touching that canary; the sentence above it says what the cage makes of the range chosen at the top right.
+      </p>
+      <h3>what is not on the dashboard yet</h3>
+      <p>
+        <b>Visitors</b> &mdash; every address that touched a canary is in the events, newest first, with its raw lines.
+      </p>
+      <p>
+        <b>Audit log</b> &mdash; every admin action is written, append-only, to the database. Nothing reads it back
+        yet.
+      </p>
+      <p>
+        <b>Settings</b> &mdash; set on the host with <code>birdcage settings set</code> and the environment
+        (docs/configuration.md). The dashboard writes only a self-test and a maintenance window.
+      </p>
+    </div>
+  {/if}
 </div>
 {/if}
 
@@ -658,43 +728,6 @@
   .wordmark em {
     font-style: normal;
     color: var(--accent);
-  }
-
-  .tabs {
-    position: absolute;
-    top: 21px;
-    left: 150px;
-    display: flex;
-    gap: 20px;
-    font: 12px var(--sans);
-  }
-  .tabs button {
-    background: none;
-    border: none;
-    padding: 0;
-    color: var(--ink-3);
-    font: inherit;
-  }
-  .tabs button.on {
-    color: var(--ink);
-    position: relative;
-  }
-  .tabs .crumb {
-    color: var(--ink-3);
-    align-self: center;
-  }
-  .tabs .crumb b {
-    color: var(--iot);
-    font: 700 12px var(--mono);
-  }
-  .tabs button.on::after {
-    content: '';
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: -4px;
-    height: 1px;
-    background: var(--accent);
   }
 
   .status {
@@ -831,7 +864,7 @@
   }
 
   .deck {
-    position: absolute;
+    position: fixed;
     right: 8px;
     top: 50%;
     transform: translateY(-50%);
@@ -839,33 +872,74 @@
     flex-direction: column;
     gap: 30px;
     align-items: center;
+    /* Many canaries: stay inside the window and scroll, never run off it. */
+    max-height: calc(100vh - 140px);
+    overflow-y: auto;
+    scrollbar-width: none;
   }
-  .deck button {
-    background: none;
-    border: none;
+  .deck a {
+    flex: none;
     writing-mode: sideways-lr;
     color: var(--ink-3);
+    text-decoration: none;
     font: 500 9.5px var(--mono);
     letter-spacing: 0.22em;
   }
-  .deck button.on {
+  .deck a:first-child {
+    text-transform: uppercase;
+  }
+  .deck a.lane-lan {
+    color: var(--lan);
+  }
+  .deck a.lane-srv {
+    color: var(--srv);
+  }
+  .deck a.lane-iot {
+    color: var(--iot);
+  }
+  .deck a.lane-guest {
+    color: var(--guest);
+  }
+  .deck a:first-child.on {
     color: var(--ink);
+  }
+  .deck a.on {
     font-size: 12px;
     letter-spacing: 0.26em;
   }
-
-  main {
-    padding-top: 60px;
-    min-height: calc(100vh - 60px - 40px);
+  .deck a:focus-visible,
+  .ibtn:focus-visible,
+  .sheet .x:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
   }
 
-  /* The sentence (issue #38): positioned like gen.py's .grp/.hero/.sub,
-     absolute within .scene -- same coordinate system as the wordmark and
-     status above, so source order here doesn't have to match the band's. */
+  /* Below 1600 wide the page is a flow (ADR-0018): the left and right
+     rails keep the canvas's 54px and 80px, the sentence and the band
+     share one grid cell (the band is drawn over the sentence's rows, as
+     on the canvas), and the rest follows in order. */
+  main {
+    padding: 60px 80px 0 54px;
+    min-height: calc(100vh - 60px - 40px);
+  }
+  .top {
+    display: grid;
+    margin: -60px -80px 0 -54px;
+  }
+  .top > :global(*) {
+    grid-area: 1 / 1;
+  }
+  .head {
+    padding: 70px 80px 0 54px;
+    align-self: start;
+    min-width: 0;
+  }
+
+  /* The sentence (issue #38): in the flow below 1600x1000; at the canvas
+     size the media query at the end of this block puts .grp/.hero/.sub at
+     gen.py's coordinates, absolute within .scene (same coordinate system as
+     the wordmark and status above). */
   .grp {
-    position: absolute;
-    left: 54px;
-    top: 70px;
     font: 600 9.5px var(--mono);
     letter-spacing: 0.16em;
     color: var(--ink-3);
@@ -875,9 +949,7 @@
     color: var(--alarm);
   }
   .hero {
-    position: absolute;
-    left: 54px;
-    top: 94px;
+    margin-top: 10px;
     font: 500 26px/1.2 var(--sans);
     color: var(--ink);
     letter-spacing: -0.01em;
@@ -886,10 +958,8 @@
     font-weight: 700;
   }
   .sub {
-    position: absolute;
-    left: 54px;
-    top: 134px;
-    width: 900px;
+    margin-top: 9px;
+    max-width: 900px;
     font: 13px/1.55 var(--sans);
     color: var(--ink-2);
   }
@@ -928,11 +998,8 @@
   }
 
   .foot {
-    position: absolute;
-    left: 0;
-    right: 40px;
-    bottom: 14px;
     display: flex;
+    padding: 22px 40px 14px 0;
     justify-content: center;
     font: 12.5px var(--sans);
     color: var(--ink-2);
@@ -956,5 +1023,101 @@
     text-align: center;
     line-height: 16px;
     padding: 0;
+  }
+
+  /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .top,
+    .head {
+      display: contents;
+    }
+    .grp {
+      position: absolute;
+      left: 54px;
+      top: 70px;
+      margin: 0;
+    }
+    .hero {
+      position: absolute;
+      left: 54px;
+      top: 94px;
+      margin: 0;
+    }
+    .sub {
+      position: absolute;
+      left: 54px;
+      top: 134px;
+      width: 900px;
+      max-width: none;
+      margin: 0;
+    }
+    /* The footer stays in the flow, after the events (it used to be
+       pinned at the bottom of the canvas, over the fourth row). */
+  }
+
+  /* The about sheet (round 19, direction AP). */
+  .about-dim {
+    position: absolute;
+    inset: 0;
+    background: rgba(6, 8, 14, 0.72);
+    z-index: 20;
+  }
+  .sheet {
+    position: absolute;
+    left: 54px;
+    bottom: 110px;
+    width: 640px;
+    max-width: calc(100% - 108px);
+    box-sizing: border-box;
+    padding: 22px 26px 20px;
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 10px;
+    z-index: 21;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .sheet h2 {
+    margin: 0 0 2px;
+    font: 800 15px var(--sans);
+    color: var(--ink);
+    letter-spacing: 0.04em;
+  }
+  .sheet h2 em {
+    font-style: normal;
+    color: var(--accent);
+  }
+  .sheet .v {
+    font: 11px var(--mono);
+    color: var(--ink-3);
+    margin-bottom: 14px;
+  }
+  .sheet h3 {
+    margin: 14px 0 4px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .sheet p {
+    margin: 0 0 6px;
+  }
+  .sheet b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .sheet code {
+    font-size: 11.5px;
+  }
+  .sheet .x {
+    position: absolute;
+    right: 14px;
+    top: 12px;
+    background: none;
+    border: none;
+    padding: 0;
+    font: 11px var(--mono);
+    color: var(--ink-3);
+    cursor: pointer;
   }
 </style>

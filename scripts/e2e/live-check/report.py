@@ -113,7 +113,7 @@ for a in pol.get("alerts") or []:
     started = meta.get("canary_started")
     after = round(ts(a["received_at"]) - ts(started), 1) if started else None
     print("- alert id %s service %s: %s seconds after canary start; logdata %s; source is the answerer: %s" % (
-        a["id"], a["service"], after, json.dumps(a["logdata"]), meta.get("fixture_address_matches_alert_source")))
+        a["id"], a["service"], after, json.dumps(a["logdata"]), meta.get("answerer_address_matches_alert_source")))
 if not pol.get("alerts"):
     print("- NO poisoner alert arrived before the watcher timed out")
 

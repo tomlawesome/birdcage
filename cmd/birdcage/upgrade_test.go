@@ -90,6 +90,15 @@ func upgradeCLIEnv(t *testing.T) func(string) string {
 	return func(k string) string { return env[k] }
 }
 
+// recordLureIdentity gives the canary the lure hostname and address an
+// enrolment since #141 records; without them upgrade-command refuses.
+func recordLureIdentity(t *testing.T, database *db.DB, id string) {
+	t.Helper()
+	if _, err := database.Exec(`UPDATE agents SET lure_hostname = 'test-nas', lure_address = '192.0.2.40' WHERE id = ?`, id); err != nil {
+		t.Fatalf("record lure identity: %v", err)
+	}
+}
+
 // behindAgent inserts a honeypot whose agent last reported agentVersion,
 // with birdcage's own version set to 1.2.0+new for the test.
 func behindAgent(t *testing.T, id, agentVersion string) *db.DB {
@@ -104,6 +113,7 @@ func behindAgent(t *testing.T, id, agentVersion string) *db.DB {
 	}
 	t.Cleanup(func() { closeCanaryDB(database) })
 	insertTestCanary(t, database, id)
+	recordLureIdentity(t, database, id)
 	if err := store.RecordCanaryAgentHeartbeat(context.Background(), database, id, time.Now().UTC(), store.AgentHeartbeat{LogReadOK: true, AgentVersion: agentVersion}); err != nil {
 		t.Fatalf("RecordCanaryAgentHeartbeat: %v", err)
 	}
@@ -165,6 +175,7 @@ func TestAgentUpgradeCommandMintsAndPrints(t *testing.T) {
 func TestAgentUpgradeCommandRefusals(t *testing.T) {
 	database := behindAgent(t, "agent-cur", "1.2.0+other")
 	insertTestCanary(t, database, "agent-behind")
+	recordLureIdentity(t, database, "agent-behind")
 	if err := store.RecordCanaryAgentHeartbeat(context.Background(), database, "agent-behind", time.Now().UTC(), store.AgentHeartbeat{LogReadOK: true, AgentVersion: "1.0.0"}); err != nil {
 		t.Fatal(err)
 	}

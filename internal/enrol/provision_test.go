@@ -13,13 +13,16 @@ import (
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/tomlawesome/birdcage/build/opencanary/personas"
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/persona"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
@@ -135,9 +138,13 @@ func TestHandleProvisionSuccess(t *testing.T) {
 			t.Errorf("token CanaryID = %q, want %q", tok.CanaryID, resp.CanaryID)
 		}
 
-		honeypotProfile, ok := agentkind.Lookup(agentkind.Honeypot)
-		if !ok {
-			t.Fatal("agentkind.Lookup(Honeypot) ok = false")
+		nas, err := persona.Load(personas.FS, "nas")
+		if err != nil {
+			t.Fatalf("persona.Load(nas): %v", err)
+		}
+		nasPorts := make([]string, len(nas.Ports))
+		for i, n := range nas.Ports {
+			nasPorts[i] = strconv.Itoa(n)
 		}
 		var kind, ports string
 		row := database.QueryRow(`SELECT kind, ports FROM agents WHERE id = ?`, resp.CanaryID)
@@ -147,8 +154,9 @@ func TestHandleProvisionSuccess(t *testing.T) {
 		if kind != string(agentkind.Honeypot) {
 			t.Errorf("canaries.kind = %q, want %q", kind, agentkind.Honeypot)
 		}
-		if ports != honeypotProfile.Ports {
-			t.Errorf("canaries.ports = %q, want the honeypot profile's %q", ports, honeypotProfile.Ports)
+		// #141: the persona's list (nas by default), not the profile's.
+		if want := strings.Join(nasPorts, ","); ports != want {
+			t.Errorf("canaries.ports = %q, want the nas persona's %q", ports, want)
 		}
 
 		// The secret cannot be provisioned a second time.

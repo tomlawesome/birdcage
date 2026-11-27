@@ -53,21 +53,21 @@ allow-licenses:
 # Replaces the unread allow-dependencies-licenses: [] key, a leftover of
 # the retired GitHub dependency-review licence check that nothing parsed.
 allow-go-module-licenses:
-  - github.com/tomlawesome/gauntlet@v0.4.3 Apache-2.0
+  - github.com/tomlawesome/gauntlet@v0.4.7 Apache-2.0
   # gauntlet itself.
   - github.com/coreos/go-oidc/v3/oidc@v3.21.0 Apache-2.0
   # gauntlet/oidc.
-  - github.com/go-jose/go-jose/v4@v4.1.6 Apache-2.0
+  - github.com/go-jose/go-jose/v4@v4.1.9 Apache-2.0
   # gauntlet/oidc, through go-oidc.
-  - github.com/go-webauthn/x/crypto/secp256k1@v0.3.1 ISC
+  - github.com/go-webauthn/x/crypto/secp256k1@v0.4.1 ISC
   # gauntlet/passkey, through go-webauthn/webauthn. The rest of
   # go-webauthn/x is BSD-3-Clause; this package carries its own LICENSE.
-  - github.com/go-webauthn/x/revoke@v0.3.1 BSD-2-Clause
+  - github.com/go-webauthn/x/revoke@v0.4.1 BSD-2-Clause
   # gauntlet/passkey, through go-webauthn/webauthn; its own LICENSE, as
   # above.
   - github.com/google/go-tpm@v0.9.8 Apache-2.0
   # gauntlet/passkey, through go-webauthn/webauthn (TPM attestation).
-  - github.com/oschwald/maxminddb-golang/v2@v2.6.0 ISC
+  - github.com/oschwald/maxminddb-golang/v2@v2.9.1 ISC
   # gauntlet/geoip.
 
 # Licence policy for the npm packages under frontend/node_modules, read by

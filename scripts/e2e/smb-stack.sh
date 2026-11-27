@@ -39,6 +39,7 @@ set -eu
 }
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$REPO_ROOT/scripts/e2e/delivered-conf.sh"
 
 SAMBA_IMAGE="${E2E_PREFIX}-samba-image"
 SAMBA="${E2E_PREFIX}-smb"
@@ -86,10 +87,13 @@ build_samba_image() {
 # in (see stack.sh's own helper_in), so the volume is the only thing
 # both sides can reach.
 write_smb_conf() {
-  sed \
+  # #141: derived from the conf enrol delivered for this canary (its own
+  # persona, hostname and address), not from the baked conf.
+  delivered_conf_extract smb-enrol-output.txt smb-delivered-opencanary.conf
+  helper "cat /work/smb-delivered-opencanary.conf" \
+    | sed \
     -e 's|"smb.enabled": false|"smb.enabled": true|' \
-    -e 's|"smb.auditfile": "/var/log/samba-audit.log"|"smb.auditfile": "/samba-audit/samba-audit.log"|' \
-    "$REPO_ROOT/build/opencanary/opencanary.conf" \
+    -e 's|"smb.auditfile": "[^"]*"|"smb.auditfile": "/samba-audit/samba-audit.log"|' \
     | docker run --rm --interactive --volume "$SMB_CONF_VOL:/out" "${ALPINE_IMAGE:-alpine:3.24}" sh -c 'cat > /out/opencanary.conf' \
     || die "writing the overriding opencanary.conf failed"
   # Fails loudly rather than silently shipping the stock conf (smb
@@ -139,7 +143,7 @@ enrol_smb_canary() {
     || die "could not read the image $E2E_CANARY is running"
 
   output="$(docker exec --env "MOCKINGBIRD_IMAGE=$image" --env "OPENCANARY_IMAGE=$E2E_OPENCANARY_IMAGE_REF" "$E2E_BIRDCAGE" \
-    /birdcage canary enrol --name "$SMB_CANARY_NAME" --lane "$SMB_CANARY_LANE")" \
+    /birdcage canary enrol --address 192.0.2.20 --name "$SMB_CANARY_NAME" --lane "$SMB_CANARY_LANE")" \
     || die "birdcage canary enrol (smb canary) failed"
 
   printf '%s\n' "$output" | "$E2E_STACK" write-work smb-enrol-output.txt \
@@ -233,7 +237,8 @@ run_smb_opencanary() {
   command="$(printf '%s\n' "$command" | sed \
     -e "s|--name opencanary |--name $SMB_OPENCANARY |" \
     -e "s|--network container:holder|--network container:$SMB_HOLDER|" \
-    -e "s|-v mockingbird-log:/var/log/opencanary \\\\|-v $SMB_CANARY_LOG_VOL:/var/log/opencanary -v $SMB_LOG_VOL:/samba-audit:ro --mount type=volume,source=$SMB_CONF_VOL,target=/etc/opencanaryd/opencanary.conf,volume-subpath=opencanary.conf \\\\|")"
+    -e "s|-v mockingbird-log:/var/log/opencanary \\\\|-v $SMB_CANARY_LOG_VOL:/var/log/opencanary -v $SMB_LOG_VOL:/samba-audit:ro \\\\|" \
+    -e "$(delivered_conf_mount_sed "$SMB_CONF_VOL" opencanary.conf)")"
 
   case "$command" in
     docker\ run\ *"$SMB_OPENCANARY"*"$E2E_OPENCANARY_IMAGE_REF"*) ;;
@@ -332,10 +337,10 @@ up() {
   build_samba_image
   docker volume create "$SMB_LOG_VOL" >/dev/null || die "creating volume $SMB_LOG_VOL failed"
   docker volume create "$SMB_CONF_VOL" >/dev/null || die "creating volume $SMB_CONF_VOL failed"
-  write_smb_conf
   start_samba
   start_holder
   enrol_smb_canary
+  write_smb_conf
   run_smb_canary
   run_smb_opencanary
   wait_for_smb_canary
