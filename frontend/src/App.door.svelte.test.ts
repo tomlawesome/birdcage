@@ -129,7 +129,7 @@ describe('App and the door', () => {
   })
 })
 
-// W-S2 (#210): the door opening onto the dashboard fades for 750 ms. The
+// W-S2 (#210): the door opening onto the dashboard. The
 // shared browser stub reports reduced motion, so these turn it off.
 const motion = () =>
   vi.stubGlobal(
@@ -179,21 +179,9 @@ describe('the door opening onto the dashboard (W-S2)', () => {
     expect(await screen.findByPlaceholderText('account')).toBeTruthy()
   })
 
-  it('signing in keeps the same door fading, then removes it and keeps the chip', async () => {
-    motion()
-    stubServer({
-      'GET /api/auth/session': [jsonReply(session()), jsonReply(signedIn())],
-      'POST /api/auth/login': accountReply(),
-      ...dashboard(),
-    })
-    render(App)
-    await signInThroughDoor()
-    expect(document.querySelectorAll('.door').length).toBe(1)
-    expect(document.querySelector('.door')!.classList.contains('leaving')).toBe(true)
-    await wait(800)
-    expect(document.querySelector('.door')).toBeNull()
-    expect(screen.getByRole('button', { name: 'ana (admin)' })).toBeTruthy()
-  })
+  // 'signing in keeps the same door fading, then removes it': the door now
+  // waits for the first fetch and is removed 810 ms after it starts to open
+  // (issue #261); App.motion.svelte.test.ts has it, with fake time.
 })
 
 // GPF1-F1 (#210): gauntlet v0.4.2 (docs/api/auth.yaml, the Forbidden

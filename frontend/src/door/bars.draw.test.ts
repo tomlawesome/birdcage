@@ -1,7 +1,8 @@
 // Drawing, with a recording stand-in for the 2D context (jsdom has
 // none): a frozen moment draws the same strokes every time, the amber
-// posts are drawn, caught pulses are cut red, an opening door moves the
-// bars apart, and stopping cancels the next frame.
+// posts are drawn, caught pulses are cut red, parting the halves moves the
+// bars apart, and stopping cancels the next frame. Reduced motion draws no
+// shock.
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { startBars } from './bars'
 
@@ -43,8 +44,8 @@ describe('startBars drawing', () => {
     vi.stubGlobal('requestAnimationFrame', () => 1)
     const a = fakeContext()
     const b = fakeContext()
-    startBars(canvasWith(a.ctx), { frozenAt: 14 })()
-    startBars(canvasWith(b.ctx), { frozenAt: 14 })()
+    startBars(canvasWith(a.ctx), { frozenAt: 14 }).stop()
+    startBars(canvasWith(b.ctx), { frozenAt: 14 }).stop()
     expect(a.calls.length).toBeGreaterThan(100)
     expect(JSON.stringify(a.calls)).toBe(JSON.stringify(b.calls))
     expect(a.calls).toContainEqual(['set strokeStyle', '#e8b05a'])
@@ -52,27 +53,67 @@ describe('startBars drawing', () => {
     expect(a.calls.some((c) => c[0] === 'set shadowColor' && String(c[1]).startsWith('rgba(236,72,80'))).toBe(true)
   })
 
-  it('an opening door draws the bars a full width apart', () => {
+  it('the old opening option no longer parts the halves', () => {
     motion(true)
     const shut = fakeContext()
-    const open = fakeContext()
-    startBars(canvasWith(shut.ctx))()
-    startBars(canvasWith(open.ctx), { opening: () => true })()
+    const opts = fakeContext()
+    startBars(canvasWith(shut.ctx)).stop()
+    startBars(canvasWith(opts.ctx), { opening: () => true } as never).stop()
     const xs = (calls: Call[]) => calls.filter((c) => c[0] === 'moveTo').map((c) => c[1] as number)
-    const width = innerWidth
-    expect(xs(open.calls)[0]).toBeCloseTo(xs(shut.calls)[0] - width)
+    expect(xs(opts.calls)[0]).toBeCloseTo(xs(shut.calls)[0])
   })
 
-  it('animates frame by frame and slides apart once opening', () => {
+  it('shock() under reduced motion draws nothing more and does not throw', () => {
+    motion(true)
+    const { ctx, calls } = fakeContext()
+    const cage = startBars(canvasWith(ctx))
+    const drawn = calls.length
+    expect(() => cage.shock()).not.toThrow()
+    expect(calls.length).toBe(drawn)
+    cage.stop()
+  })
+
+  it('shock() on a frozen frame draws nothing more either', () => {
+    motion(false)
+    vi.stubGlobal('requestAnimationFrame', () => 1)
+    const { ctx, calls } = fakeContext()
+    const cage = startBars(canvasWith(ctx), { frozenAt: 5 })
+    const drawn = calls.length
+    expect(() => cage.shock()).not.toThrow()
+    expect(calls.length).toBe(drawn)
+    cage.stop()
+  })
+
+  it('set({ open: 1 }) moves the two halves apart: the left post goes left', () => {
+    motion(false)
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => (frames.push(f), frames.length))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    const { ctx, calls } = fakeContext()
+    const cage = startBars(canvasWith(ctx))
+    const frame = (t: number) => {
+      calls.length = 0
+      frames.pop()!(t)
+    }
+    const firstMove = () => calls.find((c) => c[0] === 'moveTo')![1] as number
+    frame(performance.now() + 50)
+    const shutLeft = firstMove()
+    cage.set({ open: 1 })
+    frame(performance.now() + 100)
+    // the amber post on the left is the first bar drawn
+    expect(firstMove()).toBeLessThan(shutLeft - 1)
+    cage.stop()
+  })
+
+  it('animates frame by frame, and set() takes effect in the next frame', () => {
     motion(false)
     let frames: FrameRequestCallback[] = []
     let requested = 0
     vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => (frames.push(f), ++requested))
     const cancel = vi.fn()
     vi.stubGlobal('cancelAnimationFrame', cancel)
-    let opening = false
     const { ctx, calls } = fakeContext()
-    const stop = startBars(canvasWith(ctx), { opening: () => opening })
+    const cage = startBars(canvasWith(ctx))
     const run = (n: number, from: number) => {
       for (let i = 0; i < n; i++) {
         const f = frames.pop()!
@@ -81,7 +122,7 @@ describe('startBars drawing', () => {
       }
     }
     run(200, performance.now() + 50)
-    opening = true
+    cage.set({ open: 1 })
     calls.length = 0
     run(20, performance.now() + 20000)
     expect(calls.some((c) => c[0] === 'moveTo')).toBe(true)
@@ -89,7 +130,7 @@ describe('startBars drawing', () => {
     // runs anyway draws nothing and asks for no more.
     expect(frames.length).toBe(1)
     const pending = frames[0]
-    stop()
+    cage.stop()
     expect(cancel).toHaveBeenCalledWith(requested)
     calls.length = 0
     frames = []
@@ -105,8 +146,8 @@ describe('startBars drawing', () => {
     c.getContext = (() => {
       throw new Error('no context')
     }) as unknown as HTMLCanvasElement['getContext']
-    const stop = startBars(c)
-    expect(typeof stop).toBe('function')
-    stop()
+    const cage = startBars(c)
+    expect(typeof cage.stop).toBe('function')
+    cage.stop()
   })
 })
