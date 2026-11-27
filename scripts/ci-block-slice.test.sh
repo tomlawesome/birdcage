@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Tests for the #199 report -> block slice (issue note 73291):
+# Tests for the #199 report -> block slice (issue notes 73291 and 73379):
 #   lint:trivy-config and lint:trivy-fs block on HIGH/CRITICAL findings;
-#   lint:squawk blocks on findings in migrations the change adds or edits.
+#   lint:squawk blocks on findings in any migration whose name and sha256 are
+#   not in the tracked baseline manifest (no git, no fetch).
 # Each job's before_script and script are extracted from .gitlab-ci.yml with
 # PyYAML and run in a throwaway directory against fake trivy, squawk and npm.
 # Runs in lint:scripts (every scripts/*.test.sh); needs python3 with PyYAML and git.
@@ -75,6 +76,7 @@ FAKE
 # basenames); json reporter prints an array, otherwise text; exit 1 on findings.
 cat > "$fakes/squawk" <<'FAKE'
 #!/usr/bin/env bash
+[ -n "${SQUAWK_CRASH:-}" ] && { echo "squawk: crashed" >&2; exit "$SQUAWK_CRASH"; }
 json=0; files=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -136,94 +138,137 @@ for j in lint:trivy-config lint:trivy-fs; do
     || check "$j passes when the finding is in .trivyignore.yaml" 1 "exited $rc: $(tail -3 "$dir/log")"
 done
 
-# --- Squawk ------------------------------------------------------------------
+# --- Squawk (baseline manifest) ------------------------------------------------
 case "$(af lint:squawk)" in False|false) check "lint:squawk is not allow_failure" 0 "" ;;
   *) check "lint:squawk is not allow_failure" 1 "allow_failure=$(af lint:squawk)" ;; esac
 
 mig=internal/db/migrations/postgres
-# mkrepo: $dir = work clone on branch "dev" (old migrations 0001, 0002 committed
-# and pushed to a bare origin), no CI variables set.
+# The manifest path is the builder's choice: take the first *.sha256 path the
+# job script names, else the agreed ci/squawk/grandfathered.sha256. Format is
+# sha256sum's, with bare file names, i.e. `cd $mig && sha256sum *.sql`.
+manifest="$(grep -oE '[A-Za-z0-9_./-]+\.sha256' "$work/lint_squawk.sh" | head -1)"
+manifest="${manifest:-ci/squawk/grandfathered.sha256}"
+
+# mkrepo: $dir/w is a git repo (one commit, no remote) with old migrations 0001
+# and 0002, the manifest listing them, and fake npm helpers.
 mkrepo() {
   dir="$(mktemp -d -p "$work")"
-  git init -q --bare "$dir/origin.git"
   mkdir -p "$dir/w" && cd "$dir/w" || exit 1
   gitq init -q -b dev
-  mkdir -p "$mig" scripts ci/squawk/node_modules/.bin
+  mkdir -p "$mig" scripts ci/squawk/node_modules/.bin "$(dirname "$manifest")"
   printf '#!/usr/bin/env bash\nexit 0\n' > scripts/licence-check-npm.sh; chmod +x scripts/licence-check-npm.sh
   cp "$fakes/squawk" ci/squawk/node_modules/.bin/squawk
-  echo 'select 1;' > "$mig/0001_old.sql"; echo 'select 2;' > "$mig/0002_old.sql"
   echo '{}' > ci/squawk/package.json
+  echo 'select 1;' > "$mig/0001_old.sql"; echo 'select 2;' > "$mig/0002_old.sql"
+  ( cd "$mig" && sha256sum 0001_old.sql 0002_old.sql ) > "$manifest"
   gitq add -A; gitq commit -q -m base
-  gitq remote add origin "$dir/origin.git"; gitq push -q origin dev 2>/dev/null
-  gitq checkout -q -b feature
 }
-commit() { gitq add -A; gitq commit -q -m "$1"; }
-# runsq <bad list> <env assignments...>: runs the job in $dir/w; sets rc, out
+# runsq <bad list> [VAR=val...]: runs the job in $dir/w; sets rc, out
 runsq() {
   local bad="$1"; shift
-  out="$(cd "$dir/w" && env PATH="$fakes:$PATH" CI_PROJECT_DIR="$dir/w" SQUAWK_BAD="$bad" "$@" bash "$work/lint_squawk.sh" 2>&1)"
+  out="$(cd "$dir/w" && rm -rf squawk-report && env PATH="$fakes:$PATH" CI_PROJECT_DIR="$dir/w" SQUAWK_BAD="$bad" "$@" bash "$work/lint_squawk.sh" 2>&1)"
   rc=$?
 }
-mr="CI_PIPELINE_SOURCE=merge_request_event CI_MERGE_REQUEST_TARGET_BRANCH_NAME=dev"
-push="CI_PIPELINE_SOURCE=push CI_COMMIT_BRANCH=feature"
+# sq_expect <name> <pass|fail> <bad list> [VAR=val...]: runs the job plain, as an
+# MR pipeline and as a push pipeline (no remote, one commit: no fetch, no
+# history needed) and expects the same verdict each time. Leaves the plain run's
+# rc/out for further checks.
+sq_expect() {
+  local name="$1" want="$2" bad="$3"; shift 3
+  local bad_runs="" v first_rc="" first_out=""
+  for v in "X=1" \
+           "CI_PIPELINE_SOURCE=merge_request_event CI_MERGE_REQUEST_TARGET_BRANCH_NAME=dev CI_MERGE_REQUEST_DIFF_BASE_SHA=0000000000000000000000000000000000000000" \
+           "CI_PIPELINE_SOURCE=push CI_COMMIT_BRANCH=dev"; do
+    # shellcheck disable=SC2086
+    runsq "$bad" $v "$@"
+    [ -z "$first_out" ] && { first_rc=$rc; first_out="$out"; }
+    if { [ "$want" = pass ] && [ "$rc" -ne 0 ]; } || { [ "$want" = fail ] && [ "$rc" -eq 0 ]; }; then
+      bad_runs="$bad_runs [${v%% *} rc=$rc: $(tail -2 <<< "$out" | tr '\n' '|')]"
+    fi
+  done
+  check "$name" "$([ -z "$bad_runs" ]; echo $?)" "expected $want in every pipeline kind:$bad_runs"
+  rc=$first_rc; out="$first_out"
+}
 rep() { cat "$dir/w/squawk-report/"*.json 2>/dev/null; }
 
-# 1. findings only in unchanged migrations: pass, still printed and reported.
-mkrepo > /dev/null; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"; commit add
-runsq 0001_old.sql,0002_old.sql $mr
-[ "$rc" -eq 0 ] && check "squawk MR: findings only in unchanged migrations pass" 0 "" \
-  || check "squawk MR: findings only in unchanged migrations pass" 1 "exited $rc: $(tail -3 <<< "$out")"
-grep -q 0001_old.sql <<< "$out" && check "squawk MR: unchanged-file findings are still printed" 0 "" \
-  || check "squawk MR: unchanged-file findings are still printed" 1 "not in log"
-rep | grep -q 0001_old.sql && check "squawk MR: unchanged-file findings are still in the report" 0 "" \
-  || check "squawk MR: unchanged-file findings are still in the report" 1 "not in squawk-report/*.json"
+# 1. findings only in manifest-listed migrations: pass; printed and reported.
+mkrepo; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"
+sq_expect "squawk: findings only in manifest-listed migrations pass" pass 0001_old.sql,0002_old.sql
+grep -q 0001_old.sql <<< "$out" && check "squawk: listed-migration findings are still printed" 0 "" \
+  || check "squawk: listed-migration findings are still printed" 1 "not in log"
+rep | grep -q 0001_old.sql && check "squawk: listed-migration findings are still in the report" 0 "" \
+  || check "squawk: listed-migration findings are still in the report" 1 "not in squawk-report/*.json"
+# (0003_new.sql above is clean, so only the listed ones carry findings.)
 
-# 2. new migration with a finding: fail.
-runsq 0003_new.sql $mr
-[ "$rc" -ne 0 ] && check "squawk MR: finding in a newly added migration fails" 0 "" \
-  || check "squawk MR: finding in a newly added migration fails" 1 "exited 0"
-rep | grep -q 0003_new.sql && check "squawk MR: the failing run still writes the report" 0 "" \
-  || check "squawk MR: the failing run still writes the report" 1 "no report"
+# 2. new migration (not in the manifest) with findings: fail; report still written.
+mkrepo; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"
+sq_expect "squawk: finding in a migration missing from the manifest fails" fail 0003_new.sql
+rep | grep -q 0003_new.sql && check "squawk: the failing run still writes the report" 0 "" \
+  || check "squawk: the failing run still writes the report" 1 "no report"
 
-# 3. changed existing migration with a finding: fail.
-mkrepo > /dev/null; echo 'select 22;' > "$dir/w/$mig/0002_old.sql"; commit edit
-runsq 0002_old.sql $mr
-[ "$rc" -ne 0 ] && check "squawk MR: finding in a changed existing migration fails" 0 "" \
-  || check "squawk MR: finding in a changed existing migration fails" 1 "exited 0"
+# 3. listed migration whose content changed (hash differs) with findings: fail.
+mkrepo; echo 'select 22;' > "$dir/w/$mig/0002_old.sql"
+sq_expect "squawk: finding in a listed migration whose hash differs fails" fail 0002_old.sql
 
-# 4. no findings anywhere: pass.
-mkrepo > /dev/null; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"; commit add
-runsq "" $mr
-[ "$rc" -eq 0 ] && check "squawk MR: no findings anywhere passes" 0 "" \
-  || check "squawk MR: no findings anywhere passes" 1 "exited $rc: $(tail -3 <<< "$out")"
+# 4. new migration without findings: pass.
+mkrepo; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"
+sq_expect "squawk: new migration with no findings passes" pass ""
+# a changed listed migration with no findings passes too
+mkrepo; echo 'select 22;' > "$dir/w/$mig/0002_old.sql"
+sq_expect "squawk: changed listed migration with no findings passes" pass ""
 
-# 5. target cannot be fetched (branch missing on origin, no SHA variables): fail closed.
-mkrepo > /dev/null; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"; commit add
-runsq 0001_old.sql CI_PIPELINE_SOURCE=merge_request_event CI_MERGE_REQUEST_TARGET_BRANCH_NAME=no-such-branch
-if [ "$rc" -ne 0 ] && grep -qi 'target\|base' <<< "$out" && grep -qi 'fetch\|refus\|cannot\|could not' <<< "$out"; then
-  check "squawk MR: unfetchable target fails with a clear refusal" 0 ""
-else check "squawk MR: unfetchable target fails with a clear refusal" 1 "rc=$rc, log: $(tail -3 <<< "$out")"; fi
+# 5. missing manifest: fail with a clear message.
+mkrepo; rm -f "$dir/w/$manifest"
+sq_expect "squawk: missing manifest fails" fail ""
+grep -qi 'manifest\|baseline\|grandfather' <<< "$out" && check "squawk: missing manifest gives a clear message" 0 "" \
+  || check "squawk: missing manifest gives a clear message" 1 "log: $(tail -3 <<< "$out")"
 
-# 6. a bad new file added in an earlier commit of the MR is still caught (the
-#    comparison is with the target branch, not the previous commit).
-mkrepo > /dev/null; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"; commit add
-echo 'x' > "$dir/w/README.txt"; commit later
-runsq 0003_new.sql $mr
-[ "$rc" -ne 0 ] && check "squawk MR: compares with the target branch, not the previous commit" 0 "" \
-  || check "squawk MR: compares with the target branch, not the previous commit" 1 "exited 0"
+# 6. empty or unreadable manifest: fail (no findings, so only the manifest can fail it).
+mkrepo; : > "$dir/w/$manifest"
+sq_expect "squawk: empty manifest fails" fail ""
+mkrepo; echo 'not a checksum line' > "$dir/w/$manifest"
+sq_expect "squawk: malformed manifest fails" fail ""
+if [ "$(id -u)" -ne 0 ]; then
+  mkrepo; chmod 000 "$dir/w/$manifest"
+  sq_expect "squawk: unreadable manifest fails" fail ""
+  chmod 600 "$dir/w/$manifest"
+fi
 
-# 7. non-MR pipeline compares with the previous commit.
-mkrepo > /dev/null; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"; commit add
-runsq 0003_new.sql $push
-[ "$rc" -ne 0 ] && check "squawk push: finding in a file added by the last commit fails" 0 "" \
-  || check "squawk push: finding in a file added by the last commit fails" 1 "exited 0"
-runsq 0001_old.sql,0002_old.sql $push
-[ "$rc" -eq 0 ] && check "squawk push: findings only in files older than the last commit pass" 0 "" \
-  || check "squawk push: findings only in files older than the last commit pass" 1 "exited $rc: $(tail -3 <<< "$out")"
-echo 'select 33;' > "$dir/w/$mig/0003_new.sql"; commit edit3
-runsq 0003_new.sql $push
-[ "$rc" -ne 0 ] && check "squawk push: finding in a file changed by the last commit fails" 0 "" \
-  || check "squawk push: finding in a file changed by the last commit fails" 1 "exited 0"
+# 7. a migration name outside the pattern: fail even with no findings.
+mkrepo; echo 'select 3;' > "$dir/w/$mig/0035_has space.sql"
+sq_expect "squawk: a migration name with a space fails" fail ""
+mkrepo; echo 'select 3;' > "$dir/w/$mig/notnumbered.sql"
+sq_expect "squawk: a migration name without the 0000_ prefix fails" fail ""
+
+# 8. squawk crashing fails the job even when nothing is new and nothing is found.
+for code in 2 127; do
+  mkrepo
+  sq_expect "squawk: squawk exiting $code fails" fail "" SQUAWK_CRASH=$code
+done
+
+# 9. the tracked manifest lists exactly the 0001-0034 migrations, hashes matching.
+mfile="$repo_root/$manifest"
+if [ -r "$mfile" ]; then
+  got="$(awk '{n=$2; sub(/^\*/,"",n); sub(/.*\//,"",n); print n}' "$mfile" | LC_ALL=C sort)"
+  want="$(cd "$repo_root/$mig" && ls ./*.sql | sed 's|^\./||' | LC_ALL=C sort)"
+  [ "$got" = "$want" ] && check "tracked manifest lists exactly the migrations in the directory" 0 "" \
+    || check "tracked manifest lists exactly the migrations in the directory" 1 "manifest: $(wc -l <<< "$got") names, directory: $(wc -l <<< "$want")"
+  nums="$(cut -c1-4 <<< "$got" | tr '\n' ' ')"
+  [ "$nums" = "$(seq -f '%04g' 1 34 | tr '\n' ' ')" ] \
+    && check "tracked manifest is exactly migrations 0001-0034" 0 "" \
+    || check "tracked manifest is exactly migrations 0001-0034" 1 "numbers: $nums"
+  bad=""
+  while read -r h n; do
+    n="${n#\*}"; n="${n##*/}"
+    [ "$(sha256sum "$repo_root/$mig/$n" 2>/dev/null | cut -d' ' -f1)" = "$h" ] || bad="$bad $n"
+  done < "$mfile"
+  [ -z "$bad" ] && check "every tracked manifest hash matches its migration" 0 "" \
+    || check "every tracked manifest hash matches its migration" 1 "mismatch:$bad"
+else
+  check "tracked manifest lists exactly the migrations in the directory" 1 "$manifest missing or unreadable"
+  check "tracked manifest is exactly migrations 0001-0034" 1 "$manifest missing or unreadable"
+  check "every tracked manifest hash matches its migration" 1 "$manifest missing or unreadable"
+fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
