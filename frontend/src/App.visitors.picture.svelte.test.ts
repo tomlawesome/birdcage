@@ -86,7 +86,7 @@ describe('the when picture', () => {
 
   it('range starting before enrolment: hatch and "the cage goes up · <ddd d mon>"', async () => {
     // Round-20 scene 2: 90 d range, cage enrolled 12 Aug.
-    const canaries = night.canaries.canaries.map((c) => ({ ...c, created_at: '2026-08-12T14:00:00Z' }))
+    const canaries = night.canaries.canaries.map((c) => ({ ...c, enrolled_at: '2026-08-12T14:00:00Z' }))
     stubApi({ visitors: [{ ...REPEAT, first_at: '2026-08-12T14:02:00Z', last_at: '2026-08-18T05:37:00Z' }], next_before: null })
     const orig = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<unknown>
     vi.stubGlobal('fetch', (url: string, i?: RequestInit) => (url.startsWith('/api/canaries') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ canaries }) }) : orig(url, i)))
