@@ -368,7 +368,7 @@ chk() { # name, grep-pattern (must match), detail
   if grep -qE "$2" <<< "$sq"; then check "$1" 0 ""; else check "$1" 1 "$3"; fi
 }
 chk "lint:squawk exists" '^exists=True$' "no such job"
-chk "lint:squawk is allow_failure: true" '^allow-failure=True$' "$(grep '^allow-failure=' <<< "$sq")"
+chk "lint:squawk is not allow_failure (#199 blocks)" '^allow-failure=(False|None)$' "$(grep '^allow-failure=' <<< "$sq")"
 if grep -q '^npm-ci=' <<< "$sq" && ! grep '^npm-ci=' <<< "$sq" | grep -qv -- '--ignore-scripts'; then
   check "every npm ci in lint:squawk has --ignore-scripts" 0 ""
 else
@@ -498,8 +498,13 @@ for j in $all_jobs; do
   s="$(tget "j:$j:scripts")"
   check "$j installs trivy via scripts/ensure-trivy.sh" \
     "$(grep -q 'scripts/ensure-trivy.sh' <<< "$s"; echo $?)" "scripts/ensure-trivy.sh not in the job"
-  check "$j is allow_failure: true (report first)" \
-    "$(tf [ "$(tget "j:$j:allow_failure")" = True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
+  if [ "$j" = scan:trivy-images ]; then
+    check "$j is allow_failure: true (still report only)" \
+      "$(tf [ "$(tget "j:$j:allow_failure")" = True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
+  else
+    check "$j is not allow_failure (#199 blocks)" \
+      "$(tf [ "$(tget "j:$j:allow_failure")" != True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
+  fi
   check "$j keeps a JSON report as an artifact" \
     "$([ -n "$(tget "j:$j:artifact_paths")" ] && grep -qE -- '(--format|-f)[ =]json' <<< "$s"; echo $?)" \
     "artifact paths '$(tget "j:$j:artifact_paths")' / no --format json"
