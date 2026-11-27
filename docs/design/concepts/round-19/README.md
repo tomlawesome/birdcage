@@ -1,0 +1,90 @@
+# Round 19: the door in motion
+
+Issue #261 (sign-in door motion). 2026-11-27.
+
+One page: **AO, door motion** (`direction-ao-door-motion.html`).
+
+## The problem
+
+The door is ratified when still (ADR-0017, round 18). How it gets from
+one state to the next was never designed, and today most changes are a
+cut:
+
+- Arriving, signing out and a session expiring: the door is there in one
+  frame.
+- One screen to the next: a cut, and the wordmark jumps because the
+  column is centred as a block.
+- Waiting for the server: the button's words change to "Please wait…".
+- Refused: the message is there in one frame.
+- Entering: the bars slide apart while the whole door fades, and the
+  form lingers over the dashboard for a third of a second. The dashboard
+  it opens onto is still empty.
+
+## Carried in unchanged
+
+Everything round 18 ratified: `door.css` is round 18's file, `bars.js`
+keeps its numbers, drawing and order of random draws. `node shot.mjs
+stills` photographs every resting screen in both rounds and compares
+them: the same, to a rounding step.
+
+## AO: one idea
+
+The bars never restart. The cage closes from the sides and opens to the
+sides, and the two amber posts answer what the person does.
+
+- **Arriving cold.** The posts rise first, the bars follow outward. The
+  form is there from 0.14 s; it never waits for the bars (1 s).
+- **Screen to screen.** The old form goes (0.11 s), the wordmark glides
+  to its new place, the new form rises in. About 0.4 s.
+- **Waiting.** The button dims and keeps its words. A bead of light
+  climbs each post from the button's height until the answer comes.
+- **Refused.** The words fade in, the form makes room, the password line
+  flashes once. Ink, never red (ADR-0017 decision 8).
+- **Refused, caught** (a variant, off by default). As above, and the
+  posts are cut where the bead had reached, beat red and mend, like any
+  signal the cage stops. This would change ADR-0017 decisions 5 and 6:
+  the posts would no longer be the one thing that never breaks, and the
+  bars would show something that really happened before sign-in.
+- **Entering.** The posts brighten, the form goes, the dashboard shows
+  between the posts, then the halves part and take the dark with them.
+  The eye sees it done in about half a second; 0.8 s in all.
+- **Signing out.** The halves come in from the sides with the dark, the
+  posts catch, the form rises. 0.56 s.
+- **Session expired.** The same close, but the dark stops at four fifths
+  so the dashboard stays, dimmed, as in round 18. Signing back in opens
+  the same way.
+- **Reduced motion.** Every change is a cut and the bars are still, as
+  now.
+
+## Looking at it
+
+Bottom left steps through every screen. Bottom right: **motion**
+(today / proposed), **speed** (full / quarter), **refusal** (quiet /
+caught). The forms work: any password is accepted, an empty one is
+refused. The waits stand in for the server (about half a second for a
+password, less for a code).
+
+`node shot.mjs` retakes `shots/` from the design host: each transition
+played at quarter speed and photographed eight times. A caption is
+roughly the time at full speed; a photograph takes a moment, so it runs
+a little late, and the pulses run slow while it does.
+
+## For the build
+
+- Entering: hold the door shut until the dashboard's first data has
+  landed (with a cap), so it opens onto a filled dashboard. Today the
+  fetch only starts once the door has gone.
+- Signing out and expiring: keep the dashboard drawn until the close has
+  finished, then clear it.
+- The dark has to move with the bars, so it is painted on the bars'
+  canvas rather than as the door's background.
+- The pixel gate's still frames do not change.
+
+## Open for the owner
+
+- Is the motion right, taken as a whole?
+- Refused: quiet, or caught on the posts?
+
+## Owner verdicts
+
+None yet.
