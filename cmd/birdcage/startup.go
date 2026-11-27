@@ -302,6 +302,11 @@ type startupConfig struct {
 	// (issue #213), handed to the ingest handler; 0 keeps for good.
 	findingsRetentionDays int
 
+	// Issue #49 slice 1 keep periods (0 keeps for good).
+	alertsKeepDays  int
+	mailKeepDays    int
+	historyKeepDays int
+
 	// auth is the sign-in layer's settings (issue #8, ADR-0016), read
 	// and checked by loadAuthConfig. Its secrets are held here only
 	// until auth.Open takes them.

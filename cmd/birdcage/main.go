@@ -135,6 +135,11 @@ const (
 	// ingest.DefaultFindingsRetentionDays, 0 keeps them for good, and a
 	// negative or non-number value refuses to start.
 	envFindingsRetentionDays = "BIRDCAGE_FINDINGS_RETENTION_DAYS"
+	// Issue #49 slice 1: keep periods in whole days, validated like
+	// envFindingsRetentionDays.
+	envAlertsKeepDays  = "BIRDCAGE_ALERTS_KEEP_DAYS"
+	envMailKeepDays    = "BIRDCAGE_MAIL_KEEP_DAYS"
+	envHistoryKeepDays = "BIRDCAGE_HISTORY_KEEP_DAYS"
 	// maxTestClientCertTTL bounds envTestClientCertTTL: it can only ever
 	// shorten ADR-0012 B2's 7-day certificate life, never extend it.
 	maxTestClientCertTTL = 7 * 24 * time.Hour

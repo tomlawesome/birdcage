@@ -70,6 +70,10 @@ type AlertInsert struct {
 	// InsertAlertIfNew -- never by anything in this package itself,
 	// which only ever writes the value it is handed.
 	Synthetic bool `json:"synthetic,omitempty"`
+
+	// Protected (issue #49) is the sticky mark, computed by ingest with
+	// ProtectedAlert and stored as written; never recomputed.
+	Protected bool `json:"-"`
 }
 
 // InsertAlertIfNew inserts a into alerts and reports whether it actually
