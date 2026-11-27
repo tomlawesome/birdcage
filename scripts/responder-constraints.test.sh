@@ -179,14 +179,44 @@ for f in (".gitlab-ci.yml", "scripts/responder-scope-check.py"):
         if re.search(r"owner[-_]id", line, re.I):
             flag("C8", f, n, "a hard-coded owner id")
 
+# 4c. (#187, registry-only runner) the isolated template reaches nothing but
+# the project registry: no mirror, no insecure-registry flag, no docker.io.
+tpl_text = json.dumps(doc.get(".dind_isolated") or {}, default=str)
+if not (doc.get(".dind_isolated") or {}):
+    flag("C4", ".gitlab-ci.yml", 0, "no .dind_isolated template")
+for bad in ("registry-mirror", "insecure-registry", "docker.io", "CI_IMAGE_CACHE"):
+    if bad in tpl_text:
+        flag("C4", ".gitlab-ci.yml", 0, ".dind_isolated names %s" % bad)
+if "CI_REGISTRY_IMAGE" not in tpl_text:
+    flag("C4", ".gitlab-ci.yml", 0, ".dind_isolated does not take its images from $CI_REGISTRY_IMAGE")
+_tpl = doc.get(".dind_isolated") or {}
+_im = _tpl.get("image"); _im = _im.get("name") if isinstance(_im, dict) else _im
+_sv = _tpl.get("services") or [{}]; _sv = (_sv[0] or {}).get("name") if isinstance(_sv, list) else ""
+for _what, _n in ((".dind_isolated image", _im), (".dind_isolated service", _sv)):
+    if not re.search(r"@sha256:[0-9a-f]{64}$", _n or ""):
+        flag("C4", ".gitlab-ci.yml", 0, "%s name does not end in a literal @sha256: digest (no variable)" % _what)
+# 4b. (#187, 103a) the synthetic journey runs in every pipeline and must carry
+# no Responder code and no fixture reference: it may call poisoner-stack.sh
+# (which switches on E2E_POISONER_MODE=synthetic) but never names the fixture
+# image, its registry project, the pull script or Responder itself.
+SYN_JOB = "e2e:poisoner-synthetic"
+syn = doc.get(SYN_JOB)
+if not isinstance(syn, dict):
+    flag("C4", ".gitlab-ci.yml", 0, "no %s job" % SYN_JOB)
+else:
+    syn_text = json.dumps(syn, default=str)
+    if re.search(r"poisoner-fixture|FIXTURE_IMAGE|fixture-pull|birdcage-fixtures|responder|lgandx|DEPLOY_TOKEN", syn_text, re.I):
+        flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture or Responder" % SYN_JOB)
+    if "responder-isolated" in syn_text or ".dind_isolated" in syn_text:
+        flag("C4", ".gitlab-ci.yml", 0, "%s uses the isolated runner" % SYN_JOB)
 # 4. only e2e:poisoner references it.
 ref4 = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|agent-settings\.sh|birdcage-fixtures|responder", re.I)
 for name, j in doc.items():
-    if name in ("e2e:poisoner", SCOPE_JOB):
+    if name in ("e2e:poisoner", SCOPE_JOB, SYN_JOB):
         continue
     if ref4.search(json.dumps(j, default=str)):
         flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture" % name)
-allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
+allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/ci-config\.test\.sh|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
     if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST) or allow4.match(f) or SCOPE_CHECK.match(f):

@@ -321,7 +321,8 @@ async function main() {
     // passed). End back on the cage, which the next steps read.
     let deckLinks = 0
     for (const link of await page.locator('.deck a').all()) {
-      const name = (await link.innerText()).trim()
+      // textContent, not innerText: CSS uppercases the rendered link text (#260)
+      const name = (await link.textContent() || '').trim()
       await link.click()
       await page.locator(`main[aria-label="${name}"]`).waitFor({ timeout: 10000 })
       deckLinks++

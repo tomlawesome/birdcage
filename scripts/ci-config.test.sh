@@ -961,5 +961,130 @@ refused "an empty scripts/responder-scope-check.py" empty CI_COMMIT_BRANCH=main
 refused "a scripts/responder-scope-check.py over 1 MiB" big CI_COMMIT_BRANCH=main
 refused "an origin that cannot be fetched from" nonexistent CI_COMMIT_BRANCH=main
 
+# 9. (#187, owner decision 103a) Real Responder is an on-demand job on the
+#    protected runner; a synthetic stand-in runs in every pipeline.
+#    e2e:poisoner: manual, allow_failure, only in pipelines that reach the
+#    protected runner (batch to dev MRs; dev, preview, main pushes), still on
+#    the responder-isolated tag and .dind_isolated.
+#    e2e:poisoner-synthetic: no responder-isolated tag, not .dind_isolated,
+#    runs the poisoner journey (scripts/e2e/poisoner.sh, through
+#    poisoner-stack.sh run) in synthetic mode (E2E_POISONER_MODE=synthetic),
+#    with no fixture pull or fixture image, on the same rules as the other
+#    e2e journeys (e2e:persona).
+pz="$(python3 -I - "$ci" <<'PY'
+import json, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+def ext(j):
+    e = j.get("extends") or []
+    return [e] if isinstance(e, str) else list(e)
+def text(j):
+    return "\n".join(l for k in ("before_script", "script") for l in (j.get(k) or []) if isinstance(l, str)) + json.dumps(j.get("variables") or {})
+j = doc.get("e2e:poisoner") or {}
+rules = [r for r in (j.get("rules") or []) if isinstance(r, dict)]
+live = [r for r in rules if r.get("when") != "never"]
+print("live-rules=%s" % ("yes" if live else "no"))
+print("live-all-manual=%s" % ("yes" if live and all(r.get("when") == "manual" for r in live) else "no"))
+print("live-allow-failure=%s" % ("yes" if j.get("allow_failure") is True else "no"))
+rt = json.dumps(rules)
+print("live-protected-only=%s" % ("yes" if all(b in rt for b in ("dev", "preview", "main")) and "CI_MERGE_REQUEST_TARGET_BRANCH_NAME" in rt else "no"))
+print("live-tag=%s" % ("yes" if j.get("tags") == ["responder-isolated"] else "no"))
+print("live-isolated=%s" % ("yes" if ".dind_isolated" in ext(j) else "no"))
+z = doc.get("e2e:poisoner-synthetic")
+print("syn-exists=%s" % ("yes" if isinstance(z, dict) else "no"))
+z = z if isinstance(z, dict) else {}
+print("syn-no-tag=%s" % ("yes" if z and "responder-isolated" not in (z.get("tags") or []) else "no"))
+print("syn-not-isolated=%s" % ("yes" if z and ".dind_isolated" not in ext(z) else "no"))
+zt = text(z)
+print("syn-journey=%s" % ("yes" if "poisoner.sh" in zt or "poisoner-stack.sh run" in zt else "no"))
+print("syn-mode=%s" % ("yes" if "E2E_POISONER_MODE" in zt and "synthetic" in zt else "no"))
+print("syn-no-fixture=%s" % ("yes" if z and "fixture-pull" not in zt and "E2E_POISONER_FIXTURE_IMAGE" not in zt else "no"))
+pr = (doc.get("e2e:persona") or {}).get("rules")
+print("syn-rules-as-e2e=%s" % ("yes" if z and pr is not None and z.get("rules") == pr else "no"))
+PY
+)" || pz=""
+for k in live-rules live-all-manual live-allow-failure live-protected-only live-tag live-isolated syn-exists syn-no-tag syn-not-isolated syn-journey syn-mode syn-no-fixture syn-rules-as-e2e; do
+  check "poisoner jobs (103a): $k" "$(tf grep -qx "$k=yes" <<< "$pz")" "$(grep "^$k=" <<< "$pz" || echo "no report")"
+done
+
+# 10. (#187, owner 2026-11-26) The Responder runner reaches GitLab and its
+#     registry only, so e2e:poisoner gets every image from the project
+#     registry by digest: .dind_isolated names no docker.io, CI_IMAGE_CACHE_*,
+#     --registry-mirror or --insecure-registry and takes its images from
+#     $CI_REGISTRY_IMAGE; build:isolated-images (ordinary lane, build:images'
+#     rules, a dotenv artifact) builds only the e2e helper (the job image and
+#     dind are literal pins from build:isolated-base, note 71929); e2e:poisoner needs it, has no `apk add`, takes
+#     E2E_HELPER_IMAGE_SOURCE and EGRESS_SELFTEST_IMAGE from the dotenv, and
+#     refuses E2E_BACKEND=postgres.
+ei="$(python3 -I - "$ci" <<'PY'
+import json, re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+def ext(j):
+    e = j.get("extends") or []
+    return [e] if isinstance(e, str) else list(e)
+def text(j):
+    return "\n".join(l for k in ("before_script", "script", "after_script") for l in (j.get(k) or []) if isinstance(l, str))
+def yn(name, ok): print("%s=%s" % (name, "yes" if ok else "no"))
+d = json.dumps(doc.get(".dind_isolated") or {})
+yn("tpl-no-docker-io", d != "{}" and "docker.io" not in d)
+yn("tpl-no-image-cache", "CI_IMAGE_CACHE" not in d)
+yn("tpl-no-registry-mirror", "registry-mirror" not in d)
+yn("tpl-no-insecure-registry", "insecure-registry" not in d)
+yn("tpl-from-project-registry", "CI_REGISTRY_IMAGE" in d)
+b = doc.get("build:isolated-images")
+yn("build-exists", isinstance(b, dict))
+b = b if isinstance(b, dict) else {}
+yn("build-ordinary-lane", bool(b) and ".dind_isolated" not in ext(b) and "responder-isolated" not in (b.get("tags") or []))
+yn("build-rules-as-build-images", bool(b) and b.get("rules") is not None and b.get("rules") == (doc.get("build:images") or {}).get("rules"))
+yn("build-dotenv", bool(b) and "dotenv" in ((b.get("artifacts") or {}).get("reports") or {}))
+bt = text(b) + json.dumps(b.get("variables") or {})
+yn("build-helper-only", bool(b) and "helper" in bt.lower() and "ISOLATED_CLI_DIGEST" not in bt and "ISOLATED_DIND_DIGEST" not in bt and "isolated/dind" not in bt and "isolated/cli" not in bt)
+e = doc.get("e2e:poisoner") or {}
+needs = [(n.get("job") if isinstance(n, dict) else n) for n in (e.get("needs") or [])]
+yn("poisoner-needs-build", "build:isolated-images" in needs)
+yn("poisoner-no-apk-add", "apk add" not in text(e))
+# docker refuses a tag target that is a digest reference, so no pull/tag pair
+# in an isolated job may tag to one: not "$X=$X" (same on both sides), not a
+# target variable named *DIGEST or *SOURCE, not a literal docker tag ... @sha256.
+bad = []
+for jn in ("e2e:poisoner", "build:isolated-images", "build:isolated-base"):
+    jt = text(doc.get(jn) or {})
+    for m in re.finditer(r'"\$\{?([A-Z0-9_]+)\}?=\$\{?([A-Z0-9_]+)\}?"', jt):
+        if m.group(1) == m.group(2) or re.search(r"(DIGEST|SOURCE)$", m.group(1)):
+            bad.append("%s: pair %s=%s" % (jn, m.group(1), m.group(2)))
+    for m in re.finditer(r"docker tag \S+ \S*@(sha256:|\$\{?[A-Z_]*DIGEST)", jt):
+        bad.append("%s: %s" % (jn, m.group(0)))
+yn("no-digest-tag-target", not bad)
+_bt = text(doc.get("build:isolated-base") or {})
+# both local images come from `docker build` (a retagged multi-platform index
+# is pushed as a single-platform manifest, so publish-image.sh's round trip
+# by local Id fails, job 67995); no `docker tag` may create an isolated-*:local.
+yn("base-both-built", all(re.search(r"docker build\b[^\n]*--tag isolated-%s:local\b" % n, _bt) for n in ("cli", "dind")))
+yn("base-no-tag-local", not re.search(r"docker tag\b[^\n]*isolated-[a-z]+:local", _bt))
+_m = re.search(r'tag="[^"\s]*/isolated/\$\{?1\}?:([^"\s]+)"', _bt)
+print("BASE_TAG=%s" % (_m.group(1) if _m else ""))
+if bad: print("digest-tag-detail=" + "; ".join(bad))
+v = e.get("variables") or {}
+yn("poisoner-helper-source-from-dotenv", "$" in str(v.get("E2E_HELPER_IMAGE_SOURCE", "")))
+yn("poisoner-selftest-image-from-dotenv", "$" in str(v.get("EGRESS_SELFTEST_IMAGE", "")))
+yn("poisoner-refuses-postgres", "E2E_BACKEND" in text(e) and "postgres" in text(e))
+PY
+)" || ei=""
+for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add no-digest-tag-target base-both-built base-no-tag-local poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
+  check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
+done
+
+# build:isolated-base's tag must be sha-<commit sha> and pass the tag policy
+# (job 67939: base-<pipeline> was refused by scripts/image-tag-policy.sh).
+bt="$(sed -n 's/^BASE_TAG=//p' <<< "$ei")"
+bt_sub="${bt//\$\{CI_COMMIT_SHA\}/0123456789abcdef0123456789abcdef01234567}"; bt_sub="${bt_sub//\$CI_COMMIT_SHA/0123456789abcdef0123456789abcdef01234567}"
+check "registry-only runner (#187): build:isolated-base pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
+check "registry-only runner (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

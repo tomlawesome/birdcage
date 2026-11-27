@@ -32,6 +32,16 @@
 # CI job sets it, and a developer sets it after logging in to the fixtures
 # registry.
 #
+# E2E_POISONER_MODE picks what answers the canary (#187, owner decision 103a):
+#   live       (the default) the pinned fixture image above; only the manual
+#              e2e:poisoner job on the dedicated isolated runner runs it;
+#   synthetic  the helper image's `attack.py answer` (scripts/e2e/live-check/,
+#              as live-check.sh runs it): it answers the bait names with its
+#              own address and serves nothing. It pulls no fixture and needs
+#              no fixture image or deploy token; e2e:poisoner-synthetic runs
+#              it in every pipeline. poisoner.sh is the same in both modes.
+# Any other value is refused (exit 2) before docker is touched.
+#
 #   eval "$(scripts/e2e/stack.sh up)"
 #   scripts/e2e/poisoner-stack.sh run     # up, poisoner.sh, agent-settings.sh, down
 #   scripts/e2e/stack.sh down
@@ -202,6 +212,12 @@ case "${1:-}" in
     d="$(pin_digest "${2:-}")" || exit 1; printf '%s/ai/birdcage-fixtures/poisoner-fixture@%s\n' "$1" "$d"; exit 0 ;;
 esac
 
+MODE="${E2E_POISONER_MODE:-live}"
+case "$MODE" in
+  live|synthetic) ;;
+  *) echo "poisoner-stack: unknown E2E_POISONER_MODE '$MODE' (live or synthetic)" >&2; exit 2 ;;
+esac
+
 STATE_VOL="${E2E_PREFIX}-poisoner-state"
 LOG_VOL="${E2E_PREFIX}-poisoner-log"
 CANARY="${E2E_PREFIX}-poisoner-canary"
@@ -224,6 +240,11 @@ NET="${E2E_PREFIX}-poisoner-net"
 # left for the next run, the same as the two images stack.sh pulls. The
 # container and its network are removed on exit (#187 item 5).
 FIXTURE_IMAGE="${E2E_POISONER_FIXTURE_IMAGE:-}"
+# Synthetic mode's answerer image: stack.sh's helper image (named
+# $E2E_PREFIX-helper there) plus python3 and attack.py, built locally and
+# removed by `down`. The container is still $FIXTURE, so poisoner.sh,
+# agent-settings.sh and `down` need no mode of their own.
+ANSWER_IMAGE="${E2E_PREFIX}-poisoner-answerer"
 
 # The bait names this journey enrols the canary with. Two names in a
 # plausible style plus the wpad the detector always adds itself. They are
@@ -492,6 +513,22 @@ start_fixture() { # start_fixture <holder-ip>
   docker start "$FIXTURE" >/dev/null || die "starting $FIXTURE failed"
 }
 
+# start_answerer: synthetic mode's stand-in for the fixture, on the same
+# sealed network. It answers the bait names with its own address, logs one
+# "Poisoned answer sent to <addr>" line per answer, and serves nothing.
+start_answerer() {
+  local ctx
+  ctx="$(mktemp -d)" || die "could not create a build context for the answerer"
+  cp "$REPO_ROOT/scripts/e2e/live-check/attack.py" "$ctx/attack.py" || { rm -rf "$ctx"; die "could not copy attack.py"; }
+  printf 'FROM %s\nRUN command -v python3 >/dev/null || apk add --no-cache python3\nCOPY attack.py /opt/attack/attack.py\n' \
+    "${E2E_PREFIX}-helper" > "$ctx/Dockerfile"
+  docker build --pull=false -q -t "$ANSWER_IMAGE" "$ctx" >/dev/null || { rm -rf "$ctx"; die "building the answerer image failed"; }
+  rm -rf "$ctx"
+  docker run -d --name "$FIXTURE" --network "$NET" --memory 128m --cpus 0.5 --cap-drop ALL \
+    "$ANSWER_IMAGE" python3 -I /opt/attack/attack.py answer self "$BAIT_NAMES" >/dev/null \
+    || die "starting the answerer failed"
+}
+
 up() {
   command -v docker >/dev/null 2>&1 || die "docker is not on PATH"
   [ -n "${E2E_STACK:-}" ] && [ -n "${E2E_NET:-}" ] && [ -n "${E2E_BIRDCAGE:-}" ] && [ -n "${E2E_CANARY:-}" ] \
@@ -501,7 +538,8 @@ up() {
   # Whatever fails from here on, the fixture and its network go (#187 item 5).
   trap on_exit EXIT
 
-  ensure_fixture
+  log "mode $MODE"
+  [ "$MODE" = synthetic ] || ensure_fixture
   seal_network
 
   HOLDER_IMAGE="$(docker inspect --format '{{.Config.Image}}' "$E2E_HOLDER")" \
@@ -526,8 +564,13 @@ up() {
   # The fixture next, and listening, before the canary can ask anything:
   # a bait query that goes out before the poisoner is up gets the silence
   # a clean segment gives, which is the pass this journey is not testing.
-  start_fixture "$holder_ip"
-  wait_for_line "$FIXTURE" "Listening for events..."
+  if [ "$MODE" = synthetic ]; then
+    start_answerer
+    wait_for_line "$FIXTURE" "listening on udp"
+  else
+    start_fixture "$holder_ip"
+    wait_for_line "$FIXTURE" "Listening for events..."
+  fi
 
   enrol "$CANARY_NAME" "$CANARY_LANE" poisoner-enrol-output.txt
   run_canary poisoner-enrol-output.txt "$CANARY" "$HOLDER" "$STATE_VOL" "$LOG_VOL"
@@ -564,6 +607,7 @@ down() {
     docker volume rm --force "$vol" >/dev/null 2>&1 || true
   done
   docker network rm "$NET" >/dev/null 2>&1 || true
+  [ "$MODE" != synthetic ] || docker image rm --force "$ANSWER_IMAGE" >/dev/null 2>&1 || true
 }
 
 # run is the whole journey under one EXIT trap (#187): nothing outlives it,
