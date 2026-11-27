@@ -109,6 +109,9 @@
       // the door closes over it.
       const over = phase === 'in' || phase === 'checking' || entering !== null || closing
       phase = 'door'
+      // The about sheet is drawn above the door, and the shell can stay
+      // behind it: left open it would cover the door's form.
+      aboutOpen = false
       // At once: no reply that left before the door came back is applied.
       epoch++
       // The door coming back is not the door leaving: the new instance

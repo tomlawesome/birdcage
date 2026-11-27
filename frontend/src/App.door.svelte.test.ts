@@ -127,6 +127,24 @@ describe('App and the door', () => {
     expect(await screen.findByRole('heading', { name: 'Session expired' })).toBeTruthy()
     expect(screen.getByText('ana')).toBeTruthy()
   })
+
+  // The about sheet is drawn above everything in the shell, and the
+  // shell stays behind the expired door: left open, the sheet would sit
+  // on top of the door's form.
+  it('the about sheet does not stay open over the door when the session ends', async () => {
+    let n = 0
+    const server = stubServer({
+      'GET /api/auth/session': [jsonReply(signedIn({ username: 'ana' })), jsonReply(session({ resumable: true }))],
+      ...dashboard({ 'GET /api/trace': () => (n++ === 0 ? jsonReply(quiet.trace) : new Response('', { status: 401 })) } as never),
+    })
+    render(App)
+    await waitFor(() => expect(server.calls.some((c) => c.path.startsWith('/api/trace'))).toBe(true))
+    await fireEvent.click(await screen.findByRole('button', { name: 'About birdcage' }))
+    expect(await screen.findByRole('dialog', { name: /about birdcage/i })).toBeTruthy()
+    ;(await screen.findByRole('button', { name: '24 h' })).click()
+    expect(await screen.findByRole('heading', { name: 'Session expired' })).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: /about birdcage/i })).toBeNull()
+  })
 })
 
 // W-S2 (#210): the door opening onto the dashboard. The
