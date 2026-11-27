@@ -98,7 +98,6 @@
   let hero = $derived(heroLine(list, range))
   let row = $derived(picked ? computeEventRow(picked, canaries, trace.now) : null)
   let pic = $derived(picked ? picture(picked, canaries, trace, range, rangeLabel) : null)
-  let blocked = $derived(row?.actions.some((a) => a.label === 'already blocked') ?? false)
 </script>
 
 <div class="vpage">
@@ -210,7 +209,7 @@
               class:open={rawOpen}
               aria-expanded={rawOpen}
               onclick={() => (rawOpenFor = rawOpen ? null : picked!.source_ip)}>raw lines {rawOpen ? '▾' : '▸'}</button
-            >{#if blocked}<span class="pill quiet">already blocked</span>{/if}
+            >
           </div>
           {#if rawOpen}<RawLines all={rawLinesFor(trace, canaries, picked.source_ip)} dossier />{/if}
         </div>
@@ -386,10 +385,6 @@
   }
   .opill {
     margin-top: 12px;
-  }
-  .pill.quiet {
-    color: var(--ink-3);
-    cursor: default;
   }
   .pill.open {
     color: var(--ink);

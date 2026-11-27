@@ -142,6 +142,10 @@ export interface Canary {
   persona?: string
   lane: Lane
   ports: string
+  /** #257: when this canary was enrolled (RFC3339, UTC) -- the same value
+   * GET /api/canary's facts carry. The visitors page's "the cage goes up"
+   * is the earliest of these. Absent from fixtures that predate it. */
+  enrolled_at?: string
   status: CanaryStatus
   /** Issue #54: every state currently active on this canary, worst
    * first (internal/store.Canary's ActiveStates -- already on the wire,

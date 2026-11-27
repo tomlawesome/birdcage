@@ -105,10 +105,10 @@ export function canariesInLaneOrder(v: Visitor, canaries: Canary[]): { id: strin
   return [...v.canaries].sort((a, b) => rank(a.id) - rank(b.id)).map((c) => ({ ...c, lane: laneOf.get(c.id) ?? null }))
 }
 
-/** The oldest enrolment time the app has for the cage: /api/canaries'
- * created_at, when a canary carries one. */
+/** When the cage went up: the earliest enrolled_at over /api/canaries
+ * (#257 amendment). */
 export function enrolledAt(canaries: Canary[]): string | null {
-  const times = canaries.map((c) => (c as Canary & { created_at?: string }).created_at).filter((t): t is string => !!t)
+  const times = canaries.map((c) => c.enrolled_at).filter((t): t is string => !!t && Date.parse(t) > 0)
   return times.length ? times.reduce((a, b) => (Date.parse(a) <= Date.parse(b) ? a : b)) : null
 }
 
