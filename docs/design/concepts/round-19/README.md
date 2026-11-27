@@ -103,5 +103,20 @@ a little late, and the pulses run slow while it does.
 
 - **Caught: dropped.**
 - **Shock: added to this round as a third refusal** for the owner to
-  judge against quiet. Open.
-- The motion as a whole: open.
+  judge against quiet.
+
+2026-11-27, on the shock as added, and on the resting door:
+
+> Nah, not what I meant at all. All you did was a tedious colour burst
+> over the existing UI. Also, the current animation by default is too
+> frequent, it should be a bit spraser. Not too much though. And it would
+> be cool if some of the signal went in the other direction
+
+> So 3b, much strong, more depth, more supporting things going on than
+> an inane colour flash
+
+(3b was: keep the red shock, but change it.)
+
+- **Shock as a colour wave: dropped.** Rebuilt in round 20.
+- **Signals: sparser, and some running the other way.** Round 20.
+- The motion as a whole: open, carried to round 20.
