@@ -1060,6 +1060,9 @@ for jn in ("e2e:poisoner", "build:isolated-images", "build:isolated-base"):
     for m in re.finditer(r"docker tag \S+ \S*@(sha256:|\$\{?[A-Z_]*DIGEST)", jt):
         bad.append("%s: %s" % (jn, m.group(0)))
 yn("no-digest-tag-target", not bad)
+_bt = text(doc.get("build:isolated-base") or {})
+_m = re.search(r'tag="[^"\s]*/isolated/\$\{?1\}?:([^"\s]+)"', _bt)
+print("BASE_TAG=%s" % (_m.group(1) if _m else ""))
 if bad: print("digest-tag-detail=" + "; ".join(bad))
 v = e.get("variables") or {}
 yn("poisoner-helper-source-from-dotenv", "$" in str(v.get("E2E_HELPER_IMAGE_SOURCE", "")))
@@ -1070,6 +1073,13 @@ PY
 for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add no-digest-tag-target poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
   check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
 done
+
+# build:isolated-base's tag must be sha-<commit sha> and pass the tag policy
+# (job 67939: base-<pipeline> was refused by scripts/image-tag-policy.sh).
+bt="$(sed -n 's/^BASE_TAG=//p' <<< "$ei")"
+bt_sub="${bt//\$\{CI_COMMIT_SHA\}/0123456789abcdef0123456789abcdef01234567}"; bt_sub="${bt_sub//\$CI_COMMIT_SHA/0123456789abcdef0123456789abcdef01234567}"
+check "registry-only runner (#187): build:isolated-base pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
+check "registry-only runner (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
