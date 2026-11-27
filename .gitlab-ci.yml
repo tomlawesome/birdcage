@@ -848,21 +848,36 @@ lint:knip:
 # migrations, sandboxed like lint:knip. Its own package (ci/squawk), never in
 # frontend/. Locked install with no install scripts, signatures and provenance
 # checked, licences gated. No cache, no variables, no job needs it, and the
-# report is the only artefact. Report only for now (allow_failure). The sqlite
+# report is the only artefact. Blocks only on migrations added or changed versus the MR target (or previous commit). The sqlite
 # migrations are not Postgres, so they are not scanned.
 lint:squawk:
   stage: lint
   needs: [{job: release_readiness, optional: true}]
   image: $NODE_IMAGE
   <<: *static_gate
-  allow_failure: true
   timeout: 5m
   script:
     - (cd ci/squawk && npm ci --ignore-scripts)
     - (cd ci/squawk && npm audit signatures)
     - NODE_MODULES_DIR="$CI_PROJECT_DIR/ci/squawk/node_modules" scripts/licence-check-npm.sh
     - mkdir -p squawk-report
-    - ci/squawk/node_modules/.bin/squawk --reporter json internal/db/migrations/postgres/*.sql > squawk-report/squawk.json || rc=$?; ci/squawk/node_modules/.bin/squawk internal/db/migrations/postgres/*.sql || true; exit ${rc:-0}
+    - |
+      sq=ci/squawk/node_modules/.bin/squawk
+      if [ "${CI_PIPELINE_SOURCE:-}" = merge_request_event ]; then
+        if ! git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"; then
+          echo "refusing: could not fetch the target branch origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME, so the changed migrations cannot be told" >&2; exit 1
+        fi
+        changed="$(git diff --name-only --diff-filter=AMR FETCH_HEAD...HEAD -- internal/db/migrations/postgres 2>/dev/null || git diff --name-only --diff-filter=AMR FETCH_HEAD HEAD -- internal/db/migrations/postgres)" || { echo "refusing: could not compare with the target branch" >&2; exit 1; }
+      else
+        changed="$(git diff --name-only --diff-filter=AMR HEAD~1 HEAD -- internal/db/migrations/postgres)" || { echo "refusing: could not compare with the previous commit (base not available)" >&2; exit 1; }
+      fi
+      changed="$(grep '\.sql$' <<< "$changed" || true)"
+      $sq --reporter json internal/db/migrations/postgres/*.sql > squawk-report/squawk.json || true
+      $sq internal/db/migrations/postgres/*.sql || true
+      if [ -n "$changed" ]; then
+        echo "Blocking on changed migrations:"; echo "$changed"
+        xargs $sq <<< "$changed"
+      fi
   artifacts:
     paths: [squawk-report/]
     expire_in: 30 days
@@ -909,7 +924,6 @@ lint:semgrep:
 # ensure-cosign.sh need.
 .trivy_job: &trivy_job
   image: $GOLANG_IMAGE
-  allow_failure: true
   variables:
     TRIVY_CACHE_DIR: $CI_PROJECT_DIR/.trivy-cache
   cache:
@@ -930,7 +944,7 @@ lint:trivy-config:
   <<: [*static_gate, *trivy_job]
   script:
     - mkdir -p trivy-reports
-    - trivy config --ignorefile .trivyignore.yaml --severity HIGH,CRITICAL --format json --output trivy-reports/config.json build/
+    - trivy config --ignorefile .trivyignore.yaml --exit-code 1 --severity HIGH,CRITICAL --format json --output trivy-reports/config.json build/
 
 # Item 3: vulnerable and licence-restricted dependencies in the lockfiles
 # (npm, Go modules) of the repository itself.
@@ -940,7 +954,7 @@ lint:trivy-fs:
   <<: [*static_gate, *trivy_job]
   script:
     - mkdir -p trivy-reports
-    - trivy fs --ignorefile .trivyignore.yaml --scanners vuln,license --severity HIGH,CRITICAL --format json --output trivy-reports/fs.json .
+    - trivy fs --ignorefile .trivyignore.yaml --scanners vuln,license --exit-code 1 --severity HIGH,CRITICAL --format json --output trivy-reports/fs.json .
 
 # Item 2: the six images build:images pushed to this project's registry. Needs
 # build:images for the pushed repo@digest names in its release.env dotenv
@@ -956,6 +970,7 @@ lint:trivy-fs:
 # The directory is mode 700, outside the cache and artifact paths, never
 # echoed, and removed by a trap on exit. base64 is coreutils in $GOLANG_IMAGE.
 scan:trivy-images:
+  allow_failure: true
   stage: test
   needs:
     - job: build:images
