@@ -44,10 +44,12 @@ On the machine running birdcage, name the canary and the lane it belongs
 to -- both are required:
 
 ```
-birdcage agent enrol --name office-nas --lane front-door
+birdcage agent enrol --name office-nas --lane front-door \
+  --persona nas --address 192.0.2.30
 ```
 
-This prints a `docker run` command and one line underneath it saying how
+`--address` is the address the lure's banners show (the FTP banner prints
+it); `--persona` is `nas` (the default) or `server`. This prints a `docker run` command and one line underneath it saying how
 long the token is valid. Since issue #132, OpenCanary is always its own
 container, so there are always at least three blocks: the address holder
 first (see ["The address holder"](#the-address-holder) below for what it
@@ -173,6 +175,15 @@ mTLS client key -- in either direction. It joins the address holder's
 network namespace exactly the way the agent does, and its own log volume
 is the only thing it shares with the agent.
 
+Which product the lure imitates is chosen at enrol (#141, ADR-0019):
+`--persona nas` (the default) or `--persona server`, with `--hostname`
+(default: `--name`) and `--address` (required for a honeypot: the FTP
+banner prints it). The enrol output writes the conf rendered for that
+persona, hostname and address to `opencanary.conf` in the directory you
+paste it in, and the OpenCanary command mounts it read-only over
+`/etc/opencanaryd/opencanary.conf`. The canary registers that persona's
+ports (a `server` canary adds 6379, so redis is self-tested).
+
 Restarting OpenCanary alone -- `docker restart opencanary` -- leaves the
 agent's heartbeat and the SMB lure (if deployed) running and reporting,
 the same guarantee the holder already gives the canary and the lure
@@ -243,7 +254,7 @@ docker run -d --name smb-lure --restart unless-stopped \
   smb-lure:latest
 ```
 
-Port 445 then sits on the canary's own address beside telnet, ssh and
+Port 445 then sits on the canary's own address beside ftp, ssh and
 http: one enrolment, one address, and a machine offering all four *is* a
 small NAS. The lure publishes no port of its own.
 
@@ -473,8 +484,9 @@ the canary flip from **pending** to registered; from then on it's an
 ordinary canary, subject to the daily schedule like any other.
 
 The SMB lure and SNMP are on that list too, once the agent's heartbeat
-reports them (#243), because neither port is in the profile list. SNMP is
-marked like tftp and sip: the marker rides in the community string. SMB
+reports them (#243): SNMP is not in the persona port list, and 445 is there
+only as the SMB lure, which is checked separately. SNMP is marked: the
+marker rides in the community string. SMB
 is a reachability check: the agent sends one SMB2 NEGOTIATE to the lure
 on 445, needs a reply starting `\xfeSMB`, and reports "reachable" itself;
 a lure that does not answer reports nothing, so the run fails and the
@@ -807,7 +819,7 @@ into the trap the attacker set.
 
 ```
 birdcage agent enrol --name fs-lon-04 --lane prod \
-  --bait-names old-fs-01,printer-7 --segment-profile linux
+  --address 192.0.2.31 --bait-names old-fs-01,printer-7 --segment-profile linux
 ```
 
 A name must be 1 to 15 characters of letters, digits and hyphens, and
@@ -912,6 +924,18 @@ the birdcage host; it prints the agent's upgrade command:
 ```
 birdcage agent upgrade-command <agent-id>
 ```
+
+A canary enrolled before lure personas has no lure hostname and address
+recorded, and the command refuses until you give them, the name and
+address its lure should show:
+
+```
+birdcage agent upgrade-command <agent-id> --hostname office-nas --address 192.0.2.30
+```
+
+They are recorded only when the command succeeds (and only if none are
+recorded yet), so after a failed run you can run it again with corrected
+values. A canary enrolled since needs neither flag.
 
 Run it the way you run `birdcage agent enrol` (with `docker exec` into
 the birdcage container). It prints one block: copy all of it, and paste

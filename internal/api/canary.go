@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/store"
@@ -22,6 +23,7 @@ import (
 // rather than filled with something that only looks like an answer.
 type canaryFacts struct {
 	Kind               string  `json:"kind"`
+	Persona            string  `json:"persona"`
 	Lane               string  `json:"lane"`
 	Ports              string  `json:"ports"`
 	Address            *string `json:"address,omitempty"`
@@ -200,6 +202,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 func (h *handler) canaryFacts(r *http.Request, c store.Canary, now time.Time) (canaryFacts, error) {
 	facts := canaryFacts{
 		Kind:               string(c.Kind),
+		Persona:            c.Persona,
 		Lane:               c.Lane,
 		Ports:              c.Ports,
 		Address:            c.LastSeenAddr,
@@ -216,6 +219,10 @@ func (h *handler) canaryFacts(r *http.Request, c store.Canary, now time.Time) (c
 	if c.AgentSNMPUp != nil && *c.AgentSNMPUp {
 		facts.Ports = joinListening(facts.Ports, "snmp 161")
 	}
+	// A persona's own port list names 445 (#141), but smb is listening only
+	// while the lure answers: drop it from the registered list, then add it
+	// back from the heartbeat flag.
+	facts.Ports = dropListening(facts.Ports, "smb 445")
 	if c.AgentSMBLureUp != nil && *c.AgentSMBLureUp {
 		facts.Ports = joinListening(facts.Ports, "smb 445")
 	}
@@ -345,4 +352,15 @@ func joinListening(ports, entry string) string {
 		return entry
 	}
 	return ports + " · " + entry
+}
+
+// dropListening removes one "service port" entry from a display list.
+func dropListening(ports, entry string) string {
+	var kept []string
+	for _, p := range strings.Split(ports, " · ") {
+		if p != entry && p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, " · ")
 }

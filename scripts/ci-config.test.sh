@@ -232,6 +232,61 @@ else
   check "knip is not in frontend/package.json" 0 ""
 fi
 
+# 5c. knip and Semgrep block (#199, #200): neither job is allow_failure, both
+#     still keep their JSON report directory, and the Semgrep run that decides
+#     the result filters at ERROR severity. The report run does not filter, so
+#     findings below ERROR stay in the JSON.
+blk="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+for name, key, rdir in (("lint:knip", "knip", "knip-report/"), ("lint:semgrep", "semgrep", "semgrep-report/")):
+    job = doc.get(name)
+    job = job if isinstance(job, dict) else {}
+    print("%s-allow-failure=%s" % (key, job.get("allow_failure", False)))
+    art = job.get("artifacts") or {}
+    print("%s-artifact=%s" % (key, rdir in [str(x) for x in (art.get("paths") or [])]))
+job = doc.get("lint:semgrep")
+job = job if isinstance(job, dict) else {}
+lines = []
+for line in job.get("script") or []:
+    if isinstance(line, str):
+        lines += [l.strip() for l in line.splitlines()]
+sev = re.compile(r"--severity[ =]ERROR\b")
+for l in lines:
+    if "semgrep" not in l or "scan" not in l:
+        continue
+    if "--error" in l:
+        print("semgrep-gate-%s=%s" % ("ok" if sev.search(l) else "bad", l))
+    if "--output" in l and "semgrep-report" in l and "--severity" in l:
+        print("semgrep-report-filtered=" + l)
+PY
+)" || { echo "FAIL could not read knip/semgrep jobs from $ci"; exit 1; }
+for kj in knip semgrep; do
+  if grep -qx "$kj-allow-failure=\(False\|false\)" <<< "$blk"; then
+    check "lint:$kj is not allow_failure" 0 ""
+  else
+    check "lint:$kj is not allow_failure" 1 "$(grep "^$kj-allow-failure=" <<< "$blk")"
+  fi
+  if grep -qx "$kj-artifact=True" <<< "$blk"; then
+    check "lint:$kj keeps $kj-report/ as an artifact" 0 ""
+  else
+    check "lint:$kj keeps $kj-report/ as an artifact" 1 "$kj-report/ not under artifacts.paths"
+  fi
+done
+if grep -q '^semgrep-gate-ok=' <<< "$blk" && ! grep -q '^semgrep-gate-bad=' <<< "$blk"; then
+  check "lint:semgrep gating run filters at --severity ERROR" 0 ""
+else
+  check "lint:semgrep gating run filters at --severity ERROR" 1 "$(grep '^semgrep-gate-bad=' <<< "$blk" | head -1 || true) (every semgrep scan with --error needs --severity ERROR, and one must exist)"
+fi
+if grep -q '^semgrep-report-filtered=' <<< "$blk"; then
+  check "lint:semgrep JSON report is not severity-filtered" 1 "$(grep '^semgrep-report-filtered=' <<< "$blk")"
+else
+  check "lint:semgrep JSON report is not severity-filtered" 0 ""
+fi
+
 # 5b. squawk (#199 item 5, owner decision 69a): same sandbox as knip, own
 #     package, report-only, over the Postgres migrations. Written from the
 #     specification before the job exists.
@@ -597,7 +652,7 @@ fi
 check "scan:trivy-images sets DOCKER_CONFIG in its script" "$(grep -qx 'docker-config=True' <<< "$creds"; echo $?)" "$creds"
 check "scan:trivy-images's docker config auths name \$CI_REGISTRY" "$(grep -qx 'auths-ci-registry=True' <<< "$creds"; echo $?)" "$creds"
 
-# 9. Semgrep CE (#199, owner decision 70a): report-only job on the official
+# 9. Semgrep CE (#199, owner decision 70a): job on the official
 #    image pinned by digest, logged out, metrics off, rule sets fetched at run
 #    time. Written from the specification before the job exists.
 sg="$(python3 -I - "$ci" <<'PY'
@@ -659,7 +714,6 @@ PY
 )" || { echo "FAIL could not read lint:semgrep from $ci"; exit 1; }
 sgl() { grep "^$1=" <<< "$sg" || true; }
 check "lint:semgrep exists" "$(grep -qx 'exists=True' <<< "$sg"; echo $?)" "no such job"
-check "lint:semgrep is allow_failure (report-only first)" "$(grep -qx 'allow-failure=True' <<< "$sg"; echo $?)" "$(sgl allow-failure)"
 check "lint:semgrep is in the lint stage" "$(grep -qx 'stage=lint' <<< "$sg"; echo $?)" "$(sgl stage)"
 check "SEMGREP_IMAGE pins semgrep/semgrep:1.185.0 by @sha256 digest" \
   "$(grep -qE '^var-image=semgrep/semgrep:1\.185\.0@sha256:[0-9a-f]{64}$' <<< "$sg"; echo $?)" "$(sgl var-image)"
@@ -752,6 +806,354 @@ printf 'j:\n  before_script:\n    - "pip install --only-binary :all: -r x"\n  sc
 check "self-test: an unquoted 'pip install --only-binary :all:' line is caught" \
   "$(tf bash -c 'grep -q "j:before_script" <<< "$1"' _ "$(script_nonstrings "$st2/bad.yml")")" "not caught"
 check "self-test: a quoted line and a nested list of strings pass" "$(tf [ -z "$(script_nonstrings "$st2/good.yml")" ])" "$(script_nonstrings "$st2/good.yml")"
+
+# 6. (#258 D-F3) A job on the fast gate (extends .dev-landing-check: 5-minute
+#    timeout, "under 40 s" rule) must not run a suite whose script under test
+#    waits 40 s or more on purpose (`timeout 90 git fetch` in fetch-omv-source.sh).
+slow="$(python3 -I - "$ci" "$repo_root" <<'PY'
+import os, re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+root = sys.argv[2]
+for name, job in doc.items():
+    if not isinstance(job, dict):
+        continue
+    ext = job.get("extends") or []
+    if isinstance(ext, str):
+        ext = [ext]
+    if ".dev-landing-check" not in ext:
+        continue
+    text = "\n".join(l for k in ("before_script", "script") for l in (job.get(k) or []) if isinstance(l, str))
+    for suite in re.findall(r"scripts/[\w./-]+\.test\.sh", text):
+        tested = os.path.join(root, suite[:-len(".test.sh")] + ".sh")
+        if not os.path.exists(tested):
+            continue
+        for m in re.finditer(r"\btimeout\s+(\d+)\b", open(tested).read()):
+            if int(m.group(1)) >= 40:
+                print("%s runs %s, whose script waits %ss" % (name, suite, m.group(1)))
+PY
+)"
+check "no fast-gate job runs a suite whose script waits 40 s or more" "$(tf [ -z "$slow" ])" "$(tr '\n' ';' <<< "$slow")"
+
+# 7. (#258 PF4-F2) e2e:persona's browser step mounts frontend/node_modules/
+#    playwright (scripts/e2e/persona.sh refuses without it), and the job needs
+#    only build:images, so the job must install it itself (npm ci) or be handed
+#    it through E2E_PLAYWRIGHT.
+pers="$(python3 -I - "$ci" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+j = doc["e2e:persona"]
+text = "\n".join(l for k in ("before_script", "script") for l in (j.get(k) or []) if isinstance(l, str))
+print("npm-ci" if "npm ci" in text else "no-npm-ci")
+print("var" if "E2E_PLAYWRIGHT" in (j.get("variables") or {}) else "no-var")
+PY
+)"
+check "e2e:persona installs playwright (npm ci) or sets E2E_PLAYWRIGHT for persona.sh" \
+  "$(tf bash -c 'grep -qx "npm-ci" <<< "$1" || grep -qx "var" <<< "$1"' _ "$pers")" "neither npm ci in the job nor E2E_PLAYWRIGHT; persona.sh needs frontend/node_modules/playwright"
+
+# 8. (#258 SEC-7) lint:fixture-scope never runs the checkout's own
+#    scripts/responder-scope-check.py (a change could neuter it in the same
+#    commit): it always runs the copy on a protected ref, fetched with
+#    `git fetch --depth=1 origin refs/heads/<ref>` and read with
+#    `git show FETCH_HEAD:scripts/responder-scope-check.py`. The ref is the MR
+#    target branch, else CI_COMMIT_BRANCH, and must be batch-a, batch-b, dev,
+#    preview or main; anything else, no branch at all, or a blank MR target
+#    (CI_MERGE_REQUEST_IID set) is refused. A failed fetch, a missing, empty or
+#    over-1-MiB file is refused. No URL, host or token is involved.
+#    How it is tested: the job's own lines run in a scratch git repo whose
+#    `origin` is a local bare repo (one per scenario). PATH holds only a stub
+#    python3 and pip plus symlinks to the few real tools the lines use, so no
+#    real python3 is needed there; the stub records, in $MARK_DIR/ran, the
+#    "# MARK:" line of the file it was handed and exits with its "# EXIT:" line.
+fx="$(mktemp -d)"; trap 'rm -rf "$st" "$st2" "$fx"' EXIT
+python3 -I - "$ci" "$fx/job.sh" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+job = yaml.load(open(sys.argv[1]), Loader=L)["lint:fixture-scope"]
+lines = [l for k in ("before_script", "script") for l in (job.get(k) or []) if isinstance(l, str)]
+open(sys.argv[2], "w").write("\n".join(lines) + "\n")
+PY
+mkdir -p "$fx/bin" "$fx/tree/scripts"
+for tool_ in git sh mktemp wc cat grep sed head tail rm mkdir cp tr cut awk date dirname basename env ls touch test true false expr sort uniq; do
+  p_="$(command -v "$tool_" 2>/dev/null)"; case "$p_" in /*) ln -sf "$p_" "$fx/bin/$tool_" ;; esac
+done
+printf '#!/bin/sh\nexit 0\n' > "$fx/bin/pip"
+cat > "$fx/bin/python3" <<'STUB'
+#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = -c ]; then echo inline > "$MARK_DIR/inline"; exit 0; fi
+done
+f=""
+for a in "$@"; do case "$a" in -*) ;; *) f="$a"; break ;; esac; done
+[ -f "$f" ] || exit 2
+m="$(sed -n 's/^# MARK: //p' "$f" | head -1)"; e="$(sed -n 's/^# EXIT: //p' "$f" | head -1)"
+printf '%s\n' "$m" > "$MARK_DIR/ran"
+exit "${e:-0}"
+STUB
+chmod +x "$fx/bin/pip" "$fx/bin/python3"
+printf '# MARK: local\n# EXIT: 0\n' > "$fx/tree/scripts/responder-scope-check.py"
+mkorigin() { # mkorigin <name> <ok|fail|missing|empty|big>: a bare repo with the five protected branches (and feature/x)
+  local name="$1" kind="$2" w="$fx/w-$1" b
+  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
+  for b in batch-a batch-b dev preview main feature/x; do
+    git -C "$w" checkout -q --orphan "$b"
+    git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
+    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    mkdir -p "$w/scripts"
+    case "$kind" in
+      ok)      printf '# MARK: fetched:%s\n# EXIT: 0\n' "$b" > "$w/scripts/responder-scope-check.py" ;;
+      fail)    printf '# MARK: fetched:%s\n# EXIT: 1\n' "$b" > "$w/scripts/responder-scope-check.py" ;;
+      missing) printf 'nothing here\n' > "$w/scripts/other.txt" ;;
+      empty)   : > "$w/scripts/responder-scope-check.py" ;;
+      big)     { printf '# MARK: fetched:%s\n# EXIT: 0\n#' "$b"; head -c $((1024 * 1024 + 10)) /dev/zero | tr '\0' x; printf '\n'; } > "$w/scripts/responder-scope-check.py" ;;
+    esac
+    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$b" >/dev/null 2>&1
+  done
+  git clone -q --bare "$w" "$fx/origin-$name.git" 2>/dev/null
+}
+for k in ok fail missing empty big; do mkorigin "$k" "$k"; done
+runjob() { # runjob <origin-kind> [VAR=val...] -> exit code of the job's lines in a scratch git repo
+  local kind="$1"; shift
+  rm -rf "$fx/run"; mkdir -p "$fx/run/mark"; cp -a "$fx/tree/." "$fx/run/"; cp "$repo_root/.gitlab-ci.yml" "$fx/run/"
+  git -C "$fx/run" init -q; git -C "$fx/run" remote add origin "$fx/origin-$kind.git"
+  ( cd "$fx/run" && timeout 60 env -i PATH="$fx/bin" HOME="$fx" MARK_DIR="$fx/run/mark" RESPONDER_SCOPE_TOKEN="$fx/none" "$@" /bin/sh -e "$fx/job.sh" ) >"$fx/job.out" 2>&1
+}
+ran() { cat "$fx/run/mark/ran" 2>/dev/null | head -1; }
+nopy() { PATH="$fx/bin" command -v python3 | grep -qx "$fx/bin/python3"; }
+check "check 8 runs with only the stub python3 on the job's PATH" "$(tf nopy)" "a real python3 is reachable"
+
+# refusals: nothing may run, and the checkout's copy never does
+refused() { # refused <label> <kind> [VAR=val...]
+  local label="$1" kind="$2"; shift 2
+  runjob "$kind" "$@" && rc=0 || rc=$?
+  check "$label: exit 1, and no copy of the check runs" "$(tf bash -c '[ "$1" -eq 1 ] && [ ! -e "$2/ran" ]' _ $rc "$fx/run/mark")" "job exit $rc, ran: $(ran): $(tail -c 200 "$fx/job.out")"
+}
+refused "a branch pipeline on a feature branch" ok CI_COMMIT_BRANCH=feature/x
+refused "no branch variable at all" ok
+refused "a blank MR target with CI_MERGE_REQUEST_IID set (CI_COMMIT_BRANCH=main)" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME= CI_COMMIT_BRANCH=main
+refused "an MR target of my-branch" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=my-branch
+refused "an MR target of feature/x, which exists on origin" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=feature/x
+
+# each protected ref is accepted, fetched, and its copy (not the checkout's) is what runs
+for br in batch-a batch-b dev preview main; do
+  runjob ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
+  check "MR target $br: the copy fetched from refs/heads/$br runs, not the checkout's" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:$3" ]' _ $rc "$(ran)" "$br")" "job exit $rc, ran: '$(ran)': $(tail -c 200 "$fx/job.out")"
+done
+for br in dev main; do
+  runjob ok CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
+  check "a branch pipeline on $br fetches refs/heads/$br and runs that copy" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:$3" ]' _ $rc "$(ran)" "$br")" "job exit $rc, ran: '$(ran)': $(tail -c 200 "$fx/job.out")"
+done
+runjob ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=batch-b CI_COMMIT_BRANCH=feature/x && rc=0 || rc=$?
+check "the MR target wins over CI_COMMIT_BRANCH" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:batch-b" ]' _ $rc "$(ran)")" "job exit $rc, ran: '$(ran)'"
+
+# a failing fetched check fails the job even though the checkout's copy exits 0
+runjob fail CI_COMMIT_BRANCH=main && rc=0 || rc=$?
+check "a fetched check that fails makes the job exit 1 (the checkout's copy exits 0)" "$(tf bash -c '[ "$1" -eq 1 ] && [ "$2" = "fetched:main" ]' _ $rc "$(ran)")" "job exit $rc, ran: '$(ran)'"
+refused "a ref with no scripts/responder-scope-check.py" missing CI_COMMIT_BRANCH=main
+refused "an empty scripts/responder-scope-check.py" empty CI_COMMIT_BRANCH=main
+refused "a scripts/responder-scope-check.py over 1 MiB" big CI_COMMIT_BRANCH=main
+refused "an origin that cannot be fetched from" nonexistent CI_COMMIT_BRANCH=main
+
+# 8b. (#262) When the target has no copy of the check, the job tries the other
+#     protected refs in a fixed order (dev, preview, main, batch-b, batch-a,
+#     skipping the target) and runs the first copy found; none refuses. A failed
+#     fetch of the target, or a target copy that is empty or too large, is
+#     still a hard refusal with no fallback.
+mkorigin2() { # mkorigin2 <name> <branch:kind>...: a bare repo holding only the listed branches; kind ok|fail|missing|empty|big
+  local name="$1" spec br kind w="$fx/w-$1"; shift
+  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
+  for spec in "$@"; do
+    br="${spec%%:*}"; kind="${spec#*:}"
+    git -C "$w" checkout -q --orphan "$br"
+    git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
+    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    mkdir -p "$w/scripts"
+    case "$kind" in
+      ok)      printf '# MARK: fetched:%s\n# EXIT: 0\n' "$br" > "$w/scripts/responder-scope-check.py" ;;
+      fail)    printf '# MARK: fetched:%s\n# EXIT: 1\n' "$br" > "$w/scripts/responder-scope-check.py" ;;
+      missing) printf 'nothing here\n' > "$w/scripts/other.txt" ;;
+      empty)   : > "$w/scripts/responder-scope-check.py" ;;
+      big)     { printf '# MARK: fetched:%s\n# EXIT: 0\n#' "$br"; head -c $((1024 * 1024 + 10)) /dev/zero | tr '\0' x; printf '\n'; } > "$w/scripts/responder-scope-check.py" ;;
+    esac
+    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$br" >/dev/null 2>&1
+  done
+  git clone -q --bare "$w" "$fx/origin-$name.git" 2>/dev/null
+}
+outhas() { grep -qF -- "$1" "$fx/job.out"; }
+# fb <label> <origin> <target> <want-exit> <want-mark|-> <fallback-tried yes|no> [msg...]
+fb() {
+  local label="$1" o="$2" t="$3" wx="$4" wm="$5" tried="$6"; shift 6
+  runjob "$o" CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$t" && rc=0 || rc=$?
+  local got; got="$(ran || true)"; [ -n "$got" ] || got=-
+  check "$label: exit $wx, ran '$wm'" "$(tf bash -c '[ "$1" -eq "$2" ] && [ "$3" = "$4" ]' _ $rc "$wx" "$got" "$wm")" "job exit $rc, ran: '$got': $(tail -c 300 "$fx/job.out")"
+  if [ "$tried" = yes ]; then
+    check "$label: says it is trying the other protected refs" "$(tf outhas 'trying the other protected refs')" "no fallback line: $(tail -c 300 "$fx/job.out")"
+  else
+    check "$label: no fallback is tried" "$(tf bash -c '! grep -qF "trying the other protected refs" "$1"' _ "$fx/job.out")" "fallback attempted: $(tail -c 300 "$fx/job.out")"
+  fi
+  local m; for m in "$@"; do
+    check "$label: output has '$m'" "$(tf outhas "$m")" "missing; output: $(tail -c 300 "$fx/job.out")"
+  done
+}
+none="no protected ref carries scripts/responder-scope-check.py; refusing"
+mkorigin2 fb-have     main:ok dev:ok batch-b:ok
+mkorigin2 fb-dev      main:missing dev:ok preview:ok batch-b:ok batch-a:ok
+mkorigin2 fb-prev     main:missing dev:missing preview:ok batch-b:ok batch-a:ok
+mkorigin2 fb-bb       main:missing dev:missing preview:missing batch-b:ok batch-a:ok
+mkorigin2 fb-ba       batch-a:missing dev:ok batch-b:ok
+mkorigin2 fb-none     main:missing dev:missing preview:missing batch-b:missing batch-a:missing
+mkorigin2 fb-nofetch  dev:ok batch-b:ok
+mkorigin2 fb-skip     main:missing batch-b:ok
+mkorigin2 fb-empty    main:missing dev:empty batch-b:ok
+mkorigin2 fb-big      main:missing dev:big batch-b:ok
+mkorigin2 fb-fail     main:missing dev:fail batch-b:ok
+mkorigin2 fb-tempty   main:empty dev:ok batch-b:ok
+mkorigin2 fb-feat     feature/x:missing dev:ok batch-b:ok
+fb "target has a copy (dev and batch-b also do)" fb-have main 0 fetched:main no "running the check from main"
+fb "target lacks, dev and batch-b both have: dev wins" fb-dev main 0 fetched:dev yes "running the check from dev"
+fb "target lacks, dev lacks, preview has: preview wins over batch-b" fb-prev main 0 fetched:preview yes "running the check from preview"
+fb "target lacks, only batch-b has" fb-bb main 0 fetched:batch-b yes "running the check from batch-b"
+fb "batch-a as target lacks, dev has: dev wins over batch-b" fb-ba batch-a 0 fetched:dev yes "running the check from dev"
+fb "no protected ref has a copy (the checkout's copy never runs)" fb-none main 1 - yes "$none"
+fb "target branch cannot be fetched (absent on origin), no fallback" fb-nofetch main 1 - no "could not fetch refs/heads/main"
+fb "missing fallback branches are skipped (dev, preview absent)" fb-skip main 0 fetched:batch-b yes "running the check from batch-b"
+fb "chosen fallback copy (dev) is empty: refused, batch-b is not tried" fb-empty main 1 - yes
+fb "chosen fallback copy (dev) is over 1 MiB: refused" fb-big main 1 - yes
+fb "a fallback copy (dev) that exits 1 fails the job" fb-fail main 1 fetched:dev yes "running the check from dev"
+fb "target's own copy is empty: refused, no fallback" fb-tempty main 1 - no
+fb "a feature-branch target is refused even though dev has a copy" fb-feat feature/x 1 - no "is not batch-a, batch-b, dev, preview or main"
+
+# 9. (#187, owner decision 103a) Real Responder is an on-demand job on the
+#    protected runner; a synthetic stand-in runs in every pipeline.
+#    e2e:poisoner: manual, allow_failure, only in pipelines that reach the
+#    protected runner (batch to dev MRs; dev, preview, main pushes), still on
+#    the responder-isolated tag and .dind_isolated.
+#    e2e:poisoner-synthetic: no responder-isolated tag, not .dind_isolated,
+#    runs the poisoner journey (scripts/e2e/poisoner.sh, through
+#    poisoner-stack.sh run) in synthetic mode (E2E_POISONER_MODE=synthetic),
+#    with no fixture pull or fixture image, on the same rules as the other
+#    e2e journeys (e2e:persona).
+pz="$(python3 -I - "$ci" <<'PY'
+import json, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+def ext(j):
+    e = j.get("extends") or []
+    return [e] if isinstance(e, str) else list(e)
+def text(j):
+    return "\n".join(l for k in ("before_script", "script") for l in (j.get(k) or []) if isinstance(l, str)) + json.dumps(j.get("variables") or {})
+j = doc.get("e2e:poisoner") or {}
+rules = [r for r in (j.get("rules") or []) if isinstance(r, dict)]
+live = [r for r in rules if r.get("when") != "never"]
+print("live-rules=%s" % ("yes" if live else "no"))
+print("live-all-manual=%s" % ("yes" if live and all(r.get("when") == "manual" for r in live) else "no"))
+print("live-allow-failure=%s" % ("yes" if j.get("allow_failure") is True else "no"))
+rt = json.dumps(rules)
+print("live-protected-only=%s" % ("yes" if all(b in rt for b in ("dev", "preview", "main")) and "CI_MERGE_REQUEST_TARGET_BRANCH_NAME" in rt else "no"))
+print("live-tag=%s" % ("yes" if j.get("tags") == ["responder-isolated"] else "no"))
+print("live-isolated=%s" % ("yes" if ".dind_isolated" in ext(j) else "no"))
+z = doc.get("e2e:poisoner-synthetic")
+print("syn-exists=%s" % ("yes" if isinstance(z, dict) else "no"))
+z = z if isinstance(z, dict) else {}
+print("syn-no-tag=%s" % ("yes" if z and "responder-isolated" not in (z.get("tags") or []) else "no"))
+print("syn-not-isolated=%s" % ("yes" if z and ".dind_isolated" not in ext(z) else "no"))
+zt = text(z)
+print("syn-journey=%s" % ("yes" if "poisoner.sh" in zt or "poisoner-stack.sh run" in zt else "no"))
+print("syn-mode=%s" % ("yes" if "E2E_POISONER_MODE" in zt and "synthetic" in zt else "no"))
+print("syn-no-fixture=%s" % ("yes" if z and "fixture-pull" not in zt and "E2E_POISONER_FIXTURE_IMAGE" not in zt else "no"))
+pr = (doc.get("e2e:persona") or {}).get("rules")
+print("syn-rules-as-e2e=%s" % ("yes" if z and pr is not None and z.get("rules") == pr else "no"))
+PY
+)" || pz=""
+for k in live-rules live-all-manual live-allow-failure live-protected-only live-tag live-isolated syn-exists syn-no-tag syn-not-isolated syn-journey syn-mode syn-no-fixture syn-rules-as-e2e; do
+  check "poisoner jobs (103a): $k" "$(tf grep -qx "$k=yes" <<< "$pz")" "$(grep "^$k=" <<< "$pz" || echo "no report")"
+done
+
+# 10. (#187, owner 2026-11-26) The Responder runner reaches GitLab and its
+#     registry only, so e2e:poisoner gets every image from the project
+#     registry by digest: .dind_isolated names no docker.io, CI_IMAGE_CACHE_*,
+#     --registry-mirror or --insecure-registry and takes its images from
+#     $CI_REGISTRY_IMAGE; build:isolated-images (ordinary lane, build:images'
+#     rules, a dotenv artifact) builds only the e2e helper (the job image and
+#     dind are literal pins from build:isolated-base, note 71929); e2e:poisoner needs it, has no `apk add`, takes
+#     E2E_HELPER_IMAGE_SOURCE and EGRESS_SELFTEST_IMAGE from the dotenv, and
+#     refuses E2E_BACKEND=postgres.
+ei="$(python3 -I - "$ci" <<'PY'
+import json, re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+def ext(j):
+    e = j.get("extends") or []
+    return [e] if isinstance(e, str) else list(e)
+def text(j):
+    return "\n".join(l for k in ("before_script", "script", "after_script") for l in (j.get(k) or []) if isinstance(l, str))
+def yn(name, ok): print("%s=%s" % (name, "yes" if ok else "no"))
+d = json.dumps(doc.get(".dind_isolated") or {})
+yn("tpl-no-docker-io", d != "{}" and "docker.io" not in d)
+yn("tpl-no-image-cache", "CI_IMAGE_CACHE" not in d)
+yn("tpl-no-registry-mirror", "registry-mirror" not in d)
+yn("tpl-no-insecure-registry", "insecure-registry" not in d)
+yn("tpl-from-project-registry", "CI_REGISTRY_IMAGE" in d)
+b = doc.get("build:isolated-images")
+yn("build-exists", isinstance(b, dict))
+b = b if isinstance(b, dict) else {}
+yn("build-ordinary-lane", bool(b) and ".dind_isolated" not in ext(b) and "responder-isolated" not in (b.get("tags") or []))
+yn("build-rules-as-build-images", bool(b) and b.get("rules") is not None and b.get("rules") == (doc.get("build:images") or {}).get("rules"))
+yn("build-dotenv", bool(b) and "dotenv" in ((b.get("artifacts") or {}).get("reports") or {}))
+bt = text(b) + json.dumps(b.get("variables") or {})
+yn("build-helper-only", bool(b) and "helper" in bt.lower() and "ISOLATED_CLI_DIGEST" not in bt and "ISOLATED_DIND_DIGEST" not in bt and "isolated/dind" not in bt and "isolated/cli" not in bt)
+e = doc.get("e2e:poisoner") or {}
+needs = [(n.get("job") if isinstance(n, dict) else n) for n in (e.get("needs") or [])]
+yn("poisoner-needs-build", "build:isolated-images" in needs)
+yn("poisoner-no-apk-add", "apk add" not in text(e))
+# docker refuses a tag target that is a digest reference, so no pull/tag pair
+# in an isolated job may tag to one: not "$X=$X" (same on both sides), not a
+# target variable named *DIGEST or *SOURCE, not a literal docker tag ... @sha256.
+bad = []
+for jn in ("e2e:poisoner", "build:isolated-images", "build:isolated-base"):
+    jt = text(doc.get(jn) or {})
+    for m in re.finditer(r'"\$\{?([A-Z0-9_]+)\}?=\$\{?([A-Z0-9_]+)\}?"', jt):
+        if m.group(1) == m.group(2) or re.search(r"(DIGEST|SOURCE)$", m.group(1)):
+            bad.append("%s: pair %s=%s" % (jn, m.group(1), m.group(2)))
+    for m in re.finditer(r"docker tag \S+ \S*@(sha256:|\$\{?[A-Z_]*DIGEST)", jt):
+        bad.append("%s: %s" % (jn, m.group(0)))
+yn("no-digest-tag-target", not bad)
+_bt = text(doc.get("build:isolated-base") or {})
+# both local images come from `docker build` (a retagged multi-platform index
+# is pushed as a single-platform manifest, so publish-image.sh's round trip
+# by local Id fails, job 67995); no `docker tag` may create an isolated-*:local.
+yn("base-both-built", all(re.search(r"docker build\b[^\n]*--tag isolated-%s:local\b" % n, _bt) for n in ("cli", "dind")))
+yn("base-no-tag-local", not re.search(r"docker tag\b[^\n]*isolated-[a-z]+:local", _bt))
+_m = re.search(r'tag="[^"\s]*/isolated/\$\{?1\}?:([^"\s]+)"', _bt)
+print("BASE_TAG=%s" % (_m.group(1) if _m else ""))
+if bad: print("digest-tag-detail=" + "; ".join(bad))
+v = e.get("variables") or {}
+yn("poisoner-helper-source-from-dotenv", "$" in str(v.get("E2E_HELPER_IMAGE_SOURCE", "")))
+yn("poisoner-selftest-image-from-dotenv", "$" in str(v.get("EGRESS_SELFTEST_IMAGE", "")))
+yn("poisoner-refuses-postgres", "E2E_BACKEND" in text(e) and "postgres" in text(e))
+PY
+)" || ei=""
+for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add no-digest-tag-target base-both-built base-no-tag-local poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
+  check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
+done
+
+# build:isolated-base's tag must be sha-<commit sha> and pass the tag policy
+# (job 67939: base-<pipeline> was refused by scripts/image-tag-policy.sh).
+bt="$(sed -n 's/^BASE_TAG=//p' <<< "$ei")"
+bt_sub="${bt//\$\{CI_COMMIT_SHA\}/0123456789abcdef0123456789abcdef01234567}"; bt_sub="${bt_sub//\$CI_COMMIT_SHA/0123456789abcdef0123456789abcdef01234567}"
+check "registry-only runner (#187): build:isolated-base pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
+check "registry-only runner (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

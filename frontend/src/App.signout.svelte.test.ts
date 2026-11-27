@@ -146,7 +146,7 @@ describe('sign-out menu', () => {
     expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeTruthy()
     expect(chip.getAttribute('aria-expanded')).toBe('true')
     expect(screen.queryByPlaceholderText('account')).toBeNull()
-    expect(screen.getByRole('navigation', { name: 'Sections' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'About birdcage' })).toBeTruthy()
   })
 
   it('two clicks while the first request is unresolved send one request', async () => {

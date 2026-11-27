@@ -134,13 +134,10 @@
 
 <style>
   .tiles {
-    position: absolute;
-    top: 430px;
-    left: 54px;
-    right: 80px;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 18px;
+    margin-top: 14px;
   }
   .tile {
     --c: var(--ink-2);
@@ -320,5 +317,16 @@
     margin: 6px 0 0;
     font: 11px var(--sans);
     color: var(--ink-3);
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .tiles {
+      position: absolute;
+      top: 430px;
+      left: 54px;
+      right: 80px;
+      grid-template-columns: repeat(4, 1fr);
+      margin-top: 0;
+    }
   }
 </style>

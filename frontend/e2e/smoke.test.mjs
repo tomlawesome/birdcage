@@ -66,5 +66,23 @@ check(withMarker.stdout.includes('seeding'), 'a DATABASE_URL marked disposable i
 const noDatabaseURL = await runGuard({}, { unsetDatabaseURL: true })
 check(noDatabaseURL.stdout.includes('seeding'), 'no DATABASE_URL set (SQLite default) is not refused')
 
+// #258 PF4-F1: the tab/deck click loop in smoke.mjs must iterate controls
+// that App.svelte really renders. Take each `.container tag` selector the
+// loop passes to page.locator and require the markup to hold that element
+// inside that container; a selector matching nothing clicks nothing and
+// still prints success.
+{
+  const { readFileSync } = await import('node:fs')
+  const smoke = readFileSync(join(here, 'smoke.mjs'), 'utf8')
+  const app = readFileSync(join(here, '..', 'src', 'App.svelte'), 'utf8')
+  const loop = smoke.split('\n').filter((l) => /for \(const \w+ of await page\.locator\('\.[\w-]+ \w+'\)\.all\(\)\)/.test(l))
+  check(loop.length > 0, 'smoke.mjs has a click loop over container controls')
+  for (const line of loop) {
+    const [, cls, tag] = line.match(/locator\('\.([\w-]+) (\w+)'\)/)
+    const holder = new RegExp(`<(nav|div|ul|header|section)[^>]*class="[^"]*\\b${cls}\\b[^"]*"[^>]*>([\\s\\S]*?)</\\1>`).exec(app)
+    check(holder !== null && new RegExp(`<${tag}\\b`).test(holder[2]), `smoke.mjs clicks '.${cls} ${tag}', which App.svelte renders (else the click loop matches nothing)`)
+  }
+}
+
 rmSync(scratch, { recursive: true, force: true })
 process.exit(fail)

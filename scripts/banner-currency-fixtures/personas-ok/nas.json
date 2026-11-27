@@ -1,0 +1,27 @@
+{
+ "name": "nas",
+ "conf": {},
+ "modelled_on": {
+  "distro": "debian",
+  "suite": "trixie",
+  "checked": "2026-11-25",
+  "banners": {
+   "ssh.version": {
+    "package": "openssh",
+    "version": "1:10.0p1-7+deb13u4",
+    "url": "https://example.invalid/openssh"
+   },
+   "ftp.banner": {
+    "package": "proftpd-dfsg",
+    "version": "1.3.8.d+dfsg-5",
+    "url": "https://example.invalid/proftpd-dfsg",
+    "address_form": "[<address>]"
+   }
+  }
+ },
+ "ports": [
+  21,
+  22,
+  80
+ ]
+}

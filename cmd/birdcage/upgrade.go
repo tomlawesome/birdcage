@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -118,6 +119,11 @@ func cliUpgradeConfig(ctx context.Context, getenv func(string) string, database 
 // agent credential can reach, so a copied credential can never open a
 // window for itself.
 //
+// A honeypot with no recorded lure hostname and address (one enrolled
+// before they were kept) is refused unless --hostname and --address are
+// given; they are validated, and written in the same transaction as the
+// token, only if still none is recorded, so a failed run records nothing.
+//
 // Only an agent birdcage already shows as agent_out_of_date gets one
 // (store.ErrAgentNotBehind). Everything read-only happens first, so a
 // failure before the mint burns nothing; the mint and its audit row
@@ -125,10 +131,22 @@ func cliUpgradeConfig(ctx context.Context, getenv func(string) string, database 
 // command goes to stdout alone, so it can be copied or redirected whole;
 // the note saying how long it is good for goes to stderr, before it.
 func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	if len(args) != 1 {
-		return errors.New("usage: birdcage agent upgrade-command <agent_id>")
+	const usage = "usage: birdcage agent upgrade-command <agent_id> [--hostname <hostname> --address <address>]"
+	fs := flag.NewFlagSet("agent upgrade-command", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	hostnameFlag := fs.String("hostname", "", "hostname the lure's banners show (a canary enrolled before #141 only)")
+	addressFlag := fs.String("address", "", "address the lure's banners show (a canary enrolled before #141 only)")
+	// The agent id comes first; flags follow it.
+	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
+		return errors.New(usage)
 	}
 	agentID := args[0]
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
+		return errors.New(usage)
+	}
+	if (*hostnameFlag == "") != (*addressFlag == "") {
+		return errors.New("--hostname and --address go together: give both or neither")
+	}
 
 	database, err := openCanaryDB()
 	if err != nil {
@@ -142,12 +160,47 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 		return err
 	}
 
+	// #141: a honeypot with no recorded lure identity would be handed the
+	// image's baked conf (placeholder hostname and address). Refuse until
+	// the operator supplies both, then record them so later upgrades and
+	// the canary page render the same conf.
+	var (
+		newConf        []byte
+		recordIdentity bool
+	)
+	facts, err := store.GetCanaryUpgradeFacts(ctx, database, agentID)
+	if err != nil {
+		if errors.Is(err, store.ErrCanaryNotFound) {
+			return fmt.Errorf("unknown agent %s", term.Escape(agentID))
+		}
+		return err
+	}
+	if facts.Kind == agentkind.Honeypot && (facts.LureHostname == "" || facts.LureAddress == "") {
+		if *hostnameFlag == "" {
+			return fmt.Errorf("agent %s has no recorded lure hostname or address (it was enrolled before they were kept): give --hostname and --address, the name and address its lure should show, so the upgrade delivers the right conf",
+				term.Escape(agentID))
+		}
+		// Validated and rendered now; written with the token below, in
+		// one transaction, so a failed run records nothing.
+		var rerr error
+		if newConf, rerr = renderPersonaConf(facts.Persona, *hostnameFlag, *addressFlag); rerr != nil {
+			return rerr
+		}
+		recordIdentity = true
+	} else if *hostnameFlag != "" {
+		return fmt.Errorf("agent %s already has a recorded lure identity (%s, %s); --hostname and --address are only for one that has none",
+			term.Escape(agentID), term.Escape(facts.LureHostname), term.Escape(facts.LureAddress))
+	}
+
 	in, err := api.UpgradeInputFor(ctx, database, cfg, agentID)
 	if err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
 			return fmt.Errorf("unknown agent %s", term.Escape(agentID))
 		}
 		return err
+	}
+	if recordIdentity {
+		in.OpenCanaryConf = newConf
 	}
 
 	tx, err := database.Begin(ctx)
@@ -169,11 +222,24 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 		}
 		return fmt.Errorf("mint upgrade token: %w", err)
 	}
+	if recordIdentity {
+		if err := store.SetCanaryLureIdentity(ctx, tx, agentID, *hostnameFlag, *addressFlag); err != nil {
+			if errors.Is(err, store.ErrLureIdentityRecorded) {
+				return fmt.Errorf("agent %s already has a recorded lure identity (another run got there first); nothing was written and no upgrade token was minted: run the command again without --hostname and --address",
+					term.Escape(agentID))
+			}
+			return err
+		}
+	}
+	reason := fmt.Sprintf("minted via CLI; single use, valid until %s; its window would cover agent builds %q and %q",
+		tok.ExpiresAt.Format(time.RFC3339), tok.FromVersion, tok.ToVersion)
+	if recordIdentity {
+		reason += fmt.Sprintf("; recorded lure identity hostname %q, address %q (--hostname, --address)", *hostnameFlag, *addressFlag)
+	}
 	if _, err := audit.Append(ctx, tx, audit.Entry{
-		Action: "canary.upgrade_token_minted",
-		Target: agentID,
-		Reason: fmt.Sprintf("minted via CLI; single use, valid until %s; its window would cover agent builds %q and %q",
-			tok.ExpiresAt.Format(time.RFC3339), tok.FromVersion, tok.ToVersion),
+		Action:      "canary.upgrade_token_minted",
+		Target:      agentID,
+		Reason:      reason,
 		TriggeredBy: "cli",
 		CreatedAt:   now,
 	}); err != nil {

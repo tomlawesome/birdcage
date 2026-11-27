@@ -174,7 +174,7 @@ async function main() {
   // nothing here is a real address anything gets sent to.
   runCLI('settings set admin_approval_address', BIRDCAGE_BIN, ['settings', 'set', 'admin_approval_address', 'ops@example.test'], sharedEnv)
   runCLI('settings set release_address', BIRDCAGE_BIN, ['settings', 'set', 'release_address', 'ops@example.test'], sharedEnv)
-  const enrolOutput = runCLI('canary enrol', BIRDCAGE_BIN, ['canary', 'enrol', '--name', 'smoke-live', '--lane', 'lan'], sharedEnv)
+  const enrolOutput = runCLI('canary enrol', BIRDCAGE_BIN, ['canary', 'enrol', '--address', '192.0.2.20', '--name', 'smoke-live', '--lane', 'lan'], sharedEnv)
   const { pin, token } = parseEnrolOutput(enrolOutput)
   ok(`minted a deploy token, pin=${pin.slice(0, 8)}...`)
 
@@ -314,21 +314,26 @@ async function main() {
     if (eventRows === 0) throw new Error('the events section rendered no rows for a story with visitors')
     ok(`events: ${eventRows} rows`)
 
-    // The tabs and the sideways deck (App.svelte's TABS/DECK) are chrome
-    // only today -- clicking them moves the active button but nothing in
-    // <main> is conditioned on either state, so there is exactly one
-    // top-level view to check against a console error, not several. This
-    // still exercises every click the operator can make.
-    for (const tab of await page.locator('.tabs button').all()) {
-      await tab.click()
+    // The sideways deck (App.svelte's nav.deck, #168): the cage, then one
+    // link per canary. Each is a hash link; <main>'s aria-label names the
+    // page it routed to, so every click must land there (#258: the old
+    // '.tabs button' / '.deck button' loop matched nothing and still
+    // passed). End back on the cage, which the next steps read.
+    let deckLinks = 0
+    for (const link of await page.locator('.deck a').all()) {
+      // textContent, not innerText: CSS uppercases the rendered link text (#260)
+      const name = (await link.textContent() || '').trim()
+      await link.click()
+      await page.locator(`main[aria-label="${name}"]`).waitFor({ timeout: 10000 })
+      deckLinks++
     }
-    for (const item of await page.locator('.deck button').all()) {
-      await item.click()
-    }
+    if (deckLinks === 0) throw new Error('the deck rendered no links to click')
+    await page.locator('.deck a', { hasText: 'the cage' }).click()
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
     if (consoleErrors.length > 0) {
       throw new Error(`browser console errors: ${consoleErrors.join(' | ')}`)
     }
-    ok('every tab/deck control clicked with no console error')
+    ok(`every deck link (${deckLinks}) clicked and routed, no console error`)
 
     step('the range picker re-queries and re-renders, not just repaints')
     const before = await page.locator('.tiles').innerText()

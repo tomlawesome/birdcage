@@ -1,0 +1,20 @@
+{
+ "total_size": 2,
+ "start": 0,
+ "entries": [
+  {
+   "source_package_name": "apache2",
+   "source_package_version": "2.4.58-1ubuntu8",
+   "pocket": "Release",
+   "status": "Published",
+   "distro_series_link": "https://api.launchpad.net/devel/ubuntu/noble"
+  },
+  {
+   "source_package_name": "apache2",
+   "source_package_version": "2.4.58-1ubuntu8.19",
+   "pocket": "Updates",
+   "status": "Published",
+   "distro_series_link": "https://api.launchpad.net/devel/ubuntu/noble"
+  }
+ ]
+}

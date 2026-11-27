@@ -52,6 +52,11 @@ type UpgradeInput struct {
 	OpenCanaryImage string
 	SMBLureImage    string
 
+	// OpenCanaryConf is the conf rendered for this canary's persona,
+	// hostname and address (#141); empty when none was recorded, in which
+	// case the OpenCanary command mounts nothing.
+	OpenCanaryConf []byte
+
 	// BaitNames and SegmentProfile are this canary's current
 	// canary_settings values (store.ListCanarySettings) -- honeypot
 	// only, empty when neither was ever set, matching
@@ -378,7 +383,7 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 	if err := step(w, "start opencanary"); err != nil {
 		return err
 	}
-	if err := WriteOpenCanaryRun(w, OpenCanaryConfig{Image: in.OpenCanaryImage}); err != nil {
+	if err := WriteOpenCanaryRun(w, OpenCanaryConfig{Image: in.OpenCanaryImage, Conf: in.OpenCanaryConf}); err != nil {
 		return err
 	}
 

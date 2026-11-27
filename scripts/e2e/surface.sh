@@ -112,7 +112,7 @@ esac
 
 step "birdcage canary enrol's printed instructions are asserted"
 surface_name="$E2E_CANARY_NAME-surface"
-enrol_output="$("$E2E_STACK" birdcage canary enrol --name "$surface_name" --lane "$E2E_CANARY_LANE")" \
+enrol_output="$("$E2E_STACK" birdcage canary enrol --address 192.0.2.20 --name "$surface_name" --lane "$E2E_CANARY_LANE")" \
   || fail "birdcage canary enrol did not run"
 case "$enrol_output" in
   *"docker run -d --name mockingbird"*"MOCKINGBIRD_DEPLOY_TOKEN="*)
