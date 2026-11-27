@@ -131,4 +131,12 @@ Then, the same day:
   as the owner saw it; the build uses `?pulses=sparse`.
 - Direction: three in ten run down, as shown.
 - Both recorded in ADR-0017 decision 3.
-- The rest of the motion, carried from round 19: not yet answered.
+
+And:
+
+> 2a sparsest
+
+- The rest of the motion (arriving, screen to screen, waiting, entering,
+  signing out, expiring): **build it as shown** (answer 2a). ADR-0017
+  decision 10.
+- Sparsest, confirmed.

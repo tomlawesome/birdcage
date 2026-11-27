@@ -2,7 +2,8 @@
 
 **Status:** Accepted (owner verdicts 2026-11-15 on #8: 24a, 25a, 26a);
 amended 2026-11-27 on #261 (decisions 3 and 4: fewer signals, some
-running down; decisions 5, 8 and 9: the shock)
+running down; decisions 5, 8 and 9: the shock; decision 10: how the door
+moves)
 **Date:** 2026-11-15
 **Relates to:** #8 (sign-in), ADR-0016 (sign-in through gauntlet; its
 decision 11 reuses mikroview's screens), ADR-0004 (the dashboard shell and
@@ -19,8 +20,11 @@ slight birdcage twist", and chose the bars.
 ## Decision
 
 The mock-up to build from is
-`docs/design/concepts/round-18/direction-an-bars-all-screens.html` with
-its `door.css`, `door.js` and `bars.js`. Build ports those files.
+`docs/design/concepts/round-20/direction-ap-door-motion.html` with its
+`door.css`, `motion.css`, `door.js` and `bars.js`, opened with
+`?pulses=sparse`. Build ports those files. The screens when still are
+round 18's (`round-18/direction-an-bars-all-screens.html`), carried
+through unchanged; round 20 adds the movement.
 
 1. **The door.** Mikroview's sign-in: a centred column, the wordmark, two
    underlined fields, an outlined pill button `Enter`, then `or` and
@@ -56,7 +60,7 @@ its `door.css`, `door.js` and `bars.js`. Build ports those files.
    a second step (choose, prove it, keep the codes); session expired, over
    the dimmed dashboard.
 8. **Reduced motion.** The bars are drawn still; no pulses, no slide, no
-   shock.
+   shock, and every change of screen is a cut.
 9. **The shock.** A refused sign-in shocks the cage, once. The mock-up to
    build from is `docs/design/concepts/round-20/` (`bars.js`, `door.js`,
    `motion.css`); its README has the timeline. Both amber bars are struck
@@ -71,6 +75,30 @@ its `door.css`, `door.js` and `bars.js`. Build ports those files.
    the form first. Nothing crosses the amber bars into the form, and the
    refusal stays ink text (decision 1). It is the only thing on the door
    that flashes.
+10. **How the door moves.** The bars never restart: the cage closes from
+    the sides and opens to the sides, and the amber bars answer what the
+    person does.
+    - *Arriving.* The amber bars rise first and the rest follow outward,
+      in about a second. The form is there from 0.14 s and never waits
+      for them.
+    - *Screen to screen.* The old form goes, the wordmark glides to its
+      new place instead of jumping, and the new form rises in: about
+      0.4 s.
+    - *Waiting for the server.* The button dims and keeps its words. A
+      bead of light climbs each amber bar from the button's height until
+      the answer comes.
+    - *Refused.* The words fade in, the form makes room and the password
+      line flashes once, with the shock (decision 9).
+    - *Entering.* The amber bars brighten, the form goes, the dashboard
+      shows between them, then the halves part and take the dark with
+      them: about 0.8 s. The door holds shut until the dashboard has its
+      first data, up to a limit, so it opens onto a filled page.
+    - *Signing out.* The halves come in from the sides bringing the dark,
+      the amber bars catch, the form rises: about 0.6 s. The dashboard
+      stays drawn until the close has finished.
+    - *Session expired.* The same close, but the dark stops at four
+      fifths so the dashboard stays visible, dimmed. Signing back in
+      opens the same way as entering.
 
 ## Consequences
 
