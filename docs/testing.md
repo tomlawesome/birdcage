@@ -119,7 +119,7 @@ the scope check run in is never rebuilt per pipeline: whoever controls a
 pipeline must control nothing the check runs on. `build:isolated-base`
 (manual, ordinary lane, not fingerprinted, since its output is untrusted until
 pinned) builds a candidate: `.dind`'s pinned docker cli plus bash, curl,
-python3 and PyYAML, and a mirror of `.dind_service`'s pinned dind image. It
+python3 and PyYAML, and `.dind_service`'s pinned dind image rebuilt as one platform. It
 pushes both under `sha-<commit>` tags (outside the cleanup policy's `ci-.*`
 sweep, so a pinned digest is never collected) and prints
 `ISOLATED_CLI_DIGEST=` and `ISOLATED_DIND_DIGEST=` (also kept as the

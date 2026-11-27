@@ -1538,8 +1538,9 @@ build:isolated-images:
 # digest). On demand only, on the ordinary lane: .dind's pinned docker cli
 # plus bash, curl, python3 and PyYAML (the scope check's interpreter, so the
 # pre-build script installs nothing), and .dind_service's pinned dind image,
-# mirrored. Each is pushed under a sha-<commit> tag (scripts/image-tag-policy.sh), outside the cleanup
-# policy's ci-.* sweep, so a pinned digest is never collected. Nothing here
+# rebuilt as a single-platform image. Each is pushed under a sha-<commit>
+# tag (scripts/image-tag-policy.sh), outside the cleanup policy's ci-.*
+# sweep, so a pinned digest is never collected. Nothing here
 # is trusted until the owner writes the printed digests into .dind_isolated
 # and the runner's allowed_images/allowed_services and approves the new scope
 # fingerprint; that is why this block is not fingerprinted.
@@ -1575,8 +1576,11 @@ build:isolated-base:
         "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144" \
         | docker build --provenance=false --sbom=false --tag isolated-cli:local -
       push_base cli ISOLATED_CLI_DIGEST
-      docker pull -q "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" >/dev/null
-      docker tag "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" isolated-dind:local
+      # Built, not pulled and retagged: a retagged multi-platform index is
+      # pushed as one platform's manifest, so the round trip by local Id fails.
+      printf 'FROM %s\n' \
+        "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" \
+        | docker build --provenance=false --sbom=false --tag isolated-dind:local -
       push_base dind ISOLATED_DIND_DIGEST
   artifacts:
     paths: [isolated-base.env]
