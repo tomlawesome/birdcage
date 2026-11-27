@@ -97,11 +97,15 @@ func InsertAlertIfNew(ctx context.Context, database *db.DB, a AlertInsert) (stor
 	if a.Synthetic {
 		synthetic = 1
 	}
+	protected := 0
+	if a.Protected {
+		protected = 1
+	}
 	res, err := database.ExecContext(ctx, `
-		INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, event_id, synthetic)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, event_id, synthetic, protected)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (instance_id, event_id) DO NOTHING`,
-		a.InstanceID, a.SourceIP, a.DestPort, a.Service, a.Raw, a.ReceivedAt.UTC().Format(receivedAtLayout), eventID, synthetic)
+		a.InstanceID, a.SourceIP, a.DestPort, a.Service, a.Raw, a.ReceivedAt.UTC().Format(receivedAtLayout), eventID, synthetic, protected)
 	if err != nil {
 		return false, fmt.Errorf("insert alert: %w", err)
 	}
