@@ -1547,7 +1547,7 @@ build:isolated-images:
 build:isolated-base:
   stage: test
   extends: .dind
-  needs: []
+  needs: [{job: release_readiness, optional: true}]
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
