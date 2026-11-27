@@ -6,7 +6,7 @@ import { join } from 'node:path';
 const require = createRequire(join(process.env.HOME, 'projects/mikroview/frontend/package.json'));
 const { chromium } = require('playwright');
 const HOST = 'http://127.0.0.1:8317/concepts';
-const PAGE = `${HOST}/round-19/direction-ao-door-motion.html`;
+const PAGE = `${HOST}/round-21/direction-at-door-motion.html`;
 const only = process.argv.slice(2);
 const b = await chromium.launch();
 const HIDE = '.proto,.tune{display:none!important}';

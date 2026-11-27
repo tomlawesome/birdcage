@@ -6,7 +6,7 @@
    screen is rendered. The tokens are app.css's, not redefined here.
    Left out: the .proto navigation (mock-up furniture), the corridor
    round's .rail and the amber box the bars variant switched off.
-   The motion (issue #261) is round 20's motion.css, scoped the same way
+   The motion (issue #261) is round 22's motion.css, scoped the same way
    (body.ao became .door, body.ao.zap .door.zap and so on), at the end. */
 
 .door {
@@ -330,7 +330,7 @@
   z-index: -1;
 }
 
-/* ---- round 20: how the door moves (motion.css) ------------------------ */
+/* ---- round 22: how the door moves (motion.css) ------------------------ */
 /* the column: away while the dashboard shows, risen at the door */
 .door .stack {
   opacity: 0;

@@ -1,8 +1,14 @@
-# Round 19: the door in motion
+# Round 21: the door in motion
 
 Issue #261 (sign-in door motion). 2026-11-27.
 
-One page: **AO, door motion** (`direction-ao-door-motion.html`).
+One page: **AT, door motion** (`direction-at-door-motion.html`).
+
+Numbered 21 and lettered AT: it was made as round 19, page AO, and
+renumbered before it merged, because the dashboard's round (#168) had
+taken 19 with AO and AP, and the Visitors page's round (#257) 20 with AQ
+to AS. Issue #261's notes and the commits made before the renumbering
+say round 19 and AO for this round.
 
 ## The problem
 
@@ -27,7 +33,7 @@ keeps its numbers, drawing and order of random draws. `node shot.mjs
 stills` photographs every resting screen in both rounds and compares
 them: the same, to a rounding step.
 
-## AO: one idea
+## AT: one idea
 
 The bars never restart. The cage closes from the sides and opens to the
 sides, and the two amber posts answer what the person does.
@@ -117,6 +123,6 @@ a little late, and the pulses run slow while it does.
 
 (3b was: keep the red shock, but change it.)
 
-- **Shock as a colour wave: dropped.** Rebuilt in round 20.
-- **Signals: sparser, and some running the other way.** Round 20.
-- The motion as a whole: open, carried to round 20.
+- **Shock as a colour wave: dropped.** Rebuilt in round 22.
+- **Signals: sparser, and some running the other way.** Round 22.
+- The motion as a whole: open, carried to round 22.

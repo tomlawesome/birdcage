@@ -1,4 +1,4 @@
-// Round 20: how the door moves from one state to the next. Round 19's, with the refusal redone: the cage takes a shock.
+// Round 22: how the door moves from one state to the next. Round 21's, with the refusal redone: the cage takes a shock.
 // ?motion=today plays what the app does now (round 18's page-switching); ?refused=quiet leaves the bars alone on a refusal.
 const $ = (s) => document.querySelector(s);
 const Q = new URLSearchParams(location.search);

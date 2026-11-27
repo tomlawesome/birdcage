@@ -1,4 +1,4 @@
-// The bars, round 19. Still, they are round 18's: the same numbers, the same drawing and the same order of random
+// The bars, round 21. Still, they are round 18's: the same numbers, the same drawing and the same order of random
 // draws, so `?t=N` gives round 18's frame. New is the stage that door.js moves (window.cage): how far the two halves
 // stand apart, the dark behind them (painted here, so it moves in step with the bars), the amber posts' glow, the
 // bead that climbs the posts while the server is asked, a cut on the posts, and the bars rising on a cold load.
@@ -97,7 +97,7 @@
   function path(b, ps, y0, y1) { const bx = b.x + b.side * open; x.beginPath(); if (!ps || !ps.length) { x.moveTo(bx, y0); x.lineTo(bx, y1); return; } y0 = Math.floor(y0 / DY) * DY; for (let y = y0; y <= y1 + DY; y += DY) { const X = bx + off(b, ps, y); if (y === y0) x.moveTo(X, y); else x.lineTo(X, y); } }
   function draw() {
     x.setTransform(D, 0, 0, D, 0, 0); x.clearRect(0, 0, W, H); x.lineCap = 'butt'; x.lineJoin = 'miter';
-    // round 19: the dark is painted here, either side of the posts and between them, so it parts with the bars
+    // round 21: the dark is painted here, either side of the posts and between them, so it parts with the bars
     const L = W / 2 - GAP - open, R = W / 2 + GAP + open;
     if (!TODAY) {
       if (S.side > 0 && L > 0) { x.fillStyle = `rgba(${VOID},${S.side})`; x.fillRect(0, 0, L, H); x.fillRect(R, 0, W - R, H); }
@@ -106,7 +106,7 @@
     const base = x.createLinearGradient(0, 0, 0, H); base.addColorStop(0, 'rgba(160,185,230,.42)'); base.addColorStop(.7, 'rgba(160,185,230,.10)'); base.addColorStop(1, 'rgba(160,185,230,.04)');
     for (const b of bars) {
       const p = near(b), y0 = top(b); if (y0 >= H) continue;
-      if (b.n === 0) { // round 19: the posts can glow
+      if (b.n === 0) { // round 21: the posts can glow
         const g = S.glow; x.shadowColor = `rgba(232,176,90,${.45 + .5 * g})`; x.shadowBlur = 14 + 18 * g; x.strokeStyle = g ? `rgb(${mix(AMBER, [255, 240, 210], g)})` : '#e8b05a'; x.lineWidth = 1.5 + .7 * g; path(b, null, y0, H); x.stroke(); x.shadowBlur = 0; continue;
       }
       x.strokeStyle = base; x.lineWidth = 1.5; path(b, p, y0, H); x.stroke();
@@ -128,7 +128,7 @@
       const g = x.createLinearGradient(0, h, 0, h + PULSE); g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(.04, `rgba(255,255,255,${.95 * f})`); g.addColorStop(.3, `rgba(${col},${.95 * f})`); g.addColorStop(1, `rgba(${col},0)`);
       x.shadowColor = `rgba(${col},.9)`; x.shadowBlur = 9; x.strokeStyle = g; x.lineWidth = 1.8; path(p.bar, near(p.bar), Math.max(0, h), Math.min(H, h + PULSE)); x.stroke(); x.shadowBlur = 0;
     }
-    if (S.bead > 0) for (const bd of beads) for (const b of bars) { // round 19: the bead on the posts while the server is asked
+    if (S.bead > 0) for (const bd of beads) for (const b of bars) { // round 21: the bead on the posts while the server is asked
       if (b.n !== 0) continue; const h = beadY - (B - bd.t0) * BEAD, f = S.bead, y0 = Math.max(0, h), y1 = Math.min(beadY, h + BEAD_LEN); if (y1 <= y0) continue;
       const g = x.createLinearGradient(0, h, 0, h + BEAD_LEN); g.addColorStop(0, `rgba(${AMBER},0)`); g.addColorStop(.06, `rgba(255,255,255,${.95 * f})`); g.addColorStop(.35, `rgba(255,222,160,${.9 * f})`); g.addColorStop(1, `rgba(${AMBER},0)`);
       x.shadowColor = `rgba(${AMBER},${.9 * f})`; x.shadowBlur = 10; x.strokeStyle = g; x.lineWidth = 2.2; path(b, null, y0, y1); x.stroke(); x.shadowBlur = 0;
@@ -146,7 +146,7 @@
         x.strokeStyle = `rgba(${RED},${Math.min(1, .35 + A)})`; x.lineWidth = 1.5; x.beginPath(); x.moveTo(bx - 5, y - gap); x.lineTo(bx + 5, y - gap); x.moveTo(bx - 5, y + gap); x.lineTo(bx + 5, y + gap); x.stroke();
       }
     }
-    if (B - shockT < 2) for (const b of bars) { // round 19, refused=shock: the whole cage goes red and comes back
+    if (B - shockT < 2) for (const b of bars) { // round 21, refused=shock: the whole cage goes red and comes back
       const s = shockAt(b), y0 = top(b); if (s <= 0 || y0 >= H) continue;
       const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, `rgba(${RED},${.95 * s})`); g.addColorStop(.7, `rgba(${RED},${.6 * s})`); g.addColorStop(1, `rgba(${RED},${.4 * s})`);
       if (b.n === 0) { x.shadowColor = `rgba(${RED},${.9 * s})`; x.shadowBlur = 16; }

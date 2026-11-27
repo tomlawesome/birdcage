@@ -1,4 +1,4 @@
-// Round 19: how the door moves from one state to the next. The screens are round 18's.
+// Round 21: how the door moves from one state to the next. The screens are round 18's.
 // ?motion=today plays what the app does now (round 18's page-switching); ?refused=shock or =caught: what the bars do on a refusal.
 const $ = (s) => document.querySelector(s);
 const Q = new URLSearchParams(location.search);

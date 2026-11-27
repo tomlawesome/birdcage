@@ -1,14 +1,19 @@
-# Round 20: the shock, and a calmer cage
+# Round 22: the shock, and a calmer cage
 
 Issue #261 (sign-in door motion). 2026-11-27.
 
-One page: **AP, door motion** (`direction-ap-door-motion.html`). It is
-round 19's page with three things changed, each on the owner's verdict
-of round 19 (quoted in that round's README).
+One page: **AU, door motion** (`direction-au-door-motion.html`). It is
+round 21's page with three things changed, each on the owner's verdict
+of round 21 (quoted in that round's README).
+
+Numbered 22 and lettered AU: it was made as round 20, page AP, and
+renumbered before it merged, for the reason given in round 21's README.
+Issue #261's notes and the commits made before the renumbering say
+round 20 and AP for this round.
 
 ## What changed, and why
 
-1. **The shock is rebuilt.** Round 19's was a red colour running over
+1. **The shock is rebuilt.** Round 21's was a red colour running over
    bars that otherwise did nothing: "a tedious colour burst over the
    existing UI". Now the cage itself takes the hit.
 2. **Signals are sparser.** "The current animation by default is too
@@ -16,7 +21,7 @@ of round 19 (quoted in that round's README).
 3. **Some signals run down.** "It would be cool if some of the signal
    went in the other direction."
 
-Everything else is round 19's, unchanged: arriving, screen to screen,
+Everything else is round 21's, unchanged: arriving, screen to screen,
 the beads while waiting, entering, signing out, expiring.
 
 ## The shock
@@ -50,7 +55,7 @@ never red (ADR-0017 decision 8). It happens once per refusal and is the
 only thing on the door that flashes; with reduced motion there is no
 shock at all.
 
-`?refused=quiet` leaves the bars alone, for comparison (round 19's
+`?refused=quiet` leaves the bars alone, for comparison (round 21's
 quiet refusal).
 
 ## Sparser signals
@@ -100,7 +105,7 @@ the shock draws on a real machine. The host was too busy to time it.
 
 ## For the build
 
-Round 19's notes stand (hold the door until the dashboard has data;
+Round 21's notes stand (hold the door until the dashboard has data;
 keep the dashboard drawn until the close has finished; the dark is
 painted on the bars' canvas). Added:
 
@@ -113,7 +118,7 @@ painted on the bars' canvas). Added:
 
 - The shock: is this it?
 - Signals: sparser, or one of the other two?
-- The rest of the motion, carried from round 19: still open.
+- The rest of the motion, carried from round 21: still open.
 
 ## Owner verdicts
 

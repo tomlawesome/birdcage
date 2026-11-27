@@ -2,8 +2,8 @@
 // gate", stage porting): the built sign-in door against the ratified
 // mock-up, screen by screen, each at the frozen moment round 18's
 // shot.mjs used: sign in, first run, choose, prove, codes and session
-// expired. Since issue #261 the mock-up is round 20's
-// (docs/design/concepts/round-20/direction-ap-door-motion.html), opened
+// expired. Since issue #261 the mock-up is round 22's
+// (docs/design/concepts/round-22/direction-au-door-motion.html), opened
 // with `?pulses=sparse`, the signal gaps the app draws. Both sides are rendered here, in the same browser at
 // 1440x900 @2x (shot.mjs's viewport), so no reference files are kept:
 // the mock-up itself is the reference, opened from disk with its `?t=`
@@ -43,8 +43,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontendDir = join(here, '..')
-const mockDir = join(frontendDir, '..', 'docs', 'design', 'concepts', 'round-20')
-const MOCK_PAGE = 'direction-ap-door-motion.html'
+const mockDir = join(frontendDir, '..', 'docs', 'design', 'concepts', 'round-22')
+const MOCK_PAGE = 'direction-au-door-motion.html'
 const mockUrl = pathToFileURL(join(mockDir, MOCK_PAGE)).href
 const outDir = join(frontendDir, '.door-compare')
 mkdirSync(outDir, { recursive: true })

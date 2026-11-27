@@ -3,7 +3,7 @@
 Design: [ADR-0017](../adr/0017-sign-in-door.md). Mock-up to port:
 `docs/design/concepts/round-18/direction-an-bars-all-screens.html` with
 `door.css`, `door.js`, `bars.js`; the motion (issue #261) is
-`docs/design/concepts/round-20/direction-ap-door-motion.html` at
+`docs/design/concepts/round-22/direction-au-door-motion.html` at
 `?pulses=sparse`, with its `bars.js`, `door.js` and `motion.css`. Server side: ADR-0016; routes are
 gauntlet v0.4.2's (`docs/api/auth.yaml` in that module).
 
@@ -106,7 +106,7 @@ the forms reach it through `door/motion.ts` (`ask`, `answered`,
   `barIndex === 1` (the bar next to an amber post) never more than 36
   towards the form (`side` is −1 left of the form, +1 right; towards the
   form means `v * side < 0`).
-- `startBars(canvas, opts?): Cage` — draws and animates, as round 20's
+- `startBars(canvas, opts?): Cage` — draws and animates, as round 22's
   `bars.js` with the order of its random draws unchanged, so a frozen
   frame is the mock-up's at the same `?t=` with `?pulses=sparse`.
   `opts.frozenAt` (seconds) runs the simulation that long from seed
@@ -375,7 +375,7 @@ headers, body). In particular:
 Pixel gate: `npm run compare:door`, in the shape of
 `frontend/scripts/band-compare.mjs`, stage `porting`: sign in, first
 run, choose, prove, codes and session expired at a frozen moment against
-round 20's mock-up at `?pulses=sparse` and the same `?t=`, the
+round 22's mock-up at `?pulses=sparse` and the same `?t=`, the
 mock-up's bottom links (`.proto`, `.tune`) hidden.
 
 Live: `frontend/e2e/smoke.mjs` reaches the dashboard through the screens

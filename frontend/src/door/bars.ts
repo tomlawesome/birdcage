@@ -1,5 +1,5 @@
 // The bars behind the door (ADR-0017 decisions 2 to 4, 6, 8, 9 and 10),
-// ported from docs/design/concepts/round-20/bars.js with its numbers, its
+// ported from docs/design/concepts/round-22/bars.js with its numbers, its
 // drawing and the order of its random draws unchanged, so a frozen moment
 // here is the mock-up's at the same `?t=` with `?pulses=sparse`.
 // Restructured only as far as the specification's exports need: the
@@ -412,7 +412,7 @@ export function startBars(c: HTMLCanvasElement, opts: BarsOptions = {}): Cage {
     return H * (1 - EASE.out(Math.max(0, Math.min(1, u))))
   }
 
-  // ---- round 18's signals, with round 20's sparser gaps and direction --
+  // ---- round 18's signals, with round 22's sparser gaps and direction --
   function step(dt: number) {
     T += dt
     if (T >= next) {

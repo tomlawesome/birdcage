@@ -20,11 +20,11 @@ slight birdcage twist", and chose the bars.
 ## Decision
 
 The mock-up to build from is
-`docs/design/concepts/round-20/direction-ap-door-motion.html` with its
+`docs/design/concepts/round-22/direction-au-door-motion.html` with its
 `door.css`, `motion.css`, `door.js` and `bars.js`, opened with
 `?pulses=sparse`. Build ports those files. The screens when still are
 round 18's (`round-18/direction-an-bars-all-screens.html`), carried
-through unchanged; round 20 adds the movement.
+through unchanged; round 22 adds the movement.
 
 1. **The door.** Mikroview's sign-in: a centred column, the wordmark, two
    underlined fields, an outlined pill button `Enter`, then `or` and
@@ -43,7 +43,7 @@ through unchanged; round 20 adds the movement.
    of their own. Nothing crosses the amber bars into the form. Each bar
    also carries a faint drifting patch of colour (the shimmer).
    One sets off every two seconds on average and never less than 0.7 s
-   after the last (round 20's `bars.js` with `?pulses=sparse`; round 18
+   after the last (round 22's `bars.js` with `?pulses=sparse`; round 18
    had one a second). Seven in ten climb from the bottom; three in ten
    start at the top and run down, the same thing upside down.
 4. **Caught signals.** About one pulse in four stops part-way along: the
@@ -62,7 +62,7 @@ through unchanged; round 20 adds the movement.
 8. **Reduced motion.** The bars are drawn still; no pulses, no slide, no
    shock, and every change of screen is a cut.
 9. **The shock.** A refused sign-in shocks the cage, once. The mock-up to
-   build from is `docs/design/concepts/round-20/` (`bars.js`, `door.js`,
+   build from is `docs/design/concepts/round-22/` (`bars.js`, `door.js`,
    `motion.css`); its README has the timeline. Both amber bars are struck
    at the button's height. A front spreads outward on both sides; each bar
    is thrown about as the front reaches it, hard enough to cross its
@@ -105,7 +105,7 @@ through unchanged; round 20 adds the movement.
 - The bars are a canvas, so their look is held by the pixel gate on still
   frames (`?t=N` in the mock-up draws a fixed moment), not by markup.
 - With decision 3's change the resting door no longer matches round 18
-  frame for frame: the gate's still frames are retaken from round 20 when
+  frame for frame: the gate's still frames are retaken from round 22 when
   #261 is built.
 - Screens mikroview has not built stay on #189.
 
@@ -118,6 +118,6 @@ through unchanged; round 20 adds the movement.
   smooth wiggle ("looks like something biological").
 - The filled main button of answer 4a: replaced by mikroview's outlined
   pill when the owner chose mikroview's door.
-- Round 19's refusals: the amber bars cut red ("horrible either way"), and
+- Round 21's refusals: the amber bars cut red ("horrible either way"), and
   the shock as a red colour running over bars that did nothing else ("a
   tedious colour burst over the existing UI").

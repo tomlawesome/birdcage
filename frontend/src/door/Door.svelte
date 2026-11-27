@@ -15,7 +15,7 @@
   // (and a second submit sends nothing) until the session has been read
   // again; and proceed() itself runs one read at a time and enters once.
   //
-  // How it moves (issue #261, ADR-0017 decision 10) is round 20's
+  // How it moves (issue #261, ADR-0017 decision 10) is round 22's
   // door.js: the bars rise on arriving, beads climb the posts while a
   // form waits for the server, a refusal shocks the cage, one screen
   // hands over to the next, and the door opens (`leaving`) or closes

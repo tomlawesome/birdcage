@@ -1,4 +1,4 @@
-// The bars, round 20. Round 19's stage (window.cage: the halves, the dark, the posts' glow, the bead, the rise) on
+// The bars, round 22. Round 21's stage (window.cage: the halves, the dark, the posts' glow, the bead, the rise) on
 // round 18's drawing, with three changes the owner asked for: signals are sparser (?pulses=now|sparser|sparse), about
 // three in ten run down instead of up, and a refused sign-in shocks the whole cage (cage.shock).
 // `?motion=today` keeps round 18's behaviour for comparison: as frequent as now, all upward.
@@ -138,7 +138,7 @@
   function path(b, ps, y0, y1, P) { const c = P || x, bx = b.x + b.side * open, any = ps && ps.length, sh = shock && !calm(b); if (!P) x.beginPath(); if (!any && !sh) { c.moveTo(bx, y0); c.lineTo(bx, y1); return; } y0 = Math.floor(y0 / DY) * DY; for (let y = y0; y <= y1 + DY; y += DY) { const X = bx + (any ? off(b, ps, y) : 0) + (sh ? jolt(b, y) : 0); if (y === y0) c.moveTo(X, y); else c.lineTo(X, y); } }
   function draw() {
     x.setTransform(D, 0, 0, D, 0, 0); x.clearRect(0, 0, W, H); x.lineCap = 'butt'; x.lineJoin = 'miter';
-    // round 19: the dark is painted here, either side of the posts and between them, so it parts with the bars
+    // round 21: the dark is painted here, either side of the posts and between them, so it parts with the bars
     const L = W / 2 - GAP - open, R = W / 2 + GAP + open;
     if (!TODAY) {
       if (S.side > 0 && L > 0) { x.fillStyle = `rgba(${VOID},${S.side})`; x.fillRect(0, 0, L, H); x.fillRect(R, 0, W - R, H); }
@@ -151,7 +151,7 @@
     const base = x.createLinearGradient(0, 0, 0, H); base.addColorStop(0, 'rgba(160,185,230,.42)'); base.addColorStop(.7, 'rgba(160,185,230,.10)'); base.addColorStop(1, 'rgba(160,185,230,.04)');
     for (const b of bars) {
       const p = near(b), y0 = top(b); if (y0 >= H) continue;
-      if (b.n === 0) { // round 19: the posts can glow
+      if (b.n === 0) { // round 21: the posts can glow
         const g = S.glow; x.shadowColor = `rgba(232,176,90,${.45 + .5 * g})`; x.shadowBlur = 14 + 18 * g; x.strokeStyle = g ? `rgb(${mix(AMBER, [255, 240, 210], g)})` : '#e8b05a'; x.lineWidth = 1.5 + .7 * g; path(b, null, y0, H); x.stroke(); x.shadowBlur = 0; continue;
       }
       const P = shock ? new Path2D() : null; b.P = P; // one outline for a bar per frame while the shock is on
@@ -174,7 +174,7 @@
       const g = x.createLinearGradient(0, my(p, h), 0, my(p, h + PULSE)); g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(.04, `rgba(255,255,255,${.95 * f})`); g.addColorStop(.3, `rgba(${col},${.95 * f})`); g.addColorStop(1, `rgba(${col},0)`);
       x.shadowColor = `rgba(${col},.9)`; x.shadowBlur = 9; x.strokeStyle = g; x.lineWidth = 1.8; { const a = my(p, Math.max(0, h)), c2 = my(p, Math.min(H, h + PULSE)); path(p.bar, near(p.bar), Math.min(a, c2), Math.max(a, c2)); } x.stroke(); x.shadowBlur = 0;
     }
-    if (S.bead > 0) for (const bd of beads) for (const b of bars) { // round 19: the bead on the posts while the server is asked
+    if (S.bead > 0) for (const bd of beads) for (const b of bars) { // round 21: the bead on the posts while the server is asked
       if (b.n !== 0) continue; const h = beadY - (B - bd.t0) * BEAD, f = S.bead, y0 = Math.max(0, h), y1 = Math.min(beadY, h + BEAD_LEN); if (y1 <= y0) continue;
       const g = x.createLinearGradient(0, h, 0, h + BEAD_LEN); g.addColorStop(0, `rgba(${AMBER},0)`); g.addColorStop(.06, `rgba(255,255,255,${.95 * f})`); g.addColorStop(.35, `rgba(255,222,160,${.9 * f})`); g.addColorStop(1, `rgba(${AMBER},0)`);
       x.shadowColor = `rgba(${AMBER},${.9 * f})`; x.shadowBlur = 10; x.strokeStyle = g; x.lineWidth = 2.2; path(b, null, y0, y1); x.stroke(); x.shadowBlur = 0;
