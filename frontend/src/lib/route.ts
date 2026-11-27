@@ -1,5 +1,5 @@
-// The app's whole router (issue #118). Two places exist -- the cage, and
-// one canary's own page -- so this is a parser over location.hash, not a
+// The app's whole router (issue #118). Three places exist -- the cage,
+// one canary's own page, and the visitors page (#257) -- so this is a parser over location.hash, not a
 // routing library: nothing here needs route parameters, guards, nested
 // layouts or lazy segments, and a dependency that offers them would be
 // more machinery than the app has routes.
@@ -11,7 +11,7 @@
 // fixture-mode query string (?scene=) untouched, which is what the
 // pixel gate drives the page with.
 
-export type Route = { name: 'cage' } | { name: 'canary'; id: string }
+export type Route = { name: 'cage' } | { name: 'canary'; id: string } | { name: 'visitors' }
 
 const CANARY_PREFIX = '#/canaries/'
 
@@ -19,6 +19,8 @@ const CANARY_PREFIX = '#/canaries/'
  * cage, including an empty hash and a malformed one -- an unknown
  * address lands on the fleet rather than on an error page. */
 export function parseRoute(hash: string): Route {
+  // #257 (ADR-0020): the visitors page, exactly; a deeper path is the cage.
+  if (hash === visitorsHref) return { name: 'visitors' }
   if (!hash.startsWith(CANARY_PREFIX)) return { name: 'cage' }
   const raw = hash.slice(CANARY_PREFIX.length)
   // Checked before decoding, not after: a canary id may legitimately
@@ -46,3 +48,6 @@ export function canaryHref(id: string): string {
 /** The cage's own address -- "#/", not "", so clicking it from a canary
  * page is a real navigation that fires hashchange. */
 export const cageHref = '#/'
+
+/** #257: the visitors page's address, from the status strip and the rail. */
+export const visitorsHref = '#/visitors'

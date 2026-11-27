@@ -130,6 +130,9 @@ the whole account.
   job 63180 · CanaryPage.admin.svelte.test.ts:53 and
   src/door/bars.draw.test.ts:66, each "Test timed out in 5000ms", under the
   same load. Neither file changed in batch-a's recent fixes.
+- 2026-11-27 · a81c1e4 plus the uncommitted #257 amendment · local full
+  `npx vitest run` on a shared host · src/door/bars.draw.test.ts "animates
+  frame by frame" failed once; passed alone and in the next full run.
 - 2026-11-27 · 470bcaf (feature/261-door-motion) · local `npm test` on a
   shared host under heavy load · App.behind.svelte.test.ts:31 and
   App.signout.more.svelte.test.ts:41, each "Test timed out in 5000ms"; both
@@ -140,12 +143,17 @@ the whole account.
   5000ms": App.chrome ("draws no Sections tab row"), App.route,
   App.signout.more, App.stream and CanaryPage.admin, three of them in files
   the change does not touch. The suite passed straight after, unchanged.
-  Third sighting, and every one on a host busy with other work: a host
-  flake. The nearest open issue is ai/agent-infra#170 (the runner admits
-  more jobs than there are cores).
+  Every sighting is on a host busy with other work: a host flake. The
+  nearest open issue is ai/agent-infra#170 (the runner admits more jobs
+  than there are cores).
 
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
+- 2026-11-27 · fe64f21 (feat/257-visitors) · local full `npx vitest run`
+  on a shared host · App.chrome.svelte.test.ts:86 failed once in a full run
+  (seen by the #257 test writer); passed alone. Cause not obvious: a
+  `waitFor` meeting its 1 s default under load would fit, but that is a
+  guess from one sighting. Not touched.
 - 2026-11-27 · dd440bc plus the #261 about-sheet fix · local `npx vitest run`
   of three App test files on a shared host under heavy load · "Unable to
   find role="main" and name "the cage"" after 1328 ms: the lookup's own 1 s
@@ -155,5 +163,19 @@ the whole account.
   of 12) and in the next full run, unchanged.
 - 2026-11-27 · b47c9b4 plus a type-only change to bars.ts · the same
   local `npm test` as the third 5 s timeout sighting above · the same lookup
-  failed; the next full run passed, unchanged. Third sighting: the same
-  host flake.
+  failed; the next full run passed, unchanged. The same host flake as
+  the 5 s timeouts.
+
+## "after the door shows and the session resumes" (App.signout.more)
+
+- 2026-11-27 · a81c1e4 plus the uncommitted #257 amendment · local full
+  `npx vitest run` on a shared host · failed once; passed alone and in the
+  next full run. Not diagnosed. First sighting.
+
+## TestCanaryEnrolStoresThePersona/server (cmd/birdcage)
+
+- 2026-11-27 · a81c1e4 plus the uncommitted #257 amendment · local
+  `go test ./...` on a shared host (load average about 28) while vitest
+  ran alongside · the subtest was still running at 9m15s when the package
+  hit the 10 m timeout. Passed alone straight after (12 s). Not diagnosed.
+  First sighting.

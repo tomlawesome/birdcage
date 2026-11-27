@@ -125,6 +125,12 @@ func (h *handler) handleStats(w http.ResponseWriter, r *http.Request) {
 type canaryWithSelfTest struct {
 	store.Canary
 	SelfTest []store.SelfTestServiceResult `json:"self_test,omitempty"`
+	// EnrolledAt (#257, ADR-0020 amendment): when the canary was enrolled,
+	// the same value and wire shape GET /api/canary already returns
+	// (canaryFacts.EnrolledAt). store.Canary keeps its own field out of
+	// JSON; this outer field shadows it, so the list carries it read-only.
+	// The visitors page hatches the days before the earliest of these.
+	EnrolledAt time.Time `json:"enrolled_at"`
 }
 
 // canariesResponse is GET /api/canaries' body.
@@ -151,7 +157,7 @@ func (h *handler) handleCanaries(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]canaryWithSelfTest, len(canaries))
 	for i, c := range canaries {
-		out[i] = canaryWithSelfTest{Canary: c}
+		out[i] = canaryWithSelfTest{Canary: c, EnrolledAt: c.EnrolledAt}
 		// One lookup per canary, the same shape ListCanaries' own
 		// applySelfTestState call already makes per canary for the
 		// run-level summary -- fleets this build targets are small

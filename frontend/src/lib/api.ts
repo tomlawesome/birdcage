@@ -162,6 +162,11 @@ type SceneName =
   // Its own scene rather than a poisoner added to an existing one, so no
   // reference image that has already been reviewed moves.
   | 'poisoner'
+  // #257 (ADR-0020): the visitors page's pixel-gate scenes, round 20 AR --
+  // the sweep night at 14 d, the cage's whole life at 90 d, the quiet day.
+  | 'visitors-sweep'
+  | 'visitors-ninety'
+  | 'visitors-quiet'
 
 const SCENES: SceneName[] = [
   'quiet',
@@ -178,6 +183,9 @@ const SCENES: SceneName[] = [
   'canary-agent-out-of-date',
   'canary-upgrade-in-progress',
   'poisoner',
+  'visitors-sweep',
+  'visitors-ninety',
+  'visitors-quiet',
 ]
 
 // Static imports (not a dynamic fetch of the JSON file) so a production
@@ -197,6 +205,12 @@ async function loadFixture(scene: SceneName): Promise<Fixture> {
       return (await import('../dev/fixtures/history.json')) as unknown as Fixture
     case 'poisoner':
       return (await import('../dev/fixtures/poisoner.json')) as unknown as Fixture
+    case 'visitors-sweep':
+      return (await import('../dev/fixtures/night.json')) as unknown as Fixture
+    case 'visitors-ninety':
+      return (await import('../dev/fixtures/visitors-ninety.json')) as unknown as Fixture
+    case 'visitors-quiet':
+      return (await import('../dev/fixtures/quiet.json')) as unknown as Fixture
     case 'canary-quiet':
       return (await import('../dev/fixtures/canary-quiet.json')) as unknown as Fixture
     case 'canary-failed':
@@ -237,6 +251,13 @@ export function inFixtureMode(): boolean {
   return fixtureScene() !== null
 }
 
+/** The range a fixture scene is drawn at, when it is not the default 14 d:
+ * the fixture answers the same whatever range is asked for, so a scene of
+ * the 90 d view has to open with that chip on (#257's ninety-day scene). */
+export function fixtureRange(): Range | null {
+  return fixtureScene() === 'visitors-ninety' ? '90d' : null
+}
+
 // gauntlet's Protect gates (v0.4.2 docs/api/auth.yaml): a signed-in
 // session that must finish a step first is refused 403 with the gate
 // named in the X-Auth-Gate header and in the problem type's fragment.
@@ -275,10 +296,14 @@ export async function fetchCanaries(range: Range = '14d', background = false): P
   return getJSON<CanariesResponse>(`/api/canaries?range=${range}`, background)
 }
 
-export async function fetchVisitors(range: Range = '14d', background = false): Promise<VisitorsResponse> {
+export async function fetchVisitors(range: Range = '14d', background = false, before?: string): Promise<VisitorsResponse> {
   const scene = fixtureScene()
-  if (scene) return (await loadFixture(scene)).visitors
-  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}`, background)
+  // A fixture is one page: asked for the page before it, it has none.
+  if (scene) return before ? { visitors: [], next_before: null } : (await loadFixture(scene)).visitors
+  // #257: `before` is the previous page's next_before, for the visitors
+  // page's "older" pill.
+  const page = before ? `&before=${encodeURIComponent(before)}` : ''
+  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}${page}`, background)
 }
 
 export async function fetchTrace(range: Range = '14d', background = false): Promise<TraceResponse> {
