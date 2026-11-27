@@ -1092,3 +1092,83 @@ func TestSelfTestOfAPreLureCanaryOnlyTargetsThePersonaPorts(t *testing.T) {
 		}
 	})
 }
+
+// TestMintForCanaryWarnsAndSkipsAServedPortWithNoKnownService covers the
+// skip the persona filter now sits in front of: a canary whose persona is
+// unknown to this build serves everything (store.PersonaServesPort), so a
+// port with no entry in store.WellKnownServiceForPort reaches the
+// well-known lookup. It must be skipped with a warning naming the port, and
+// the known port beside it must still be probed. (The older test of the
+// same skip uses the default nas persona, which filters 59999 out before
+// the lookup is ever reached.)
+func TestMintForCanaryWarnsAndSkipsAServedPortWithNoKnownService(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		insertHoneypotCanary(t, database, "canary-a", "22,59999", "192.0.2.10")
+		if _, err := database.Exec(`UPDATE agents SET persona = ? WHERE id = ?`, "persona-from-a-newer-build", "canary-a"); err != nil {
+			t.Fatalf("set persona: %v", err)
+		}
+
+		var logs strings.Builder
+		log := slog.New(slog.NewTextHandler(&logs, nil))
+		now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, log)
+		s.Tick(context.Background())
+
+		if got, want := strings.Join(mintedTargetServices(t, database, "canary-a"), ","), "poisoner,portscan,ssh"; got != want {
+			t.Errorf("minted targets = %s, want %s (59999 skipped, ssh kept)", got, want)
+		}
+		if out := logs.String(); !strings.Contains(out, "maps to no known service") || !strings.Contains(out, "port=59999") {
+			t.Errorf("no warning naming port 59999; log:\n%s", out)
+		}
+	})
+}
+
+// TestMintForCanaryLeavesPort445ToTheSMBLureHeartbeat: 445 sits in a
+// persona's port list (#141) but is the SMB lure, not an OpenCanary module,
+// so the port list alone must never produce an smb target -- only the
+// agent's heartbeat reporting the lure does, and then exactly once, not
+// once for the port and once for the heartbeat.
+func TestMintForCanaryLeavesPort445ToTheSMBLureHeartbeat(t *testing.T) {
+	yes := true
+	tests := []struct {
+		name    string
+		smb     *bool
+		wantSMB int
+	}{
+		{"lure never reported", nil, 0},
+		{"lure reported up", &yes, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, database *db.DB) {
+				mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+				mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+				mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+				// The default nas persona serves 21, 22, 80 and 445.
+				insertHoneypotCanary(t, database, "canary-a", "22,445", "192.0.2.10")
+				setAgentFlags(t, database, "canary-a", tc.smb, nil)
+
+				now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+				s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+				s.Tick(context.Background())
+
+				services := mintedTargetServices(t, database, "canary-a")
+				n := 0
+				for _, svc := range services {
+					if svc == "smb" {
+						n++
+					}
+				}
+				if n != tc.wantSMB {
+					t.Errorf("smb targets = %d in %v, want %d", n, services, tc.wantSMB)
+				}
+				if !hasService(services, "ssh") {
+					t.Errorf("ssh missing from %v: skipping 445 must not drop the other ports", services)
+				}
+			})
+		})
+	}
+}
