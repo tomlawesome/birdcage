@@ -44,12 +44,13 @@ describe('startBars drawing', () => {
     vi.stubGlobal('requestAnimationFrame', () => 1)
     const a = fakeContext()
     const b = fakeContext()
-    startBars(canvasWith(a.ctx), { frozenAt: 14 }).stop()
-    startBars(canvasWith(b.ctx), { frozenAt: 14 }).stop()
+    startBars(canvasWith(a.ctx), { frozenAt: 24 }).stop()
+    startBars(canvasWith(b.ctx), { frozenAt: 24 }).stop()
     expect(a.calls.length).toBeGreaterThan(100)
     expect(JSON.stringify(a.calls)).toBe(JSON.stringify(b.calls))
     expect(a.calls).toContainEqual(['set strokeStyle', '#e8b05a'])
-    // something is caught by 14 s at the mock-up's seed: the red beat
+    // something is caught by 24 s at the mock-up's seed and sparse gaps, at
+    // jsdom's 1024 x 768 (nothing is at 14 s): the red beat
     expect(a.calls.some((c) => c[0] === 'set shadowColor' && String(c[1]).startsWith('rgba(236,72,80'))).toBe(true)
   })
 
