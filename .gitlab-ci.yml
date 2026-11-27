@@ -527,6 +527,17 @@ lint:fixture-scope:
     # merge request's target branch, else the pipeline's own branch, and must
     # be batch-a, batch-b, dev, preview or main; anything else, no branch at
     # all, or an MR pipeline with no target name is refused.
+    # #262: a fail-closed trust-anchor lookup with an ordered fallback list of
+    # equally trusted sources. Only when the target was fetched but has no copy
+    # (the check is new there) does the job try dev, preview, main, batch-b,
+    # batch-a in that order, skipping the target; a ref that cannot be fetched
+    # or lacks the file is skipped with one line, the first copy found runs,
+    # and none refuses. The list is hard-coded, never a CI variable, which a
+    # merge request can override. An empty or over-1-MiB chosen copy refuses
+    # without trying further. SEC-7 holds: the code that judges still comes
+    # only from protected branches that change by merge, never the checkout,
+    # and a change deleting the script cannot reach the fallback, because its
+    # target still has a copy and that copy refuses a missing file.
     # The notes and members URLs come from CI_API_V4_URL and CI_PROJECT_ID,
     # which a merge request's own variables can override. That is accepted on
     # this feedback layer: the code that judges now comes from a protected
@@ -546,12 +557,26 @@ lint:fixture-scope:
       git fetch --quiet --depth=1 origin "refs/heads/$target" \
         || { echo "lint:fixture-scope: could not fetch refs/heads/$target; refusing"; exit 1; }
       check="$(mktemp)"
-      git show "FETCH_HEAD:scripts/responder-scope-check.py" > "$check" \
-        || { echo "lint:fixture-scope: $target has no scripts/responder-scope-check.py; refusing"; exit 1; }
+      from="$target"
+      if ! git show "FETCH_HEAD:scripts/responder-scope-check.py" > "$check" 2>/dev/null; then
+        echo "lint:fixture-scope: $target has no scripts/responder-scope-check.py; trying the other protected refs"
+        from=""
+        for ref in dev preview main batch-b batch-a; do
+          [ "$ref" != "$target" ] || continue
+          if ! git fetch --quiet --depth=1 origin "refs/heads/$ref" 2>/dev/null; then
+            echo "lint:fixture-scope: could not fetch refs/heads/$ref; skipping"; continue
+          fi
+          if git show "FETCH_HEAD:scripts/responder-scope-check.py" > "$check" 2>/dev/null; then
+            from="$ref"; break
+          fi
+          echo "lint:fixture-scope: $ref has no scripts/responder-scope-check.py; skipping"
+        done
+        [ -n "$from" ] || { echo "lint:fixture-scope: no protected ref carries scripts/responder-scope-check.py; refusing"; exit 1; }
+      fi
       size="$(wc -c < "$check")"
-      [ "$size" -gt 0 ] || { echo "lint:fixture-scope: the check on $target is empty; refusing"; exit 1; }
-      [ "$size" -le 1048576 ] || { echo "lint:fixture-scope: the check on $target is over 1 MiB; refusing"; exit 1; }
-      echo "lint:fixture-scope: running the check from $target"
+      [ "$size" -gt 0 ] || { echo "lint:fixture-scope: the check on $from is empty; refusing"; exit 1; }
+      [ "$size" -le 1048576 ] || { echo "lint:fixture-scope: the check on $from is over 1 MiB; refusing"; exit 1; }
+      echo "lint:fixture-scope: running the check from $from"
       python3 -I "$check" check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all"
 
 # ---------------------------------------------------------------------------
