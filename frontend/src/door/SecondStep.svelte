@@ -29,6 +29,7 @@
     TOO_MANY,
     type Message,
   } from './messages'
+  import { pressed, useMotion } from './motion'
 
   let {
     session,
@@ -70,6 +71,7 @@
   let msg: Message | null = $state(null)
   let fieldEl: HTMLInputElement | undefined = $state()
   let qrEl: HTMLCanvasElement | undefined = $state()
+  const motion = useMotion()
 
   const secretGroups = $derived((enrolment?.secret ?? '').replace(/\s+/g, '').match(/.{1,4}/g)?.join(' ') ?? '')
 
@@ -78,7 +80,7 @@
   })
 
   async function show(next: Stage) {
-    stage = next
+    await motion.swap(() => void (stage = next))
     await tick()
     fieldEl?.focus({ preventScroll: true })
   }
@@ -120,16 +122,19 @@
     onsignin()
   }
 
-  async function pick(key: Key) {
+  async function pick(key: Key, e?: Event) {
     if (busy) return
+    const button = e ? pressed(e) : null
     msg = null
     if (!held) return askPassword(key, null)
     if (key === 'passkey') return void show('prove-passkey')
     busy = true
+    motion.ask(button)
     try {
       await enrolTotp(held)
-      await show('prove-totp')
+      void show('prove-totp')
     } catch (err) {
+      motion.answered(err)
       failed(err, 'totp')
     } finally {
       busy = false
@@ -139,6 +144,7 @@
   async function submitPassword(e: Event) {
     e.preventDefault()
     if (busy) return
+    const button = pressed(e)
     if (!typed) return void (msg = { text: ENTER_PASSWORD })
     msg = null
     const pw = typed
@@ -148,12 +154,14 @@
       return void show('prove-passkey')
     }
     busy = true
+    motion.ask(button)
     try {
       await enrolTotp(pw)
       held = pw
       onpassword(pw)
-      await show('prove-totp')
+      void show('prove-totp')
     } catch (err) {
+      motion.answered(err, fieldEl)
       failed(err, 'totp')
     } finally {
       busy = false
@@ -171,13 +179,17 @@
   async function confirmTotp(e: Event) {
     e.preventDefault()
     if (busy) return
+    const button = pressed(e)
     if (!code) return void (msg = { text: ENTER_APP_CODE })
     busy = true
     msg = null
+    motion.ask(button)
     try {
       const r = await sendJSON<{ recoveryCodes: string[] | null }>('POST', '/api/auth/totp/confirm', { code })
       await gotCodes(r.recoveryCodes)
+      motion.answered()
     } catch (err) {
+      motion.answered(err)
       if (statusOf(err) === 400) {
         msg = { text: INCORRECT_CODE }
         code = ''
@@ -190,6 +202,7 @@
           code = ''
           msg = { text: SETUP_TIMED_OUT }
         } catch (again) {
+          motion.answered(again)
           failed(again, 'totp')
         }
       } else failed(err, 'totp')
@@ -201,6 +214,7 @@
   async function addPasskey(e: Event) {
     e.preventDefault()
     if (busy) return
+    const button = pressed(e)
     busy = true
     msg = null
     let finishing = false
@@ -216,9 +230,13 @@
       prompting = true
       const credential = await createCredential(options).finally(() => (prompting = false))
       finishing = true
+      // The wait for the person is over; now the server is asked.
+      motion.ask(button)
       const r = await sendJSON<{ recoveryCodes: string[] | null }>('POST', '/api/auth/passkeys/register/finish', { credential, name })
       await gotCodes(r.recoveryCodes)
+      motion.answered()
     } catch (err) {
+      motion.answered(err)
       if (err instanceof CeremonyError) msg = { text: FAILED }
       // The browser's answer was refused: the next press begins afresh.
       else if (finishing && statusOf(err) === 400) msg = { text: PASSKEY_REFUSED }
@@ -250,13 +268,17 @@
   async function saved(e: Event) {
     e.preventDefault()
     if (busy) return
+    const button = pressed(e)
     busy = true
     msg = null
+    motion.ask(button)
     try {
       await sendJSON('POST', '/api/auth/recovery-codes/confirm')
       codes = []
       await ondone()
+      motion.answered()
     } catch (err) {
+      motion.answered(err)
       if (statusOf(err) === 401 && kindOf(err) === 'step-expired') {
         // The hold ran out and the factor went with it: set it up again.
         codes = []
@@ -275,12 +297,12 @@
 {/snippet}
 
 {#if stage === 'choose'}
-  <form class="f-choose f-wide" novalidate onsubmit={(e) => e.preventDefault()}>
+  <form class="f-choose f-wide" novalidate aria-busy={busy} onsubmit={(e) => e.preventDefault()}>
     <p class="thread"><b>choose</b> · prove it · keep the codes · enter</p>
     <h1>Add a second step</h1>
     <p class="subtitle">Every account needs one. Pick a key and prove it works.</p>
     {#if totpOffered}
-      <button type="button" class="key" disabled={busy} onclick={() => pick('totp')}
+      <button type="button" class="key" disabled={busy} onclick={(e) => pick('totp', e)}
         ><span class="g" aria-hidden="true">428<br />116</span>Authenticator app<i>set it up <span aria-hidden="true">▸</span></i><small>A code from your phone.</small></button
       >
     {/if}
@@ -297,7 +319,7 @@
     {@render out()}
   </form>
 {:else if stage === 'password'}
-  <form class="f-prove f-wide" novalidate onsubmit={submitPassword}>
+  <form class="f-prove f-wide" novalidate aria-busy={busy} onsubmit={submitPassword}>
     <p class="thread">choose · <b>prove it</b> · keep the codes · enter</p>
     <label
       ><span class="sr-only">Password</span><input
@@ -309,11 +331,11 @@
       /></label
     >
     <Alert {msg} />
-    <button class="submit" disabled={busy}>{busy ? 'Please wait…' : 'Continue'}</button>
+    <button class="submit" disabled={busy}>Continue</button>
     {@render out()}
   </form>
 {:else if stage === 'prove-totp'}
-  <form class="f-prove f-wide" novalidate onsubmit={confirmTotp}>
+  <form class="f-prove f-wide" novalidate aria-busy={busy} onsubmit={confirmTotp}>
     <p class="thread">choose · <b>prove it</b> · keep the codes · enter</p>
     <h1>Prove it works</h1>
     <p class="subtitle">Scan this with your authenticator app, then enter the code it shows.</p>
@@ -330,7 +352,7 @@
       /></label
     >
     <Alert {msg} />
-    <button class="submit" disabled={busy}>{busy ? 'Please wait…' : 'Confirm'}</button>
+    <button class="submit" disabled={busy}>Confirm</button>
     <p class="note">Confirming signs this account out everywhere else.</p>
     {#if passkeyReady}
       <button type="button" class="link" disabled={busy} onclick={() => ((msg = null), show('prove-passkey'))}>Use a passkey instead</button>
@@ -338,20 +360,20 @@
     {@render out()}
   </form>
 {:else if stage === 'prove-passkey'}
-  <form class="f-prove f-wide" novalidate onsubmit={addPasskey}>
+  <form class="f-prove f-wide" novalidate aria-busy={busy && !prompting} onsubmit={addPasskey}>
     <p class="thread">choose · <b>prove it</b> · keep the codes · enter</p>
     <h1>Prove it works</h1>
     <p class="subtitle">Name this passkey. Your browser asks for the fingerprint, face or PIN.</p>
     <label><span class="sr-only">Passkey name</span><input bind:this={fieldEl} bind:value={name} placeholder="name" autocomplete="off" /></label>
     <Alert {msg} />
-    <button class="submit" disabled={busy}>{prompting ? 'Waiting…' : busy ? 'Please wait…' : 'Add passkey'}</button>
+    <button class="submit" disabled={busy}>{prompting ? 'Waiting…' : 'Add passkey'}</button>
     {#if totpOffered}
-      <button type="button" class="link" disabled={busy} onclick={() => ((msg = null), pick('totp'))}>Use an authenticator app instead</button>
+      <button type="button" class="link" disabled={busy} onclick={(e) => ((msg = null), pick('totp', e))}>Use an authenticator app instead</button>
     {/if}
     {@render out()}
   </form>
 {:else}
-  <form class="f-codes f-wide" novalidate onsubmit={saved}>
+  <form class="f-codes f-wide" novalidate aria-busy={busy} onsubmit={saved}>
     <p class="thread">choose · prove it · <b>keep the codes</b> · enter</p>
     <h1>Keep the codes</h1>
     <p class="subtitle">Ten recovery codes. Each works once in place of your second step. They are not shown again.</p>
@@ -366,6 +388,6 @@
       >
     </div>
     <Alert {msg} />
-    <button class="submit" disabled={busy}>{busy ? 'Please wait…' : 'I have saved these'}</button>
+    <button class="submit" disabled={busy}>I have saved these</button>
   </form>
 {/if}

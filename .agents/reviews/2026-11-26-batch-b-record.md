@@ -10,4 +10,6 @@
 
 - Intake fixes, 2026-11-27, after the first batch-b -> dev pipeline (!207): the e2e mail image's postfix pin (Alpine dropped 3.11.7), the lifecycle e2e step that still assumed every port was open (the #141 personas), and #262 (lint:fixture-scope could never be introduced; a hard-coded fallback to another protected ref, per a Fable ruling, tests first by a different agent, reviewed by a non-author).
 
-Audited-through: 93a13cdb5f867d3a943c4caff8cfe24d1fe99f6f
+- Intake fixes, round 2, 2026-11-27, after the second batch-b -> dev pipeline (!207): the synthetic poisoner fixture's answerer joins the LLMNR group on its own address (an internal docker network has no multicast route; with a test), the lifecycle e2e step's alert query on sqlite (a quoting fault in the first intake fix), tests that bring persona, runcmd and selftestsched up to their coverage floors (no floor lowered; persona gains one, runcmd's rises), and a 5 minute limit for lint:static-scan. Reviewed together by a non-author: no findings above Note. The scope fingerprint is unchanged.
+
+Audited-through: 9088d086c1fff3a4f2d01c13ba85d788ac0aa875

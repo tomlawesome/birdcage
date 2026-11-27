@@ -1,9 +1,10 @@
 // Issue #8 slice B's pixel gate (docs/design/sign-in-screens.md, "Pixel
 // gate", stage porting): the built sign-in door against the ratified
-// round-18 mock-up (docs/design/concepts/round-18/direction-an-bars-all-
-// screens.html), screen by screen, each at the frozen moment the
-// mock-up's shot.mjs uses: sign in, first run, choose, prove, codes and
-// session expired. Both sides are rendered here, in the same browser at
+// mock-up, screen by screen, each at the frozen moment round 18's
+// shot.mjs used: sign in, first run, choose, prove, codes and session
+// expired. Since issue #261 the mock-up is round 22's
+// (docs/design/concepts/round-22/direction-au-door-motion.html), opened
+// with `?pulses=sparse`, the signal gaps the app draws. Both sides are rendered here, in the same browser at
 // 1440x900 @2x (shot.mjs's viewport), so no reference files are kept:
 // the mock-up itself is the reference, opened from disk with its `?t=`
 // and `#<state>`; the build is scripts/door-harness.html on an
@@ -12,7 +13,8 @@
 //
 // The mock-up is changed only where the specification says the build
 // cannot be true, and nowhere else:
-// - its bottom-left prototype links (`.proto`) are hidden;
+// - its bottom-left prototype links (`.proto`) and its bottom-right
+//   choices (`.tune`) are hidden;
 // - its QR placeholder draws a made-up pattern, not a code: the QR
 //   region (the mock-up's #qr and the build's .qr, the union of the two
 //   boxes) is masked to one flat colour on both sides before comparing,
@@ -41,8 +43,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const frontendDir = join(here, '..')
-const mockDir = join(frontendDir, '..', 'docs', 'design', 'concepts', 'round-18')
-const mockUrl = pathToFileURL(join(mockDir, 'direction-an-bars-all-screens.html')).href
+const mockDir = join(frontendDir, '..', 'docs', 'design', 'concepts', 'round-22')
+const MOCK_PAGE = 'direction-au-door-motion.html'
+const mockUrl = pathToFileURL(join(mockDir, MOCK_PAGE)).href
 const outDir = join(frontendDir, '.door-compare')
 mkdirSync(outDir, { recursive: true })
 
@@ -59,7 +62,7 @@ const SETTLE_MS = 1200
 
 // The mock-up's own example secret and codes, read from its page, so
 // both sides show the same text.
-const mockHtml = readFileSync(join(mockDir, 'direction-an-bars-all-screens.html'), 'utf8')
+const mockHtml = readFileSync(join(mockDir, MOCK_PAGE), 'utf8')
 const SECRET = (/class="secret">([^<]+)</.exec(mockHtml)?.[1] ?? '').replace(/\s+/g, '')
 const CODES = [...(/class="grid">(.*?)<\/div>/.exec(mockHtml)?.[1] ?? '').matchAll(/<span>([^<]+)<\/span>/g)].map((m) => m[1])
 if (!SECRET || CODES.length !== 10) throw new Error('door-compare: could not read the secret and ten codes from the mock-up')
@@ -213,8 +216,8 @@ async function main() {
         }
 
         const mock = await newPage()
-        await mock.goto(`${mockUrl}?t=${s.t}#${s.state}`)
-        await mock.addStyleTag({ content: '.proto{display:none}' })
+        await mock.goto(`${mockUrl}?pulses=sparse&t=${s.t}#${s.state}`)
+        await mock.addStyleTag({ content: '.proto,.tune{display:none}' })
         await mock.evaluate((text) => {
           const sub = document.querySelector('#f-expired .subtitle')
           if (sub) sub.textContent = text

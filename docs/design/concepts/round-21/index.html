@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Birdcage · design round 21 · the door in motion</title>
+<style>
+  body { margin: 0; padding: 40px; background: #06080e; color: #e9eefb; font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; } h1 span { color: #9db8e8; }
+  p, li { color: #97a4c4; max-width: 90ch; } li b, p b { color: #e9eefb; font-weight: 600; }
+  a.live { display: inline-block; color: #06080e; background: #9db8e8; text-decoration: none; padding: 8px 18px; border-radius: 999px; font-weight: 600; margin: 8px 0 6px; }
+  ol { padding-left: 20px; } ol a { color: #9db8e8; }
+  .step { margin-top: 48px; } .step h2 { font-size: 18px; margin: 0 0 4px; } .step p { margin: 0 0 12px; }
+  .pair { display: grid; gap: 12px; } .pair figure { margin: 0; overflow-x: auto; }
+  .pair img { width: 100%; min-width: 900px; display: block; border: 1px solid rgba(160,185,230,.13); }
+  .step p a { color: #9db8e8; } .dropped { opacity: .35; }
+  figcaption { color: #55628a; font: 12px ui-monospace, monospace; padding-bottom: 6px; }
+  @media (max-width: 700px) { body { padding: 20px 16px; } }
+</style>
+</head>
+<body>
+<h1>Birdcage <span>· design round 21 · the door in motion</span></h1>
+<p>The door looks as it did. What is new is how it gets from one state to the next: today most of those changes are a cut. The idea: the bars never restart, the cage closes from the sides and opens to the sides, and the two amber posts answer what you do.</p>
+<a class="live" href="direction-at-door-motion.html">Open the live page</a>
+<ol>
+  <li><b>Arrive.</b> Reload the page: the posts rise first, the bars follow.</li>
+  <li><b>Sign in.</b> Type anything as the password and press Enter. Watch the posts while it checks. An empty password is refused.</li>
+  <li><b>Enter.</b> Press Enter on the code screen: the door opens.</li>
+  <li><b>Leave.</b> On the dashboard, bottom left: sign out, or let the session expire.</li>
+  <li><b>Compare.</b> Bottom right: <b>motion</b> switches between today and proposed, <b>speed</b> plays it at a quarter, <b>refusal</b> chooses what the bars do when a sign-in is refused.</li>
+</ol>
+<p>Below, each change photographed at quarter speed. The live page is the thing to judge; these are the record.</p>
+
+<div class="step"><h2>Arriving</h2><p>Today the door is there in one frame.</p>
+  <div class="pair"><figure><figcaption>proposed</figcaption><img src="shots/1-arrive.jpg" alt=""></figure></div></div>
+<div class="step"><h2>Password accepted, on to the code</h2><p>A bead climbs each post while the server is asked. The wordmark glides instead of jumping.</p>
+  <div class="pair"><figure><figcaption>today</figcaption><img src="shots/today-2-password-accepted.jpg" alt=""></figure><figure><figcaption>proposed</figcaption><img src="shots/2-password-accepted.jpg" alt=""></figure></div></div>
+<div class="step"><h2>Refused</h2><p>The words fade in and the form makes room. Quiet: the bars do nothing. Shock: red runs out through the whole cage from the posts and fades back, in about a second. <a href="direction-at-door-motion.html?refused=quiet#signin">Try quiet</a> · <a href="direction-at-door-motion.html?refused=shock#signin">Try shock</a> (leave the password empty and press Enter).</p>
+  <div class="pair"><figure><figcaption>proposed · quiet</figcaption><img src="shots/3-refused.jpg" alt=""></figure><figure class="dropped"><figcaption>dropped · shock as a colour wave (rebuilt in round 22)</figcaption><img src="shots/3c-refused-shock.jpg" alt=""></figure><figure class="dropped"><figcaption>dropped · caught: the posts are cut and mend</figcaption><img src="shots/3b-refused-caught.jpg" alt=""></figure></div></div>
+<div class="step"><h2>Entering</h2><p>Today the form lingers over the dashboard while everything fades. Proposed: the form goes first, the dashboard shows between the posts, the halves part.</p>
+  <div class="pair"><figure><figcaption>today</figcaption><img src="shots/today-4-enter.jpg" alt=""></figure><figure><figcaption>proposed</figcaption><img src="shots/4-enter.jpg" alt=""></figure></div></div>
+<div class="step"><h2>Signing out</h2><p>Today a cut. Proposed: the cage closes from the sides.</p>
+  <div class="pair"><figure><figcaption>today</figcaption><img src="shots/today-5-sign-out.jpg" alt=""></figure><figure><figcaption>proposed</figcaption><img src="shots/5-sign-out.jpg" alt=""></figure></div></div>
+<div class="step"><h2>Session expired, and back in</h2><p>The same close, but the dashboard stays behind, dimmed.</p>
+  <div class="pair"><figure><figcaption>proposed · expiring</figcaption><img src="shots/6-expire.jpg" alt=""></figure><figure><figcaption>proposed · signing back in</figcaption><img src="shots/7-resume.jpg" alt=""></figure></div></div>
+<div class="step"><h2>First-run steps</h2><p>One screen to the next.</p>
+  <div class="pair"><figure><figcaption>proposed</figcaption><img src="shots/8-first-run-steps.jpg" alt=""></figure></div></div>
+</body>
+</html>
