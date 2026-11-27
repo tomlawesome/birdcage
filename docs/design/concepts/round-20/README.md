@@ -117,4 +117,18 @@ painted on the bars' canvas). Added:
 
 ## Owner verdicts
 
-None yet.
+2026-11-27, on the round as shown:
+
+> Yes! Now that's good.
+
+- The shock: ratified (answer 4a). Recorded as ADR-0017 decision 9.
+
+Then, the same day:
+
+> Sparsest, and some in the other direction?
+
+- Signals: **sparsest** (answer 5b). The page still opens on sparser,
+  as the owner saw it; the build uses `?pulses=sparse`.
+- Direction: three in ten run down, as shown.
+- Both recorded in ADR-0017 decision 3.
+- The rest of the motion, carried from round 19: not yet answered.
