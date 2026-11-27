@@ -848,7 +848,7 @@ lint:knip:
 # migrations, sandboxed like lint:knip. Its own package (ci/squawk), never in
 # frontend/. Locked install with no install scripts, signatures and provenance
 # checked, licences gated. No cache, no variables, no job needs it, and the
-# report is the only artefact. Blocks only on migrations added or changed versus the MR target (or previous commit). The sqlite
+# report is the only artefact. Blocks only on migrations not in the ci/squawk/grandfathered.sha256 baseline (name and hash). The sqlite
 # migrations are not Postgres, so they are not scanned.
 lint:squawk:
   stage: lint
@@ -862,22 +862,36 @@ lint:squawk:
     - NODE_MODULES_DIR="$CI_PROJECT_DIR/ci/squawk/node_modules" scripts/licence-check-npm.sh
     - mkdir -p squawk-report
     - |
+      # Baseline manifest (#199, note 73379): block on findings in any migration whose
+      # name and sha256 are not in ci/squawk/grandfathered.sha256. Fails closed.
       sq=ci/squawk/node_modules/.bin/squawk
-      if [ "${CI_PIPELINE_SOURCE:-}" = merge_request_event ]; then
-        if ! git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"; then
-          echo "refusing: could not fetch the target branch origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME, so the changed migrations cannot be told" >&2; exit 1
+      manifest=ci/squawk/grandfathered.sha256
+      if [ ! -r "$manifest" ] || [ ! -s "$manifest" ]; then
+        echo "refusing: baseline manifest $manifest is missing, unreadable or empty" >&2; exit 1
+      fi
+      if grep -qvE '^[0-9a-f]{64}  [0-9]{4}_[A-Za-z0-9_.-]+\.sql$' "$manifest"; then
+        echo "refusing: baseline manifest $manifest has a malformed line (want sha256sum format, bare 0000_name.sql names)" >&2; exit 1
+      fi
+      set -- internal/db/migrations/postgres/*.sql
+      if [ ! -e "$1" ]; then echo "refusing: no migrations found" >&2; exit 1; fi
+      for f in "$@"; do
+        if ! printf '%s\n' "${f##*/}" | grep -qE '^[0-9]{4}_[A-Za-z0-9_.-]+\.sql$'; then
+          echo "refusing: migration file name ${f##*/} is outside the expected pattern 0000_name.sql" >&2; exit 1
         fi
-        changed="$(git diff --name-only --diff-filter=AMR FETCH_HEAD...HEAD -- internal/db/migrations/postgres 2>/dev/null || git diff --name-only --diff-filter=AMR FETCH_HEAD HEAD -- internal/db/migrations/postgres)" || { echo "refusing: could not compare with the target branch" >&2; exit 1; }
-      else
-        changed="$(git diff --name-only --diff-filter=AMR HEAD~1 HEAD -- internal/db/migrations/postgres)" || { echo "refusing: could not compare with the previous commit (base not available)" >&2; exit 1; }
-      fi
-      changed="$(grep '\.sql$' <<< "$changed" || true)"
-      $sq --reporter json internal/db/migrations/postgres/*.sql > squawk-report/squawk.json || true
-      $sq internal/db/migrations/postgres/*.sql || true
-      if [ -n "$changed" ]; then
-        echo "Blocking on changed migrations:"; echo "$changed"
-        xargs $sq <<< "$changed"
-      fi
+      done
+      rc=0; $sq --reporter json internal/db/migrations/postgres/*.sql > squawk-report/squawk.json || rc=$?
+      if [ "$rc" -gt 1 ]; then echo "refusing: squawk exited $rc (not clean or findings)" >&2; exit 1; fi
+      rc=0; $sq internal/db/migrations/postgres/*.sql || rc=$?
+      if [ "$rc" -gt 1 ]; then echo "refusing: squawk exited $rc (not clean or findings)" >&2; exit 1; fi
+      blocked=0
+      for f in "$@"; do
+        h="$(sha256sum "$f" | cut -d' ' -f1)"
+        if grep -qxF "$h  ${f##*/}" "$manifest"; then continue; fi
+        rc=0; $sq "$f" > /dev/null 2>&1 || rc=$?
+        if [ "$rc" -gt 1 ]; then echo "refusing: squawk exited $rc on $f" >&2; exit 1; fi
+        if [ "$rc" -eq 1 ]; then echo "BLOCKING: findings in $f, which is not in the baseline manifest (new or edited)" >&2; blocked=1; fi
+      done
+      exit $blocked
   artifacts:
     paths: [squawk-report/]
     expire_in: 30 days
