@@ -1061,6 +1061,11 @@ for jn in ("e2e:poisoner", "build:isolated-images", "build:isolated-base"):
         bad.append("%s: %s" % (jn, m.group(0)))
 yn("no-digest-tag-target", not bad)
 _bt = text(doc.get("build:isolated-base") or {})
+# both local images come from `docker build` (a retagged multi-platform index
+# is pushed as a single-platform manifest, so publish-image.sh's round trip
+# by local Id fails, job 67995); no `docker tag` may create an isolated-*:local.
+yn("base-both-built", all(re.search(r"docker build\b[^\n]*--tag isolated-%s:local\b" % n, _bt) for n in ("cli", "dind")))
+yn("base-no-tag-local", not re.search(r"docker tag\b[^\n]*isolated-[a-z]+:local", _bt))
 _m = re.search(r'tag="[^"\s]*/isolated/\$\{?1\}?:([^"\s]+)"', _bt)
 print("BASE_TAG=%s" % (_m.group(1) if _m else ""))
 if bad: print("digest-tag-detail=" + "; ".join(bad))
@@ -1070,7 +1075,7 @@ yn("poisoner-selftest-image-from-dotenv", "$" in str(v.get("EGRESS_SELFTEST_IMAG
 yn("poisoner-refuses-postgres", "E2E_BACKEND" in text(e) and "postgres" in text(e))
 PY
 )" || ei=""
-for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add no-digest-tag-target poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
+for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add no-digest-tag-target base-both-built base-no-tag-local poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
   check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
 done
 
