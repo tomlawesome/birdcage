@@ -961,6 +961,75 @@ refused "an empty scripts/responder-scope-check.py" empty CI_COMMIT_BRANCH=main
 refused "a scripts/responder-scope-check.py over 1 MiB" big CI_COMMIT_BRANCH=main
 refused "an origin that cannot be fetched from" nonexistent CI_COMMIT_BRANCH=main
 
+# 8b. (#262) When the target has no copy of the check, the job tries the other
+#     protected refs in a fixed order (dev, preview, main, batch-b, batch-a,
+#     skipping the target) and runs the first copy found; none refuses. A failed
+#     fetch of the target, or a target copy that is empty or too large, is
+#     still a hard refusal with no fallback.
+mkorigin2() { # mkorigin2 <name> <branch:kind>...: a bare repo holding only the listed branches; kind ok|fail|missing|empty|big
+  local name="$1" spec br kind w="$fx/w-$1"; shift
+  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
+  for spec in "$@"; do
+    br="${spec%%:*}"; kind="${spec#*:}"
+    git -C "$w" checkout -q --orphan "$br"
+    git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
+    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    mkdir -p "$w/scripts"
+    case "$kind" in
+      ok)      printf '# MARK: fetched:%s\n# EXIT: 0\n' "$br" > "$w/scripts/responder-scope-check.py" ;;
+      fail)    printf '# MARK: fetched:%s\n# EXIT: 1\n' "$br" > "$w/scripts/responder-scope-check.py" ;;
+      missing) printf 'nothing here\n' > "$w/scripts/other.txt" ;;
+      empty)   : > "$w/scripts/responder-scope-check.py" ;;
+      big)     { printf '# MARK: fetched:%s\n# EXIT: 0\n#' "$br"; head -c $((1024 * 1024 + 10)) /dev/zero | tr '\0' x; printf '\n'; } > "$w/scripts/responder-scope-check.py" ;;
+    esac
+    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$br" >/dev/null 2>&1
+  done
+  git clone -q --bare "$w" "$fx/origin-$name.git" 2>/dev/null
+}
+outhas() { grep -qF -- "$1" "$fx/job.out"; }
+# fb <label> <origin> <target> <want-exit> <want-mark|-> <fallback-tried yes|no> [msg...]
+fb() {
+  local label="$1" o="$2" t="$3" wx="$4" wm="$5" tried="$6"; shift 6
+  runjob "$o" CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$t" && rc=0 || rc=$?
+  local got; got="$(ran || true)"; [ -n "$got" ] || got=-
+  check "$label: exit $wx, ran '$wm'" "$(tf bash -c '[ "$1" -eq "$2" ] && [ "$3" = "$4" ]' _ $rc "$wx" "$got" "$wm")" "job exit $rc, ran: '$got': $(tail -c 300 "$fx/job.out")"
+  if [ "$tried" = yes ]; then
+    check "$label: says it is trying the other protected refs" "$(tf outhas 'trying the other protected refs')" "no fallback line: $(tail -c 300 "$fx/job.out")"
+  else
+    check "$label: no fallback is tried" "$(tf bash -c '! grep -qF "trying the other protected refs" "$1"' _ "$fx/job.out")" "fallback attempted: $(tail -c 300 "$fx/job.out")"
+  fi
+  local m; for m in "$@"; do
+    check "$label: output has '$m'" "$(tf outhas "$m")" "missing; output: $(tail -c 300 "$fx/job.out")"
+  done
+}
+none="no protected ref carries scripts/responder-scope-check.py; refusing"
+mkorigin2 fb-have     main:ok dev:ok batch-b:ok
+mkorigin2 fb-dev      main:missing dev:ok preview:ok batch-b:ok batch-a:ok
+mkorigin2 fb-prev     main:missing dev:missing preview:ok batch-b:ok batch-a:ok
+mkorigin2 fb-bb       main:missing dev:missing preview:missing batch-b:ok batch-a:ok
+mkorigin2 fb-ba       batch-a:missing dev:ok batch-b:ok
+mkorigin2 fb-none     main:missing dev:missing preview:missing batch-b:missing batch-a:missing
+mkorigin2 fb-nofetch  dev:ok batch-b:ok
+mkorigin2 fb-skip     main:missing batch-b:ok
+mkorigin2 fb-empty    main:missing dev:empty batch-b:ok
+mkorigin2 fb-big      main:missing dev:big batch-b:ok
+mkorigin2 fb-fail     main:missing dev:fail batch-b:ok
+mkorigin2 fb-tempty   main:empty dev:ok batch-b:ok
+mkorigin2 fb-feat     feature/x:missing dev:ok batch-b:ok
+fb "target has a copy (dev and batch-b also do)" fb-have main 0 fetched:main no "running the check from main"
+fb "target lacks, dev and batch-b both have: dev wins" fb-dev main 0 fetched:dev yes "running the check from dev"
+fb "target lacks, dev lacks, preview has: preview wins over batch-b" fb-prev main 0 fetched:preview yes "running the check from preview"
+fb "target lacks, only batch-b has" fb-bb main 0 fetched:batch-b yes "running the check from batch-b"
+fb "batch-a as target lacks, dev has: dev wins over batch-b" fb-ba batch-a 0 fetched:dev yes "running the check from dev"
+fb "no protected ref has a copy (the checkout's copy never runs)" fb-none main 1 - yes "$none"
+fb "target branch cannot be fetched (absent on origin), no fallback" fb-nofetch main 1 - no "could not fetch refs/heads/main"
+fb "missing fallback branches are skipped (dev, preview absent)" fb-skip main 0 fetched:batch-b yes "running the check from batch-b"
+fb "chosen fallback copy (dev) is empty: refused, batch-b is not tried" fb-empty main 1 - yes
+fb "chosen fallback copy (dev) is over 1 MiB: refused" fb-big main 1 - yes
+fb "a fallback copy (dev) that exits 1 fails the job" fb-fail main 1 fetched:dev yes "running the check from dev"
+fb "target's own copy is empty: refused, no fallback" fb-tempty main 1 - no
+fb "a feature-branch target is refused even though dev has a copy" fb-feat feature/x 1 - no "is not batch-a, batch-b, dev, preview or main"
+
 # 9. (#187, owner decision 103a) Real Responder is an on-demand job on the
 #    protected runner; a synthetic stand-in runs in every pipeline.
 #    e2e:poisoner: manual, allow_failure, only in pipelines that reach the

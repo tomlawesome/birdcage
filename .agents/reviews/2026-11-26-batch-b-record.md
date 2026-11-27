@@ -8,4 +8,6 @@
 - Also in !205: the #260 smoke-journey fix, tests first.
 - batch-b already contains dev's tip; no catch-up needed.
 
-Audited-through: b484615cdee13107a6fee64ccfc50fb47b5f09f9
+- Intake fixes, 2026-11-27, after the first batch-b -> dev pipeline (!207): the e2e mail image's postfix pin (Alpine dropped 3.11.7), the lifecycle e2e step that still assumed every port was open (the #141 personas), and #262 (lint:fixture-scope could never be introduced; a hard-coded fallback to another protected ref, per a Fable ruling, tests first by a different agent, reviewed by a non-author).
+
+Audited-through: 93a13cdb5f867d3a943c4caff8cfe24d1fe99f6f
