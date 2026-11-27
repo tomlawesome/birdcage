@@ -2,7 +2,9 @@
 
 Design: [ADR-0017](../adr/0017-sign-in-door.md). Mock-up to port:
 `docs/design/concepts/round-18/direction-an-bars-all-screens.html` with
-`door.css`, `door.js`, `bars.js`. Server side: ADR-0016; routes are
+`door.css`, `door.js`, `bars.js`; the motion (issue #261) is
+`docs/design/concepts/round-22/direction-au-door-motion.html` at
+`?pulses=sparse`, with its `bars.js`, `door.js` and `motion.css`. Server side: ADR-0016; routes are
 gauntlet v0.4.2's (`docs/api/auth.yaml` in that module).
 
 Tests are written from this document alone, before the code.
@@ -81,12 +83,18 @@ All under `frontend/src/`.
 
 ### `door/Door.svelte`
 
-Props: `session: SessionState`, `onenter: (session: SessionState) => void`.
+Props: `session: SessionState`, `onenter: (session: SessionState) => void`,
+`leaving` (the app is opening the door onto the dashboard), `arrival`
+(`'close'` when the door comes back over the dashboard, otherwise
+`'cold'`) and `frozenAt` (the pixel gate's still frame).
 It shows the screen `doorFor(session)` names and moves between screens
 as below. It calls `onenter`, once, with the session it read, once the
 server says the account is signed in with nothing owed (re-read the
 session after every step that could finish sign-in). The password typed
 in this visit is dropped on returning to sign in and on entering.
+Every call on the cage goes through the object `startBars` returns;
+the forms reach it through `door/motion.ts` (`ask`, `answered`,
+`swap`), which also holds `isRefusal`.
 
 ### `door/bars.ts`
 
@@ -98,12 +106,23 @@ in this visit is dropped on returning to sign in and on entering.
   `barIndex === 1` (the bar next to an amber post) never more than 36
   towards the form (`side` is −1 left of the form, +1 right; towards the
   form means `v * side < 0`).
-- `startBars(canvas, opts?): () => void` — draws and animates; returns a
-  stop function. `opts.frozenAt` (seconds) runs the simulation that long
-  from seed 20261115 and draws one frame with no animation loop. Under
+- `startBars(canvas, opts?): Cage` — draws and animates, as round 22's
+  `bars.js` with the order of its random draws unchanged, so a frozen
+  frame is the mock-up's at the same `?t=` with `?pulses=sparse`.
+  `opts.frozenAt` (seconds) runs the simulation that long from seed
+  20261115 and draws one frame with no animation loop. Under
   `prefers-reduced-motion: reduce` it draws still bars and requests no
-  animation frame.
+  animation frame. The cage: `stop()`; `set(values)` and
+  `to(values, ms, ease?, delay?)` (a promise; at once when still or with
+  no 2D context) on the stage values `open`, `mid`, `side`, `glow`,
+  `grow`, `bead`, each 0 to 1; `growTime()` (ms); `ask(y)` (beads climb
+  the posts from `y`); `rest()`; `shock()` (nothing when still). The
+  dark is painted on the canvas (`side`, `mid`), so it parts with the
+  bars.
 - `CAUGHT_SHARE = 0.27`: the share of pulses that are caught.
+  `DOWN_SHARE = 0.3`: the share that run down. `pulseGap(a, b)` =
+  `GAP_MIN + a * b * GAP_SPAN` seconds between signals, `GAP_MIN = 0.7`,
+  `GAP_SPAN = 5.2`.
 
 ### `door/qr.ts`
 
@@ -124,9 +143,11 @@ The QR code comes from `qrcode-generator` (owner approval 29a,
 
 - On start it reads the session before any dashboard request. It shows
   the door unless `doorFor` is `'in'`; no dashboard route is requested
-  while the door is shown. When the door shows, the dashboard data of
-  the session before it is dropped, and a reply that left before the
-  door showed is not applied.
+  while the door is shown, except the first fetch made while the door
+  opens (Entering). When the door shows, a reply that left before it
+  showed is never applied, and the dashboard data of the session before
+  it is dropped: at once on a cold arrival or under reduced motion,
+  otherwise when the close has finished, 560 ms later on a timer.
 - A `401` from any dashboard request shows the door again (expired when
   the session says `resumable`, otherwise sign in), remembering the
   account name the tab had.
@@ -149,10 +170,13 @@ The QR code comes from `qrcode-generator` (owner approval 29a,
 
 ## Screens and what they do
 
-Text is exact. Buttons show `Please wait…` and are disabled while their
-request is in flight, and after a step that could finish sign-in until
+Text is exact. Buttons keep their words and are disabled, and their
+form has `aria-busy="true"`, while their request is in flight, and after a step that could finish sign-in until
 the session has been read again; a second submit in that time sends
 nothing. Links that switch mode or screen are disabled for the same time.
+A passkey button reads `Waiting…` while the browser's own passkey
+prompt is up. How the door moves while it waits, on a refusal and from
+one screen to the next is issue #261, sections 3 to 6.
 Decorative glyphs (the key glyphs, the `▸`) are `aria-hidden`.
 
 ### Sign in (`'signin'`)
@@ -302,9 +326,14 @@ as someone else`.
 
 ### Entering
 
-When sign-in completes the two halves of the bars slide apart over
-700 ms and the dashboard shows between them; under reduced motion the
-door is simply replaced.
+When sign-in completes the dashboard's first fetch starts at once. The
+door stays shut, beads still climbing, until that fetch has settled or
+1.5 s have passed, whichever is first; then the posts brighten, the
+form goes and the two halves part over 700 ms with the dashboard
+between them. The door carries `leaving` from the start of opening and
+is removed 810 ms later, on a timer. Signing out and a session expiring
+close the door back over the dashboard (issue #261, section 8). Under
+reduced motion the door is simply replaced.
 
 ## Tests
 
@@ -339,12 +368,15 @@ headers, body). In particular:
    session's name and role.
 10. `bars`: `seeded` repeats; `makeTrace` bounds and zeros; `clampOffset`
    limits including the neighbouring case (`barIndex` 2 is not limited to
-   36); reduced motion requests no animation frame.
+   36); reduced motion requests no animation frame; the cage's controls.
+11. Motion (issue #261): `door/Door.motion.svelte.test.ts` and
+   `App.motion.svelte.test.ts`, with a fake cage and fake time.
 
 Pixel gate: `npm run compare:door`, in the shape of
 `frontend/scripts/band-compare.mjs`, stage `porting`: sign in, first
 run, choose, prove, codes and session expired at a frozen moment against
-the mock-up at the same `?t=`, the mock-up's bottom-left links hidden.
+round 22's mock-up at `?pulses=sparse` and the same `?t=`, the
+mock-up's bottom links (`.proto`, `.tune`) hidden.
 
 Live: `frontend/e2e/smoke.mjs` reaches the dashboard through the screens
 in Firefox: first run with the setup code from the log, authenticator

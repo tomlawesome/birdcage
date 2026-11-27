@@ -9,6 +9,7 @@
   import { CeremonyError, getAssertion } from '../lib/webauthn'
   import Alert from './Alert.svelte'
   import { ENTER_APP_CODE, ENTER_RECOVERY_CODE, FAILED, INCORRECT_CODE, kindOf, statusOf, TOO_MANY, type Message } from './messages'
+  import { pressed, useMotion } from './motion'
 
   let {
     methods,
@@ -35,6 +36,7 @@
   let prompting = $state(false)
   let msg: Message | null = $state(null)
   let codeEl: HTMLInputElement | undefined = $state()
+  const motion = useMotion()
 
   const subtitle = $derived(
     mode === 'passkey'
@@ -63,9 +65,11 @@
   async function submitCode(e: Event) {
     e.preventDefault()
     if (busy || mode === 'passkey') return
+    const button = pressed(e)
     if (!code) return void (msg = { text: mode === 'recovery' ? ENTER_RECOVERY_CODE : ENTER_APP_CODE })
     busy = true
     msg = null
+    motion.ask(button)
     try {
       const reply = readLoginReply(await sendJSON('POST', '/api/auth/login/factor', { code }))
       if (reply.kind === 'account') await onaccount()
@@ -74,20 +78,26 @@
         mode = 'passkey'
         code = ''
       } else msg = { text: FAILED }
+      motion.answered()
     } catch (err) {
       if (statusOf(err) === 401 && kindOf(err) === 'invalid-credentials') {
         msg = { text: INCORRECT_CODE }
         code = ''
+        motion.answered(err, codeEl)
         await tick()
         codeEl?.focus()
-      } else refused(err)
+      } else {
+        motion.answered(err)
+        refused(err)
+      }
     } finally {
       busy = false
     }
   }
 
-  async function usePasskey() {
+  async function usePasskey(e: Event) {
     if (busy) return
+    const button = pressed(e)
     busy = true
     msg = null
     const [begin, finish] = prove ? ['/api/auth/login/prove/begin', '/api/auth/login/prove'] : ['/api/auth/login/factor/begin', '/api/auth/login/factor']
@@ -97,10 +107,14 @@
       prompting = true
       const assertion = await getAssertion(options).finally(() => (prompting = false))
       finishing = true
+      // The wait for the person is over; now the server is asked.
+      motion.ask(button)
       const reply = readLoginReply(await sendJSON('POST', finish, { assertion }))
       if (reply.kind === 'account') await onaccount()
       else msg = { text: FAILED }
+      motion.answered()
     } catch (err) {
+      motion.answered(err)
       // A cancelled prompt, or a refused or dead ceremony at the finish:
       // the next press begins a fresh one. A pending login that has gone
       // says so at begin, and that is the timed-out case.
@@ -112,13 +126,13 @@
   }
 </script>
 
-<form class="f-code" novalidate onsubmit={submitCode}>
+<form class="f-code" novalidate aria-busy={busy && !prompting} onsubmit={submitCode}>
   <h1>{mode === 'passkey' ? 'Use your passkey' : 'Enter your code'}</h1>
   <p class="subtitle">{subtitle}</p>
   {#if mode === 'passkey'}
     <Alert {msg} />
     <button type="button" class="submit" disabled={busy} onclick={usePasskey}
-      >{prompting ? 'Waiting…' : busy ? 'Please wait…' : 'Use your passkey'}</button
+      >{prompting ? 'Waiting…' : 'Use your passkey'}</button
     >
   {:else}
     <label
@@ -133,7 +147,7 @@
       /></label
     >
     <Alert {msg} />
-    <button class="submit" disabled={busy}>{busy ? 'Please wait…' : 'Continue'}</button>
+    <button class="submit" disabled={busy}>Continue</button>
   {/if}
   {#if !prove}
     {#if mode !== 'passkey' && hasPasskey}

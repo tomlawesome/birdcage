@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { CAUGHT_SHARE, clampOffset, makeTrace, seeded, startBars } from './bars'
+import { CAUGHT_SHARE, clampOffset, DOWN_SHARE, GAP_MIN, GAP_SPAN, makeTrace, pulseGap, seeded, startBars } from './bars'
 
 describe('seeded', () => {
   it('repeats for the same seed', () => {
@@ -90,8 +90,52 @@ describe('CAUGHT_SHARE', () => {
   it('is 0.27', () => expect(CAUGHT_SHARE).toBe(0.27))
 })
 
+describe('signal timing (issue #261, section 1)', () => {
+  it('GAP_MIN is 0.7 and GAP_SPAN is 5.2', () => {
+    expect(GAP_MIN).toBe(0.7)
+    expect(GAP_SPAN).toBe(5.2)
+  })
+  it('the shortest wait is 0.7 s and the longest 5.9 s', () => {
+    expect(pulseGap(0, 0)).toBe(0.7)
+    expect(pulseGap(1, 1)).toBe(5.9)
+  })
+  it('is GAP_MIN + a * b * GAP_SPAN', () => {
+    expect(pulseGap(0.5, 0.5)).toBeCloseTo(GAP_MIN + 0.25 * GAP_SPAN, 10)
+    expect(pulseGap(1, 0)).toBeCloseTo(0.7, 10)
+    expect(pulseGap(0.2, 0.9)).toBeCloseTo(0.7 + 0.18 * 5.2, 10)
+  })
+  it('is never under 0.7 for any draws', () => {
+    const r = seeded(99)
+    for (let i = 0; i < 2000; i++) expect(pulseGap(r(), r())).toBeGreaterThanOrEqual(0.7)
+    for (const a of [0, 0.001, 0.5, 0.999]) for (const b of [0, 0.001, 0.5, 0.999]) expect(pulseGap(a, b)).toBeGreaterThanOrEqual(0.7)
+  })
+  it('averages 2.0 s over a grid of draws', () => {
+    const n = 200
+    let sum = 0
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) sum += pulseGap((i + 0.5) / n, (j + 0.5) / n)
+    expect(sum / (n * n)).toBeCloseTo(2.0, 1)
+  })
+})
+
+describe('DOWN_SHARE', () => {
+  it('is 0.3', () => expect(DOWN_SHARE).toBe(0.3))
+})
+
+const CONTROLS = ['stop', 'set', 'to', 'growTime', 'ask', 'rest', 'shock'] as const
+
+// Settled-or-not without touching a clock: a promise that is already
+// resolved wins this race against a chain of ten microtask hops.
+async function resolvesAtOnce(p: Promise<unknown>) {
+  let hops: Promise<unknown> = Promise.resolve()
+  for (let i = 0; i < 10; i++) hops = hops.then(() => undefined)
+  return Promise.race([p.then(() => true), hops.then(() => false)])
+}
+
 describe('startBars', () => {
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
 
   function motion(reduced: boolean) {
     vi.stubGlobal(
@@ -99,15 +143,26 @@ describe('startBars', () => {
       vi.fn((q: string) => ({ matches: reduced && q.includes('reduce'), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false })),
     )
   }
+  const noContext = () => {
+    const c = document.createElement('canvas')
+    c.getContext = (() => null) as unknown as HTMLCanvasElement['getContext']
+    return c
+  }
 
-  it('under reduced motion requests no animation frame, and returns a stop function', () => {
+  it('returns the cage: stop, set, to, growTime, ask, rest and shock, each a function', () => {
+    motion(true)
+    const cage = startBars(document.createElement('canvas'))
+    for (const name of CONTROLS) expect(typeof cage[name], name).toBe('function')
+    cage.stop()
+  })
+
+  it('under reduced motion requests no animation frame', () => {
     motion(true)
     const raf = vi.fn(() => 1)
     vi.stubGlobal('requestAnimationFrame', raf)
-    const stop = startBars(document.createElement('canvas'))
+    const cage = startBars(document.createElement('canvas'))
     expect(raf).not.toHaveBeenCalled()
-    expect(typeof stop).toBe('function')
-    stop()
+    cage.stop()
     expect(raf).not.toHaveBeenCalled()
   })
 
@@ -115,9 +170,9 @@ describe('startBars', () => {
     motion(false)
     const raf = vi.fn(() => 1)
     vi.stubGlobal('requestAnimationFrame', raf)
-    const stop = startBars(document.createElement('canvas'), { frozenAt: 3 })
+    const cage = startBars(document.createElement('canvas'), { frozenAt: 3 })
     expect(raf).not.toHaveBeenCalled()
-    stop()
+    cage.stop()
   })
 
   it('with motion allowed and no frozenAt it does animate (neighbouring case)', () => {
@@ -125,8 +180,91 @@ describe('startBars', () => {
     const raf = vi.fn(() => 1)
     vi.stubGlobal('requestAnimationFrame', raf)
     vi.stubGlobal('cancelAnimationFrame', vi.fn())
-    const stop = startBars(document.createElement('canvas'))
+    const cage = startBars(document.createElement('canvas'))
     expect(raf).toHaveBeenCalled()
-    stop()
+    cage.stop()
+  })
+
+  it('to returns a promise', () => {
+    motion(true)
+    const cage = startBars(document.createElement('canvas'))
+    expect(cage.to({ open: 1 }, 700)).toBeInstanceOf(Promise)
+    cage.stop()
+  })
+
+  it('under reduced motion to resolves at once, with no timer or frame advanced', async () => {
+    motion(true)
+    vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+    const cage = startBars(document.createElement('canvas'))
+    expect(await resolvesAtOnce(cage.to({ open: 1, glow: 1 }, 700))).toBe(true)
+    expect(await resolvesAtOnce(cage.to({ grow: 1 }, cage.growTime(), undefined, 200))).toBe(true)
+    cage.stop()
+  })
+
+  it('a frozen moment is still too: to resolves at once', async () => {
+    motion(false)
+    vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+    const cage = startBars(document.createElement('canvas'), { frozenAt: 3 })
+    expect(await resolvesAtOnce(cage.to({ open: 1 }, 700))).toBe(true)
+    cage.stop()
+  })
+
+  it('growTime is a number of milliseconds', () => {
+    motion(true)
+    const cage = startBars(document.createElement('canvas'))
+    expect(typeof cage.growTime()).toBe('number')
+    expect(cage.growTime()).toBeGreaterThan(0)
+    cage.stop()
+  })
+
+  it('a canvas with no 2D context still returns the cage; nothing throws and to resolves at once', async () => {
+    for (const reduced of [true, false]) {
+      motion(reduced)
+      vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+      vi.stubGlobal('cancelAnimationFrame', vi.fn())
+      const cage = startBars(noContext())
+      for (const name of CONTROLS) expect(typeof cage[name], name).toBe('function')
+      expect(() => {
+        cage.set({ open: 0.5, mid: 0.5, side: 0.5, glow: 0.5, grow: 0.5, bead: 0.5 })
+        cage.ask(120)
+        cage.rest()
+        cage.ask(120)
+        cage.shock()
+        cage.growTime()
+      }).not.toThrow()
+      expect(await resolvesAtOnce(cage.to({ open: 1 }, 700))).toBe(true)
+      expect(() => cage.stop()).not.toThrow()
+    }
+  })
+
+  it('every control can be called under reduced motion without throwing', () => {
+    motion(true)
+    const cage = startBars(document.createElement('canvas'))
+    expect(() => {
+      cage.set({ open: 1, grow: 0 })
+      cage.ask(100)
+      cage.rest()
+      cage.shock()
+      cage.stop()
+    }).not.toThrow()
+  })
+
+  it('after stop() no further animation frame is requested, even for a frame already queued', () => {
+    motion(false)
+    let frames: FrameRequestCallback[] = []
+    let requested = 0
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => (frames.push(f), ++requested))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    const cage = startBars(document.createElement('canvas'))
+    const first = frames.pop()!
+    first(performance.now() + 50)
+    expect(requested).toBeGreaterThan(1)
+    const queued = frames.pop()!
+    cage.stop()
+    const before = requested
+    queued(performance.now() + 100)
+    expect(requested).toBe(before)
   })
 })
