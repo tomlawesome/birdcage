@@ -3,7 +3,7 @@
 // 1.6 x 14 ticks, a tick past the brink clamped to it, hatch and
 // "the cage goes up" only when the range starts before enrolment, and never
 // an empty picture for a listed address.
-import { cleanup, render, screen, waitFor } from '@testing-library/svelte'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.svelte'
 import night from './dev/fixtures/night.json'
@@ -88,11 +88,12 @@ describe('the when picture', () => {
     // Round-20 scene 2: 90 d range, cage enrolled 12 Aug.
     const canaries = night.canaries.canaries.map((c) => ({ ...c, created_at: '2026-08-12T14:00:00Z' }))
     stubApi({ visitors: [{ ...REPEAT, first_at: '2026-08-12T14:02:00Z', last_at: '2026-08-18T05:37:00Z' }], next_before: null })
-    vi.stubGlobal('fetch', ((orig) => (url: string, i?: RequestInit) => (url.startsWith('/api/canaries') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ canaries }) }) : orig(url, i)))(globalThis.fetch as never))
+    const orig = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<unknown>
+    vi.stubGlobal('fetch', (url: string, i?: RequestInit) => (url.startsWith('/api/canaries') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ canaries }) }) : orig(url, i)))
     location.hash = '#/visitors'
     render(App)
     await waitFor(() => expect(entries().length).toBe(1))
-    await (await import('@testing-library/svelte')).fireEvent.click(screen.getByRole('button', { name: '90 d' }))
+    await fireEvent.click(screen.getByRole('button', { name: '90 d' }))
     await waitFor(() => expect(squash(document.body.textContent)).toMatch(/the cage goes up · wed 12 aug/i))
     const svg = screen.getByRole('main', { name: 'visitors' }).querySelector('svg')!
     expect(svg.querySelector('pattern')).toBeTruthy()

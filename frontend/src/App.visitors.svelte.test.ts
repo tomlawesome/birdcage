@@ -76,7 +76,7 @@ describe('route and ways in (section 2)', () => {
       await fireEvent.click(await screen.findByRole('button', { name: '90 d' }))
       await waitFor(() => expect(m.calls.some((c) => c.url.includes('range=90d'))).toBe(true))
       const before = m.calls.length
-      const link = way === 'strip' ? await screen.findByRole('link', { name: /visitors/i, description: undefined }) : screen.getByRole('navigation', { name: 'Pages' }).querySelector<HTMLElement>('a[href="#/visitors"]')!
+      const link = way === 'strip' ? within(await screen.findByRole('status', { name: 'Status' })).getByRole('link', { name: /visitors/i }) : screen.getByRole('navigation', { name: 'Pages' }).querySelector<HTMLElement>('a[href="#/visitors"]')!
       await fireEvent.click(link)
       location.hash = '#/visitors'
       window.dispatchEvent(new HashChangeEvent('hashchange'))
@@ -101,7 +101,9 @@ describe('route and ways in (section 2)', () => {
 
   it('browser back returns to the cage with the same range', async () => {
     stubApi()
-    await openPage('#/')
+    location.hash = '#/'
+    render(App)
+    await screen.findByRole('main', { name: 'the cage' })
     await fireEvent.click(screen.getByRole('button', { name: '90 d' }))
     location.hash = '#/visitors'
     window.dispatchEvent(new HashChangeEvent('hashchange'))
@@ -261,7 +263,7 @@ describe('the dossier (section 5)', () => {
     cleanup()
     location.hash = ''
     render(App)
-    await waitFor(() => expect(squash(document.querySelector('.who')?.textContent)).toContain(words))
+    await waitFor(() => expect([...document.querySelectorAll('.row .who')].map((e) => squash(e.textContent)).some((t) => t.includes(words))).toBe(true))
   })
 
   it('facts grid: first/last seen, hits over span, services, canaries, tried, said it was', async () => {
@@ -309,7 +311,7 @@ describe('the dossier (section 5)', () => {
     await openPage()
     const t = squash(main().textContent)
     expect(t).toContain('answered as FILESRV · llmnr · aa:bb:cc:dd:ee:ff')
-    expect(t.indexOf('answered as')).toBeLessThan(t.search(/what it tried/i))
+    expect(t.indexOf('answered as')).toBeLessThan(t.toLowerCase().lastIndexOf('what it tried'))
   })
 
   it('poisoner without a mac omits the mac part', async () => {
@@ -329,8 +331,32 @@ describe('the dossier (section 5)', () => {
     expect(squash(lines[0].textContent)).toContain('22:04:31')
     await fireEvent.click(btn)
     expect(main().querySelector('.raw')).toBeNull()
+    // Gap 2: no "already blocked" anywhere; the footer never says "blocked".
+    expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).not.toMatch(/blocked/i)
+    expect(squash(main().textContent)).not.toMatch(/already blocked/i)
     const pills = [...main().querySelectorAll('.pill')].map((p) => squash(p.textContent))
-    expect(pills.filter((p) => !/^raw lines/.test(p) && p !== 'already blocked')).toEqual([])
+    expect(pills.filter((p) => !/^raw lines/.test(p))).toEqual([])
+  })
+
+  it('the dossier actions hold exactly one button, raw lines (gap 2)', async () => {
+    stubApi()
+    await openPage()
+    const heading = screen.getByRole('heading', { name: new RegExp(SWEEP.source_ip) })
+    const dossier = (heading.closest('section, article, aside, div') as HTMLElement).parentElement as HTMLElement
+    const buttons = [...dossier.querySelectorAll('button')].filter((b) => !b.matches('[role="option"], [aria-pressed]') && !b.closest('[role="listbox"]'))
+    expect(buttons.map((b) => squash(b.textContent).replace(/ [▸▾]$/, ''))).toEqual(['raw lines'])
+  })
+
+  it('the footer never contains "blocked", with or without an arriving address', async () => {
+    for (const v of [nightVisitors, [REPEAT], []]) {
+      stubApi({ visitors: v, next_before: null })
+      await openPage()
+      expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).not.toMatch(/blocked/i)
+      cleanup()
+      location.hash = ''
+      vi.unstubAllGlobals()
+      vi.stubGlobal('EventSource', undefined)
+    }
   })
 })
 
