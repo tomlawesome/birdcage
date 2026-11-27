@@ -1538,7 +1538,7 @@ build:isolated-images:
 # digest). On demand only, on the ordinary lane: .dind's pinned docker cli
 # plus bash, curl, python3 and PyYAML (the scope check's interpreter, so the
 # pre-build script installs nothing), and .dind_service's pinned dind image,
-# mirrored. Each is pushed under a base-<pipeline> tag, outside the cleanup
+# mirrored. Each is pushed under a sha-<commit> tag (scripts/image-tag-policy.sh), outside the cleanup
 # policy's ci-.* sweep, so a pinned digest is never collected. Nothing here
 # is trusted until the owner writes the printed digests into .dind_isolated
 # and the runner's allowed_images/allowed_services and approves the new scope
@@ -1564,9 +1564,9 @@ build:isolated-base:
       set -eu
       echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
       : > isolated-base.env
-      # push_base <name> <key>: push isolated-<name>:local as base-<pipeline>, record its digest
+      # push_base <name> <key>: push isolated-<name>:local as sha-<commit>, record its digest
       push_base() {
-        tag="$CI_REGISTRY_IMAGE/isolated/$1:base-$CI_PIPELINE_ID"
+        tag="$CI_REGISTRY_IMAGE/isolated/$1:sha-$CI_COMMIT_SHA"
         docker tag "isolated-$1:local" "$tag"
         digest="$(scripts/publish-image.sh "$tag" "$(docker image inspect --format '{{.Id}}' "isolated-$1:local")")"
         echo "$2=$digest" | tee -a isolated-base.env

@@ -120,7 +120,7 @@ pipeline must control nothing the check runs on. `build:isolated-base`
 (manual, ordinary lane, not fingerprinted, since its output is untrusted until
 pinned) builds a candidate: `.dind`'s pinned docker cli plus bash, curl,
 python3 and PyYAML, and a mirror of `.dind_service`'s pinned dind image. It
-pushes both under `base-<pipeline>` tags (outside the cleanup policy's `ci-.*`
+pushes both under `sha-<commit>` tags (outside the cleanup policy's `ci-.*`
 sweep, so a pinned digest is never collected) and prints
 `ISOLATED_CLI_DIGEST=` and `ISOLATED_DIND_DIGEST=` (also kept as the
 `isolated-base.env` artifact for 30 days). To promote a candidate:
@@ -135,7 +135,7 @@ sweep, so a pinned digest is never collected) and prints
 3. if the pre-build script changed, the owner copies it to `/opt/scope-check`
    again.
 
-Superseded `base-*` tags are deleted by hand once a new pin lands.
+Superseded `sha-*` tags under `isolated/cli` and `isolated/dind` are deleted by hand once a new pin lands.
 
 Two runner-side proofs run on every job:
 
