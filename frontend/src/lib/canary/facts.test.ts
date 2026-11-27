@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { sceneInput } from './fixtures'
 import { factRows, upgradeCommandCLI } from './facts'
 
-const rows = (scene: Parameters<typeof sceneInput>[0]) =>
-  Object.fromEntries(factRows(sceneInput(scene)).map((r) => [r.label, r.value]))
+// #141: the fixtures predate the persona; a canary enrolled without one is nas.
+const rows = (scene: Parameters<typeof sceneInput>[0]) => {
+  const input = sceneInput(scene)
+  ;(input.page.facts as unknown as Record<string, unknown>).persona ??= 'nas'
+  return Object.fromEntries(factRows(input).map((r) => [r.label, r.value]))
+}
 
 describe('factRows', () => {
   it('names what birdcage knows about the canary', () => {
     expect(rows('quiet')).toEqual({
       kind: 'honeypot',
+      persona: 'nas',
       lane: 'iot',
       address: '198.51.100.9',
       listening: 'telnet 23 · ssh 22 · smb 445',

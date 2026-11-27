@@ -1,0 +1,5 @@
+{"total_size": 3, "start": 0, "entries": [
+{"source_package_name": "vsftpd", "source_package_version": "3.0.5-0ubuntu3", "pocket": "Release", "status": "Published", "distro_series_link": "https://api.launchpad.net/devel/ubuntu/noble"},
+{"source_package_name": "vsftpd", "source_package_version": "3.0.5-0ubuntu3", "pocket": "Updates", "status": "Superseded", "distro_series_link": "https://api.launchpad.net/devel/ubuntu/noble"},
+{"source_package_name": "vsftpd", "source_package_version": "3.0.5-0ubuntu3", "pocket": "Updates", "status": "Published", "distro_series_link": "https://api.launchpad.net/devel/ubuntu/noble"}
+]}

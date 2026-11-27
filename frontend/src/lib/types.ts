@@ -138,6 +138,8 @@ export interface Canary {
    * not in maintenance. A flag over the state, never a replacement for
    * it: `status` keeps saying what is true. */
   maintenance_until?: string | null
+  /** #141: the lure persona (nas or server). */
+  persona?: string
   lane: Lane
   ports: string
   status: CanaryStatus
@@ -413,6 +415,8 @@ export interface HistoryResponse {
  * one. */
 interface CanaryFacts {
   kind: string
+  /** #141: the lure persona chosen at enrol (nas or server). */
+  persona?: string
   lane: string
   ports: string
   /** The peer address the canary's heartbeats arrive from, absent until

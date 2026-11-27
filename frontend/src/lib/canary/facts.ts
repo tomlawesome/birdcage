@@ -53,6 +53,7 @@ export function factRows(input: CanaryPageInput): FactRow[] {
   const facts = input.page.facts
   const now = Date.parse(input.trace.now)
   const rows: FactRow[] = [{ label: 'kind', value: facts.kind }]
+  if (facts.persona) rows.push({ label: 'persona', value: facts.persona })
 
   rows.push({ label: 'lane', value: canary.lane, accent: true })
   if (facts.address) rows.push({ label: 'address', value: facts.address })

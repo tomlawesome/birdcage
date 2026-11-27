@@ -40,23 +40,10 @@ describe('the chrome (#36)', () => {
     expect(screen.getByRole('button', { name: '14 d' }).getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('renders the sideways deck with its four views', async () => {
+  it('has no deck or tab row, and keeps the info button', async () => {
     render(App)
-    const deck = await screen.findByRole('navigation', { name: 'Views' })
-    const items = ['THE TRACE', 'VISITORS', 'AUDIT LOG', 'SETTINGS']
-    for (const item of items) {
-      expect(screen.getByRole('button', { name: item })).toBeTruthy()
-    }
-    expect(deck.querySelectorAll('button')).toHaveLength(items.length)
-    expect(screen.getByRole('button', { name: 'THE TRACE' }).getAttribute('aria-current')).toBe('true')
-  })
-
-  it('renders the three tabs and the info button', async () => {
-    render(App)
-    expect(await screen.findByRole('navigation', { name: 'Sections' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'the cage' }).getAttribute('aria-current')).toBe('true')
-    expect(screen.getByRole('button', { name: 'visitors' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'audit log' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'About birdcage' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'About birdcage' })).toBeTruthy()
+    expect(screen.queryByRole('navigation', { name: 'Views' })).toBeNull()
+    expect(screen.queryByRole('navigation', { name: 'Sections' })).toBeNull()
   })
 })

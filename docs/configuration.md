@@ -146,6 +146,18 @@ chmod 0600 /var/lib/birdcage/ca/ca-key.pem
 chmod 0644 /var/lib/birdcage/ca/ca.pem
 ```
 
+### Rolling back after an upgrade
+
+Birdcage's sign-in library (gauntlet, v0.4.7 in this release) rewrites the accounts document
+from version 10 to version 11 on the first save after the upgrade (any
+sign-in). Older builds refuse version 11. **After this upgrade, going back
+to an earlier birdcage image locks every account out unless the accounts
+document from before the upgrade is restored.** The accounts document is the
+`accounts` row of the `auth_documents` table in the database (`BIRDCAGE_DB_PATH`
+for SQLite, or the `DATABASE_URL` database for Postgres). Back the database up
+before upgrading; to roll back, restore that backup (or that row) as well as
+running the earlier image.
+
 ### Sign-in accounts after a restore
 
 The accounts live in the database's `auth_documents` table, sealed under

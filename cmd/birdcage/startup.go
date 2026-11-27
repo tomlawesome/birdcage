@@ -86,6 +86,16 @@ func runSubcommand(args []string, stdout io.Writer) (handled bool, exitCode int)
 		return true, 0
 	}
 
+	// `birdcage persona render ...` (#141, ADR-0019) prints a lure persona's
+	// OpenCanary conf on stdout and exits.
+	if len(args) > 1 && args[1] == "persona" {
+		if err := runPersona(args[2:], stdout); err != nil {
+			logging.New("persona").Error(err.Error())
+			return true, 1
+		}
+		return true, 0
+	}
+
 	agentLog := logging.New("agent")
 	settingsLog := logging.New("settings")
 

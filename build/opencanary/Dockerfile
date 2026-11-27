@@ -62,6 +62,25 @@
 # every wheel and sdist, so a swapped artefact on PyPI fails the build --
 # unchanged from before this split (same file, same pins, same licence
 # gate: scripts/licence-check-python.sh).
+# The GPL source of the OpenMediaVault commit the nas persona's login page comes
+# from (#141, owner 94a) is fetched in its own stage by
+# scripts/fetch-omv-source.sh: GitHub's archive of that exact commit, pinned by
+# sha256 (the bytes are the same from codeload.github.com and from
+# github.com/.../archive/<sha>.tar.gz). The build fails on any other bytes, so
+# if GitHub ever changes how it makes the archive the build stops rather than
+# ships something unchecked. No git here (scripts/go-fetch-guard.py). The
+# archive and its .sha256 are copied into the final image's
+# /usr/share/doc/omv-login-ui/ below.
+FROM python:3.13-slim-trixie AS omv-source
+ARG OMV_SOURCE_SHA256=87f55e088845d350ba0aa180761faa91caf116db659bd24199927022732a7534
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bash curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/fetch-omv-source.sh /tmp/fetch-omv-source.sh
+RUN bash /tmp/fetch-omv-source.sh --out /omv-source \
+      --url https://github.com/openmediavault/openmediavault/archive/a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz \
+      --sha256 "$OMV_SOURCE_SHA256"
+
 FROM python:3.13-slim-trixie AS honeypot
 COPY build/opencanary/requirements.txt /tmp/requirements.txt
 # --no-deps: the lock is the full resolved closure (uv pip compile above),
@@ -71,6 +90,42 @@ COPY build/opencanary/requirements.txt /tmp/requirements.txt
 # pip resolve that declared dependency and fail on its absence from the
 # lock (#101).
 RUN pip install --no-cache-dir --require-hashes --no-deps --target /opt/opencanary -r /tmp/requirements.txt
+# The personas' http skins (ADR-0019, #141): each is a copy of OpenCanary's
+# basicLogin skin with the files in build/opencanary/skins/<name>/ laid over
+# it -- the stock Apache2 Ubuntu default page and its 404 for the server
+# persona (apacheDefault), and for the nas persona (nginxDefault) nginx's 404
+# plus OpenMediaVault 8's own login page (owner decision 92b), taken from the
+# openmediavault 8.7.1-1 package by sha256 (the build fails on any other
+# bytes; nothing from the package is committed). Provenance and licences are
+# in each skin's NOTICE and, for the OMV page, the image's
+# /usr/share/doc/omv-login-ui/.
+# patch_http.py makes OpenCanary read the error pages without turning nginx's
+# CRLFs into LFs, fills [[HOST]] in Apache's 404, answers GET / with the
+# index page, and serves the skin's headers.json and rpc.php login error, which
+# it also logs (a JSON login is an http login attempt, anything else a visit).
+ARG OMV_DEB_SHA256=50b4c8dd88eedf1cd9048251d0ef9cf9868733a6e6104480d8b0e50de318d57d
+COPY build/opencanary/fetch-omv-ui.sh /tmp/fetch-omv-ui.sh
+RUN /tmp/fetch-omv-ui.sh --sha256 "$OMV_DEB_SHA256" --out /tmp/omv
+COPY build/opencanary/patch_http.py /tmp/patch_http.py
+COPY build/opencanary/skins /tmp/skins
+RUN python /tmp/patch_http.py /opt/opencanary/opencanary/modules/http.py \
+    && skins=/opt/opencanary/opencanary/modules/data/http/skin \
+    && for name in apacheDefault nginxDefault; do \
+         cp -r "$skins/basicLogin" "$skins/$name" \
+         && cp /tmp/skins/$name/*.html /tmp/skins/$name/body-limit.txt "$skins/$name/"; \
+       done \
+    && cp /tmp/skins/nginxDefault/*.json "$skins/nginxDefault/" \
+    && nas="$skins/nginxDefault" \
+    && mkdir -p "$nas/static/assets/i18n" \
+    && cp -r /tmp/omv/ui/. "$nas/static/" \
+    && mv "$nas/static/index.html" "$nas/index.html" \
+    && printf '[]' > "$nas/static/assets/route-config.json" \
+    && printf '{}' > "$nas/static/assets/i18n/en_GB.json" \
+    && mkdir -p /usr/share/doc/omv-login-ui \
+    && cp /tmp/omv/licences/copyright /tmp/omv/licences/3rdpartylicenses.txt /usr/share/doc/omv-login-ui/ \
+    && cp /usr/share/common-licenses/GPL-3 /usr/share/doc/omv-login-ui/GPL-3.txt \
+    && cp /usr/share/common-licenses/OFL-1.1 /usr/share/doc/omv-login-ui/OFL-1.1.txt \
+    && cp /tmp/skins/nginxDefault/NOTICE /usr/share/doc/omv-login-ui/NOTICE
 # Directories the runtime user must own, made here because distroless has
 # no mkdir: this image's own log (mounted from the mockingbird-log
 # volume the agent also mounts, read-only, on its side) and /var/tmp,
@@ -95,6 +150,8 @@ COPY --from=honeypot /opt/opencanary /opt/opencanary
 COPY --from=honeypot --chown=65532:65532 /var/log/opencanary /var/log/opencanary
 COPY --from=honeypot --chown=65532:65532 /var/tmp /var/tmp
 COPY --from=honeypot /etc/image-version /etc/image-version
+COPY --from=honeypot /usr/share/doc/omv-login-ui /usr/share/doc/omv-login-ui
+COPY --from=omv-source /omv-source/openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz /omv-source/openmediavault-a627dac7ad3a6f0240403755f0f7ed9d3968af90.tar.gz.sha256 /usr/share/doc/omv-login-ui/
 COPY build/opencanary/opencanary.conf /etc/opencanaryd/opencanary.conf
 COPY build/opencanary/entrypoint.py /opt/opencanary/bin/entrypoint.py
 # 65532 (distroless's nonroot), not 1000 as the birdcage image uses: this
@@ -118,11 +175,14 @@ ENV PYTHONPATH=/opt/opencanary \
     MOCKINGBIRD_LOG_PATH=/var/log/opencanary/opencanary.log \
     MOCKINGBIRD_LISTEN=127.0.0.1:9919
 VOLUME ["/var/log/opencanary"]
+# The union of the personas' OpenCanary ports (build/opencanary/personas/:
+# nas serves 21, 22 and 80; server adds redis on 6379). Telnet, mysql,
+# mssql, rdp, sip and tftp are off in every persona until Shrike (ADR-0019).
 # The services opencanary.conf enables by default. Unlike before this
 # split, nothing here belongs to the agent's own roads: 137, 161, 5353
 # and 5355/udp (the snmp and poisoner roads, #88/#86) are Go code
 # listening in the agent's own container, not an OpenCanary module, and
 # stay documented on build/mockingbird/Dockerfile instead.
-EXPOSE 21/tcp 22/tcp 23/tcp 69/udp 80/tcp 1433/tcp 3306/tcp 3389/tcp 5060/udp 6379/tcp
+EXPOSE 21/tcp 22/tcp 80/tcp 6379/tcp
 ENTRYPOINT ["/usr/bin/python3", "/opt/opencanary/bin/entrypoint.py"]
 CMD ["-noy", "/opt/opencanary/bin/opencanary.tac", "--pidfile="]

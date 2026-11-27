@@ -85,7 +85,7 @@ describe('App and the door', () => {
     await waitFor(() => expect(server.calls.some((c) => c.path.startsWith('/api/canaries'))).toBe(true))
     expect(screen.queryByPlaceholderText('account')).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Session expired' })).toBeNull()
-    expect(screen.getByRole('navigation', { name: 'Sections' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'About birdcage' })).toBeTruthy()
   })
 
   it("the name chip shows the session's username and role", async () => {

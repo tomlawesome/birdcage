@@ -8,6 +8,23 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Honeypot canaries now show a lure persona (`nas` or `server`) with its own
+  hostname and address in their banners. Telnet, mysql, mssql, rdp, sip and
+  tftp lures are closed in every persona, so those alerts no longer arrive
+  (ADR-0019, #141).
+- `birdcage agent enrol` for a honeypot now requires `--address`, for example
+  `--address 192.0.2.10`.
+- `birdcage agent upgrade-command` refuses for a canary enrolled before
+  personas unless given `--hostname` and `--address`.
+- Upgrading rewrites the sign-in accounts document to a newer version on the
+  first sign-in. Going back to an earlier image afterwards locks every
+  account out unless the accounts document from before the upgrade (the
+  `accounts` row of the `auth_documents` table in the database) is restored;
+  back the database up first. See "Rolling back after an upgrade" in
+  `docs/configuration.md`.
+- A dashboard left open and untouched now signs itself out after the idle
+  limit: its own background refreshes and event-stream reconnects no longer
+  count as activity (#190).
 - The dashboard no longer shows the self-test and maintenance buttons (#228).
 
 ### Fixed
