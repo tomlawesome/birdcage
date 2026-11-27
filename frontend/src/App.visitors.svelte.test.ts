@@ -239,6 +239,18 @@ describe('the list (section 4)', () => {
     expect(screen.queryByRole('button', { name: /older ▸/ })).toBeNull()
   })
 
+  it('after "older ▸" the group line, hero and footer all count every loaded address', async () => {
+    const page1 = Array.from({ length: 3 }, (_, i) => mk(10 + i, { last_at: `2026-09-12T1${i}:00:00Z` }))
+    const page2 = [mk(20, { last_at: '2026-09-11T09:00:00Z' }), mk(21, { last_at: '2026-09-11T08:00:00Z' })]
+    stubApi((u) => (u.searchParams.get('before') ? { visitors: page2, next_before: null } : { visitors: page1, next_before: page1[2].last_at }))
+    await openPage()
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(5))
+    expect(squash(main().textContent)).toMatch(/5 addresses · newest first/)
+    expect(squash(main().textContent)).toMatch(/Five addresses in (a fortnight|fourteen days)/i)
+    expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).toMatch(/5 addresses in/)
+  })
+
   it('no "older ▸" when next_before is null', async () => {
     stubApi()
     await openPage()

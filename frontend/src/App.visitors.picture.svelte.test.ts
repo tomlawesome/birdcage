@@ -27,7 +27,9 @@ async function open() {
   return svg
 }
 const ticks = (svg: SVGSVGElement) => [...svg.querySelectorAll('rect')].filter((r) => r.getAttribute('width') === '1.6' && r.getAttribute('height') === '14')
-const vbWidth = (svg: SVGSVGElement) => Number(svg.getAttribute('viewBox')!.split(/\s+/)[2])
+// The viewBox starts at the label gutter (negative x), so the brink is the
+// right edge of the lanes, read from the brink line itself, not the viewBox width.
+const brinkX = (svg: SVGSVGElement) => Number(svg.querySelector('line.brink')!.getAttribute('x1'))
 
 describe('the when picture', () => {
   it('four lanes labelled canary-<id>, and a text alternative with first, last and hits', async () => {
@@ -74,14 +76,16 @@ describe('the when picture', () => {
     const svg = await open()
     const ts = ticks(svg)
     expect(ts.length).toBeGreaterThan(0)
-    for (const t of ts) expect(Number(t.getAttribute('x')) + 1.6).toBeLessThanOrEqual(vbWidth(svg) + 0.001)
+    for (const t of ts) expect(Number(t.getAttribute('x')) + 1.6).toBeLessThanOrEqual(brinkX(svg) + 0.001)
   })
 
   it('a hit stamped after "now" is clamped, not drawn outside the picture', async () => {
     const v: Visitor = { ...REPEAT, last_at: '2026-09-12T22:30:00Z', first_at: '2026-09-12T22:30:00Z', hits: 1, canaries: [{ id: 'canary-lan', hits: 1 }] }
     stubApi({ visitors: [v], next_before: null }, emptyTrace)
     const svg = await open()
-    for (const t of ticks(svg)) expect(Number(t.getAttribute('x'))).toBeLessThanOrEqual(vbWidth(svg))
+    const ts = ticks(svg)
+    expect(ts.length).toBeGreaterThan(0)
+    for (const t of ts) expect(Number(t.getAttribute('x')) + 1.6).toBeLessThanOrEqual(brinkX(svg) + 0.001)
   })
 
   it('range starting before enrolment: hatch and "the cage goes up · <ddd d mon>"', async () => {
@@ -104,5 +108,29 @@ describe('the when picture', () => {
     const svg = await open()
     expect(squash(svg.textContent)).not.toMatch(/the cage goes up/i)
     expect(svg.querySelector('pattern')).toBeNull()
+  })
+  async function openEnrolled(enrolledAt: string) {
+    const canaries = night.canaries.canaries.map((c) => ({ ...c, enrolled_at: enrolledAt }))
+    stubApi()
+    const orig = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<unknown>
+    vi.stubGlobal('fetch', (url: string, i?: RequestInit) => (url.startsWith('/api/canaries') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ canaries }) }) : orig(url, i)))
+    return open()
+  }
+  const hatchRect = (svg: SVGSVGElement) => svg.querySelector('rect[fill="url(#vhatch)"]')
+
+  it('a canary enrolled before the range starts: no hatch, no "the cage goes up"', async () => {
+    const svg = await openEnrolled('2026-08-01T00:00:00Z') // range is 14 d back from 12 Sep
+    expect(squash(svg.textContent)).not.toMatch(/the cage goes up/i)
+    expect(svg.querySelector('pattern')).toBeNull()
+    expect(hatchRect(svg)).toBeNull()
+  })
+
+  it('a canary enrolled inside the range: hatch from the left edge up to that point', async () => {
+    const svg = await openEnrolled('2026-09-05T22:04:31Z') // exactly 7 d before now: half of 14 d
+    expect(squash(svg.textContent)).toMatch(/the cage goes up · sat 5 sep/i)
+    const rect = hatchRect(svg)!
+    expect(rect).toBeTruthy()
+    expect(Number(rect.getAttribute('x'))).toBe(0)
+    expect(Number(rect.getAttribute('width'))).toBeCloseTo(brinkX(svg) / 2, 0)
   })
 })
