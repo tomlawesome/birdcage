@@ -10,6 +10,7 @@ package ingest
 import (
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
 	"time"
 
@@ -50,6 +51,10 @@ type ingestHandler struct {
 	// findings and scan snapshots (WithFindingsRetentionDays); 0 keeps
 	// them for good.
 	findingsRetentionDays int
+
+	// internalRanges (issue #49, WithInternalRanges) are the parsed
+	// BIRDCAGE_INTERNAL_RANGES the protected mark's "inside" test uses.
+	internalRanges []*net.IPNet
 
 	// afterRotateCertRead, when set, runs inside handleRotate's
 	// transaction between reading the canary's current certificate and
