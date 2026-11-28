@@ -23,15 +23,16 @@
   // the door shows and no dashboard route is requested. A 401 from any
   // read later brings the door back -- over the dimmed dashboard when the
   // session can be resumed, the full sign-in otherwise.
-  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchTrace, fetchVisitors, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
+  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
   import { onMount, tick } from 'svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
-  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse } from './lib/types'
+  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, Visitor } from './lib/types'
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
-  import { cageHref, canaryHref, parseRoute, type Route } from './lib/route'
+  import { cageHref, canaryHref, parseRoute, visitorsHref, type Route } from './lib/route'
+  import { visitorsFooter } from './lib/visitors'
   import { canaryFooter } from './lib/canary/sentence'
   import Band from './lib/band/Band.svelte'
   import Tiles from './Tiles.svelte'
@@ -39,6 +40,7 @@
   import History from './History.svelte'
   import EmptyInstall from './EmptyInstall.svelte'
   import CanaryPage from './CanaryPage.svelte'
+  import VisitorsPage from './VisitorsPage.svelte'
 
   const RANGES = ['15m', '1h', '24h', '14d', '90d'] as const
   type RangeKey = (typeof RANGES)[number]
@@ -49,7 +51,8 @@
     '14d': '14 d',
     '90d': '90 d',
   }
-  let activeRange: RangeKey = $state('14d')
+  // A fixture scene of the 90 d view opens with that chip on (#257).
+  let activeRange: RangeKey = $state(fixtureRange() ?? '14d')
 
   const REFRESH_MS = 30_000
 
@@ -61,9 +64,20 @@
   // The account name this tab had, for the expired screen: gauntlet does
   // not send it once the session has timed out.
   let knownName: string | undefined = undefined
-  // The door opening onto the dashboard (ADR-0017 decision 2).
-  let leaving = $state(false)
+  // The door opening onto the dashboard (ADR-0017 decisions 2 and 10,
+  // issue #261 section 7): 'hold' while it stays shut for the first
+  // fetch (at most 1.5 s), 'open' while it parts, gone 810 ms later.
+  let entering = $state<'hold' | 'open' | null>(null)
+  let leaving = $derived(entering === 'open')
+  let holdTimer: ReturnType<typeof setTimeout> | undefined
   let leaveTimer: ReturnType<typeof setTimeout> | undefined
+  /** Opens the door once the first fetch has settled; null otherwise. */
+  let firstSettled: (() => void) | null = null
+  // The door closing over the dashboard (section 8): what was drawn
+  // stays underneath until the close has finished, then is forgotten.
+  let closing = $state(false)
+  let clearTimer: ReturnType<typeof setTimeout> | undefined
+  let doorArrival = $state<'cold' | 'close'>('cold')
   // Bumped each time arrive() shows the door, so the {#key} below mounts
   // a fresh Door: one that entered keeps screen 'in' for good, and the
   // door coming back inside its fade window would otherwise stay blank.
@@ -88,16 +102,38 @@
     signOutFailed = false
     if (s.username) knownName = s.username
     session = { ...s, username: s.username ?? knownName }
-    if (doorFor(s) === 'in') phase = 'in'
-    else {
+    if (doorFor(s) === 'in') {
+      // Signing in again before the last close had finished: the old
+      // session's data goes now, before anything new is fetched.
+      if (closing) clearDashboard()
+      phase = 'in'
+    } else {
+      // The dashboard was up (or still showing through an opening door):
+      // the door closes over it.
+      const over = phase === 'in' || phase === 'checking' || entering !== null || closing
       phase = 'door'
-      forgetDashboard()
+      // The about sheet is drawn above the door, and the shell can stay
+      // behind it: left open it would cover the door's form.
+      aboutOpen = false
+      // At once: no reply that left before the door came back is applied.
+      epoch++
       // The door coming back is not the door leaving: the new instance
-      // must not mount faded, and the old fade's timer must not cut a
-      // later enter() short.
+      // must not mount open, and the old timers must not cut a later
+      // enter() short.
       doorVisit++
-      leaving = false
+      entering = null
+      firstSettled = null
+      clearTimeout(holdTimer)
       clearTimeout(leaveTimer)
+      clearTimeout(clearTimer)
+      if (over && !stillMotion()) {
+        doorArrival = 'close'
+        closing = true
+        clearTimer = setTimeout(clearDashboard, 560)
+      } else {
+        doorArrival = 'cold'
+        clearDashboard()
+      }
     }
   }
 
@@ -106,9 +142,11 @@
   // door replaced is drawn again behind it.
   let epoch = 0
 
-  /** Nothing of the last session's dashboard stays in memory. */
-  function forgetDashboard() {
-    epoch++
+  /** Nothing of the last session's dashboard stays in memory (the epoch
+   * was bumped when the door came back). */
+  function clearDashboard() {
+    clearTimeout(clearTimer)
+    closing = false
     loaderState = initialLoaderState
     history = null
     historyFailed = false
@@ -138,14 +176,23 @@
 
   const stillMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  /** The door says the account is in: open it onto the dashboard (the
-   * last session's data went when the door showed). */
+  /** The door says the account is in: the first fetch starts at once;
+   * the door opens when it settles, or 1.5 s from now if sooner, and is
+   * removed 810 ms after it starts to open (the last session's data went
+   * when the door showed). Still: the door goes at once. */
   function enter(s: SessionState) {
     arrive(s)
-    if (stillMotion()) return
-    leaving = true
-    // The bars slide apart over 700 ms and the door fades with them.
-    leaveTimer = setTimeout(() => (leaving = false), 750)
+    if (stillMotion() || phase !== 'in') return
+    const open = () => {
+      if (entering !== 'hold') return
+      clearTimeout(holdTimer)
+      firstSettled = null
+      entering = 'open'
+      leaveTimer = setTimeout(() => (entering = null), 810)
+    }
+    entering = 'hold'
+    firstSettled = open
+    holdTimer = setTimeout(open, 1500)
   }
 
   // The name chip's menu (owner 28a, docs/design/sign-in-screens.md,
@@ -207,8 +254,10 @@
     arrive({ ...SIGNED_OUT, ssoAvailable: session?.ssoAvailable ?? false })
   }
 
-  let doorShown = $derived(phase === 'door' || leaving)
-  let shellShown = $derived(phase === 'in' || phase === 'checking' || (phase === 'door' && session !== null && doorFor(session) === 'expired'))
+  let doorShown = $derived(phase === 'door' || entering !== null)
+  let shellShown = $derived(
+    phase === 'in' || phase === 'checking' || closing || (phase === 'door' && session !== null && doorFor(session) === 'expired'),
+  )
 
   // The whole router (lib/route.ts): which of the app's two places is
   // showing. Read once at mount and re-read on every hashchange, so the
@@ -238,6 +287,12 @@
   let canaryRuns: RunsResponse | null = $state(null)
 
   let loaderState: LoaderState = $state(initialLoaderState)
+  // #257: the visitors read's paging cursor, kept beside the loader's data
+  // (which holds the list itself) for the visitors page's "older" pill.
+  let visitorsNext: string | null = $state(null)
+  // Every address the visitors page has loaded, older pages included
+  // (VisitorsPage's onlist); the footer counts these, as the hero does.
+  let visitorsLoaded: Visitor[] | null = $state(null)
 
   // Issue #56's fourth read. Kept out of the Promise.all below on
   // purpose: the state history is a section of the page, not the page,
@@ -373,10 +428,15 @@
         })
       try {
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
-        if (current()) loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
+        if (current()) {
+          loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
+          visitorsNext = v.next_before ?? null
+        }
       } catch {
         if (current()) loaderState = onFetchError(loaderState)
       } finally {
+        // The first fetch since signing in has settled: the door may open.
+        if (gen === epoch) firstSettled?.()
         await historyLoad
         await mailLoad
         await canaryLoad
@@ -478,7 +538,9 @@
         ? canaryPage
           ? canaryFooter({ page: canaryPage, trace, visitors, history })
           : null
-        : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
+        : route.name === 'visitors'
+          ? visitorsFooter(visitorsLoaded ?? visitors, activeRange)
+          : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
   )
 
   // The strip's mail item (issue #55). Measured against trace.now, the
@@ -510,6 +572,13 @@
   })
 </script>
 
+<!-- #257 (ADR-0020): the status strip's count is one of the visitors page's
+     two ways in -- a link on every other page, the chip the range chips use
+     on the page itself. -->
+{#snippet visitorsSlot(n: number)}
+  {#if route.name === 'visitors'}<span class="vl on">{n} visitors</span>{:else}<a class="vl" href={visitorsHref}>{n} visitors</a>{/if}
+{/snippet}
+
 {#if shellShown}
 <div class="scene">
   <div class="wordmark" aria-label="Birdcage">BIRD<em>CAGE</em></div>
@@ -531,32 +600,32 @@
       <span class="dim">no data yet</span>
     {:else if canaries.length === 0}
       <span><span class="dot off" aria-hidden="true"></span>NOTHING ENROLLED</span>
-      <span>0 visitors</span>
+      {@render visitorsSlot(0)}
     {:else if status.kind === 'silent'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="mute">{status.silentName} silent {status.silentFor}</span></span
       >
-      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      {@render visitorsSlot(status.visitorCount)}
     {:else if status.kind === 'critical'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="crit">{status.label}</span></span
       >
-      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      {@render visitorsSlot(status.visitorCount)}
     {:else if status.kind === 'degraded'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="degr">{status.label}</span></span
       >
-      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      {@render visitorsSlot(status.visitorCount)}
     {:else if status.kind === 'live'}
       <span><span class="dot" aria-hidden="true"></span>LIVE &middot; {status.total} agents</span>
       {#if status.flagCount > 0}<span class="flag">&#9873; <b>{status.flagCount}</b></span>{/if}
-      <span>{status.visitorCount} visitors</span>
+      {@render visitorsSlot(status.visitorCount)}
     {:else}
       <span><span class="dot" aria-hidden="true"></span>QUIET &middot; {status.okCount} of {status.total} phoning home</span>
-      <span>{status.visitorCount} visitors &middot; {RANGE_LABELS[activeRange]}</span>
+      {@render visitorsSlot(status.visitorCount)}
     {/if}
     <!-- issue #55: after the visitors count, in the strip's own voice
          and its existing classes -- muted for "off" and "ok", the alarm
@@ -596,14 +665,29 @@
         aria-current={route.name === 'canary' && route.id === c.id ? 'page' : undefined}>{c.id}</a
       >
     {/each}
+    <!-- #257: VISITORS returns to the rail under the cage and its canaries. -->
+    <a
+      href={visitorsHref}
+      class="pg"
+      class:on={route.name === 'visitors'}
+      aria-current={route.name === 'visitors' ? 'page' : undefined}>visitors</a
+    >
   </nav>
 
-  <main aria-label={route.name === 'canary' ? route.id : 'the cage'}>
+  <main aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : 'the cage'} class:flow={route.name === 'visitors'}>
     <!-- The sentence (#38), the band (#37), the tiles and the events
          (#38) -- but only once the first fetch has landed (issue #39):
          no data yet draws only this state line, in the concept's voice,
          at the hero sentence's position. -->
-    {#if !data}
+    {#if route.name === 'visitors'}
+      <!-- #257: the visitors page. Until the first read lands (or while it
+           fails) only the neutral group line shows; the footer says why. -->
+      {#if data && trace}
+        <VisitorsPage {visitors} nextBefore={visitorsNext} {canaries} {trace} range={activeRange} rangeLabel={RANGE_LABELS[activeRange]} onlist={(l) => (visitorsLoaded = l)} />
+      {:else}
+        <div class="vgrp">visitors &middot; {RANGE_LABELS[activeRange]}</div>
+      {/if}
+    {:else if !data}
       <div class="state-line">{#if loaderState.phase === 'error'}the cage is not answering &middot; retrying in 30 s{:else}listening for the cage&hellip;{/if}</div>
     {:else if route.name === 'canary'}
       <!-- Issue #118: one canary's own page. The shell above is
@@ -649,7 +733,9 @@
   </main>
 
   <footer class="foot" aria-label="Summary">
-    {#if data && loaderState.phase === 'stale'}
+    {#if route.name === 'visitors' && (loaderState.phase === 'error' || loaderState.phase === 'stale')}
+      <span>the visitors could not be read &middot; retrying in 30 s</span>
+    {:else if data && loaderState.phase === 'stale'}
       <span>the cage is not answering</span>
     {:else if data && route.name === 'cage' && canaries.length === 0}
       <span><b>nothing enrolled</b> · nothing watched yet — the cage is empty, not quiet</span>
@@ -707,7 +793,7 @@
 
 {#if doorShown && session}
   {#key doorVisit}
-    <Door {session} onenter={enter} {leaving} />
+    <Door {session} onenter={enter} {leaving} arrival={doorArrival} />
   {/key}
 {/if}
 
@@ -793,6 +879,24 @@
   .status .degr {
     color: var(--repeat);
     font-weight: 700;
+  }
+  /* #257: the count as the way in (round 20 AR), and as the chip on the
+     visitors page itself. */
+  .status .vl {
+    color: var(--ink);
+    text-decoration: underline dotted var(--accent);
+    text-underline-offset: 3px;
+  }
+  .status .vl.on {
+    text-decoration: none;
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 4px;
+    padding: 2px 9px;
+  }
+  .status .vl:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
   }
   .status .who-box {
     position: relative;
@@ -900,8 +1004,14 @@
   .deck a.lane-guest {
     color: var(--guest);
   }
-  .deck a:first-child.on {
+  .deck a:first-child.on,
+  .deck a.pg.on {
     color: var(--ink);
+  }
+  /* #257: VISITORS, set apart from the cage and its canaries. */
+  .deck a.pg {
+    margin-top: 14px;
+    text-transform: uppercase;
   }
   .deck a.on {
     font-size: 12px;
@@ -921,6 +1031,18 @@
   main {
     padding: 60px 80px 0 54px;
     min-height: calc(100vh - 60px - 40px);
+  }
+  /* #257: the visitors page is in the flow at every size, so the footer
+     follows its last block rather than the bottom of the window. */
+  main.flow {
+    min-height: 0;
+  }
+  .vgrp {
+    padding-top: 10px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
   }
   .top {
     display: grid;
