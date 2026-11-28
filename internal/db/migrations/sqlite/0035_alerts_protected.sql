@@ -14,15 +14,7 @@
 -- than a boolean type, and a rolled-back binary's column-listing INSERT
 -- keeps working. Forward-only; a manual DROP COLUMN undoes it.
 --
--- Indexes: the age prune is an index-driven keyset batched delete over
--- (received_at, id) of unprotected alerts, ordered the same way, so each
--- batch seeks to its cursor and a run with nothing due reads nothing.
--- idx_alerts_prune is partial on protected = 0, the prune's own predicate:
--- protected old alerts are not in it and are never re-read by any run.
--- idx_alerts_bad_received_at holds only rows whose received_at is not
--- timestamp-shaped (normally none), so the per-run probe that logs them is
--- an index search, not a table scan. Its WHERE text must stay identical to
--- the probe's literal (timestampPattern in internal/store/retention_policy.go).
+-- One lock-heavy step per migration: the indexes the prune and the probe
+-- read through are built in 0036_alerts_retention_indexes.sql, so this
+-- migration's exclusive lock is held only for the column add.
 ALTER TABLE alerts ADD COLUMN protected INTEGER NOT NULL DEFAULT 0;
-CREATE INDEX IF NOT EXISTS idx_alerts_prune ON alerts(received_at, id) WHERE protected = 0;
-CREATE INDEX IF NOT EXISTS idx_alerts_bad_received_at ON alerts(received_at) WHERE received_at NOT LIKE '____-__-__T__:__:__%';
