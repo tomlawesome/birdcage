@@ -75,8 +75,13 @@ step "the self-test that just passed exercised ssh, ftp and http, and each store
 # straight from the table.
 # Only a raw carrying the credential field is taken: an ssh connection
 # also stores a version-exchange event (4001) with no USERNAME.
+# The SQL must hold no double quote: stack.sh query's sqlite path wraps it
+# in double quotes inside `sh -c`, which strips any embedded ones (the
+# pattern became '%USERNAME: %' and matched nothing, on sqlite only;
+# postgres passes the SQL as one argument). require_field below checks
+# the exact `"USERNAME": "` spelling.
 latest_alert_raw() {
-  "$E2E_STACK" query "select raw from alerts where instance_id = '$E2E_CANARY_ID' and service = '$1' and raw like '%\"USERNAME\": %' order by id desc limit 1"
+  "$E2E_STACK" query "select raw from alerts where instance_id = '$E2E_CANARY_ID' and service = '$1' and raw like '%USERNAME%' order by id desc limit 1"
 }
 require_field() {
   # $1 = raw, $2 = the "KEY": "value pattern (up to and including the

@@ -33,6 +33,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ATTACK = os.path.join(HERE, "attack.py")
 ADDR = "192.0.2.77"
 ADDR_B = socket.inet_aton(ADDR)
+OWN_ADDR = "192.0.2.10"   # what the fake lookup says the container's own address is
+LLMNR_GROUP = bytes([224, 0, 0, 252])   # the LLMNR group, RFC 4795
 NAMES = ["fs-lon-02", "fs-lon-07", "wpad"]   # two derived neighbours plus wpad
 
 
@@ -133,12 +135,12 @@ class FakeSocket:
 
     def __init__(self, family=socket.AF_INET, type=socket.SOCK_DGRAM, *a, **k):
         self.family, self.type = family, type
-        self.binds, self.sent, self.incoming = [], [], []
+        self.binds, self.sent, self.incoming, self.opts = [], [], [], []
         self.fail_sends = 0
         FakeSocket.made.append(self)
 
     def setsockopt(self, *a):
-        pass
+        self.opts.append(a)
 
     def bind(self, addr):
         self.binds.append(addr)
@@ -172,10 +174,17 @@ class AnswerRuntime(unittest.TestCase):
     def setUpClass(cls):
         cls.m = load()
 
-    def run_answer(self, script):
+    def run_answer(self, script, own=OWN_ADDR):
         """script(llmnr, nbns) fills each fake's incoming queue and fail_sends.
-        Returns the two fakes after the loop has consumed everything."""
+        own is what the fake own-address lookup returns; an exception instance
+        makes it raise instead. Returns the two fakes after the loop has
+        consumed everything."""
         FakeSocket.made = []
+
+        def fake_gethostbyname(name):
+            if isinstance(own, BaseException):
+                raise own
+            return own
 
         def fake_select(rlist, w, x, *a):
             ready = [s for s in rlist if s.incoming]
@@ -184,6 +193,8 @@ class AnswerRuntime(unittest.TestCase):
             return ready, [], []
 
         with mock.patch.object(self.m.socket, "socket", FakeSocket), \
+             mock.patch.object(self.m.socket, "gethostname", lambda: "fixture-host"), \
+             mock.patch.object(self.m.socket, "gethostbyname", fake_gethostbyname), \
              mock.patch.object(self.m.select, "select", fake_select):
             first = None
             # cmd_answer creates the LLMNR socket first, then the NBT-NS one.
@@ -223,6 +234,29 @@ class AnswerRuntime(unittest.TestCase):
             l.incoming = [(llmnr_query("wpad"), ("192.0.2.5", 5000)), (llmnr_query("wpad", qid=2), ("192.0.2.7", 5002))]
         l, n = self.run_answer(script)   # an OSError escaping here fails the test
         self.assertEqual([p for _, p in l.sent], [("192.0.2.7", 5002)], "the second query is still answered")
+
+    def llmnr_memberships(self, made):
+        """The IP_ADD_MEMBERSHIP requests the LLMNR socket was given."""
+        llmnr = made[0]
+        return [a[2] for a in llmnr.opts
+                if a[:2] == (socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP)]
+
+    def test_joins_llmnr_on_its_own_address(self):
+        # On an --internal docker network INADDR_ANY has no multicast route and
+        # the join fails with ENODEV, so the interface must be named (#207).
+        made = self.run_answer(lambda l, n: None, own=OWN_ADDR)
+        self.assertEqual(self.llmnr_memberships(made),
+                         [LLMNR_GROUP + socket.inet_aton(OWN_ADDR)])
+        self.assertNotEqual(self.llmnr_memberships(made)[0][4:], bytes(4),
+                            "interface must not be INADDR_ANY")
+
+    def test_joins_llmnr_on_any_interface_when_own_address_is_unknown(self):
+        made = self.run_answer(lambda l, n: None,
+                               own=socket.gaierror(-2, "Name or service not known"))
+        self.assertEqual(self.llmnr_memberships(made), [LLMNR_GROUP + bytes(4)],
+                         "falls back to INADDR_ANY and still joins")
+        self.assertEqual(sorted(b[1] for s in made for b in s.binds), [137, 5355],
+                         "the answerer still comes up")
 
 
 class AnswerSource(unittest.TestCase):
