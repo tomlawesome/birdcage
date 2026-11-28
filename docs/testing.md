@@ -79,9 +79,12 @@ reach the shared runners' Docker or their jobs. The journey's network is
 through a userspace stack, so Responder's link-layer multicast and broadcast
 never reach a physical segment. The firewall is one `nft -f` file on the
 **output hook only**, every rule qualified with `meta skuid <that user>`, and
-it is strict (the final `drop` carries `meta skuid <that user>` too: the kernel's own replies, such as the reset a `reject with tcp reset` sends, belong to no socket, so an unqualified `drop` would discard them and the marker connect would time out instead of being refused): it lets through the GitLab host (`<gitlab-host>`) on 443, its
+it is strict: it lets through the GitLab host (`<gitlab-host>`) on 443, its
 registry (`<registry-host>`) on 443 and the host's DNS resolver, and drops
-everything else, the public internet included. The owner writes the two
+everything else, the public internet included. The final `drop` needs the
+qualifier too. The kernel's own replies, such as the reset that `reject with
+tcp reset` sends, belong to no socket, so a plain `drop` discards them and the
+marker connect times out instead of being refused. The owner writes the two
 host names into the rules; neither is in the repository. There is no forward hook:
 rootless networking forwards nothing on the host, and `skuid` cannot match a
 forwarded packet. Responder poisons only the local segment, so the owner's
