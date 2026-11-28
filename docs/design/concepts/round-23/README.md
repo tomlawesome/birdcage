@@ -72,4 +72,22 @@ page only for its address.
 
 ## Owner verdicts
 
-None yet.
+2026-11-28, on the live pages:
+
+> The problem was the smootheness of the way the shocks expand out across
+> the lines
+
+> Ripple is cool but no, it's the wrong look. Softened is alright, but it
+> solves the wrong problem. The original feel was fine, but the way the
+> shock propogated felt 'laggy' to a human. The style was good, the
+> smoothness to human perception was not
+
+- **Softened: dropped.** It smooths how the bars shake, which was not the
+  complaint. Nothing carried forward.
+- **Ripple: dropped.** The wrong look. One thing is carried into round 24:
+  colouring each bar height by height, so the front shows as a circle
+  crossing the bars instead of whole bars switching on.
+- **As built: the style stays.** What is to change is how the shock
+  spreads out across the bars. That is round 24.
+
+Nothing is built from this round.

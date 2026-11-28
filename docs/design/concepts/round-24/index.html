@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Birdcage · design round 24 · how the shock spreads</title>
+<style>
+  body { margin: 0; padding: 40px; background: #06080e; color: #e9eefb; font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; } h1 span { color: #9db8e8; }
+  p, li { color: #97a4c4; max-width: 90ch; } li b, p b { color: #e9eefb; font-weight: 600; }
+  a.live { display: inline-block; color: #06080e; background: #9db8e8; text-decoration: none; padding: 8px 18px; border-radius: 999px; font-weight: 600; margin: 8px 8px 6px 0; }
+  a.live.plain { background: none; color: #9db8e8; border: 1px solid rgba(157,184,232,.5); }
+  .step { margin-top: 48px; } .step h2 { font-size: 18px; margin: 0 0 4px; } .step p { margin: 0 0 12px; }
+  .pair { display: grid; gap: 12px; } .pair figure { margin: 0; overflow-x: auto; }
+  .pair img { width: 100%; min-width: 900px; display: block; border: 1px solid rgba(160,185,230,.13); }
+  .dropped { opacity: .35; }
+  @media (max-width: 700px) { body { padding: 20px 16px; } }
+</style>
+</head>
+<body>
+<h1>Birdcage <span>· design round 24 · how the shock spreads</span></h1>
+<p>The shock's style is as built. Only how it spreads out across the bars changes. On each page: <b>leave the password empty and press Enter</b>. Press Enter again to replay. Bottom right, <b>speed · quarter</b> plays it slowly, and <b>spread</b> switches between the three.</p>
+<a class="live" href="direction-aw-shock-spread.html?spread=ease#signin">Soft edge, easing out</a>
+<a class="live" href="direction-aw-shock-spread.html?spread=even#signin">Soft edge</a>
+<a class="live plain" href="direction-aw-shock-spread.html?spread=now#signin">As built</a>
+<ul>
+  <li><b>As built.</b> A bar turns red from top to bottom the moment the front touches it: whole bars switch on, one a frame.</li>
+  <li><b>Soft edge.</b> The same speed. The front is a circle with a soft edge: red, heat and the shaking grow in along each bar.</li>
+  <li><b>Soft edge, easing out.</b> That, and the front is quick off the posts and slows as it goes.</li>
+</ul>
+<p>The two soft-edge pages also draw each frame of the shock with a little less work. The picture is meant to be the same.</p>
+<p>Below, photographs for the record: each at eight moments in the first 0.6 s. Stills cannot show smoothness; the live pages are the thing to judge.</p>
+<div class="step"><h2>Soft edge, easing out</h2><div class="pair"><figure><img src="shots/spread-ease.jpg" alt=""></figure></div></div>
+<div class="step"><h2>Soft edge</h2><div class="pair"><figure><img src="shots/spread-even.jpg" alt=""></figure></div></div>
+<div class="step"><h2>As built</h2><div class="pair"><figure><img src="shots/spread-now.jpg" alt=""></figure></div></div>
+</body>
+</html>
