@@ -58,6 +58,10 @@ Alongside the database, back up the sign-in key file
 (below). Losing the key file loses every account -- see
 [Sign-in](#sign-in).
 
+A restore brings back only what had not yet expired when the backup was
+taken. Protected alerts are kept until you remove them; see
+[Keeping old alerts, mail and history](#keeping-old-alerts-mail-and-history).
+
 ### SQLite
 
 The whole database is one file (`BIRDCAGE_DB_PATH`, default `birdcage.db`).
@@ -220,6 +224,49 @@ The removal happens each time an agent posts a scan, for that agent only.
   many fixed findings and scan records went, not one per finding.
 - Whatever this is set to, including `0`, no agent keeps more than 50,000
   fixed findings: past that, the oldest fixed ones are removed.
+
+## Keeping old alerts, mail and history
+
+Birdcage removes expired data itself, in the server process, once within ten
+minutes of starting and then hourly. Three settings say how long to keep it:
+
+| Setting | Data | Default |
+| --- | --- | --- |
+| `BIRDCAGE_ALERTS_KEEP_DAYS` | alerts (not protected ones, below) | 180 |
+| `BIRDCAGE_MAIL_KEEP_DAYS` | sent mail | 30 |
+| `BIRDCAGE_HISTORY_KEEP_DAYS` | finished state periods, self-test runs and their targets, revoked tokens, finished enrolments, expired client certificates | 365 |
+
+Values are read like `BIRDCAGE_FINDINGS_RETENTION_DAYS` above: unset or empty
+gives the default, digits only, `0` keeps that data for good, over `366000`
+counts as `0`, and anything else makes birdcage refuse to start and name the
+setting. Unset them unless you need a different period.
+
+- Age is counted from `received_at` (alerts), `sent_at` (mail), `ended_at`
+  (state periods), `completed_at` or else `deadline_at` (self-test runs; each
+  agent's newest run is kept), `revoked_at` (tokens), `burned_at` or else the
+  last passed deadline (enrolments in a final state), and `not_after` (client
+  certificates that have already expired; a revoked certificate that has not
+  expired stays).
+- Unsent mail, open state periods, active tokens, live enrolments and
+  unexpired certificates are never removed.
+- **Protected alerts are never removed by age**, whatever the setting. An
+  alert is protected when it is not a self-test probe and either comes from
+  the poisoner, or comes from inside your network (private and link-local
+  addresses, plus `BIRDCAGE_INTERNAL_RANGES`) and either carries something
+  the visitor tried (a credential, path, share, file, caller or command) or
+  has a raw record that is not readable OpenCanary data. The mark is set when
+  the alert arrives and never changes: removing a range later does not
+  unprotect it. Alerts stored before this version are marked once, before the
+  first removal; if that fails, no alert is removed until it succeeds.
+  Internet sources are never protected.
+- Removal is done 500 rows at a time, each batch committed on its own, so
+  a stop part way leaves only whole batches and the next run finishes the
+  rest. A row whose time cannot be read is left in place and named in the log.
+- Each run that removes something writes one audit log entry per kind
+  (`alerts.retention_pruned`, `mail.retention_pruned`,
+  `history.retention_pruned`) with the count, the cutoff and the setting name,
+  and one INFO log line. A kind that fails logs an ERROR naming it and does not
+  stop the others.
 
 ## Dashboard TLS
 
@@ -1246,6 +1293,10 @@ BIRDCAGE_INTERNAL_RANGES=100.64.0.0/10,203.0.113.0/24
 Unset (the common case) adds nothing beyond the built-in defaults. An
 invalid entry stops birdcage at startup with an error naming the bad CIDR,
 rather than silently ignoring it.
+
+The ranges in force when an alert arrives also decide whether it is
+protected from expiry; see
+[Keeping old alerts, mail and history](#keeping-old-alerts-mail-and-history).
 
 ### `BIRDCAGE_LOG_LEVEL` / `MOCKINGBIRD_LOG_LEVEL`
 
