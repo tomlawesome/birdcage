@@ -2824,10 +2824,15 @@ e2e:poisoner:
   # Real Responder is on demand (#187, owner decision 103a): a manual job,
   # never blocking a merge, offered only in pipelines that can reach the
   # protected runner -- merge requests into dev, preview or main, and dev,
-  # preview and main pushes. e2e:poisoner-synthetic runs the same journey in
-  # every pipeline; scripts/ci-e2e-guard.py allows this job to be manual only
-  # while that stand-in is at the `.gate` hop.
+  # preview and main pushes, except that, like the gate's heavy jobs, it is
+  # absent from a dev landing push, a batch intake and a catch-up check (#264;
+  # the three stops below come first). e2e:poisoner-synthetic runs the same
+  # journey in every pipeline; scripts/ci-e2e-guard.py allows this job to be
+  # manual only while that stand-in is at the `.gate` hop.
   rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.batch-intake, job_rule]
+    - !reference [.catchup-check, job_rule]
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main")'
