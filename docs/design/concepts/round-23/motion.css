@@ -1,0 +1,52 @@
+/* Round 23: motion only. Round 22's, plus the form's part in the two smoother shocks. door.css is round 18's, untouched. */
+body{--k:1}
+body.slow{--k:4}
+
+/* today, for comparison: round 18's timings, stretched when slowed; coming back to the door is a cut */
+body.today.slow .screen{transition:opacity 1.4s ease 1.4s}
+body.today.slow #shell{transition:opacity 1.8s ease 1s}
+body.today.leaving #shell{opacity:1}
+body.today.leaving .screen{opacity:0;pointer-events:none}
+body.today.cut #shell,body.today.cut .screen{transition:none!important}
+
+/* proposed: the dark is painted with the bars (bars.js), so the dashboard is simply there behind it */
+body.ao #shell{display:none;opacity:1!important;transition:filter calc(var(--k)*.5s) ease}
+body.ao[data-shell="on"] #shell{display:block}
+body.ao[data-state="expired"]:not(.lit) #shell{filter:saturate(.5)}
+body.ao[data-state="expired"].lit #shell{filter:none}
+body.ao .screen{opacity:1!important;transition:none}
+/* the column: away while the dashboard shows, risen at the door */
+body.ao .stack{animation:none;opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity calc(var(--k)*.26s) ease,transform calc(var(--k)*.3s) cubic-bezier(.2,.7,.2,1)}
+body.ao.at-door .stack{opacity:1;transform:none;pointer-events:auto}
+body.ao.leaving .stack{transform:none;transition:opacity calc(var(--k)*.14s) ease}
+/* one screen to the next */
+body.ao form{transition:opacity calc(var(--k)*.22s) ease,transform calc(var(--k)*.26s) cubic-bezier(.2,.7,.2,1)}
+body.ao form.out{opacity:0;transform:translateY(-4px);transition-duration:calc(var(--k)*.11s)}
+body.ao form.pre{opacity:0;transform:translateY(8px);transition:none}
+/* asking the server */
+body.ao .submit{transition:opacity calc(var(--k)*.12s) ease}
+body.ao form.busy .submit{opacity:.45;pointer-events:none}
+/* refused */
+body.ao .error:not([hidden]){animation:say calc(var(--k)*.24s) ease-out}
+@keyframes say{from{opacity:0;transform:translateY(-3px)}}
+body.ao input.flash{animation:flash calc(var(--k)*.9s) ease-out}
+@keyframes flash{from{border-bottom-color:var(--ink)}}
+/* the shock: the form's light dips twice, like a lamp on the same supply */
+body.ao.zap .stack{animation:zap calc(var(--k)*.6s) linear}
+@keyframes zap{0%{filter:brightness(1);translate:0}6%{filter:brightness(.4);translate:-5px}14%{filter:brightness(1.15);translate:4px}22%{filter:brightness(.62);translate:-3px}30%{translate:2px}38%{filter:brightness(1.05);translate:-1px}50%{translate:0}100%{filter:brightness(1);translate:0}}
+/* round 23. soft: one dip and a short sway, eased from each place to the next. wave: one slow dip and a single nudge. */
+body.ao[data-shock="soft"].zap .stack{animation:zap-soft calc(var(--k)*.7s) ease-in-out}
+@keyframes zap-soft{0%{filter:brightness(1);translate:0}16%{filter:brightness(.5);translate:-4px}40%{filter:brightness(1.06);translate:2.5px}66%{filter:brightness(.98);translate:-1px}100%{filter:brightness(1);translate:0}}
+body.ao[data-shock="wave"].zap .stack{animation:zap-wave calc(var(--k)*.75s) ease-in-out}
+@keyframes zap-wave{0%{filter:brightness(1);translate:0}30%{filter:brightness(.58);translate:-3px}100%{filter:brightness(1);translate:0}}
+@media (prefers-reduced-motion:reduce){body.ao .stack,body.ao form,body.ao #shell,body.ao .submit{transition:none}body.ao .error,body.ao input.flash,body.ao.zap .stack{animation:none!important}}
+
+/* mock-up furniture */
+.proto,.tune{background:rgba(6,8,14,.78);padding:6px 10px;border-radius:5px;bottom:8px}
+.proto{left:8px}
+.proto .in-links,body[data-state="in"] .proto .door-links{display:none}
+body[data-state="in"] .proto .in-links{display:inline}
+.tune{position:fixed;right:8px;z-index:9;font:10px var(--mono);letter-spacing:.06em;color:var(--ink-3);display:flex;gap:18px}
+.tune a{color:var(--ink-3);text-decoration:none;margin-left:9px}
+.tune a.on{color:var(--ink)}
+@media (max-width:900px){.proto{right:8px;bottom:70px;line-height:1.9}.tune{left:8px;gap:4px 12px;flex-wrap:wrap}}
