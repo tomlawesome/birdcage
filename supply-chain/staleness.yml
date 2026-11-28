@@ -45,10 +45,6 @@ accepted:
     held-at: "3.16.0"
     reason: "opencanary==0.9.10 pins simplejson==3.16.0 exactly; moves only with a new OpenCanary release"
     review-by: "2026-12-27"
-  - pin: "pypi:zope-interface"
-    held-at: "7.2"
-    reason: "opencanary==0.9.10 pins zope-interface==7.2 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
   - pin: "pypi:hpfeeds"
     held-at: "3.0.0"
     reason: "opencanary==0.9.10 pins hpfeeds==3.0.0 exactly; moves only with a new OpenCanary release"
@@ -64,7 +60,7 @@ accepted:
   # Owner decisions on #140, 2026-09-27.
   - pin: "image:python:3.13-slim-trixie"
     held-at: "3.13-slim-trixie"
-    reason: "the OpenCanary image and its licence job stay on the Python OpenCanary 0.9.10 and Twisted 26.4.0 declare (up to 3.13); zope.interface 7.2 has no 3.14 wheel"
+    reason: "the OpenCanary image and its licence job stay on the Python OpenCanary 0.9.10 and Twisted declare (up to 3.13)"
     review-by: "2026-12-27"
   - pin: "npm:typescript"
     held-at: "6.0.3"
@@ -72,12 +68,8 @@ accepted:
     review-by: "2026-12-27"
   # Same cause as the OpenCanary pins above, found later: both are exact
   # `==` pins in opencanary 0.9.10's Requires-Dist (#204 comment,
-  # 2026-11-14; dependency-inventory row 183). pyasn1 and urllib3 were
+  # 2026-11-14; dependency-inventory row 183). pyasn1, urllib3, twisted and zope-interface were
   # overridden past their pins in #236 (build/opencanary/overrides.txt).
-  - pin: "pypi:twisted"
-    held-at: "26.4.0"
-    reason: "opencanary==0.9.10 pins twisted==26.4.0 exactly (inventory row 183); staying misses 26.10's fixes in the canary image; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
   # Owner-set holds, recorded here so the weekly check (#204) reports them
   # as accepted instead of failing on them.
   - pin: "npm:pixelmatch"
