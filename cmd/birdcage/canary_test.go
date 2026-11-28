@@ -57,17 +57,27 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 	if err != nil {
 		t.Fatalf("os.Pipe: %v", err)
 	}
+	// Drain the pipe while fn runs; otherwise fn blocks once the pipe fills.
+	type readResult struct {
+		out []byte
+		err error
+	}
+	read := make(chan readResult, 1)
+	go func() {
+		out, err := io.ReadAll(r)
+		read <- readResult{out, err}
+	}()
 	os.Stdout = w
 	fnErr := fn()
+	os.Stdout = old
 	if cerr := w.Close(); cerr != nil {
 		t.Fatalf("close pipe writer: %v", cerr)
 	}
-	os.Stdout = old
-	out, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatalf("read captured stdout: %v", err)
+	res := <-read
+	if res.err != nil {
+		t.Fatalf("read captured stdout: %v", res.err)
 	}
-	return string(out), fnErr
+	return string(res.out), fnErr
 }
 
 // extractMintedToken pulls the raw token value out of runCanaryMint's
