@@ -6,6 +6,7 @@
   import { readLoginReply } from '../lib/auth'
   import Alert from './Alert.svelte'
   import { ENTER_ACCOUNT, ENTER_PASSWORD, FAILED, kindOf, statusOf, tooMany, type Message } from './messages'
+  import { pressed, useMotion } from './motion'
 
   let {
     ssoAvailable,
@@ -28,6 +29,7 @@
   let msg: Message | null = $state(null)
   let accountEl: HTMLInputElement | undefined = $state()
   let passwordEl: HTMLInputElement | undefined = $state()
+  const motion = useMotion()
 
   // door.js focuses the password; with no account typed yet, the account.
   onMount(() => accountEl?.focus({ preventScroll: true }))
@@ -35,33 +37,39 @@
   async function submit(e: Event) {
     e.preventDefault()
     if (busy) return
+    const button = pressed(e)
     notice = null
     if (!username) return void (msg = { text: ENTER_ACCOUNT })
     if (!password) return void (msg = { text: ENTER_PASSWORD })
     busy = true
     msg = null
+    motion.ask(button)
     try {
       const reply = readLoginReply(await sendJSON('POST', '/api/auth/login', { username, password }))
       if (reply.kind === 'account') await onaccount(password)
       else if (reply.kind === 'secondFactor') onsecondfactor(reply.methods, password)
       // A confirmation code (#189) is not built yet.
       else msg = { text: FAILED }
+      motion.answered()
     } catch (err) {
       if (statusOf(err) === 401 && kindOf(err) === 'invalid-credentials') {
         // The same words whether or not the account exists.
         msg = { text: 'Incorrect account or password.' }
         password = ''
+        motion.answered(err, passwordEl)
         await tick()
         passwordEl?.focus()
-      } else if (statusOf(err) === 429) msg = tooMany(ssoAvailable)
-      else msg = { text: FAILED }
+      } else {
+        msg = statusOf(err) === 429 ? tooMany(ssoAvailable) : { text: FAILED }
+        motion.answered(err)
+      }
     } finally {
       busy = false
     }
   }
 </script>
 
-<form class="f-signin" novalidate onsubmit={submit}>
+<form class="f-signin" novalidate aria-busy={busy} onsubmit={submit}>
   <!-- Above the form: an SSO refusal, or a code step that timed out. -->
   <Alert msg={notice} />
   <label
@@ -82,7 +90,7 @@
     /></label
   >
   <Alert {msg} />
-  <button class="submit" disabled={busy}>{busy ? 'Please wait…' : 'Enter'}</button>
+  <button class="submit" disabled={busy}>Enter</button>
   {#if ssoAvailable}
     <div class="divider"><span>or</span></div>
     <a class="sso" href="/api/auth/oidc/login">Sign in with SSO</a>

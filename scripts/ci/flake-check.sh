@@ -1,6 +1,6 @@
 #!/bin/sh
 # Copied from ai/agent-infra scripts/flake-check/flake-check.sh at commit
-# 58d35a1. Change it there first, then copy it again with the new commit.
+# 11f7aed. Change it there first, then copy it again with the new commit.
 # Reads a project's flake log (docs/flakes.md) and fails the pipeline when the
 # flake rule is broken: a flake with three sightings needs an issue and has to
 # leave the merge gate for quarantine. Source of truth lives in agent-infra
@@ -13,7 +13,12 @@
 #
 # Defaults: threshold 3, stale-days 60, today from the clock. FILE lists the
 # quarantined checks, one per line (blank lines and lines starting # ignored);
-# a flake heading is quarantined when any listed line is a substring of it.
+# a flake heading is quarantined when a listed line equals its check name
+# exactly (case-sensitive). The check name is the heading text up to the first
+# space, or up to a ":" followed by a space or ending the heading: "TestX
+# (internal/enrol) -- #170" is TestX, "lint:go: runner out of disk" is lint:go.
+# A listed line matching no heading is an error (quarantined-unlogged): a test
+# is skipped with no record of why. Subtests are not supported (README.md).
 # Derive FILE from whatever actually skips the test (see README.md), never by
 # hand beside it.
 #
@@ -21,9 +26,12 @@
 # single spaces: a dated one is a sighting (four " · " fields), an undated one
 # containing " · " is unparsed, any other is a note and ignored.
 #
+# A heading containing "(host)" is a host flake: exempt from not-quarantined,
+# but at threshold it must link an agent-infra issue (host-needs-infra-issue).
+#
 # Prints one finding per line, tab-separated: LEVEL, rule, heading (or -),
-# detail. ERROR rules: unparsed, needs-issue, not-quarantined. WARN rules:
-# stale, quarantined-unlogged. NOTE: quarantine-unchecked, then summary last.
+# detail. ERROR rules: unparsed, needs-issue, not-quarantined,
+# host-needs-infra-issue, quarantined-unlogged. WARN rules: stale. NOTE: quarantine-unchecked, then summary last.
 # Exit 1 if any ERROR was printed, else 0. A missing or unreadable log, or an
 # unknown option, is exit 2 with a message on stderr.
 #
@@ -104,6 +112,18 @@ function realdate(s,    y, m, d, dim) {
     if (m == 2 && (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0))) dim = 29
     return d <= dim
 }
+# The check name of a heading: its text up to the first space, or up to a ":" that is
+# followed by a space or ends the heading.
+function checkname(h,    i, n, c) {
+    sub(/^[ \t]+/, "", h)
+    n = length(h)
+    for (i = 1; i <= n; i++) {
+        c = substr(h, i, 1)
+        if (c == " ") return substr(h, 1, i - 1)
+        if (c == ":" && (i == n || substr(h, i + 1, 1) == " ")) return substr(h, 1, i - 1)
+    }
+    return h
+}
 function finding(level, rule, heading, detail) {
     gsub(/\t/, " ", heading)
     gsub(/\t/, " ", detail)
@@ -178,13 +198,17 @@ END {
         h = head[i]
         sightings += count[i]
         hasissue = (h ~ /#[0-9]+/ || h ~ /\/issues\/[0-9]+/ || h ~ /\/work_items\/[0-9]+/)
+        host = (index(h, "(host)") > 0)
+        hasinfra = (h ~ /agent-infra#[0-9]+/ || h ~ /\/agent-infra\/-\/issues\/[0-9]+/ || h ~ /\/agent-infra\/-\/work_items\/[0-9]+/)
         if (count[i] >= threshold) {
             atthr++
             if (!hasissue)
                 finding("ERROR", "needs-issue", h, count[i] " sightings, no issue link in the heading")
-            if (quar != "") {
+            if (host && !hasinfra)
+                finding("ERROR", "host-needs-infra-issue", h, count[i] " sightings, host flake with no agent-infra issue link in the heading")
+            if (quar != "" && !host) {
                 inq = 0
-                for (j = 1; j <= nq; j++) if (index(h, q[j]) > 0) { inq = 1; break }
+                for (j = 1; j <= nq; j++) if (checkname(h) == q[j]) { inq = 1; break }
                 if (!inq)
                     finding("ERROR", "not-quarantined", h, count[i] " sightings, matches no line of " quar)
             }
@@ -194,9 +218,9 @@ END {
     }
     for (j = 1; j <= nq; j++) {
         found = 0
-        for (i = 1; i <= nh; i++) if (index(head[i], q[j]) > 0) { found = 1; break }
+        for (i = 1; i <= nh; i++) if (checkname(head[i]) == q[j]) { found = 1; break }
         if (!found)
-            finding("WARN", "quarantined-unlogged", "-", q[j] ": quarantined but matches no heading in the log")
+            finding("ERROR", "quarantined-unlogged", "-", q[j] ": quarantined but matches no heading in the log")
     }
     if (quar == "")
         finding("NOTE", "quarantine-unchecked", "-", "--quarantined not given, so not-quarantined was not evaluated")

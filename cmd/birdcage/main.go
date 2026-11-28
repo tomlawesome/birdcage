@@ -24,6 +24,7 @@ import (
 	"github.com/tomlawesome/birdcage/internal/logging"
 	"github.com/tomlawesome/birdcage/internal/mail"
 	"github.com/tomlawesome/birdcage/internal/mailbox"
+	"github.com/tomlawesome/birdcage/internal/retentionsched"
 	"github.com/tomlawesome/birdcage/internal/selftestsched"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
@@ -135,6 +136,11 @@ const (
 	// ingest.DefaultFindingsRetentionDays, 0 keeps them for good, and a
 	// negative or non-number value refuses to start.
 	envFindingsRetentionDays = "BIRDCAGE_FINDINGS_RETENTION_DAYS"
+	// Issue #49 slice 1: keep periods in whole days, validated like
+	// envFindingsRetentionDays.
+	envAlertsKeepDays  = "BIRDCAGE_ALERTS_KEEP_DAYS"
+	envMailKeepDays    = "BIRDCAGE_MAIL_KEEP_DAYS"
+	envHistoryKeepDays = "BIRDCAGE_HISTORY_KEEP_DAYS"
 	// maxTestClientCertTTL bounds envTestClientCertTTL: it can only ever
 	// shorten ADR-0012 B2's 7-day certificate life, never extend it.
 	maxTestClientCertTTL = 7 * 24 * time.Hour
@@ -362,6 +368,15 @@ func main() {
 	driftLog := logging.New("drift")
 	driftScheduler := driftsched.New(database, mailSender, version, time.Now, driftLog)
 	go driftScheduler.Run(ctx, driftTickInterval)
+
+	// Issue #49: keep periods, enforced in-process -- once shortly after
+	// start, then hourly.
+	retentionLog := logging.New("retention")
+	retentionScheduler := retentionsched.New(database, store.RetentionPolicy{
+		AlertsDays: cfg.alertsKeepDays, MailDays: cfg.mailKeepDays, HistoryDays: cfg.historyKeepDays,
+		InternalRanges: cfg.internalRanges,
+	}, time.Now, retentionLog)
+	go retentionScheduler.Run(ctx, retentionsched.StartupDelay, retentionsched.Interval)
 
 	// Started only when the mailbox is configured; there is no
 	// nil-safe no-op tick to run otherwise.

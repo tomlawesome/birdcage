@@ -127,9 +127,27 @@ describe('App and the door', () => {
     expect(await screen.findByRole('heading', { name: 'Session expired' })).toBeTruthy()
     expect(screen.getByText('ana')).toBeTruthy()
   })
+
+  // The about sheet is drawn above everything in the shell, and the
+  // shell stays behind the expired door: left open, the sheet would sit
+  // on top of the door's form.
+  it('the about sheet does not stay open over the door when the session ends', async () => {
+    let n = 0
+    const server = stubServer({
+      'GET /api/auth/session': [jsonReply(signedIn({ username: 'ana' })), jsonReply(session({ resumable: true }))],
+      ...dashboard({ 'GET /api/trace': () => (n++ === 0 ? jsonReply(quiet.trace) : new Response('', { status: 401 })) } as never),
+    })
+    render(App)
+    await waitFor(() => expect(server.calls.some((c) => c.path.startsWith('/api/trace'))).toBe(true))
+    await fireEvent.click(await screen.findByRole('button', { name: 'About birdcage' }))
+    expect(await screen.findByRole('dialog', { name: /about birdcage/i })).toBeTruthy()
+    ;(await screen.findByRole('button', { name: '24 h' })).click()
+    expect(await screen.findByRole('heading', { name: 'Session expired' })).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: /about birdcage/i })).toBeNull()
+  })
 })
 
-// W-S2 (#210): the door opening onto the dashboard fades for 750 ms. The
+// W-S2 (#210): the door opening onto the dashboard. The
 // shared browser stub reports reduced motion, so these turn it off.
 const motion = () =>
   vi.stubGlobal(
@@ -179,21 +197,9 @@ describe('the door opening onto the dashboard (W-S2)', () => {
     expect(await screen.findByPlaceholderText('account')).toBeTruthy()
   })
 
-  it('signing in keeps the same door fading, then removes it and keeps the chip', async () => {
-    motion()
-    stubServer({
-      'GET /api/auth/session': [jsonReply(session()), jsonReply(signedIn())],
-      'POST /api/auth/login': accountReply(),
-      ...dashboard(),
-    })
-    render(App)
-    await signInThroughDoor()
-    expect(document.querySelectorAll('.door').length).toBe(1)
-    expect(document.querySelector('.door')!.classList.contains('leaving')).toBe(true)
-    await wait(800)
-    expect(document.querySelector('.door')).toBeNull()
-    expect(screen.getByRole('button', { name: 'ana (admin)' })).toBeTruthy()
-  })
+  // 'signing in keeps the same door fading, then removes it': the door now
+  // waits for the first fetch and is removed 810 ms after it starts to open
+  // (issue #261); App.motion.svelte.test.ts has it, with fake time.
 })
 
 // GPF1-F1 (#210): gauntlet v0.4.2 (docs/api/auth.yaml, the Forbidden

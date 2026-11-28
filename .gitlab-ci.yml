@@ -748,7 +748,7 @@ lint:govulncheck:
   image: $GOLANG_IMAGE
   <<: *static_gate
   script:
-    - GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+    - GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
     - GOTOOLCHAIN=local govulncheck ./...
 
 # gitleaks (#28, owner approval 2026-09-27): the released MIT binary, not
@@ -848,21 +848,60 @@ lint:knip:
 # migrations, sandboxed like lint:knip. Its own package (ci/squawk), never in
 # frontend/. Locked install with no install scripts, signatures and provenance
 # checked, licences gated. No cache, no variables, no job needs it, and the
-# report is the only artefact. Report only for now (allow_failure). The sqlite
-# migrations are not Postgres, so they are not scanned.
+# report is the only artefact. ci/squawk/grandfathered.sha256 lists the
+# migrations that predate the gate, by name and sha256. A migration with
+# squawk findings blocks unless that exact name and hash are listed; a new or
+# edited migration is not, so it must come up clean. The sqlite migrations are
+# not Postgres, so they are not scanned.
 lint:squawk:
   stage: lint
   needs: [{job: release_readiness, optional: true}]
   image: $NODE_IMAGE
   <<: *static_gate
-  allow_failure: true
   timeout: 5m
   script:
     - (cd ci/squawk && npm ci --ignore-scripts)
     - (cd ci/squawk && npm audit signatures)
     - NODE_MODULES_DIR="$CI_PROJECT_DIR/ci/squawk/node_modules" scripts/licence-check-npm.sh
     - mkdir -p squawk-report
-    - ci/squawk/node_modules/.bin/squawk --reporter json internal/db/migrations/postgres/*.sql > squawk-report/squawk.json || rc=$?; ci/squawk/node_modules/.bin/squawk internal/db/migrations/postgres/*.sql || true; exit ${rc:-0}
+    - |
+      # Baseline manifest (#199): block on findings in any migration whose name
+      # and sha256 are not in ci/squawk/grandfathered.sha256. Fails closed.
+      sq=ci/squawk/node_modules/.bin/squawk
+      manifest=ci/squawk/grandfathered.sha256
+      if [ ! -r "$manifest" ] || [ ! -s "$manifest" ]; then
+        echo "refusing: baseline manifest $manifest is missing, unreadable or empty" >&2; exit 1
+      fi
+      if grep -qvE '^[0-9a-f]{64}  [0-9]{4}_[A-Za-z0-9_.-]+\.sql$' "$manifest"; then
+        echo "refusing: baseline manifest $manifest has a malformed line (want sha256sum format, bare 0000_name.sql names)" >&2; exit 1
+      fi
+      set -- internal/db/migrations/postgres/*.sql
+      if [ ! -e "$1" ]; then echo "refusing: no migrations found" >&2; exit 1; fi
+      for f in "$@"; do
+        # case matches the whole name, so a name with an embedded newline cannot pass
+        # line by line; it is POSIX, so it holds under dash or bash.
+        case "${f##*/}" in
+          *[!A-Za-z0-9_.-]*) bad=1 ;;
+          [0-9][0-9][0-9][0-9]_?*.sql) bad=0 ;;
+          *) bad=1 ;;
+        esac
+        if [ "$bad" -ne 0 ]; then
+          echo "refusing: migration file name ${f##*/} is outside the expected pattern 0000_name.sql" >&2; exit 1
+        fi
+      done
+      rc=0; $sq --reporter json internal/db/migrations/postgres/*.sql > squawk-report/squawk.json || rc=$?
+      if [ "$rc" -gt 1 ]; then echo "refusing: squawk exited $rc (not clean or findings)" >&2; exit 1; fi
+      rc=0; $sq internal/db/migrations/postgres/*.sql || rc=$?
+      if [ "$rc" -gt 1 ]; then echo "refusing: squawk exited $rc (not clean or findings)" >&2; exit 1; fi
+      blocked=0
+      for f in "$@"; do
+        h="$(sha256sum "$f" | cut -d' ' -f1)"
+        if grep -qxF "$h  ${f##*/}" "$manifest"; then continue; fi
+        rc=0; $sq "$f" > /dev/null 2>&1 || rc=$?
+        if [ "$rc" -gt 1 ]; then echo "refusing: squawk exited $rc on $f" >&2; exit 1; fi
+        if [ "$rc" -eq 1 ]; then echo "BLOCKING: findings in $f, which is not in the baseline manifest (new or edited)" >&2; blocked=1; fi
+      done
+      exit $blocked
   artifacts:
     paths: [squawk-report/]
     expire_in: 30 days
@@ -897,9 +936,10 @@ lint:semgrep:
     expire_in: 30 days
     when: always
 
-# Trivy (#199 items 1-3, owner decision 66a, 2026-11-19): three report-only
-# jobs, never blocking (allow_failure: true), each keeping a JSON report of
-# HIGH and CRITICAL findings for 30 days. Trivy is installed only by
+# Trivy (#199 items 1-3, owner decision 66a, 2026-11-19): three jobs, each
+# keeping a JSON report of HIGH and CRITICAL findings for 30 days. The two lint
+# jobs (config, fs) block on a finding; scan:trivy-images stays report-only
+# (allow_failure: true). Trivy is installed only by
 # scripts/ensure-trivy.sh -- a pinned release whose checksums file is verified
 # with cosign -- never a vendor-published container image or a third-party
 # action: Trivy's release channels were hijacked in March 2026 (CVE-2026-33634). CI-only, never
@@ -909,7 +949,6 @@ lint:semgrep:
 # ensure-cosign.sh need.
 .trivy_job: &trivy_job
   image: $GOLANG_IMAGE
-  allow_failure: true
   variables:
     TRIVY_CACHE_DIR: $CI_PROJECT_DIR/.trivy-cache
   cache:
@@ -930,7 +969,7 @@ lint:trivy-config:
   <<: [*static_gate, *trivy_job]
   script:
     - mkdir -p trivy-reports
-    - trivy config --ignorefile .trivyignore.yaml --severity HIGH,CRITICAL --format json --output trivy-reports/config.json build/
+    - trivy config --ignorefile .trivyignore.yaml --exit-code 1 --severity HIGH,CRITICAL --format json --output trivy-reports/config.json build/
 
 # Item 3: vulnerable and licence-restricted dependencies in the lockfiles
 # (npm, Go modules) of the repository itself.
@@ -940,7 +979,7 @@ lint:trivy-fs:
   <<: [*static_gate, *trivy_job]
   script:
     - mkdir -p trivy-reports
-    - trivy fs --ignorefile .trivyignore.yaml --scanners vuln,license --severity HIGH,CRITICAL --format json --output trivy-reports/fs.json .
+    - trivy fs --ignorefile .trivyignore.yaml --scanners vuln,license --exit-code 1 --severity HIGH,CRITICAL --format json --output trivy-reports/fs.json .
 
 # Item 2: the six images build:images pushed to this project's registry. Needs
 # build:images for the pushed repo@digest names in its release.env dotenv
@@ -956,6 +995,7 @@ lint:trivy-fs:
 # The directory is mode 700, outside the cache and artifact paths, never
 # echoed, and removed by a trap on exit. base64 is coreutils in $GOLANG_IMAGE.
 scan:trivy-images:
+  allow_failure: true
   stage: test
   needs:
     - job: build:images
@@ -1100,6 +1140,9 @@ test:frontend:
     - npm run compare:canary
     # Issue #8's sign-in door against the round-18 mock-up itself.
     - npm run compare:door
+    # #257 (ADR-0020): the visitors page's three round-20 scenes, against
+    # references captured from the build.
+    - npm run compare:visitors
     - npm run build
   # Surfaces the total in the job list, and feeds GitLab the per-line
   # cobertura report so coverage shows on the merge request diff rather
@@ -2781,10 +2824,15 @@ e2e:poisoner:
   # Real Responder is on demand (#187, owner decision 103a): a manual job,
   # never blocking a merge, offered only in pipelines that can reach the
   # protected runner -- merge requests into dev, preview or main, and dev,
-  # preview and main pushes. e2e:poisoner-synthetic runs the same journey in
-  # every pipeline; scripts/ci-e2e-guard.py allows this job to be manual only
-  # while that stand-in is at the `.gate` hop.
+  # preview and main pushes, except that, like the gate's heavy jobs, it is
+  # absent from a dev landing push, a batch intake and a catch-up check (#264;
+  # the three stops below come first). e2e:poisoner-synthetic runs the same
+  # journey in every pipeline; scripts/ci-e2e-guard.py allows this job to be
+  # manual only while that stand-in is at the `.gate` hop.
   rules:
+    - !reference [.dev-landing, job_rule]
+    - !reference [.batch-intake, job_rule]
+    - !reference [.catchup-check, job_rule]
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main")'

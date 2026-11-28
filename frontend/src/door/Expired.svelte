@@ -8,6 +8,7 @@
   import { CeremonyError, getAssertion } from '../lib/webauthn'
   import Alert from './Alert.svelte'
   import { ENTER_PASSWORD, FAILED, INCORRECT_PASSWORD, kindOf, statusOf, tooMany, type Message } from './messages'
+  import { pressed, useMotion } from './motion'
 
   let {
     session,
@@ -27,6 +28,7 @@
   let prompting = $state(false)
   let msg: Message | null = $state(null)
   let passwordEl: HTMLInputElement | undefined = $state()
+  const motion = useMotion()
 
   onMount(() => passwordEl?.focus({ preventScroll: true }))
 
@@ -39,35 +41,47 @@
   async function submit(e: Event) {
     e.preventDefault()
     if (busy || passkey) return
+    const button = pressed(e)
     if (!password) return void (msg = { text: ENTER_PASSWORD })
     busy = true
     msg = null
+    motion.ask(button)
     try {
       await sendJSON('POST', '/api/auth/reauthenticate', { password })
       await onresumed()
+      motion.answered()
     } catch (err) {
       if (statusOf(err) === 401 && kindOf(err) === 'invalid-credentials') {
         msg = { text: INCORRECT_PASSWORD }
         password = ''
+        motion.answered(err, passwordEl)
         await tick()
         passwordEl?.focus()
-      } else refused(err)
+      } else {
+        motion.answered(err)
+        refused(err)
+      }
     } finally {
       busy = false
     }
   }
 
-  async function usePasskey() {
+  async function usePasskey(e: Event) {
     if (busy) return
+    const button = pressed(e)
     busy = true
     msg = null
     try {
       const options = await sendJSON('POST', '/api/auth/login/passkey/begin')
       prompting = true
       const assertion = await getAssertion(options).finally(() => (prompting = false))
+      // The wait for the person is over; now the server is asked.
+      motion.ask(button)
       await sendJSON('POST', '/api/auth/reauthenticate', { assertion })
       await onresumed()
+      motion.answered()
     } catch (err) {
+      motion.answered(err)
       if (err instanceof CeremonyError) msg = { text: FAILED }
       else refused(err)
     } finally {
@@ -99,7 +113,7 @@
   }
 </script>
 
-<form class="f-expired f-wide" novalidate onsubmit={submit}>
+<form class="f-expired f-wide" novalidate aria-busy={busy && !prompting} onsubmit={submit}>
   <h1>{passkey ? 'Use your passkey' : 'Session expired'}</h1>
   {#if !passkey}
     <p class="subtitle">Enter your password to continue.</p>
@@ -114,14 +128,14 @@
       /></label
     >
     <Alert {msg} />
-    <button class="submit" disabled={busy}>{busy ? 'Please wait…' : 'Continue'}</button>
+    <button class="submit" disabled={busy}>Continue</button>
     {#if session.passkeys?.signIn}
       <button type="button" class="link" disabled={busy} onclick={() => usePassword(false)}>Use your passkey instead</button>
     {/if}
   {:else}
     <Alert {msg} />
     <button type="button" class="submit" disabled={busy} onclick={usePasskey}
-      >{prompting ? 'Waiting…' : busy ? 'Please wait…' : 'Use your passkey'}</button
+      >{prompting ? 'Waiting…' : 'Use your passkey'}</button
     >
     <button type="button" class="link" disabled={busy} onclick={() => usePassword(true)}>Use your password instead</button>
   {/if}

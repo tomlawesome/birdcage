@@ -365,6 +365,34 @@ async function main() {
     if (!/mail off/.test(statusText)) throw new Error(`status strip did not report "mail off": ${statusText}`)
     ok(`status strip: ${statusText}`)
 
+    step('the Visitors page (#257): in from the status strip and the rail, range kept, raw lines match last_at')
+    await page.goto(`${base}/`)
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
+    await page.locator('.ranges button', { hasText: '90 d' }).click()
+    const visitorsReads = []
+    page.on('request', (r) => {
+      if (r.url().includes('/api/visitors')) visitorsReads.push(r.url())
+    })
+    await page.locator('.status a', { hasText: /\d+ visitors/ }).click()
+    await page.locator('main[aria-label="visitors"]').waitFor({ timeout: 10000 })
+    if (!new URL(page.url()).hash.startsWith('#/visitors')) throw new Error(`strip link went to ${page.url()}`)
+    if (!visitorsReads.some((u) => u.includes('range=90d'))) throw new Error(`visitors page did not ask for range=90d: ${visitorsReads.join(' ')}`)
+    const heading = (await page.locator('main[aria-label="visitors"] h2, main[aria-label="visitors"] h3').first().innerText()).trim()
+    if (!heading.includes('203.0.113.42') && !/\d+\.\d+\.\d+\.\d+/.test(heading)) throw new Error(`dossier heading is not an address: ${heading}`)
+    await page.goBack()
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
+    visitorsReads.length = 0
+    await page.locator('.deck a', { hasText: 'VISITORS' }).click()
+    await page.locator('main[aria-label="visitors"]').waitFor({ timeout: 10000 })
+    if (!visitorsReads.some((u) => u.includes('range=90d'))) throw new Error(`rail entry lost the range: ${visitorsReads.join(' ')}`)
+    await page.locator('main[aria-label="visitors"] button', { hasText: /^raw lines/ }).first().click()
+    const firstLine = (await page.locator('main[aria-label="visitors"] .raw .l').first().innerText()).replace(/\s+/g, ' ')
+    const lastSeen = (await page.locator('main[aria-label="visitors"]').innerText()).match(/last seen\s+(?:\w+ \d+ \w+ )?(\d\d:\d\d:\d\d)/i)?.[1]
+    if (!lastSeen || !firstLine.includes(lastSeen)) throw new Error(`first raw line "${firstLine}" is not last seen ${lastSeen}`)
+    ok(`visitors page: both ways in, range=90d kept, first raw line ${firstLine}`)
+    await page.goto(`${base}/`)
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
+
     step('a live event over the real ingest path reaches an already-open dashboard via SSE')
     // internal/stream.Hub.PublishAlert is called from exactly one place,
     // internal/ingest/batch.go's handleBatch -- a row written straight
