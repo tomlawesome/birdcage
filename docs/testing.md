@@ -143,7 +143,7 @@ Two runner-side proofs run on every job:
   probes a marker rule in the shell and inside dind
   (`meta skuid <that user> ip daddr 192.0.2.1 tcp dport 80 reject with tcp reset`):
   192.0.2.1:80 must be refused at
-  once, so curl must exit 7 with a failed connect to 192.0.2.1 port 80 and
+  once, so curl must exit 7 with a failed connect to `192.0.2.1 port 80` (curl 7) or `192.0.2.1:80` (curl 8) and
   "Connection refused" within 3 seconds (not a timeout, a routing error or a
   drop's "Operation not permitted"; curl 8.x prints the errno only with `-v`,
   which the probe passes). A second documentation address, 192.0.2.2 on

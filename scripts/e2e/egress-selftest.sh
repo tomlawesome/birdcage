@@ -9,8 +9,8 @@
 # the rules are loaded without sending a packet anywhere. This checks, in the
 # job shell and again inside dind:
 #   - curl to http://192.0.2.1/ exits 7 at once with a failed connect to
-#     192.0.2.1 port 80 and "Connection refused" (the rule rejects with a tcp
-#     reset), not a timeout, a routing error or a drop;
+#     192.0.2.1 port 80 (curl 7) or 192.0.2.1:80 (curl 8) and "Connection
+#     refused" (the rule rejects with a tcp reset), not a timeout, a routing error or a drop;
 #   - curl to https://192.0.2.2:443/ (a second documentation address, on the
 #     port GitLab is allowed) is dropped: curl exits 28, timed out. A refusal
 #     or any answer fails, because something would then be answering for an
@@ -34,23 +34,37 @@ esac
 
 # probe_marker <where> <command...> -- the marker rule (ip daddr 192.0.2.1
 # tcp dport 80 reject with tcp reset) answers at once, so curl must exit 7
-# (couldn't connect) within 3 seconds, with its own "Failed to connect to
-# 192.0.2.1 port 80" line and "Connection refused", the errno of the tcp
-# reset: curl 7.x prints it in that final line, curl 8.x (which ends with
-# "Could not connect to server") only in -v's "* connect to ... failed:
-# Connection refused" (#258). An OUTPUT drop fails just as fast with
-# "Operation not permitted", so the errno is what proves the reset rule.
-# A routing error (no route, unreachable), a timeout, an answer from a
-# proxy or anything else means the rules are not what they should be.
+# (couldn't connect) within 3 seconds, with its own failed-connect line and
+# "Connection refused", the errno of the tcp reset: curl 7.x prints it in
+# that final line, curl 8.x (which ends with "Could not connect to server")
+# only in -v's "* connect to ... failed: Connection refused" (#258). The
+# failed-connect line is "Failed to connect to 192.0.2.1 port 80" (curl 7)
+# or "Failed to connect to 192.0.2.1:80" (curl 8), matched per line and
+# ending at a word boundary, so a longer port or a longer last octet does not pass (#268).
+# An OUTPUT drop fails just as fast with "Operation not permitted", so the
+# errno is what proves the reset rule. A routing error (no route,
+# unreachable), a timeout, an answer from a proxy or anything else means the
+# rules are not what they should be; the fail message then carries curl's own
+# connect/refusal lines, with every address but 192.0.2.1 and 192.0.2.2
+# replaced by <ip>, so a refusal can be read without the log.
 probe_marker() {
-  local where="$1" out rc start=$SECONDS
+  local where="$1" out rc start=$SECONDS line seen="" shown
   shift
   out="$("$@" 2>&1)"; rc=$?
+  while IFS= read -r line; do
+    if [[ "$line" =~ Failed\ to\ connect\ to\ 192\.0\.2\.1(\ port\ |:)80([^0-9]|$) ]]; then seen=1; break; fi
+  done <<< "$out"
   [ "$rc" = 7 ] && [ $((SECONDS - start)) -lt 3 ] \
-    && [[ "$out" == *"Failed to connect to 192.0.2.1 port 80"* ]] \
+    && [ -n "$seen" ] \
     && [[ "$out" == *"Connection refused"* ]] \
     && ! grep -qiE 'no route|unreachable|timed out' <<< "$out" \
-    || fail "the isolation boundary is not loaded ($where: a connect to 192.0.2.1 gave curl exit $rc, not a prompt 'Connection refused'); refusing to start the fixture"
+    && return 0
+  shown="$(grep -iE 'connect|refused|route|unreach|permitted|timed out' <<< "$out" \
+    | sed -E -e 's/192\.0\.2\.1([^0-9]|$)/@KEEP1@\1/g' -e 's/192\.0\.2\.2([^0-9]|$)/@KEEP2@\1/g' \
+        -e 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' -e 's/@KEEP1@/192.0.2.1/g' -e 's/@KEEP2@/192.0.2.2/g' \
+    | head -n 12)"
+  fail "the isolation boundary is not loaded ($where: a connect to 192.0.2.1 gave curl exit $rc, not a prompt 'Connection refused'); refusing to start the fixture. curl said:
+$shown"
 }
 # probe_drop <where> <command...> -- the second documentation address on 443
 # is dropped, so curl must give up after --max-time 3 with exit 28. A
