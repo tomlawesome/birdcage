@@ -39,7 +39,7 @@ describe('a refused maintenance write', () => {
       expect(a).toBeTruthy()
       return a as HTMLElement
     })
-    expect(alert.textContent?.trim()).toBeTruthy()
+    expect(alert.textContent?.trim()).toBe('Could not set maintenance. Try again.')
     expect(onchanged).not.toHaveBeenCalled()
     expect(pill(container).hasAttribute('disabled')).toBe(false)
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ maintenance_until: '2026-09-13T22:00:00Z' }), { status: 200 }))

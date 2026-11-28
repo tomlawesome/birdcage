@@ -31,18 +31,19 @@ describe('fixture scenes', () => {
     expect(fixtureRange()).toBeNull()
   })
 
-  it.each(['visitors-sweep', 'visitors-ninety', 'visitors-quiet'])('%s answers the visitors read from its fixture, and has no older page', async (name) => {
+  it.each([['visitors-sweep', 4], ['visitors-ninety', 8], ['visitors-quiet', 0]])('%s answers the visitors read from its fixture, and has no older page', async (name, count) => {
     scene(name)
     const page = await fetchVisitors('14d')
-    expect(Array.isArray(page.visitors)).toBe(true)
+    expect(page.visitors).toHaveLength(count)
     expect(await fetchVisitors('14d', false, 'cursor')).toEqual({ visitors: [], next_before: null })
   })
 
   it('a fixture without history, mail or runs answers as nothing recorded rather than failing', async () => {
     scene('visitors-quiet')
     const h = await fetchHistory('90d')
-    expect(Array.isArray(h.periods)).toBe(true)
-    expect(await fetchMail()).toBeTruthy()
+    expect(h).toMatchObject({ range: '90d', periods: [], summary: [] })
+    expect(h.since).toBe(h.until)
+    expect(await fetchMail()).toEqual({ configured: false, last_sent_at: null, failing_since: null, last_error: null, pending: 0, suppressed: 0 })
     expect(await fetchCanaryRuns('nobody')).toEqual({ runs: [] })
   })
 

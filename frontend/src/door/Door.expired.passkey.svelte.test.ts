@@ -57,13 +57,21 @@ describe('session expired, resumed with a passkey', () => {
     const onenter = vi.fn()
     render(Door, { session: expired(), onenter })
     await fireEvent.click(await toPasskeyScreen())
-    expect((await screen.findByRole('alert')).textContent).toBeTruthy()
+    expect((await screen.findByRole('alert')).textContent).toContain('Sign-in failed. Try again.')
     expect(server.to('POST', '/api/auth/reauthenticate')).toHaveLength(0)
     expect(onenter).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.getByRole('button', { name: 'Use your passkey' }).hasAttribute('disabled')).toBe(false))
   })
 
-  it('a refusal from the server shows the generic failure, and 429 the too-many-attempts text', async () => {
+  it('a server error shows the generic failure sentence', async () => {
+    stubCredentials()
+    stubServer({ ...begin(), 'POST /api/auth/reauthenticate': problem('internal', 500) })
+    render(Door, { session: expired(), onenter: () => {} })
+    await fireEvent.click(await toPasskeyScreen())
+    expect((await screen.findByRole('alert')).textContent).toContain('Sign-in failed. Try again.')
+  })
+
+  it('429 shows the too-many-attempts text', async () => {
     stubCredentials()
     stubServer({ ...begin(), 'POST /api/auth/reauthenticate': problem('rate-limited', 429) })
     render(Door, { session: expired(), onenter: () => {} })
