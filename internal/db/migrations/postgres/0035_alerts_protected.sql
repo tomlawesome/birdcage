@@ -23,4 +23,7 @@
 -- Bounded waits (squawk): give up rather than queue behind a long transaction.
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+-- protected holds only 0 or 1, like synthetic (0016), and the store's queries
+-- compare it with 0 on both engines, so a wider integer buys nothing.
+-- squawk-ignore prefer-bigint-over-int
 ALTER TABLE alerts ADD COLUMN IF NOT EXISTS protected INTEGER NOT NULL DEFAULT 0;

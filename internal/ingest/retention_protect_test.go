@@ -19,13 +19,9 @@ import (
 // fixtures, and the private-details commit check flags every literal
 // private address in a file that has no allow entry.
 var (
-	addrLAN     = net.IPv4(192, 168, 1, 5).String()
-	addrTen     = net.IPv4(10, 1, 2, 3).String()
-	addrTen8    = net.IPv4(10, 0, 0, 8).String()
-	addrPriv172 = net.IPv4(172, 16, 0, 9).String()
-	addrLL4     = net.IPv4(169, 254, 7, 7).String()
-	addrLL6a    = netip.AddrFrom16([16]byte{0xfe, 0x80, 15: 1}).String()
-	addrLL6b    = netip.AddrFrom16([16]byte{0xfe, 0x80, 15: 2}).String()
+	addrLAN  = net.IPv4(192, 168, 1, 5).String()
+	addrTen8 = net.IPv4(10, 0, 0, 8).String()
+	addrLL6a = netip.AddrFrom16([16]byte{0xfe, 0x80, 15: 1}).String()
 )
 
 // Issue #49 slice 1: the protected mark is computed in ingest, at insert,
