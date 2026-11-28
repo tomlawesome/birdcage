@@ -81,7 +81,10 @@ never reach a physical segment. The firewall is one `nft -f` file on the
 **output hook only**, every rule qualified with `meta skuid <that user>`, and
 it is strict: it lets through the GitLab host (`<gitlab-host>`) on 443, its
 registry (`<registry-host>`) on 443 and the host's DNS resolver, and drops
-everything else, the public internet included. The owner writes the two
+everything else, the public internet included. The final `drop` needs the
+qualifier too. The kernel's own replies, such as the reset that `reject with
+tcp reset` sends, belong to no socket, so a plain `drop` discards them and the
+marker connect times out instead of being refused. The owner writes the two
 host names into the rules; neither is in the repository. There is no forward hook:
 rootless networking forwards nothing on the host, and `skuid` cannot match a
 forwarded packet. Responder poisons only the local segment, so the owner's
@@ -151,7 +154,9 @@ Two runner-side proofs run on every job:
   only GitLab and its registry may answer. GitLab (`$CI_SERVER_URL`) and the
   registry (`https://$CI_REGISTRY/v2/`) must answer. Otherwise the job stops
   before any fixture is pulled. The marker proves the rules are loaded, not
-  that every line is right; the owner reads `nft list ruleset` once at setup.
+  that every line is right. A marker that times out (curl 28) usually means
+  the final `drop` lacks `meta skuid <that user>` and swallows the kernel's
+  reset; the owner reads `nft list ruleset` once at setup.
 - *The job is on the dedicated daemon.* The pre-build script (below) takes
   that user's host UID as its fourth argument and refuses unless the first
   line of the job container's `/proc/self/uid_map` and of its `gid_map` is

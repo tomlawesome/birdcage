@@ -482,6 +482,11 @@ if [ -f "$self" ]; then
   check "#268: the failure message shows the failed-connect line" "$(tf grep -qi 'failed to connect' "$work/mterr")" "stderr: $(head -c 300 "$work/mterr")"
   check "#268: lines with none of the keywords are left out of the failure message" "$(tf bash -c '! grep -q "unrelated line" "$1"' _ "$work/mterr")" "stderr: $(head -c 300 "$work/mterr")"
   check "#268: 192.0.2.2 is kept as written in the failure message" "$(tf grep -q '192\.0\.2\.2' "$work/mterr")" "stderr: $(head -c 300 "$work/mterr")"
+  # #267: a marker timeout means the final drop is not skuid-qualified and eats the kernel's reset
+  printf '* connect to 192.0.2.1 port 80 failed: Connection timed out\ncurl: (28) Failed to connect to 192.0.2.1:80 after 3001 ms: Timeout was reached\n' > "$work/mout"; mt STUB_RC=28; rc=$?
+  check "#267: a marker timeout (exit 28) fails and the message names 'meta skuid' and docs/testing.md" "$(tf bash -c '[ "$1" -ne 0 ] && grep -qF "meta skuid" "$2" && grep -qF "docs/testing.md" "$2"' _ "$rc" "$work/mterr")" "rc $rc: $(head -c 300 "$work/mterr")"
+  printf 'curl: (6) Could not resolve host: 192.0.2.1\n' > "$work/mout"; mt STUB_RC=6; rc=$?
+  check "#267: another marker failure (exit 6) fails without the 'meta skuid' hint" "$(tf bash -c '[ "$1" -ne 0 ] && ! grep -qF "meta skuid" "$2"' _ "$rc" "$work/mterr")" "rc $rc: $(head -c 300 "$work/mterr")"
 fi
 
 echo "$pass passed, $fail failed"

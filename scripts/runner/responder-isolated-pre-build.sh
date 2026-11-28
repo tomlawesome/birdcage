@@ -61,7 +61,9 @@
 #   - the dedicated user's firewall: nft output hook only, every rule matching
 #     `meta skuid <uid>`, letting through <gitlab-host> on 443, <registry-host>
 #     on 443 and the host's DNS resolver, and dropping everything else (the
-#     owner writes in both host names; neither is in the repository);
+#     owner writes in both host names; neither is in the repository). The
+#     final drop needs `meta skuid <uid>` too: an unqualified drop also
+#     discards the kernel's own replies (the tcp reset), so the marker times out;
 #   - pin the job image and the dind service by the digests written in
 #     .dind_isolated, in `allowed_images` and `allowed_services`; /bin/sh,
 #     python3 and PyYAML are that image's own, and nothing is installed (no
