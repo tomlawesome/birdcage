@@ -6,9 +6,8 @@
 // Vite dev server in fixture mode (?scene=visitors-<name>), 1600x1000 @2x,
 // pixelmatch against the reference, non-zero above 2% differing pixels.
 //
-// Written before the page exists, so it fails now on purpose: a reference
-// that is missing is an error here, never silently written. Capture them
-// with --update only after looking at the result.
+// A reference that is missing is an error here, never silently written.
+// Capture them with --update only after looking at the result.
 //
 // Usage: node scripts/visitors-compare.mjs            (from frontend/)
 //        node scripts/visitors-compare.mjs --update   (recapture references)
