@@ -209,8 +209,9 @@ allow-python-licenses:
   # certifi. Same licence and reasoning as the MPL-2.0 entry above.
   - PSF-2.0
   # typing-extensions. Python Software Foundation License, permissive.
-  - ZPL 2.1
-  # zope-interface. Zope Public License 2.1: permissive BSD-style terms
+  - ZPL-2.1
+  # zope-interface (8.x declares License-Expression: ZPL-2.1; 7.x used the
+  # raw License: field "ZPL 2.1"). Zope Public License 2.1: permissive BSD-style terms
   # (checked against the bundled LICENSE.txt -- attribution and a
   # no-endorsement clause, nothing reciprocal), FSF-certified as
   # GPL-compatible.
