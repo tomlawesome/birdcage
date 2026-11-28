@@ -105,8 +105,8 @@ through unchanged; round 22 adds the movement.
 - The bars are a canvas, so their look is held by the pixel gate on still
   frames (`?t=N` in the mock-up draws a fixed moment), not by markup.
 - With decision 3's change the resting door no longer matches round 18
-  frame for frame: the gate's still frames are retaken from round 22 when
-  #261 is built.
+  frame for frame: the gate's still frames are compared against round 22
+  (#261).
 - Screens mikroview has not built stay on #189.
 
 ## Superseded
