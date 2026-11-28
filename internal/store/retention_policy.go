@@ -294,7 +294,10 @@ func RunRetention(ctx context.Context, database *db.DB, p RetentionPolicy, now t
 // timestampPattern is the shape every stored timestamp has (RFC3339Nano
 // text, "2006-01-02T15:04:05..."); a value that does not match it is
 // reported, kept and never removed.
-const timestampPattern = "____-__-__T__:__:__%"
+// It is written as a literal in the probe's SQL (never a bound parameter) so
+// the partial index idx_alerts_bad_received_at, whose WHERE text is the same,
+// serves it.
+const timestampPattern = "'____-__-__T__:__:__%'"
 
 // stamp parses a stored timestamp.
 func stamp(s string) (time.Time, error) { return time.Parse(receivedAtLayout, s) }
@@ -320,6 +323,10 @@ type pruneSpec struct {
 	// alsoDelete are tables whose rows go with the candidate, by the same
 	// key, in the same transaction, before it.
 	alsoDelete []string
+	// seek, when set, names cols[0] as the order the batches walk: a keyset
+	// on (seek, key) rather than key alone, so a partial index on
+	// (seek, key) serves every batch from its cursor with no sort.
+	seek bool
 	// probe lists columns checked for malformed stored timestamps.
 	probe []string
 }
@@ -341,6 +348,7 @@ func alertSpecs() []pruneSpec {
 		table: "alerts", key: "id", intKey: true,
 		cols:  []string{"received_at"},
 		where: `received_at < ? AND protected = 0`,
+		seek:  true,
 		due:   col0,
 		guard: ` AND protected = 0`,
 		probe: []string{"received_at"},
@@ -512,8 +520,8 @@ func (k *kindRun) probe(ctx context.Context, spec pruneSpec) error {
 	for _, col := range spec.probe {
 		rows, err := k.database.QueryContext(ctx,
 			`SELECT `+spec.key+`, `+col+` FROM `+spec.table+`
-			 WHERE `+col+` IS NOT NULL AND `+col+` >= ? AND `+col+` NOT LIKE ?
-			 ORDER BY `+spec.key+` LIMIT 20`, k.cutoffText, timestampPattern)
+			 WHERE `+col+` >= ? AND `+col+` NOT LIKE `+timestampPattern+`
+			 ORDER BY `+spec.key+` LIMIT 20`, k.cutoffText)
 		if err != nil {
 			return fmt.Errorf("check %s.%s timestamps: %w", spec.table, col, err)
 		}
@@ -544,33 +552,42 @@ func warnBadStamp(table, col, key, val string) {
 		"table", table, "column", col, "key", key, "value", val)
 }
 
+// cursor is where a table's keyset walk resumes: after (at, key) when the
+// spec seeks by a timestamp column, after key alone otherwise.
+type cursor struct {
+	at  string
+	key any
+}
+
 func (k *kindRun) pruneTable(ctx context.Context, spec pruneSpec, lastSpec bool) error {
-	var cursor any = ""
+	cur := cursor{}
 	if spec.intKey {
-		cursor = int64(0)
+		cur.key = int64(0)
+	} else {
+		cur.key = ""
 	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		next, scanned, err := k.batch(ctx, spec, cursor, lastSpec)
+		next, scanned, err := k.batch(ctx, spec, cur, lastSpec)
 		if err != nil {
 			return err
 		}
 		if scanned < retentionBatch {
 			return nil
 		}
-		cursor = next
+		cur = next
 	}
 }
 
 // batch is one transaction: read up to retentionBatch candidates after
 // cursor, delete the due ones, and (in the kind's final batch) append the
 // audit row, then commit. Counts and the hook move only after the commit.
-func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cursor any, lastSpec bool) (next any, scanned int, err error) {
+func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cur cursor, lastSpec bool) (next cursor, scanned int, err error) {
 	tx, err := k.database.Begin(ctx)
 	if err != nil {
-		return nil, 0, fmt.Errorf("begin %s batch: %w", spec.table, err)
+		return cursor{}, 0, fmt.Errorf("begin %s batch: %w", spec.table, err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -578,11 +595,19 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cursor any, lastSpe
 	for _, c := range spec.cols {
 		selectCols += ", " + c
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+selectCols+` FROM `+spec.table+
-		` WHERE (`+spec.where+`) AND `+spec.key+` > ? ORDER BY `+spec.key+` LIMIT ?`,
-		k.cutoffText, cursor, retentionBatch)
+	query := `SELECT ` + selectCols + ` FROM ` + spec.table +
+		` WHERE (` + spec.where + `) AND ` + spec.key + ` > ? ORDER BY ` + spec.key + ` LIMIT ?`
+	args := []any{k.cutoffText, cur.key, retentionBatch}
+	if spec.seek {
+		at := spec.cols[0]
+		query = `SELECT ` + selectCols + ` FROM ` + spec.table +
+			` WHERE (` + spec.where + `) AND (` + at + ` > ? OR (` + at + ` = ? AND ` + spec.key + ` > ?))` +
+			` ORDER BY ` + at + `, ` + spec.key + ` LIMIT ?`
+		args = []any{k.cutoffText, cur.at, cur.at, cur.key, retentionBatch}
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("read %s candidates: %w", spec.table, err)
+		return cursor{}, 0, fmt.Errorf("read %s candidates: %w", spec.table, err)
 	}
 	var due []any
 	for rows.Next() {
@@ -599,7 +624,7 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cursor any, lastSpe
 		}
 		if err := rows.Scan(dest...); err != nil {
 			_ = rows.Close()
-			return nil, 0, fmt.Errorf("scan %s candidate: %w", spec.table, err)
+			return cursor{}, 0, fmt.Errorf("scan %s candidate: %w", spec.table, err)
 		}
 		scanned++
 		var id any
@@ -608,7 +633,10 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cursor any, lastSpe
 		} else {
 			id = *key.(*string)
 		}
-		next = id
+		next = cursor{key: id}
+		if spec.seek && vals[0].Valid {
+			next.at = vals[0].String
+		}
 		ok, bad := spec.due(vals, k.cutoff, k.now)
 		if bad != "" {
 			warnBadStamp(spec.table, strings.Join(spec.cols, "/"), fmt.Sprint(id), bad)
@@ -619,10 +647,10 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cursor any, lastSpe
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return nil, 0, fmt.Errorf("iterate %s candidates: %w", spec.table, err)
+		return cursor{}, 0, fmt.Errorf("iterate %s candidates: %w", spec.table, err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, 0, fmt.Errorf("close %s candidates: %w", spec.table, err)
+		return cursor{}, 0, fmt.Errorf("close %s candidates: %w", spec.table, err)
 	}
 
 	deleted := map[string]int64{}
@@ -631,20 +659,20 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cursor any, lastSpe
 		for _, t := range spec.alsoDelete {
 			res, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE `+spec.key+` IN `+in, due...)
 			if err != nil {
-				return nil, 0, fmt.Errorf("delete %s: %w", t, err)
+				return cursor{}, 0, fmt.Errorf("delete %s: %w", t, err)
 			}
 			if deleted[t], err = res.RowsAffected(); err != nil {
-				return nil, 0, fmt.Errorf("count deleted %s: %w", t, err)
+				return cursor{}, 0, fmt.Errorf("count deleted %s: %w", t, err)
 			}
 		}
 		// The guard is part of the delete itself: a protected alert is never
 		// removed, whatever the read above saw.
 		res, err := tx.ExecContext(ctx, `DELETE FROM `+spec.table+` WHERE `+spec.key+` IN `+in+spec.guard, due...)
 		if err != nil {
-			return nil, 0, fmt.Errorf("delete %s: %w", spec.table, err)
+			return cursor{}, 0, fmt.Errorf("delete %s: %w", spec.table, err)
 		}
 		if deleted[spec.table], err = res.RowsAffected(); err != nil {
-			return nil, 0, fmt.Errorf("count deleted %s: %w", spec.table, err)
+			return cursor{}, 0, fmt.Errorf("count deleted %s: %w", spec.table, err)
 		}
 	}
 
@@ -657,11 +685,11 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cursor any, lastSpe
 			merged[t] += n
 		}
 		if _, err := audit.Append(ctx, tx, k.auditEntry(merged)); err != nil {
-			return nil, 0, fmt.Errorf("record %s: %w", k.action, err)
+			return cursor{}, 0, fmt.Errorf("record %s: %w", k.action, err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, 0, fmt.Errorf("commit %s batch: %w", spec.table, err)
+		return cursor{}, 0, fmt.Errorf("commit %s batch: %w", spec.table, err)
 	}
 
 	var batchRows int64
