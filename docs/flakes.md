@@ -179,3 +179,9 @@ the whole account.
   ran alongside · the subtest was still running at 9m15s when the package
   hit the 10 m timeout. Passed alone straight after (12 s). Not diagnosed.
   First sighting.
+
+## lint:scripts -- ci-block-slice.test.sh, "squawk: listed-migration findings are still in the report"
+
+- 2026-11-28 · 542a61b (!222, design pages only) · pipeline 5778 job 70525 ·
+  "not in squawk-report/*.json"; the other 35 checks in the suite passed.
+  Passed on retry (job 70620) against the same commit.
