@@ -692,7 +692,8 @@ func TestAcceptance9_OneAuditRowPerKindWithTheCountAndNothingWhenNothingGoes(t *
 				t.Fatalf("%s audit rows = %d, want exactly 1", action, len(rows))
 			}
 			r := rows[0]
-			if !strings.Contains(r, fmt.Sprint(n)) {
+			// Exact total, anchored to the words around it: a digit in the cutoff date cannot satisfy this.
+			if want := fmt.Sprintf("removed %d rows older than ", n); !strings.HasPrefix(r, want) {
 				t.Errorf("%s reason %q does not give the count %d", action, r, n)
 			}
 			if !strings.Contains(r, setting) {
@@ -709,8 +710,8 @@ func TestAcceptance9_OneAuditRowPerKindWithTheCountAndNothingWhenNothingGoes(t *
 		}
 		check("alerts.retention_pruned", "BIRDCAGE_ALERTS_KEEP_DAYS", 3, 180)
 		check("mail.retention_pruned", "BIRDCAGE_MAIL_KEEP_DAYS", 2, 30)
-		// History gives the count per table.
-		check("history.retention_pruned", "BIRDCAGE_HISTORY_KEEP_DAYS", 4, 365, "agent_state_periods", "agent_tokens")
+		// History gives the count per table; the total is 4 periods + 1 token.
+		check("history.retention_pruned", "BIRDCAGE_HISTORY_KEEP_DAYS", 5, 365, "agent_state_periods=4", "agent_tokens=1")
 
 		// Nothing left to remove: no new rows.
 		runKeep(t, database, RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365})
