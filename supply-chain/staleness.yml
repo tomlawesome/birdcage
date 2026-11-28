@@ -60,16 +60,15 @@ accepted:
   # Owner decisions on #140, 2026-09-27.
   - pin: "image:python:3.13-slim-trixie"
     held-at: "3.13-slim-trixie"
-    reason: "the OpenCanary image and its licence job stay on the Python OpenCanary 0.9.10 and Twisted declare (up to 3.13)"
+    reason: "the OpenCanary image and its licence job stay on the Python OpenCanary 0.9.10 declares (up to 3.13)"
     review-by: "2026-12-27"
   - pin: "npm:typescript"
     held-at: "6.0.3"
     reason: "svelte-check 4.7.6, the newest release, accepts TypeScript 5 or 6 only; lift when it supports 7"
     review-by: "2026-12-27"
-  # Same cause as the OpenCanary pins above, found later: both are exact
-  # `==` pins in opencanary 0.9.10's Requires-Dist (#204 comment,
-  # 2026-11-14; dependency-inventory row 183). pyasn1, urllib3, twisted and zope-interface were
-  # overridden past their pins in #236 (build/opencanary/overrides.txt).
+  # opencanary 0.9.10 pins its dependencies exactly (#204 comment,
+  # 2026-11-14). pyasn1, urllib3, twisted and zope-interface are overridden
+  # past those pins in build/opencanary/overrides.txt (#236), so none is held.
   # Owner-set holds, recorded here so the weekly check (#204) reports them
   # as accepted instead of failing on them.
   - pin: "npm:pixelmatch"
