@@ -99,4 +99,13 @@ pixel check moves to this round's page only for its address.
 
 ## Owner verdicts
 
-None yet.
+2026-11-28, asked which spread to build, the owner answered "as built",
+then, asked what that meant:
+
+> I meant this morning it doesnt seem to feel laggy, and I felt as built
+> seemed the best
+
+- **As built: kept.** Nothing is built from this round. ADR-0017
+  decision 9 stands as it is.
+- **Soft edge** and **Soft edge, easing out: dropped.**
+- #266 (smoother door shock) is closed with no change to the app.
