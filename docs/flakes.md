@@ -185,3 +185,6 @@ the whole account.
 - 2026-11-28 · 542a61b (!222, design pages only) · pipeline 5778 job 70525 ·
   "not in squawk-report/*.json"; the other 35 checks in the suite passed.
   Passed on retry (job 70620) against the same commit.
+- 2026-11-29 · bbaff78 (!232, #275 fix into batch-a) · pipeline 5901 job 71769 ·
+  "not in squawk-report/*.json"; the other 35 checks in the suite passed.
+  Passed on retry (job 71856) against the same commit.
