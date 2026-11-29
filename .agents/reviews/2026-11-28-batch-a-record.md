@@ -10,5 +10,6 @@
 
 - Coverage gates at the dev landing (#273): a first floor for internal/retentionsched (be22c18) and frontend tests to bring lines back above 92% (168f063, 244a022). Tests and one floor only; reviewed by a non-author, nothing Broken, its three Lows fixed in 244a022.
 - Seeded demo order (#263): the story seeder inserts hits oldest first, so the Visitors page's first and last seen are right and the smoke journey's Visitors step passes (e15c327 tests first, 560b9f2 fix, a cmd/seed-story floor of 78; the test's close error checked for errcheck in 7118908). Reviewed by a non-author, nothing Broken.
+- OpenMediaVault download (#275): the persona's build fetches the pinned package from a fixed upstream commit, since the package pool drops old versions (34ad3bd tests first, 9c20020 fix; same file, same sha256). Reviewed inline, nothing Broken.
 
-Audited-through: 71189089e54e17d3d428318948e849275704b69c
+Audited-through: 9c2002095cd3a001d33ebc8a358d50910e2d9415
