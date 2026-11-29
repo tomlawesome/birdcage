@@ -65,7 +65,11 @@ func TestSeededVisitorsMatchFixtureHits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	defer database.Close()
+	defer func() {
+		if err := database.Close(); err != nil {
+			t.Errorf("close: %v", err)
+		}
+	}()
 
 	visitors, err := store.ListVisitors(ctx, database, after, store.VisitorFilter{
 		Since: after.Add(-365 * 24 * time.Hour),
