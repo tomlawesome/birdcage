@@ -22,7 +22,7 @@ pass=0; fail=0
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 
 ok()  { echo "ok   $1"; pass=$((pass + 1)); }
-bad() { echo "FAIL $1"; [ -n "${2:-}" ] && echo "$2" | sed 's/^/       /'; fail=$((fail + 1)); }
+bad() { echo "FAIL $1"; [ -n "${2:-}" ] && while IFS= read -r l; do echo "       $l"; done <<<"$2"; fail=$((fail + 1)); }
 
 if [ ! -f "$tool" ]; then
   bad "build/opencanary/fetch-omv-ui.sh exists"
@@ -75,7 +75,7 @@ out="$tmp/out-wrong"; got=0
 msg="$("$tool" --deb "$tmp/good.deb" --sha256 "$wrong_sha" --out "$out" 2>&1)" || got=$?
 if [ "$got" != 0 ]; then ok "a wrong hash exits non-zero"; else bad "a wrong hash exits non-zero: exit 0" "$msg"; fi
 if grep -qi 'sha256' <<<"$msg"; then ok "the failure names sha256"; else bad "the failure names sha256" "$msg"; fi
-if [ ! -e "$out/ui" ] && [ ! -e "$out/licences" ]; then ok "a wrong hash unpacks nothing"; else bad "a wrong hash unpacks nothing: $(ls -R "$out" 2>&1 | head -5)"; fi
+if [ ! -e "$out/ui" ] && [ ! -e "$out/licences" ]; then ok "a wrong hash unpacks nothing"; else bad "a wrong hash unpacks nothing: $(find "$out" 2>&1 | head -5)"; fi
 
 # 3. a file changed after the hash was taken fails the same way.
 cp "$tmp/good.deb" "$tmp/tampered.deb"; printf 'x' >>"$tmp/tampered.deb"
@@ -134,6 +134,25 @@ if [ "$got" != 0 ] && [ "$got" != 124 ]; then ok "an endless download exits non-
 if grep -Eqi 'too (large|big)|size|limit|exceed' <<<"$msg" && ! grep -qi 'sha256 of' <<<"$msg"; then ok "the failure is about size, not the checksum"; else bad "the failure is about size, not the checksum" "$msg"; fi
 if [ "$sent" -gt 0 ] && [ "$sent" -lt $((1024 * 1024 * 1024)) ]; then ok "the script stopped reading below 1 GiB ($sent bytes sent)"; else bad "the script stopped reading below 1 GiB: server sent $sent bytes"; fi
 if [ ! -e "$out/ui" ]; then ok "an oversize download unpacks nothing"; else bad "an oversize download unpacks nothing"; fi
+
+# 7. the default download (no --deb or --url) is pinned to an upstream commit,
+# not the moving package pool, which keeps only the newest version and so
+# 404s after each upstream release (#275). Read from the script text: no
+# network here.
+default_line="$(grep -m1 '^URL=' "$tool" || true)"
+default_url="${default_line#URL=}"
+default_url="${default_url//\"/}"
+pin_re='^https://github\.com/openmediavault/packages/raw/[0-9a-f]{40}/pool/main/o/openmediavault/openmediavault_8\.7\.1-1_all\.deb$'
+if [[ "$default_url" =~ $pin_re ]]; then
+  ok "the default URL is pinned to an upstream commit"
+else
+  bad "the default URL is pinned to an upstream commit" "$default_line"
+fi
+if grep -Eq 'packages\.openmediavault\.(org|io)' <<<"$default_line"; then
+  bad "the default URL does not use the moving package pool" "$default_line"
+else
+  ok "the default URL does not use the moving package pool"
+fi
 
 echo "fetch-omv-ui.test.sh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
