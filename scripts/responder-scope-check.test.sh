@@ -528,5 +528,60 @@ printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "
 check "tag rule: the real .gitlab-ci.yml, approved, still passes" \
   "$(tf chk "$base" "$work/r3-notes.json" "$work/r3-members.json")" "refused the real file"
 
+# ---- #271: an unapproved fingerprint is exit 3, every other refusal stays exit 1 ----------
+# Exit 3 means "the only problem is that no Owner note approves this fingerprint";
+# lint:fixture-scope turns it into a warning on batch branches (note 75572).
+rcof() { # rcof <root> <notes> <members> [env...] -> exit code, output in $work/rc.out
+  local root="$1" notes="$2" members="$3" rc=0; shift 3
+  tool "$@" python3 -I "$tool" check --root "$root" --notes-file "$notes" --members-file "$members" >"$work/rc.out" 2>&1 || rc=$?
+  echo "$rc"
+}
+is() { [ "$1" = "$2" ]; }
+printf '[{"id":4242,"username":"owner-example","access_level":50}]\n' > "$work/s271-members.json"
+S="$work/s271-members.json"
+check "#271: an Owner's approval of the fingerprint exits 0" \
+  "$(tf is "$(rcof "$base" "$(notes "$(note 2 "$line" "$owner")")" "$M")" 0)" "exit was not 0"
+check "#271: an empty notes list (no approval) exits 3" \
+  "$(tf is "$(rcof "$base" "$(notes)" "$M")" 3)" "exit was not 3"
+check "#271: the exit-3 output carries the exact approval line to post" \
+  "$(tf grep -qxF -- "  Approve responder scope $F0" "$work/rc.out")" "output: $(head -c 300 "$work/rc.out")"
+check "#271: a Developer's approval line (not an Owner) exits 3" \
+  "$(tf is "$(rcof "$base" "$(notes "$(note 2 "$line" "$dev")")" "$M")" 3)" "exit was not 3"
+check "#271: an Owner's line with the wrong fingerprint exits 3" \
+  "$(tf is "$(rcof "$base" "$(notes "$(note 2 "Approve responder scope $wrong" "$owner")")" "$M")" 3)" "exit was not 3"
+check "#271: an approval of the old scope on a changed scope exits 3" \
+  "$(tf is "$(rcof "$work/m-old" "$(notes "$(note 2 "$line" "$owner")")" "$M")" 3)" "exit was not 3"
+# Everything else stays 1, even though the fingerprint is also unapproved.
+check "#271: unparseable notes exit 1, not 3" \
+  "$(tf is "$(rcof "$base" "$work/bad.json" "$M")" 1)" "exit was not 1"
+check "#271: a members list with no Owner exits 1, not 3" \
+  "$(tf is "$(rcof "$base" "$(notes)" "$work/nomembers.json")" 1)" "exit was not 1"
+check "#271: an API error body as the notes exits 1, not 3" \
+  "$(tf is "$(rcof "$base" "$work/err.json" "$M")" 1)" "exit was not 1"
+check "#271: a missing notes file exits 1, not 3" \
+  "$(tf is "$(rcof "$base" "$work/absent.json" "$M")" 1)" "exit was not 1"
+check "#271: files under GITLAB_CI=true exit 1, not 3" \
+  "$(tf is "$(rcof "$base" "$(notes)" "$M" GITLAB_CI=true)" 1)" "exit was not 1"
+nofp() { # <label> <python editing t>: unapproved tree with a tag-rule edit
+  local d="$work/s271-$RANDOM"; rm -rf "$d"; cp -a "$base" "$d"
+  python3 -I - "$d/.gitlab-ci.yml" "$2" <<'PY'
+import sys
+p, code = sys.argv[1], sys.argv[2]
+ns = {"t": open(p).read()}
+exec(code, ns)
+open(p, "w").write(ns["t"])
+PY
+  check "#271: unapproved + $1 exits 1, not 3" "$(tf is "$(rcof "$d" "$(notes)" "$S")" 1)" "exit was not 1: $(head -c 200 "$work/rc.out")"
+}
+nofp "GIT_STRATEGY in the top-level variables (tag rule)" 'import re; t = re.sub(r"(?m)^variables:\n", "variables:\n  GIT_STRATEGY: none\n", t, count=1)'
+nofp "GIT_CHECKOUT in a job's variables (tag rule)" 't += "\nsomejob:\n  script: [echo hi]\n  variables:\n    GIT_CHECKOUT: \"false\"\n"'
+nofp "an include of another project (tag rule)" 'import re; t = re.sub(r"(?m)^  - project: ai/agent-infra\n", "  - project: other-group/other-repo\n", t, count=1)'
+nofp "a duplicate hashed key (parse refusal)" 't += "\n.dind:\n  script:\n    - echo second\n"'
+nofp "an unknown YAML tag (parse refusal)" 't += "\nother:job: !custom {script: [echo x]}\n"'
+nofp "YAML that will not parse (parse refusal)" 't += "\nbad: [unclosed\n  : : :\n"'
+rm -rf "$work/s271-missing"; cp -a "$base" "$work/s271-missing"; rm -f "$work/s271-missing/scripts/e2e/poisoner.sh"
+check "#271: unapproved + a missing covered file exits 1, not 3" \
+  "$(tf is "$(rcof "$work/s271-missing" "$(notes)" "$S")" 1)" "exit was not 1"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
