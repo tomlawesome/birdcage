@@ -225,6 +225,13 @@ approve a scope change. The check reads #187 and the members with a read-only
 project access token held as a masked, file-type CI variable (each reply capped
 at 1 MiB), and fails closed without it.
 
+One approval covers a batch landing that touched the scope (#271). When the
+only problem is the missing approval the check exits 3 and prints the line to
+post. On `batch-a` and `batch-b` (a merge request into one, or a push to one)
+`lint:fixture-scope` then only warns (`allow_failure: exit_codes: [3]`); into
+or on `dev`, `preview` and `main`, and on the isolated runner, it blocks. Any
+other refusal exits 1 and blocks everywhere.
+
 **Two layers hold the scope (#258 SEC-5/SEC-7).** The check runs twice, and
 only the second enforces:
 

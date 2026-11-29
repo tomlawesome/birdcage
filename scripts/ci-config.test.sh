@@ -1160,5 +1160,72 @@ bt_sub="${bt//\$\{CI_COMMIT_SHA\}/0123456789abcdef0123456789abcdef01234567}"; bt
 check "registry-only runner (#187): build:isolated-base pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
 check "registry-only runner (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
 
+# 9. (#271) lint:fixture-scope warns, not blocks, on an unapproved scope into the
+#    batch branches (note 75572, owner 115a): the check's exit 3 ("no Owner
+#    approval and nothing else wrong") is allowed to fail the job
+#    (`allow_failure: exit_codes: [3]`, no blanket allow_failure), and the job's
+#    script lets exit 3 through only for an MR into / a push to batch-a or
+#    batch-b; for MRs into and pushes to dev, preview and main it becomes exit 1.
+#    Every other exit code (1, tag rule, parse refusal...) stays a hard failure.
+#    Run through check 8's harness: the stub python3 exits with a fetched copy's
+#    "# EXIT:" line, here 3, and prints the approval line like the real check.
+af="$(python3 -I - "$ci" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+a = yaml.load(open(sys.argv[1]), Loader=L)["lint:fixture-scope"].get("allow_failure", "unset")
+print("exit_codes=" + ",".join(str(c) for c in (a.get("exit_codes") if isinstance(a, dict) and isinstance(a.get("exit_codes"), list) else [a.get("exit_codes")]))
+      if isinstance(a, dict) and "exit_codes" in a else "other=" + repr(a))
+PY
+)"
+check "lint:fixture-scope has allow_failure: exit_codes: [3] (and no blanket allow_failure)" "$(tf test "$af" = "exit_codes=3")" "allow_failure reads [$af]"
+mkorigin3() { # an origin whose check copy exits 3 and prints the approval line, on all protected branches
+  local w="$fx/w-x3" b
+  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
+  for b in batch-a batch-b dev preview main; do
+    git -C "$w" checkout -q --orphan "$b"; git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
+    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    mkdir -p "$w/scripts"
+    printf '# MARK: fetched:%s\n# EXIT: 3\n# OUT: Approve responder scope %064d\n' "$b" 5 > "$w/scripts/responder-scope-check.py"
+    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$b" >/dev/null 2>&1
+  done
+  git clone -q --bare "$w" "$fx/origin-x3.git" 2>/dev/null
+}
+mkorigin3
+# the stub of check 8 does not print an "# OUT:" line; a printing copy goes first on PATH
+cat > "$fx/bin/python3" <<'STUB'
+#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = -c ]; then echo inline > "$MARK_DIR/inline"; exit 0; fi
+done
+f=""
+for a in "$@"; do case "$a" in -*) ;; *) f="$a"; break ;; esac; done
+[ -f "$f" ] || exit 2
+m="$(sed -n 's/^# MARK: //p' "$f" | head -1)"; e="$(sed -n 's/^# EXIT: //p' "$f" | head -1)"; o="$(sed -n 's/^# OUT: //p' "$f" | head -1)"
+printf '%s\n' "$m" > "$MARK_DIR/ran"
+[ -z "$o" ] || printf '%s\n' "$o" >&2
+exit "${e:-0}"
+STUB
+chmod +x "$fx/bin/python3"
+for br in batch-a batch-b; do
+  runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
+  check "#271: an MR into $br: the check's exit 3 passes through as 3" "$(tf test "$rc" -eq 3)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
+  check "#271: an MR into $br: the approval line to post is printed" "$(tf grep -qF "Approve responder scope $(printf '%064d' 5)" "$fx/job.out")" "output: $(tail -c 300 "$fx/job.out")"
+  runjob x3 CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
+  check "#271: a push to $br: the check's exit 3 passes through as 3" "$(tf test "$rc" -eq 3)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
+done
+for br in dev preview main; do
+  runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
+  check "#271: an MR into $br: exit 3 becomes 1, so it blocks" "$(tf test "$rc" -eq 1)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
+  check "#271: an MR into $br: the approval line to post is still printed" "$(tf grep -qF "Approve responder scope $(printf '%064d' 5)" "$fx/job.out")" "output: $(tail -c 300 "$fx/job.out")"
+  runjob x3 CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
+  check "#271: a push to $br: exit 3 becomes 1, so it blocks" "$(tf test "$rc" -eq 1)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
+done
+runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=dev CI_COMMIT_BRANCH=batch-b && rc=0 || rc=$?
+check "#271: an MR into dev from batch-b still blocks (the target decides, not the source)" "$(tf test "$rc" -eq 1)" "job exit $rc"
+runjob fail CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=batch-b && rc=0 || rc=$?
+check "#271: a check exit of 1 into batch-b stays 1" "$(tf test "$rc" -eq 1)" "job exit $rc"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
