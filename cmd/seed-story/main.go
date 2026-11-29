@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -155,17 +156,34 @@ func main() {
 			}
 		}
 
+	}
+
+	// Hits go in oldest first, across all canaries at once. The visitors
+	// read takes the highest row id as a visitor's newest hit (#263), as it
+	// is for live alerts, which are stored as they arrive. The fixture lists
+	// each canary's hits newest first, and a visitor can hit several canaries.
+	type canaryHit struct {
+		canary string
+		hit    fixtureHit
+	}
+	var hits []canaryHit
+	for _, tc := range fx.Trace.Canaries {
 		for _, h := range tc.Hits {
-			raw, err := hitRaw(h.Service, h.Tried, h.Client)
-			if err != nil {
-				log.Fatalf("seed-story: build raw for %s hit: %v", tc.ID, err)
-			}
-			_, err = database.ExecContext(ctx, insertAlertQuery,
-				tc.ID, h.Visitor, servicePort[h.Service], h.Service, raw,
-				h.At.Add(shift).UTC().Format(receivedAtLayout))
-			if err != nil {
-				log.Fatalf("seed-story: insert alert for %s: %v", tc.ID, err)
-			}
+			hits = append(hits, canaryHit{tc.ID, h})
+		}
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].hit.At.Before(hits[j].hit.At) })
+	for _, ch := range hits {
+		h := ch.hit
+		raw, err := hitRaw(h.Service, h.Tried, h.Client)
+		if err != nil {
+			log.Fatalf("seed-story: build raw for %s hit: %v", ch.canary, err)
+		}
+		_, err = database.ExecContext(ctx, insertAlertQuery,
+			ch.canary, h.Visitor, servicePort[h.Service], h.Service, raw,
+			h.At.Add(shift).UTC().Format(receivedAtLayout))
+		if err != nil {
+			log.Fatalf("seed-story: insert alert for %s: %v", ch.canary, err)
 		}
 	}
 
