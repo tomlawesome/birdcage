@@ -318,7 +318,10 @@ func collectAnswers(ctx context.Context, sockets []querySocket, record asked, ar
 // collectAnswers so each socket can run in its own goroutine against the
 // shared deadline, instead of one socket's idle read starving the rest.
 func readSocketAnswers(ctx context.Context, sock querySocket, record asked, arpPath string, deadline time.Time, out chan<- Answer) {
-	local, localPort := localAddr(sock.conn)
+	// The alert's dst_port is the protocol's own port, not this socket's
+	// ephemeral one (#242); only the address comes from the socket.
+	local, _ := localAddr(sock.conn)
+	localPort := protocolPort(record.proto)
 	buf := make([]byte, MaxDatagramLen)
 	for {
 		if ctx.Err() != nil {
@@ -355,6 +358,20 @@ func readSocketAnswers(ctx context.Context, sock querySocket, record asked, arpP
 			LocalPort:  localPort,
 		}
 	}
+}
+
+// protocolPort is the well-known UDP port a protocol's queries go to and
+// its listener binds, the single source for an alert's dst_port.
+func protocolPort(proto Protocol) int {
+	switch proto {
+	case ProtocolLLMNR:
+		return LLMNRPort
+	case ProtocolMDNS:
+		return MDNSPort
+	case ProtocolNBNS:
+		return NBNSPort
+	}
+	return 0
 }
 
 // parseReplyFor picks the parser a protocol's replies need.
