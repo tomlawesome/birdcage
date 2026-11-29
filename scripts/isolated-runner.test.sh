@@ -360,6 +360,53 @@ if [ -f "$pull" ]; then
 else
   check "the fixture pull behaves (script missing)" 1 "scripts/e2e/fixture-pull.sh does not exist"
 fi
+# ---- 2b. the fixture pull has a docker config of its own (#274) -----------------------------------
+mkdir -p "$work/ebin"
+cat > "$work/ebin/docker" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in login|pull)
+  if [ "${DOCKER_AUTH_CONFIG+set}" = set ]; then a=set; else a=unset; fi
+  if [ -d "${DOCKER_CONFIG:-}" ]; then e=yes; else e=no; fi
+  printf '%s auth=%s cfg=%s exists=%s\n' "$1" "$a" "${DOCKER_CONFIG:-}" "$e" >> "$STUB_ENVLOG" ;;
+esac
+case "$1" in
+  login) cat >/dev/null; exit "${STUB_LOGIN_RC:-0}" ;;
+  pull) exit "${STUB_PULL_RC:-0}" ;;
+esac
+exit 0
+STUB
+chmod +x "$work/ebin/docker"
+CALLER_CFG="$work/caller-docker-config"; mkdir -p "$CALLER_CFG"
+ep() { # ep [VAR=val...]: caller exports DOCKER_AUTH_CONFIG and its own DOCKER_CONFIG
+  : > "$work/envlog"
+  env -i PATH="$work/ebin:/usr/bin:/bin" HOME="$work" STUB_ENVLOG="$work/envlog" \
+    DOCKER_AUTH_CONFIG='{"auths":{}}' DOCKER_CONFIG="$CALLER_CFG" \
+    FIXTURE_REG_USER=u FIXTURE_REG_TOKEN="$TOKEN" "$@" \
+    timeout 30 bash "$pull" example:pinned "$REF" >"$work/eout" 2>"$work/eerr"
+}
+if [ -f "$pull" ]; then
+  for mode in pass fail; do
+    if [ $mode = fail ]; then ep STUB_PULL_RC=1; else ep; fi; rc=$?
+    log="$(cat "$work/envlog")"
+    check "$mode: DOCKER_AUTH_CONFIG is unset at docker login and at docker pull" \
+      "$(tf bash -c 'grep -q "^login auth=unset" "$1" && grep -q "^pull auth=unset" "$1"' _ "$work/envlog")" "saw: $(tr '\n' ';' <<<"$log" | cut -c1-200)"
+    cfg="$(sed -n 's/^pull .* cfg=\(.*\) exists=.*/\1/p' "$work/envlog" | head -1)"
+    lcfg="$(sed -n 's/^login .* cfg=\(.*\) exists=.*/\1/p' "$work/envlog" | head -1)"
+    check "$mode: DOCKER_CONFIG is a directory that exists during login and pull" \
+      "$(tf bash -c 'grep -q "^login .* exists=yes" "$1" && grep -q "^pull .* exists=yes" "$1"' _ "$work/envlog")" "saw: $(tr '\n' ';' <<<"$log" | cut -c1-200)"
+    check "$mode: DOCKER_CONFIG is neither the caller's nor ~/.docker, and is the same for login and pull" \
+      "$(tf bash -c '[ -n "$1" ] && [ "$1" = "$2" ] && [ "$1" != "$3" ] && [ "$1" != "$4/.docker" ]' _ "$cfg" "$lcfg" "$CALLER_CFG" "$work")" "login cfg [$lcfg] pull cfg [$cfg]"
+    check "$mode: the temporary DOCKER_CONFIG no longer exists after the script exits" \
+      "$(tf bash -c '[ -n "$1" ] && [ ! -e "$1" ]' _ "$cfg")" "still there: [$cfg]"
+  done
+  check "the caller's own DOCKER_CONFIG directory is left in place" "$(tf [ -d "$CALLER_CFG" ])" "removed"
+  ep STUB_PULL_RC=1; rc=$?
+  check "a failed pull still exits non-zero (#274)" "$(tf [ $rc -ne 0 ])" "passed"
+  check "a failed pull's stderr names the fixture deploy token as the credential used" \
+    "$(tf grep -qiE 'fixture deploy token|fixture-deploy-token' "$work/eerr")" "stderr: $(head -c 200 "$work/eerr")"
+else
+  check "the fixture pull's own docker config (script missing)" 1 "scripts/e2e/fixture-pull.sh does not exist"
+fi
 check "fixture-pull.sh never mentions the job token or the registry password" \
   "$(tf bash -c '[ -f "$1" ] && ! grep -qE "CI_JOB_TOKEN|CI_REGISTRY_PASSWORD|CI_REGISTRY_USER" "$1"' _ "$pull")" "mentions a CI credential (or the file is missing)"
 check "fixture-pull.sh passes the token only through --password-stdin" \
