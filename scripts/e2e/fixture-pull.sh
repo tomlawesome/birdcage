@@ -14,8 +14,20 @@ tag="$1" ref="$2"
 case "$ref" in */*@sha256:*) ;; *) echo "fixture-pull: $ref is not a repo@sha256 digest reference" >&2; exit 2 ;; esac
 host="${ref%%/*}"
 
-printf '%s' "$FIXTURE_REG_TOKEN" | docker login --username "$FIXTURE_REG_USER" --password-stdin "$host" >/dev/null \
-  || { echo "fixture-pull: login to $host failed" >&2; exit 1; }
-docker pull -q "$ref" >/dev/null || { echo "fixture-pull: pulling $ref failed" >&2; exit 1; }
+# The runner's DOCKER_AUTH_CONFIG takes precedence over a docker login, so the
+# pull would go out with the runner's own credential (#274). Login and pull use
+# a config of their own: DOCKER_AUTH_CONFIG unset, a throwaway DOCKER_CONFIG.
+cfg="$(mktemp -d)"
+trap 'rm -rf "$cfg"' EXIT
+(
+  unset DOCKER_AUTH_CONFIG
+  export DOCKER_CONFIG="$cfg"
+  printf '%s' "$FIXTURE_REG_TOKEN" | docker login --username "$FIXTURE_REG_USER" --password-stdin "$host" >/dev/null \
+    || { echo "fixture-pull: login to $host failed" >&2; exit 1; }
+  docker pull -q "$ref" >/dev/null || {
+    echo "fixture-pull: pulling $ref failed; the credential used was the fixture deploy token, which the owner should check" >&2
+    exit 1
+  }
+)
 docker tag "$ref" "$tag" || { echo "fixture-pull: tagging $ref as $tag failed" >&2; exit 1; }
 echo "fixture-pull: $ref is present as $tag"
