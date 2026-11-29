@@ -510,6 +510,10 @@ lint:fixture-scope:
   stage: lint
   image: $PYTHON_ALPINE_IMAGE
   needs: [{job: release_readiness, optional: true}]
+  # #271: exit 3 (no Owner approval, nothing else wrong) only warns, and the
+  # script lets 3 through only for batch-a and batch-b; elsewhere it is 1.
+  allow_failure:
+    exit_codes: [3]
   variables:
     GIT_DEPTH: "1"
   before_script:
@@ -577,7 +581,17 @@ lint:fixture-scope:
       [ "$size" -gt 0 ] || { echo "lint:fixture-scope: the check on $from is empty; refusing"; exit 1; }
       [ "$size" -le 1048576 ] || { echo "lint:fixture-scope: the check on $from is over 1 MiB; refusing"; exit 1; }
       echo "lint:fixture-scope: running the check from $from"
-      python3 -I "$check" check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all"
+      rc=0
+      python3 -I "$check" check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all" || rc=$?
+      # #271: an unapproved scope (3) warns for batch-a and batch-b only; the
+      # target decides, never the source branch. Anywhere else it blocks.
+      if [ "$rc" -eq 3 ]; then
+        case "$target" in
+          batch-a|batch-b) echo "lint:fixture-scope: warning only on $target; a project Owner must approve before this reaches dev" ;;
+          *) echo "lint:fixture-scope: an unapproved scope blocks on $target"; rc=1 ;;
+        esac
+      fi
+      exit "$rc"
 
 # ---------------------------------------------------------------------------
 # Every scripts/*.test.sh, in one job (#100). Before this, three of the

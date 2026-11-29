@@ -501,7 +501,7 @@ def main(argv):
         print("scope fingerprint %s has no approval from a project Owner on the issue.\n"
               "The pinned fixture scope changed: an Owner must post a line reading exactly\n"
               "  Approve responder scope %s" % (fp, fp), file=sys.stderr)
-        return 1
+        return 3  # #271: the only problem is the missing approval; every other refusal is 1
     except Refuse as e:
         print("responder-scope-check: %s" % e, file=sys.stderr)
         return 1
