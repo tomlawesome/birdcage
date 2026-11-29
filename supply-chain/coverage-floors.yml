@@ -181,7 +181,6 @@ floors:
                             # longer follows them.
 
   # --- no test files at all: floor 0, listed rather than silently absent ---
-  cmd/seed-story: 0         # dev-data seeding CLI, not shipped; no _test.go.
   cmd/e2e-live-hit: 0       # test-only helper: runs the real enrol ->
                              # provision -> push handshake so the dashboard
                              # smoke test has a live SSE event (#81). Not
@@ -190,6 +189,7 @@ floors:
                              # tests; has no tests of its own.
 
   # --- inside or above the 70-85% band ---
+  cmd/seed-story: 78         # 78.8% measured, 2026-11-28 (#263). Dev-data seeding CLI, not shipped.
   cmd/birdcage: 73           # 74.8% measured with -race, 2026-09-23 (#74).
                              # Moved out of the below-70% section this pass:
                              # runSubcommand's canary/settings/approval
@@ -430,6 +430,9 @@ floors:
                               # loader and renderer); first floor. The
                               # persona-file tests drive the real personas,
                               # errors_test.go the Names/Load/Render refusals.
+  internal/retentionsched: 75 # New package (#49 slice 1): the in-process
+                              # retention scheduler. 75.6% measured by test:go
+                              # (with -race and Postgres) in pipeline 5835, 2026-11-28.
   internal/runcmd: 99         # New package (#54): builds the docker lines
                               # printed for enrolment and for the one-paste
                               # upgrade command. 93.9% locally, 2026-09-30,

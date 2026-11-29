@@ -251,6 +251,11 @@ func (h *ingestHandler) handleBatch(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		// Issue #49: the sticky protected mark is decided once, here, from
+		// what is about to be stored (the truncated raw, the final synthetic
+		// flag) and never recomputed.
+		insert.Protected = store.ProtectedAlert(insert.Service, insert.SourceIP, insert.Raw, insert.Synthetic, h.internalRanges)
+
 		stored, err := store.InsertAlertIfNew(r.Context(), h.db, insert)
 		if err != nil {
 			// An infrastructure failure is never turned into a rejection

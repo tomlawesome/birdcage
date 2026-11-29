@@ -16,6 +16,7 @@
     "compare:below-band": "node scripts/below-band-compare.mjs",
     "compare:canary": "node scripts/canary-compare.mjs",
     "compare:door": "node scripts/door-compare.mjs",
+    "compare:visitors": "node scripts/visitors-compare.mjs",
     "smoke": "node e2e/smoke.mjs",
     "test:e2e-helpers": "node e2e/ports.test.mjs && node e2e/smoke.test.mjs && node e2e/signin.test.mjs"
   },
@@ -24,16 +25,16 @@
     "@testing-library/svelte": "^5.4.2",
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^26.6.6",
-    "@vitest/coverage-v8": "5.1.0",
+    "@vitest/coverage-v8": "5.1.1",
     "jsdom": "^31.0.1",
     "pixelmatch": "^7.2.0",
     "playwright": "^1.65.1",
     "pngjs": "^7.0.0",
-    "svelte": "^5.57.3",
+    "svelte": "5.59.1",
     "svelte-check": "^4.7.8",
     "typescript": "~6.0.3",
     "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "vitest": "5.1.1"
   },
   "dependencies": {
     "qrcode-generator": "2.0.4"

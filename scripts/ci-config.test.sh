@@ -368,7 +368,7 @@ chk() { # name, grep-pattern (must match), detail
   if grep -qE "$2" <<< "$sq"; then check "$1" 0 ""; else check "$1" 1 "$3"; fi
 }
 chk "lint:squawk exists" '^exists=True$' "no such job"
-chk "lint:squawk is allow_failure: true" '^allow-failure=True$' "$(grep '^allow-failure=' <<< "$sq")"
+chk "lint:squawk is not allow_failure (#199 blocks)" '^allow-failure=(False|None)$' "$(grep '^allow-failure=' <<< "$sq")"
 if grep -q '^npm-ci=' <<< "$sq" && ! grep '^npm-ci=' <<< "$sq" | grep -qv -- '--ignore-scripts'; then
   check "every npm ci in lint:squawk has --ignore-scripts" 0 ""
 else
@@ -498,8 +498,13 @@ for j in $all_jobs; do
   s="$(tget "j:$j:scripts")"
   check "$j installs trivy via scripts/ensure-trivy.sh" \
     "$(grep -q 'scripts/ensure-trivy.sh' <<< "$s"; echo $?)" "scripts/ensure-trivy.sh not in the job"
-  check "$j is allow_failure: true (report first)" \
-    "$(tf [ "$(tget "j:$j:allow_failure")" = True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
+  if [ "$j" = scan:trivy-images ]; then
+    check "$j is allow_failure: true (still report only)" \
+      "$(tf [ "$(tget "j:$j:allow_failure")" = True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
+  else
+    check "$j is not allow_failure (#199 blocks)" \
+      "$(tf [ "$(tget "j:$j:allow_failure")" != True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
+  fi
   check "$j keeps a JSON report as an artifact" \
     "$([ -n "$(tget "j:$j:artifact_paths")" ] && grep -qE -- '(--format|-f)[ =]json' <<< "$s"; echo $?)" \
     "artifact paths '$(tget "j:$j:artifact_paths")' / no --format json"
@@ -568,7 +573,7 @@ check ".trivyignore.yaml entries carry a statement, an expiry, and (misconfigura
 check "every trivy command passes --ignorefile .trivyignore.yaml" \
   "$(tf [ -z "$(grep '^noignore=' <<< "$ignres" || true)" ])" "$({ grep '^noignore=' <<< "$ignres" || true; } | sort -u | tr '\n' ' ')"
 for id in CVE-2026-115775 CVE-2026-115776 CVE-2026-115778 GHSA-vpp8-g58w-m8mp; do
-  check "twisted $id stays ignored until 26.10.0 (#236)" "$(grep -qx "vuln=$id" <<< "$ignres"; echo $?)" "not in vulnerabilities"
+  check "twisted $id is fixed in 26.10.0, not ignored (#236)" "$(grep -qx "vuln=$id" <<< "$ignres" && echo 1 || echo 0)" "still in vulnerabilities"
 done
 # DS-0002 (image user is root) is accepted for exactly these six files: the
 # five test-only e2e images and smb-lure, whose Dockerfile documents why smbd

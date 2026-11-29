@@ -70,6 +70,10 @@ type AlertInsert struct {
 	// InsertAlertIfNew -- never by anything in this package itself,
 	// which only ever writes the value it is handed.
 	Synthetic bool `json:"synthetic,omitempty"`
+
+	// Protected (issue #49) is the sticky mark, computed by ingest with
+	// ProtectedAlert and stored as written; never recomputed.
+	Protected bool `json:"-"`
 }
 
 // InsertAlertIfNew inserts a into alerts and reports whether it actually
@@ -93,11 +97,15 @@ func InsertAlertIfNew(ctx context.Context, database *db.DB, a AlertInsert) (stor
 	if a.Synthetic {
 		synthetic = 1
 	}
+	protected := 0
+	if a.Protected {
+		protected = 1
+	}
 	res, err := database.ExecContext(ctx, `
-		INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, event_id, synthetic)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, event_id, synthetic, protected)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (instance_id, event_id) DO NOTHING`,
-		a.InstanceID, a.SourceIP, a.DestPort, a.Service, a.Raw, a.ReceivedAt.UTC().Format(receivedAtLayout), eventID, synthetic)
+		a.InstanceID, a.SourceIP, a.DestPort, a.Service, a.Raw, a.ReceivedAt.UTC().Format(receivedAtLayout), eventID, synthetic, protected)
 	if err != nil {
 		return false, fmt.Errorf("insert alert: %w", err)
 	}

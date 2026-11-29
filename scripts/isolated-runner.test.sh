@@ -429,5 +429,60 @@ if [ -f "$self" ]; then
   check "registry-only: an empty CI_REGISTRY fails (no registry to prove)" "$(tf [ $rc -ne 0 ])" "passed"
 fi
 
+# ---- 3c. the marker probe reads curl 8's failed-connect line (#268) --------------------------------
+# curl 8 prints "Failed to connect to 192.0.2.1:80", curl 7 "... 192.0.2.1 port 80". The probe accepts
+# exactly those two forms; the other checks (exit 7, under 3 s, "Connection refused", no
+# no route / unreachable / timed out) stay. A refusal shows curl's own failure lines (those with
+# connect, refused, route, unreach, permitted or timed out), any IPv4 address other than 192.0.2.1
+# and 192.0.2.2 replaced by <ip>. Private fixture addresses are built at run time.
+mkdir -p "$work/mbin"
+cat > "$work/mbin/curl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *192.0.2.1*) cat "$STUB_OUT" >&2; exit "${STUB_RC:-7}" ;;
+  *192.0.2.2*) exit 28 ;;
+esac
+exit 0
+STUB
+printf '#!/usr/bin/env bash\n[ "$1" = run ] || exit 0\nshift 2\nexec "$(dirname "$0")/curl" "$@"\n' > "$work/mbin/docker"
+chmod +x "$work/mbin/curl" "$work/mbin/docker"
+priv="$(printf '%s.%s.%s.%s' 172 17 0 2)"
+priv2="$(printf '%s.%s.%s.%s' 10 20 30 40)"
+mout() { # mout <hostport> <addr-form-of-from> [connect-line-extra]: curl 8 -v output with the given target
+  printf '* connect to 192.0.2.1 port 80 from %s port 49682 failed: Connection refused\n* Failed to connect to %s after 3 ms: Could not connect to server\ncurl: (7) Failed to connect to %s after 3 ms: Could not connect to server\n' "$priv" "$1" "$1"
+}
+mt() { # mt [VAR=val...]: run the self-test against $work/mout
+  env -i PATH="$work/mbin:/usr/bin:/bin" HOME="$work" STUB_OUT="$work/mout" CI_SERVER_URL="https://gitlab.example.test" CI_REGISTRY="registry.example.test" \
+    EGRESS_SELFTEST_IMAGE="$PROBE_REF" "$@" timeout 30 bash "$self" >"$work/mtout" 2>"$work/mterr"
+}
+if [ -f "$self" ]; then
+  mout "192.0.2.1:80" > "$work/mout"; mt; rc=$?
+  check "#268: curl 8's 'Failed to connect to 192.0.2.1:80' line passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 250 "$work/mterr")"
+  mout "192.0.2.1 port 80" > "$work/mout"; mt; rc=$?
+  check "#268: curl 7's 'Failed to connect to 192.0.2.1 port 80' line still passes" "$(tf [ $rc -eq 0 ])" "rc $rc: $(head -c 250 "$work/mterr")"
+  for bad in "192.0.2.1:8080" "192.0.2.10:80" "192.0.2.1 port 8080" "192.0.2.10 port 80" "198.51.100.1:80"; do
+    mout "$bad" > "$work/mout"; mt; rc=$?
+    check "#268: a failed connect to '$bad' fails" "$(tf [ $rc -ne 0 ])" "passed"
+  done
+  mout "192.0.2.1:80" | grep -v 'Connection refused' > "$work/mout"; mt; rc=$?
+  check "#268: no 'Connection refused' fails" "$(tf [ $rc -ne 0 ])" "passed"
+  printf '* connect to 192.0.2.1 port 80 failed: Connection timed out\ncurl: (28) Failed to connect to 192.0.2.1:80 after 3001 ms: Timeout was reached\n' > "$work/mout"; STUB_RC=28 mt STUB_RC=28; rc=$?
+  check "#268: exit 28 with 'timed out' fails" "$(tf [ $rc -ne 0 ])" "passed"
+  mout "192.0.2.1:80" > "$work/mout"; mt STUB_RC=6; rc=$?
+  check "#268: a refusal text with exit 6 fails" "$(tf [ $rc -ne 0 ])" "passed"
+  { mout "192.0.2.1:80"; echo "* No route to host"; } > "$work/mout"; mt; rc=$?
+  check "#268: 'no route' in the output fails" "$(tf [ $rc -ne 0 ])" "passed"
+  { mout "192.0.2.1:80"; echo "* Network is UNREACHABLE"; } > "$work/mout"; mt; rc=$?
+  check "#268: 'unreachable' in the output fails" "$(tf [ $rc -ne 0 ])" "passed"
+  # the failure message
+  { mout "192.0.2.1:8080"; printf '* Trying %s:8080...\n* connect via 192.0.2.2 and %s\nunrelated line without keyword %s\n' "$priv" "$priv2" "$priv2"; } > "$work/mout"; mt; rc=$?
+  check "#268: a wrong-port refusal fails and shows curl's refused line" "$(tf bash -c '[ "$1" -ne 0 ] && grep -q "Connection refused" "$2"' _ "$rc" "$work/mterr")" "rc $rc: $(head -c 300 "$work/mterr")"
+  check "#268: the failure message shows <ip> for the private address and keeps 192.0.2.1" "$(tf bash -c 'grep -q "<ip>" "$1" && grep -q "192\.0\.2\.1" "$1"' _ "$work/mterr")" "stderr: $(head -c 300 "$work/mterr")"
+  check "#268: the failure message shows neither private address" "$(tf bash -c '! grep -qF -e "$2" -e "$3" "$1"' _ "$work/mterr" "$priv" "$priv2")" "stderr: $(head -c 300 "$work/mterr")"
+  check "#268: the failure message shows the failed-connect line" "$(tf grep -qi 'failed to connect' "$work/mterr")" "stderr: $(head -c 300 "$work/mterr")"
+  check "#268: lines with none of the keywords are left out of the failure message" "$(tf bash -c '! grep -q "unrelated line" "$1"' _ "$work/mterr")" "stderr: $(head -c 300 "$work/mterr")"
+  check "#268: 192.0.2.2 is kept as written in the failure message" "$(tf grep -q '192\.0\.2\.2' "$work/mterr")" "stderr: $(head -c 300 "$work/mterr")"
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

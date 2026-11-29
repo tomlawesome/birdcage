@@ -354,29 +354,38 @@ func logHeader(logdata map[string]json.RawMessage, key string) (string, bool) {
 // never redacted further and never less: this is a honeypot summarizing
 // what an attacker themselves sent, not a secret birdcage is holding.
 func triedFor(service, raw string) string {
+	tried, _ := triedForFound(service, raw)
+	return tried
+}
+
+// triedForFound is triedFor plus whether the text came from a real value in
+// the hit's logdata (true) or is the bare-service fallback (false). Issue
+// #49's protected mark needs the boolean: comparing the text with the
+// service name would misread a share or user named like the service.
+func triedForFound(service, raw string) (string, bool) {
 	logdata := extractLogData(raw)
 	switch service {
 	case "ssh", "telnet", "ftp", "mysql":
 		if username, ok := logString(logdata, "USERNAME"); ok {
 			password, _ := logString(logdata, "PASSWORD")
-			return username + " / " + displayCred(password)
+			return username + " / " + displayCred(password), true
 		}
-		return service
+		return service, false
 	case "http":
 		path, ok := logString(logdata, "PATH")
 		if !ok {
-			return service
+			return service, false
 		}
 		if username, ok := logString(logdata, "USERNAME"); ok {
 			password, _ := logString(logdata, "PASSWORD")
-			return path + " " + username + " / " + displayCred(password)
+			return path + " " + username + " / " + displayCred(password), true
 		}
-		return path
+		return path, true
 	case "smb":
 		if share, ok := logString(logdata, "SHARENAME"); ok && share != "" {
-			return share
+			return share, true
 		}
-		return "smb"
+		return "smb", false
 	case "rdp":
 		// rdp.py:27 logs only a USERNAME, pulled from the X.224 Connection
 		// Request's routing token by regex -- no password field exists to
@@ -385,9 +394,9 @@ func triedFor(service, raw string) string {
 		// (regex matches, captures "") must still show as "(empty)", not
 		// a blank Tried entry.
 		if username, ok := logString(logdata, "USERNAME"); ok {
-			return displayCred(username)
+			return displayCred(username), true
 		}
-		return service
+		return service, false
 	case "tftp":
 		// tftp.py:33 logs FILENAME, OPCODE ("READ"/"WRITE") and MODE
 		// ("octet"/"netascii"); FILENAME is the one field every request
@@ -396,7 +405,7 @@ func triedFor(service, raw string) string {
 		// bailed), so it plays PATH's role here.
 		filename, ok := logString(logdata, "FILENAME")
 		if !ok {
-			return service
+			return service, false
 		}
 		tried := filename
 		if opcode, _ := logString(logdata, "OPCODE"); opcode != "" {
@@ -405,15 +414,15 @@ func triedFor(service, raw string) string {
 		if mode, _ := logString(logdata, "MODE"); mode != "" {
 			tried += " (" + mode + ")"
 		}
-		return tried
+		return tried, true
 	case "sip":
 		// sip.py:17 logs the whole parsed header set; the From header is
 		// the one field that answers "who tried this" -- a caller identity
 		// the request itself supplies, the SIP analogue of a username.
 		if from, ok := logHeader(logdata, "from"); ok && from != "" {
-			return from
+			return from, true
 		}
-		return service
+		return service, false
 	case "redis":
 		// redis.py:698's _logAlert logs the rejected command and its
 		// arguments verbatim (already truncated and UTF-8-sanitized by
@@ -423,9 +432,9 @@ func triedFor(service, raw string) string {
 		// blank credential rather than a new display rule.
 		if cmd, ok := logString(logdata, "CMD"); ok {
 			args, _ := logString(logdata, "ARGS")
-			return cmd + " " + displayCred(args)
+			return cmd + " " + displayCred(args), true
 		}
-		return service
+		return service, false
 	case "mssql":
 		// mssql.py:194's loginData dict is logdata verbatim, mixed case
 		// throughout (UserName, Password, AppName) -- see this function's
@@ -436,14 +445,14 @@ func triedFor(service, raw string) string {
 		// USERNAME/PASSWORD, since it is the same kind of context field.
 		username, ok := logString(logdata, "UserName")
 		if !ok {
-			return service
+			return service, false
 		}
 		password, _ := logString(logdata, "Password")
 		cred := username + " / " + displayCred(password)
 		if appName, _ := logString(logdata, "AppName"); appName != "" {
-			return appName + " " + cred
+			return appName + " " + cred, true
 		}
-		return cred
+		return cred, true
 	case poisonerService:
 		// The protocol, which is what a poisoner rise is labelled with on
 		// the band -- in the place a credential label goes, since that is
@@ -452,11 +461,11 @@ func triedFor(service, raw string) string {
 		// in the events list; see VisitorPoisoner's own comment on why they
 		// are not in this list.
 		if protocol, ok := logString(logdata, "PROTOCOL"); ok && protocol != "" {
-			return protocol
+			return protocol, true
 		}
-		return poisonerService
+		return poisonerService, false
 	default:
-		return service
+		return service, false
 	}
 }
 

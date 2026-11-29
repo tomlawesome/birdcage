@@ -209,8 +209,9 @@ allow-python-licenses:
   # certifi. Same licence and reasoning as the MPL-2.0 entry above.
   - PSF-2.0
   # typing-extensions. Python Software Foundation License, permissive.
-  - ZPL 2.1
-  # zope-interface. Zope Public License 2.1: permissive BSD-style terms
+  - ZPL-2.1
+  # zope-interface (8.x declares License-Expression: ZPL-2.1; 7.x used the
+  # raw License: field "ZPL 2.1"). Zope Public License 2.1: permissive BSD-style terms
   # (checked against the bundled LICENSE.txt -- attribution and a
   # no-endorsement clause, nothing reciprocal), FSF-certified as
   # GPL-compatible.
@@ -281,7 +282,7 @@ python-bundled-assets:
   # login-passreset) the enabled RDP lure plays back; binary, with no
   # notice in them, and their origin and content are unidentified. Owner,
   # 2026-10-04: a known finding for Shrike to handle (#178).
-  - twisted@26.4.0 twisted/python/_pydoctortemplates/ MIT
+  - twisted@26.10.0 twisted/python/_pydoctortemplates/ MIT
   # Twisted's own API-docs templates; no third-party notice.
   - urllib3@2.8.0 urllib3/contrib/emscripten/ MIT
   # urllib3's own browser fetch worker; no third-party notice.

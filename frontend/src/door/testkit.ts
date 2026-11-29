@@ -1,6 +1,6 @@
 // Shared helpers for the door tests: a SessionState fixture, a fetch
 // stub that records what was sent, and problem-document replies.
-import { vi } from 'vitest'
+import { vi, type Mock } from 'vitest'
 import type { SessionState } from '../lib/auth'
 
 export function session(over: Record<string, unknown> = {}): SessionState {
@@ -136,3 +136,99 @@ export function stubCredentials() {
 }
 
 export const flush = () => new Promise((r) => setTimeout(r, 0))
+
+/** The reverse of stubBrowser: motion is allowed. */
+export function stubMotion() {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((q: string) => ({
+      matches: false,
+      media: q,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      onchange: null,
+      dispatchEvent: () => false,
+    })),
+  )
+}
+
+// ---------------------------------------------------------------- the cage
+// A stand-in for what startBars returns, so a component or App test can
+// watch every call the door and the app make on the cage. A test file
+// installs it with
+//   vi.mock('./bars', async (orig) => ({ ...(await orig<typeof import('./bars')>()), startBars: (await import('./testkit')).fakeStartBars }))
+// (the path is './door/bars' from src/). Every cage started since the
+// last resetCages() is kept; the helpers below read across all of them.
+export interface FakeCage {
+  stop: Mock
+  set: Mock
+  to: Mock
+  growTime: Mock
+  ask: Mock
+  rest: Mock
+  shock: Mock
+}
+export const GROW_TIME = 1234
+export const cages: FakeCage[] = []
+/** Set `toNever` to make every cage's `to` a promise that never settles. */
+export const cageSettings = { toNever: false }
+
+export function fakeStartBars(): FakeCage {
+  const cage: FakeCage = {
+    stop: vi.fn(),
+    set: vi.fn(),
+    to: vi.fn(() => (cageSettings.toNever ? new Promise<void>(() => {}) : Promise.resolve())),
+    growTime: vi.fn(() => GROW_TIME),
+    ask: vi.fn(),
+    rest: vi.fn(),
+    shock: vi.fn(),
+  }
+  cages.push(cage)
+  return cage
+}
+export function resetCages() {
+  cages.length = 0
+  cageSettings.toNever = false
+}
+/** Every call made so far to the named method, on any cage, as argument lists. */
+export const cageCalls = (name: keyof FakeCage): unknown[][] => cages.flatMap((c) => c[name].mock.calls)
+export function clearCageCalls() {
+  for (const c of cages) for (const m of Object.values(c)) m.mockClear()
+}
+
+// --------------------------------------------------------- fake time
+/** What the fake-timer tests fake: timers and the clock, nothing that the
+ * stubbed server or Svelte's own scheduling waits on. */
+export const FAKE_TIMERS = { toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] as ('setTimeout' | 'clearTimeout' | 'setInterval' | 'clearInterval' | 'Date')[] }
+
+/** Lets pending promises and Svelte updates run, without moving the fake
+ * clock (setImmediate is real). testing-library's waitFor and findBy*
+ * wait on timers, so under fake time use this and until() instead. */
+export async function settle(rounds = 8) {
+  for (let i = 0; i < rounds; i++) {
+    await vi.advanceTimersByTimeAsync(0)
+    await new Promise((r) => setImmediate(r))
+  }
+}
+/** Settles until the condition holds, without moving the fake clock. */
+export async function until(cond: () => unknown, rounds = 60) {
+  for (let i = 0; i < rounds; i++) {
+    if (cond()) return
+    await settle(1)
+  }
+  throw new Error('condition never held: ' + cond.toString())
+}
+/** Moves the fake clock, letting promises run between the timers. */
+export async function advance(ms: number) {
+  await vi.advanceTimersByTimeAsync(ms)
+  await settle(2)
+}
+/** Every element reports the same box (top 300, height 40), so the
+ * vertical middle of any button is 320 CSS pixels. */
+export function stubBox() {
+  const box = { x: 10, y: 300, left: 10, top: 300, right: 110, bottom: 340, width: 100, height: 40, toJSON: () => ({}) }
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(box as DOMRect)
+  return 320
+}

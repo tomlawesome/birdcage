@@ -80,7 +80,8 @@ running backend or seeded data.
 Other frontend commands: `npm run check` (types), `npm test` (vitest),
 `npm run preview` (serve a production build locally), and the pixel
 gates `npm run compare:band`, `compare:below-band`, `compare:canary` and
-`compare:door` (the sign-in door against its ratified round-18 mock-up).
+`compare:door` (the sign-in door against its ratified round-22 mock-up,
+at `?pulses=sparse`).
 
 To check the built binary actually serves the dashboard end to end:
 seed a fresh SQLite database with the round-6 night story
