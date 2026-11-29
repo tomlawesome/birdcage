@@ -133,6 +133,7 @@ describe('the words at the top (section 3)', () => {
     await openPage()
     const clause = [...main().querySelectorAll('*')].find((e) => squash(e.textContent) === 'one is walking the cage right now.')
     expect(clause).toBeTruthy()
+    expect(clause!.classList.contains('r')).toBe(true)
   })
 
   it('none arriving: plain sentence with no walking clause', async () => {
@@ -166,6 +167,8 @@ describe('the words at the top (section 3)', () => {
     expect(t).toMatch(/visitors · sat 12 sep · 14 d · 0 addresses/i)
     expect(t).not.toMatch(/0 addresses · newest first/)
     expect(t).toMatch(/No address has touched a canary in (a fortnight|fourteen days)\./)
+    const hero = [...main().querySelectorAll('.hero *')].find((e) => /^No address has touched/.test(squash(e.textContent)))
+    expect(hero?.classList.contains('ok')).toBe(true)
     expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).toContain('nothing to list · quiet is the cage working')
   })
 })

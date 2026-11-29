@@ -59,7 +59,7 @@ Alongside the database, back up the sign-in key file
 [Sign-in](#sign-in).
 
 A restore brings back only what had not yet expired when the backup was
-taken. Protected alerts are kept until you remove them; see
+taken. Protected alerts are never removed by age, so a restore keeps them; see
 [Keeping old alerts, mail and history](#keeping-old-alerts-mail-and-history).
 
 ### SQLite
@@ -237,13 +237,14 @@ minutes of starting and then hourly. Three settings say how long to keep it:
 | `BIRDCAGE_HISTORY_KEEP_DAYS` | finished state periods, self-test runs and their targets, revoked tokens, finished enrolments, expired client certificates | 365 |
 
 Values are read like `BIRDCAGE_FINDINGS_RETENTION_DAYS` above: unset or empty
-gives the default, digits only, `0` keeps that data for good, over `366000`
-counts as `0`, and anything else makes birdcage refuse to start and name the
-setting. Unset them unless you need a different period.
+gives the default, digits only, `0` keeps that data for good, and over `366000`
+counts as `0`, however many digits it has (the findings setting refuses to
+start on a number too long to fit). Anything else makes birdcage refuse to
+start and name the setting. Unset them unless you need a different period.
 
 - Age is counted from `received_at` (alerts), `sent_at` (mail), `ended_at`
   (state periods), `completed_at` or else `deadline_at` (self-test runs; each
-  agent's newest run is kept), `revoked_at` (tokens), `burned_at` or else the
+  agent's newest run and its latest completed run are kept), `revoked_at` (tokens), `burned_at` or else the
   last passed deadline (enrolments in a final state), and `not_after` (client
   certificates that have already expired; a revoked certificate that has not
   expired stays).

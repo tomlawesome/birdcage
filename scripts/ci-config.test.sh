@@ -573,7 +573,7 @@ check ".trivyignore.yaml entries carry a statement, an expiry, and (misconfigura
 check "every trivy command passes --ignorefile .trivyignore.yaml" \
   "$(tf [ -z "$(grep '^noignore=' <<< "$ignres" || true)" ])" "$({ grep '^noignore=' <<< "$ignres" || true; } | sort -u | tr '\n' ' ')"
 for id in CVE-2026-115775 CVE-2026-115776 CVE-2026-115778 GHSA-vpp8-g58w-m8mp; do
-  check "twisted $id stays ignored until 26.10.0 (#236)" "$(grep -qx "vuln=$id" <<< "$ignres"; echo $?)" "not in vulnerabilities"
+  check "twisted $id is fixed in 26.10.0, not ignored (#236)" "$(grep -qx "vuln=$id" <<< "$ignres" && echo 1 || echo 0)" "still in vulnerabilities"
 done
 # DS-0002 (image user is root) is accepted for exactly these six files: the
 # five test-only e2e images and smb-lure, whose Dockerfile documents why smbd

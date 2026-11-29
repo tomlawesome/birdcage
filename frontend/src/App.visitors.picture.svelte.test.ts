@@ -68,6 +68,8 @@ describe('the when picture', () => {
     const svg = await open()
     const fills = new Set(ticks(svg).map((t) => t.getAttribute('fill') ?? t.getAttribute('style') ?? t.getAttribute('class')))
     expect(fills.size).toBe(1)
+    // The picked visitor is the first listed (SWEEP): its kind colour, exactly.
+    expect([...fills]).toEqual(['var(--sweep)'])
   })
 
   it('a visitor seen only in the last minute still shows, clamped to the brink', async () => {
@@ -76,7 +78,8 @@ describe('the when picture', () => {
     const svg = await open()
     const ts = ticks(svg)
     expect(ts.length).toBeGreaterThan(0)
-    for (const t of ts) expect(Number(t.getAttribute('x')) + 1.6).toBeLessThanOrEqual(brinkX(svg) + 0.001)
+    // Clamped: the tick is centred 0.8 inside the last 1.6 before the brink, so x is exactly brink - 2.4 (not merely at or before it).
+    for (const t of ts) expect(Number(t.getAttribute('x'))).toBeCloseTo(brinkX(svg) - 2.4, 5)
   })
 
   it('a hit stamped after "now" is clamped, not drawn outside the picture', async () => {
@@ -85,7 +88,8 @@ describe('the when picture', () => {
     const svg = await open()
     const ts = ticks(svg)
     expect(ts.length).toBeGreaterThan(0)
-    for (const t of ts) expect(Number(t.getAttribute('x')) + 1.6).toBeLessThanOrEqual(brinkX(svg) + 0.001)
+    // Clamped: the tick is centred 0.8 inside the last 1.6 before the brink, so x is exactly brink - 2.4 (not merely at or before it).
+    for (const t of ts) expect(Number(t.getAttribute('x'))).toBeCloseTo(brinkX(svg) - 2.4, 5)
   })
 
   it('range starting before enrolment: hatch and "the cage goes up · <ddd d mon>"', async () => {
