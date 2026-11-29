@@ -8,4 +8,6 @@
 - batch-a already contains dev's tip; no catch-up needed.
 - Docs: all ten #270 findings were true; corrected by !224, reviewed by a non-author.
 
-Audited-through: f7faea85872ac31e100d16db88c10ce4168b5684
+- Coverage gates at the dev landing (#273): a first floor for internal/retentionsched (be22c18) and frontend tests to bring lines back above 92% (168f063, 244a022). Tests and one floor only; reviewed by a non-author, nothing Broken, its three Lows fixed in 244a022.
+
+Audited-through: 244a022081856b4f0c636d9360ce2690986f329f
