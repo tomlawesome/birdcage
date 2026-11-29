@@ -5,9 +5,10 @@
 #   fetch-omv-ui.sh --sha256 HEX --out DIR [--deb FILE] [--url URL]
 #
 # With --deb FILE that local .deb is used; without it the pinned package,
-# openmediavault_8.7.1-1_all.deb, is downloaded from
-# packages.openmediavault.org (a redirect to its .io mirror is followed); --url
-# names another address instead. The download is cut off at 256 MiB (the real
+# openmediavault_8.7.1-1_all.deb, is downloaded from a fixed commit of the
+# upstream package repository on GitHub. The package pool itself keeps only
+# the newest version, so a pool URL breaks on every upstream release (#275);
+# --url names another address instead. The download is cut off at 256 MiB (the real
 # package is tens of MB), before the checksum step, so a server that never
 # stops cannot fill the disk. The
 # sha256 of the file is checked BEFORE anything is unpacked: a mismatch, a
@@ -20,7 +21,7 @@
 # /usr/share/doc/omv-login-ui/.
 set -euo pipefail
 
-URL="https://packages.openmediavault.org/public/pool/main/o/openmediavault/openmediavault_8.7.1-1_all.deb"
+URL="https://github.com/openmediavault/packages/raw/b64fe3af68a71867e648f673ee3d3a0071746840/pool/main/o/openmediavault/openmediavault_8.7.1-1_all.deb"
 deb="" sha="" out=""
 while [ $# -gt 0 ]; do
   case "$1" in

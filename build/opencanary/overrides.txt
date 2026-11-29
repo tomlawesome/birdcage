@@ -6,3 +6,10 @@ pyasn1==0.6.5
 # CVE-2026-97689 (#236). Drop this line when opencanary releases a version
 # that pins a newer urllib3.
 urllib3==2.8.0
+# opencanary 0.9.10 pins twisted==26.4.0 exactly; 26.4.0 has CVE-2026-115775,
+# CVE-2026-115776, CVE-2026-115778, GHSA-vpp8-g58w-m8mp (#236). Drop this line
+# when opencanary releases a version that pins twisted 26.10.0 or newer.
+twisted==26.10.0
+# twisted 26.10.0 requires zope.interface>=8, but opencanary 0.9.10 pins
+# zope-interface==7.2 exactly; same drop condition as the twisted line above.
+zope-interface==8.7

@@ -79,8 +79,8 @@ variables:
   PYTHON_ALPINE_IMAGE: python:3.14-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
   # Pinned to the OpenCanary image's own base (build/opencanary/Dockerfile),
   # not the newest Python: lint:licences-python audits the pip packages
-  # exactly as that image installs them, and zope.interface==7.2 (pinned by
-  # build/opencanary/requirements.txt) has no 3.14 wheel yet.
+  # exactly as that image installs them, and OpenCanary 0.9.10 declares
+  # Python up to 3.13.
   PYTHON_SLIM_IMAGE: python:3.13-slim-trixie
   ALPINE_IMAGE: alpine:3.24
   # Semgrep CE (#199, owner decision 70a): tag and multi-arch index digest, bumped
