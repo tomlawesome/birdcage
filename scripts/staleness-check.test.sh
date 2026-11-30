@@ -701,6 +701,132 @@ json_ok "released: a newer version with no date makes the row undated (undated c
 r = rows["npm:widget"]
 assert r["status"] == "behind" and not r.get("released"), r'
 
+# ---------------------------------------------------------------------------
+# #204: a 3-day waiting period. A pin whose OLDEST newer release is fewer than
+# 3 days old on the day of the run is `waiting` (not behind, never fails the
+# run); 3 days or more, or no known date, stays `behind`. The day of the run
+# is fixed with --today, as for review-by.
+# ---------------------------------------------------------------------------
+WT=2026-11-30
+wait_run() { # npm-time-json pypi-releases-json; sets wcode, wout
+  dated_upstream "$1" "$2"
+  wait_exec
+}
+wait_exec() {
+  wcode=0
+  wout="$(python3 "$check" --root "$cd_root" --upstream "$work/dated.json" --today "$WT" \
+    --json "$work/rows.json" 2>&1)" || wcode=$?
+}
+wait_ok() { # name want-exit python-assertions (rows, out available)
+  local name="$1" want="$2" body="$3"
+  if [ "$wcode" = "$want" ] && python3 - "$work/rows.json" "$wout" "$body" <<'PYEOF'
+import json, sys
+j = json.load(open(sys.argv[1]))
+rows = {r["id"]: r for r in j["rows"]}
+out = sys.argv[2]
+exec(sys.argv[3])
+PYEOF
+  then echo "ok   $name"; pass=$((pass + 1))
+  else echo "FAIL $name: exit $wcode, want $want"; echo "$wout" | sed 's/^/       /'; fail=$((fail + 1)); fi
+}
+npm_cur='"1.0.0":"2025-01-01T00:00:00Z"'
+py_cur="\"2.0.0\":$(up 2025-01-01T00:00:00Z)"
+
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-28T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: newer release 2 days before the run is waiting, exit 0 when alone" 0 '
+r = rows["npm:widget"]
+assert r["status"] == "waiting", r
+assert r.get("released", "").startswith("2026-11-28"), r
+assert "npm:widget" in out and "waiting" in out, out'
+wait_ok "#204 waiting: the summary line counts it (1 waiting)" 0 '
+line = [l for l in out.splitlines() if l.startswith("staleness-check:")][0]
+assert "1 waiting" in line, line'
+
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-27T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: exactly 3 days before the run is behind, exit 1" 1 '
+assert rows["npm:widget"]["status"] == "behind", rows["npm:widget"]'
+
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-25T00:00:00Z\",\"1.2.0\":\"2026-11-29T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: oldest newer release (5 days) decides over the newest (1 day): behind" 1 '
+r = rows["npm:widget"]
+assert r["status"] == "behind" and r["latest"] == "1.2.0", r'
+
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-29T00:00:00Z\",\"1.2.0\":\"2026-11-29T12:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: two young newer releases: waiting, released is the oldest of them" 0 '
+r = rows["npm:widget"]
+assert r["status"] == "waiting" and r["released"].startswith("2026-11-29T00"), r'
+
+# no known date: never buys time
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-29T00:00:00Z\"}" "{$py_cur}"
+python3 - "$work/dated.json" <<'PYEOF'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p))
+d = json.loads(m["https://registry.npmjs.org/widget"]); d["time"]["1.1.0"] = None
+d["versions"] = {"1.0.0": {}, "1.1.0": {}}
+m["https://registry.npmjs.org/widget"] = json.dumps(d)
+json.dump(m, open(p, "w"))
+PYEOF
+wait_exec
+wait_ok "#204 waiting: a newer release with no known date stays behind, exit 1" 1 '
+r = rows["npm:widget"]
+assert r["status"] == "behind" and not r.get("released"), r'
+
+# image rows never carry a trusted date (Docker Hub tag dates move on rebuild)
+printf '%s\n' "$alpine_behind_dated" > "$work/upstream.json"
+printf '%s\n' "$no_config" > "$root/supply-chain/staleness.yml"
+python3 "$check" --root "$root" --upstream "$work/upstream.json" --today 2026-11-11 \
+  --json "$work/rows.json" >/dev/null 2>&1 || true
+json_ok "#204 waiting: an image tag row (no trusted date) stays behind even with a fresh tag date" '
+assert rows["image:alpine:3.20"]["status"] == "behind", rows["image:alpine:3.20"]'
+
+# one waiting + one behind: exit 1, both counted
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-29T00:00:00Z\"}" \
+  "{$py_cur,\"2.1.0\":$(up 2026-11-01T00:00:00Z)}"
+wait_ok "#204 waiting: one waiting and one behind: exit 1, summary counts both" 1 '
+assert rows["npm:widget"]["status"] == "waiting", rows["npm:widget"]
+assert rows["pypi:gadget"]["status"] == "behind", rows["pypi:gadget"]
+line = [l for l in out.splitlines() if l.startswith("staleness-check:")][0]
+assert "1 waiting" in line and "1 behind" in line, line'
+
+# a waiting row needs no entry; an accepted entry keeps working
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-29T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: needs no entry in staleness.yml (the config is empty)" 0 '
+assert rows["npm:widget"]["status"] == "waiting", rows["npm:widget"]'
+printf 'accepted:\n  - pin: "npm:widget"\n    held-at: "1.0.0"\n    reason: "test fixture -- held"\n    review-by: "2099-01-01"\nunchecked: []\nalpine-branch: {}\n' \
+  > "$cd_root/supply-chain/staleness.yml"
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-20T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: an old behind row under an accepted entry is still accepted" 0 '
+assert rows["npm:widget"]["status"] == "accepted", rows["npm:widget"]'
+printf 'accepted: []\nunchecked: []\nalpine-branch: {}\n' > "$cd_root/supply-chain/staleness.yml"
+
+# the 3 days is one named constant (spec 6)
+if python3 -I - "$check" <<'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("staleness_check", sys.argv[1])
+sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
+c = [n for n in dir(sc) if n.isupper() and ("WAIT" in n) and getattr(sc, n) == 3]
+assert len(c) == 1, f"want exactly one upper-case WAIT* constant equal to 3, got {c}"
+PYEOF
+then echo "ok   #204 waiting: the 3 days is one named WAIT* constant"; pass=$((pass + 1))
+else echo "FAIL #204 waiting: the 3 days is one named WAIT* constant"; fail=$((fail + 1)); fi
+
+# review fixes: a release dated AFTER the run day is not "young", it is a bad
+# date: the row stays behind. A same-day release is 0 days old: waiting.
+wait_run "{$npm_cur,\"1.1.0\":\"2026-12-25T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: a release dated after the run day stays behind, exit 1" 1 '
+assert rows["npm:widget"]["status"] == "behind", rows["npm:widget"]'
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-30T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: a release dated on the run day (0 days old) is waiting, exit 0" 0 '
+assert rows["npm:widget"]["status"] == "waiting", rows["npm:widget"]'
+
+# the Markdown report lists a waiting row with its released date
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-28T00:00:00Z\"}" "{$py_cur}"
+python3 "$check" --root "$cd_root" --upstream "$work/dated.json" --today "$WT" \
+  --report "$work/report.md" >/dev/null 2>&1 || true
+if [ -f "$work/report.md" ] && grep 'npm:widget' "$work/report.md" | grep -q '2026-11-28'
+then echo "ok   #204 waiting: the report line for a waiting row shows its released date"; pass=$((pass + 1))
+else echo "FAIL #204 waiting: the report line for a waiting row shows its released date"; grep 'npm:widget' "$work/report.md" 2>&1 | sed 's/^/       /'; fail=$((fail + 1)); fi
+
 # --timeout: a per-call limit that is a usage error at 0, and it really
 # bounds a hung server (local HTTP server; nothing leaves this host).
 code=0; python3 "$check" --root "$root" --upstream "$work/upstream.json" --timeout 0 >/dev/null 2>&1 || code=$?

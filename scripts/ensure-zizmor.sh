@@ -12,22 +12,19 @@ set -euo pipefail
 # protected CI/CD variable is settable outside the repository entirely.
 # --version/--sha256/--binary-sha256/--url are flags, written at the call
 # site, and every call site lives in .gitlab-ci.yml or a test under scripts/.
-ZIZMOR_VERSION="v1.32.0"
+ZIZMOR_VERSION="v1.33.1"
 # SHA-256 of zizmor-x86_64-unknown-linux-gnu.tar.gz. The publisher ships no
-# checksums file, so this is our own hash, taken on 2026-11-18 from a local
+# checksums file, so this is our own hash, taken on 2026-11-30 from a local
 # download and cross-checked against the SHA-256 GitHub records for the
-# asset (release API "digest" field) -- the two matched. GitHub attestations
-# exist for the release (a release attestation for tag v1.32.0 and an SLSA
-# v1 provenance, workflow release.yml at tag v1.32.0) and both list this
-# archive's digest as a subject; read via the GitHub attestations API on the
-# same date (signature not re-verified with gh attestation verify). The
+# asset (release API "digest" field) -- the two matched. Attestations were not
+# re-read for this version. The
 # GitHub binary is used, not the PyPI wheel, which carries no PyPI provenance.
-ZIZMOR_ARCHIVE_SHA256="bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b"
+ZIZMOR_ARCHIVE_SHA256="3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43"
 # SHA-256 of the `zizmor` binary extracted from that same archive, computed
 # locally the same day. Used only as the idempotency check below (if a
 # binary is already at the target path with this hash, the archive is not
 # re-fetched); the archive checksum above is what gates what gets installed.
-ZIZMOR_BINARY_SHA256="04d55fb88e582a8e9a9ce6b4753df723fc44c35e0d1a8e8771db9e017066c6df"
+ZIZMOR_BINARY_SHA256="14970ef52920b926a53cd858ca98dced1c85c5b06415cc8a9298a641a41cb772"
 
 ZIZMOR_URL=""
 sha256_of() {

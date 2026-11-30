@@ -980,6 +980,21 @@ expect "CD5 oldest newer version 14 days and 12 hours old: counts as newer (fail
 newcase; stub "$(srows "$ROWS_OK,$(behind_row npm:fixture-multi 2026-11-04)")"; prev
 expect "CD6 oldest newer version 13 days old: inside the cooldown (passes)" 0 '^PASS S1 '
 
+# #204: staleness-check reports a `waiting` row (newer release under 3 days
+# old). It is not behind, so the 14-day rule neither counts it as young nor
+# fails on it, and it is not an unknown status.
+waiting_row() {
+  printf '{"id":"%s","pinned":"1.0.0","latest":"1.1.0","status":"waiting","note":"","released":"%s"}' "$1" "$2"
+}
+newcase; stub "$(srows "$ROWS_OK,$(waiting_row npm:fixture-waiting 2026-11-16)")"; prev
+expect "W1 S1 (#204): a waiting row passes and is not listed as inside the cooldown" 0 \
+  '^PASS S1 ' '!fixture-waiting' '!cooldown'
+newcase; to_main_leg; stub "$(srows "$ROWS_OK,$(waiting_row npm:fixture-waiting 2026-11-16)")"; mainleg
+expect "W2 S1 (#204): a waiting row on the main leg is PASS, not INFO" 0 '^PASS S1 ' '!fixture-waiting'
+newcase; stub "$(srows "$ROWS_OK,$(waiting_row npm:fixture-waiting 2026-11-16),$(behind_row npm:fixture-older 2026-11-02)")"; prev
+expect "W3 S1 (#204): waiting beside a 15-day behind row: fails on the behind row only" 1 \
+  '^FAIL S1 ' '=npm:fixture-older' '!npm:fixture-waiting'
+
 # --- Help text: the limits it states are the limits the code uses ----------
 help_text="$(python3 "$script" --help 2>&1 || true)"
 if python3 -I - "$script" "$help_text" <<'PYEOF'
