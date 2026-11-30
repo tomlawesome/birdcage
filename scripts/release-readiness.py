@@ -1012,7 +1012,7 @@ def check_pins_current(ctx):
             continue
         status = r.get("status")
         hold = r.get("hold")
-        if status in ("current", "floating", "accepted"):
+        if status in ("current", "floating", "accepted", "waiting"):
             continue
         if hold and hold.get("lapsed") == "expired":
             fails.append(f"the hold on {rid} expired on {hold.get('review_by')}: bump it or "

@@ -304,7 +304,9 @@ enforces the hop shape above.
 Reading the result: the job's `staleness-report.md` artifact (kept 90
 days) is a Markdown table, one row per pin, each with its pinned value,
 the latest one found upstream, a status (`current`, `behind`,
-`floating`, `accepted` or `unverifiable`), and a note. `behind` and
+`floating`, `waiting`, `accepted` or `unverifiable`), and a note. `waiting`
+means the newest release is under 3 days old on the day of the run (minimum
+release age before adoption): it does not fail the job. `behind` and
 `unverifiable` both fail the job -- a pin the check could not reach is
 not a pass by default, because a check that cannot check must not pass.
 
