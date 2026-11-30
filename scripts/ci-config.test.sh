@@ -498,13 +498,8 @@ for j in $all_jobs; do
   s="$(tget "j:$j:scripts")"
   check "$j installs trivy via scripts/ensure-trivy.sh" \
     "$(grep -q 'scripts/ensure-trivy.sh' <<< "$s"; echo $?)" "scripts/ensure-trivy.sh not in the job"
-  if [ "$j" = scan:trivy-images ]; then
-    check "$j is allow_failure: true (still report only)" \
-      "$(tf [ "$(tget "j:$j:allow_failure")" = True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
-  else
-    check "$j is not allow_failure (#199 blocks)" \
-      "$(tf [ "$(tget "j:$j:allow_failure")" != True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
-  fi
+  check "$j is not allow_failure (#199 blocks)" \
+    "$(tf [ "$(tget "j:$j:allow_failure")" != True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
   check "$j keeps a JSON report as an artifact" \
     "$([ -n "$(tget "j:$j:artifact_paths")" ] && grep -qE -- '(--format|-f)[ =]json' <<< "$s"; echo $?)" \
     "artifact paths '$(tget "j:$j:artifact_paths")' / no --format json"
