@@ -256,7 +256,10 @@ func (h *ingestHandler) handleBatch(w http.ResponseWriter, r *http.Request) {
 		// flag) and never recomputed.
 		insert.Protected = store.ProtectedAlert(insert.Service, insert.SourceIP, insert.Raw, insert.Synthetic, h.internalRanges)
 
-		stored, err := store.InsertAlertIfNew(r.Context(), h.db, insert)
+		// Issue #49 slice 2: a repeat past the first few of its key in a
+		// minute is counted into an earlier row instead of stored; it is
+		// acknowledged and nudges the dashboard all the same.
+		ok, publish, err := h.storeOrFold(r.Context(), insert, receivedAt)
 		if err != nil {
 			// An infrastructure failure is never turned into a rejection
 			// (issue #32 fail-closed): this id gets no ack at all, and
@@ -267,8 +270,10 @@ func (h *ingestHandler) handleBatch(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		resp.Stored = append(resp.Stored, ev.EventID)
-		if stored && h.hub != nil {
+		if ok {
+			resp.Stored = append(resp.Stored, ev.EventID)
+		}
+		if publish && h.hub != nil {
 			h.hub.PublishAlert(insert)
 		}
 	}
