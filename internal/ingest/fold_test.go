@@ -1,11 +1,13 @@
 package ingest
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -579,6 +581,185 @@ func TestFoldF15_ConcurrentFoldsLoseNoEvent(t *testing.T) {
 		}
 		if rowsN != 5 {
 			t.Errorf("rows = %d, want 5 (five stored whole, the rest folded)", rowsN)
+		}
+	})
+}
+
+// ---- Addendum F17-F19 (issue #49 slice 2, 2026-11-30) ----------------------
+//
+// These call the fold path directly (storeOrFold on a bare ingestHandler),
+// passing the time as the `now` argument; nothing sleeps.
+//
+// Seam the builder must add, named here: an int field `scans` on foldTracker
+// that counts each run of the search for removable entries. It is read by
+// reflection so that its absence fails these tests at run time instead of
+// stopping the whole package from compiling.
+
+func directFold(database *db.DB) *ingestHandler {
+	return &ingestHandler{db: database, fold: newFoldTracker()}
+}
+
+func foldIn(src string, eventID string) store.AlertInsert {
+	return store.AlertInsert{InstanceID: "canary-a", SourceIP: src, DestPort: 22, Service: "ssh", Raw: "hit", EventID: eventID}
+}
+
+// foldDirect runs one event through the fold path at time now and requires
+// that it is acknowledged.
+func foldDirect(t *testing.T, h *ingestHandler, in store.AlertInsert, now time.Time) {
+	t.Helper()
+	in.ReceivedAt = now
+	ok, _, err := h.storeOrFold(context.Background(), in, now)
+	if err != nil || !ok {
+		t.Fatalf("storeOrFold(%s, %q) ok=%v err=%v, want acknowledged", in.SourceIP, in.EventID, ok, err)
+	}
+}
+
+// phantom makes an entry that never stored a row: the event id already exists
+// for the instance (written straight through the store, not the fold), so the
+// fold's insert is a resent duplicate and writes nothing.
+func phantom(t *testing.T, h *ingestHandler, src string, n int, now time.Time) {
+	t.Helper()
+	id := fmt.Sprintf("%064x", n)
+	seed := foldIn("203.0.113.250", id)
+	seed.ReceivedAt = now
+	if _, err := store.InsertAlertIfNew(context.Background(), h.db, seed); err != nil {
+		t.Fatalf("seed event %d: %v", n, err)
+	}
+	foldDirect(t, h, foldIn(src, id), now)
+}
+
+func lowerFoldMaxKeys(t *testing.T, n int) {
+	t.Helper()
+	old := foldMaxKeys
+	foldMaxKeys = n
+	t.Cleanup(func() { foldMaxKeys = old })
+}
+
+func foldScans(t *testing.T, h *ingestHandler) int {
+	t.Helper()
+	f := reflect.ValueOf(h.fold).Elem().FieldByName("scans")
+	if !f.IsValid() || f.Kind() != reflect.Int {
+		t.Fatal("seam missing: foldTracker needs an int field `scans` counting each run of the removal search")
+	}
+	return int(f.Int())
+}
+
+func foldRowCount(t *testing.T, database *db.DB, where string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM alerts WHERE `+where, args...).Scan(&n); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	return n
+}
+
+// F17: an entry that never stored a row is finished once its 60 s window (from
+// when it was made) has passed, and is removed first when the table is full,
+// so a new key still folds. Before the window has passed it is not removable.
+func TestFoldF17_EntryWithNoRowIsClearedAfterItsWindow(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		lowerFoldMaxKeys(t, 3)
+		h := directFold(database)
+		for i := 1; i <= 3; i++ {
+			phantom(t, h, fmt.Sprintf("198.51.100.%d", i), i, foldT0)
+		}
+		if got := foldRowCount(t, database, "source_ip <> ?", "203.0.113.250"); got != 0 {
+			t.Fatalf("test setup: %d rows stored by the phantom keys, want 0", got)
+		}
+
+		// Inside the window the phantoms are still live: the table is full
+		// and the new key is stored whole (its 8 events give 8 rows).
+		for i := 0; i < 8; i++ {
+			foldDirect(t, h, foldIn("203.0.113.1", fmt.Sprintf("%064x", 100+i)), foldT0.Add(59*time.Second))
+		}
+		if got := foldRowCount(t, database, "source_ip = ?", "203.0.113.1"); got != 8 {
+			t.Fatalf("new key inside the phantoms' window: %d rows, want 8 (table full, stored whole)", got)
+		}
+
+		// Past the window the phantoms are removed and the new key folds.
+		later := foldT0.Add(61 * time.Second)
+		for i := 0; i < 8; i++ {
+			foldDirect(t, h, foldIn("203.0.113.2", fmt.Sprintf("%064x", 200+i)), later.Add(time.Duration(i)*time.Millisecond))
+		}
+		if got := foldRowCount(t, database, "source_ip = ?", "203.0.113.2"); got != 5 {
+			t.Errorf("new key after the phantoms' window: %d rows, want 5 (folding works again)", got)
+		}
+		var rep int
+		if err := database.QueryRow(`SELECT COALESCE(MAX(repeats), 0) FROM alerts WHERE source_ip = ?`, "203.0.113.2").Scan(&rep); err != nil {
+			t.Fatal(err)
+		}
+		if rep != 4 {
+			t.Errorf("counter row repeats = %d, want 4", rep)
+		}
+		if n := len(h.fold.m); n > foldMaxKeys {
+			t.Errorf("table holds %d entries, limit %d", n, foldMaxKeys)
+		}
+	})
+}
+
+// F18: with the table full and nothing removable, the event is stored whole
+// with no new entry, and the search for something to remove runs at most once
+// a second (by the passed time), not once per event.
+func TestFoldF18_FullTableStoresWholeAndScansAtMostOncePerSecond(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		lowerFoldMaxKeys(t, 2)
+		h := directFold(database)
+		for i := 1; i <= 2; i++ { // two live keys, windows open for the whole test
+			for j := 0; j < 2; j++ {
+				foldDirect(t, h, foldIn(fmt.Sprintf("198.51.100.%d", i), fmt.Sprintf("%064x", i*10+j)), foldT0)
+			}
+		}
+		before := foldScans(t, h)
+
+		// 30 events, each a new key, 100 ms apart: three seconds.
+		for i := 0; i < 30; i++ {
+			now := foldT0.Add(time.Second + time.Duration(i)*100*time.Millisecond)
+			foldDirect(t, h, foldIn(fmt.Sprintf("203.0.113.%d", i+1), fmt.Sprintf("%064x", 1000+i)), now)
+		}
+		if got := foldRowCount(t, database, "source_ip LIKE ?", "203.0.113.%"); got != 30 {
+			t.Errorf("rows for the 30 untracked keys = %d, want 30 (each stored whole)", got)
+		}
+		if n := len(h.fold.m); n != 2 {
+			t.Errorf("table holds %d entries, want 2 (no new entry when full)", n)
+		}
+		if scans := foldScans(t, h) - before; scans > 3 {
+			t.Errorf("removal search ran %d times in 3 seconds of events, want at most 3 (once a second)", scans)
+		}
+
+		// Many events in one instant: still at most one search.
+		before = foldScans(t, h)
+		for i := 0; i < 50; i++ {
+			foldDirect(t, h, foldIn(fmt.Sprintf("192.0.2.%d", i+1), fmt.Sprintf("%064x", 2000+i)), foldT0.Add(10*time.Second))
+		}
+		if scans := foldScans(t, h) - before; scans > 1 {
+			t.Errorf("removal search ran %d times for 50 events at one instant, want at most 1", scans)
+		}
+	})
+}
+
+// F19: an event with an empty id is never folded: each gets its own row, both
+// for a key with no window yet and for a key whose window is already full.
+func TestFoldF19_EmptyEventIdIsNeverFolded(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		h := directFold(database)
+		for i := 0; i < 10; i++ {
+			foldDirect(t, h, foldIn("203.0.113.7", ""), foldT0.Add(time.Duration(i)*time.Second))
+		}
+		if got := foldRowCount(t, database, "source_ip = ?", "203.0.113.7"); got != 10 {
+			t.Errorf("10 empty-id events gave %d rows, want 10", got)
+		}
+
+		for i := 0; i < 5; i++ { // fill the window of another key with ids
+			foldDirect(t, h, foldIn("203.0.113.8", fmt.Sprintf("%064x", 300+i)), foldT0)
+		}
+		for i := 0; i < 3; i++ {
+			foldDirect(t, h, foldIn("203.0.113.8", ""), foldT0.Add(time.Second))
+		}
+		if got := foldRowCount(t, database, "source_ip = ?", "203.0.113.8"); got != 8 {
+			t.Errorf("5 whole + 3 empty-id events gave %d rows, want 8", got)
+		}
+		if got := foldRowCount(t, database, "source_ip = ? AND repeats <> 1", "203.0.113.8"); got != 0 {
+			t.Errorf("%d rows of the key have repeats other than 1; an empty-id event was folded into one", got)
 		}
 	})
 }
