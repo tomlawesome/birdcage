@@ -12,23 +12,21 @@ set -euo pipefail
 # protected CI/CD variable is settable outside the repository entirely.
 # --version/--sha256/--binary-sha256/--url are flags, written at the call
 # site, and every call site lives in .gitlab-ci.yml or a test under scripts/.
-RUFF_VERSION="0.17.5"
+RUFF_VERSION="0.17.6"
 # SHA-256 of ruff-x86_64-unknown-linux-musl.tar.gz, copied from the
 # release's own per-asset checksum file:
-#   https://github.com/astral-sh/ruff/releases/download/0.17.5/ruff-x86_64-unknown-linux-musl.tar.gz.sha256
-# fetched 2026-11-18. Cross-checked the same day against the SHA-256 GitHub
+#   https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-musl.tar.gz.sha256
+# fetched 2026-11-30. Cross-checked the same day against the SHA-256 GitHub
 # records for the asset (release API "digest" field) and by hashing a
-# separate local download -- all three matched. The release also carries
-# GitHub attestations (release v0.2 and SLSA v1 provenance, workflow
-# release.yml) listing this archive's digest as a subject; read via the
-# GitHub attestations API on the same date (signature not re-verified with
-# gh attestation verify). Not installed with pip.
-RUFF_ARCHIVE_SHA256="dc94b7e225b8910fb6f55298ada32d00e356dbd195a5ffb647847f388cb54f84"
+# separate local download -- the published value and the GitHub digest
+# matched the local hash. Attestations were not re-read for this version.
+# Not installed with pip.
+RUFF_ARCHIVE_SHA256="3c8d5a4264558df8b1587ce32409b658069b6a1ef5bfe4d279431eb1db62a183"
 # SHA-256 of the `ruff` binary extracted from that same archive, computed
 # locally the same day. Used only as the idempotency check below (if a
 # binary is already at the target path with this hash, the archive is not
 # re-fetched); the archive checksum above is what gates what gets installed.
-RUFF_BINARY_SHA256="3cabf0c94dc8d6e7271564d046d68ac11650e2e0eb3fe55dadf3c6bf8d009eb7"
+RUFF_BINARY_SHA256="427390db027ec004b71f15f62103c610e2219f284238eed0d42085b16a0085ea"
 
 RUFF_URL=""
 sha256_of() {
