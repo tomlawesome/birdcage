@@ -1055,7 +1055,7 @@ scan:trivy-images:
         trivy image --exit-code 1 --ignore-unfixed --pkg-types os --ignorefile .trivyignore.yaml --image-src remote --severity HIGH,CRITICAL --format json --output "trivy-reports/${name}.json" "$ref" || failed="${failed:-} ${name}"
       done
       if [ -n "${failed:-}" ]; then
-        echo "trivy image failed (a fixable HIGH or CRITICAL finding, or a scan error) for:${failed}" >&2
+        echo "image scan failed (a fixable HIGH or CRITICAL finding, or a scan error) for:${failed}" >&2
         exit 1
       fi
 
