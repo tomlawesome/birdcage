@@ -260,8 +260,40 @@ func runSubcommand(args []string, stdout io.Writer) (handled bool, exitCode int)
 		return true, 0
 	}
 
+	// Nothing above matched. birdcage's server takes no arguments, so
+	// any that remain are a mistake (#248): print usage for the help
+	// forms, refuse anything else, and never fall through to start-up.
+	if len(args) > 1 {
+		switch args[1] {
+		case "--help", "-h", "help":
+			_, _ = fmt.Fprint(stdout, usageText)
+			return true, 0
+		}
+		fmt.Fprintf(os.Stderr, "birdcage: unknown argument %q\nRun 'birdcage --help' for usage.\n", args[1])
+		return true, 2
+	}
+
 	return false, 0
 }
+
+// usageText is the one place birdcage's command line is described.
+const usageText = `Usage: birdcage [command]
+
+With no command, birdcage starts the server (configured by environment).
+
+Commands:
+  version                    print the build version
+  persona render ...         print a lure persona's OpenCanary conf
+  agent <add|mint|list|revoke|enrol|settings|upgrade-command> ...
+                             manage agents (canary is an alias for agent)
+  settings <list|get|set>    read and write settings
+  findings <list|accept>     review and accept findings
+  approval check <file.eml>  try a DKIM-signed approval by hand
+  ca reset                   start a new CA after a lost one
+  auth reset                 recover from lost accounts
+  crowdsec add <ip>          add a CrowdSec ban
+  help, --help, -h           print this usage
+`
 
 // startupConfig holds everything main() reads from the environment for
 // the server-start path, resolved and defaulted by loadStartupConfig so
