@@ -125,3 +125,17 @@ the sheet's right edge; the burst row's time caption wrapped to three
 lines; AY's the-laptop dossier was a headline and nothing else.
 
 ## Owner verdicts
+
+2026-11-30, shown the index with three small pictures, the owner said they
+were "hard to see on those tiny screenshots". The index was rebuilt to show
+every scene at drawn size, the two directions one above the other
+(207c2c2). Asked again which direction for the account and settings
+screens, the owner answered:
+
+> 117a
+
+- **Menu and sheets (AX): ratified.** Your own account opens from the name
+  chip as a sheet over the dimmed dashboard; admins get one settings page
+  (keep for, people, keys) with verbs that open inline rows.
+- **One thing at a time (AY): dropped.**
+- **The repeat line: not yet asked.**
