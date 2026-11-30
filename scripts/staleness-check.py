@@ -86,8 +86,10 @@ moves on every rebuild), `file` (the Dockerfile of an apk pin), `credential_miss
 (unverifiable only because a CI credential is absent) and `hold` (a hold
 in supply-chain/staleness.yml that names this row but no longer applies:
 {lapsed: expired | held-at-differs, review_by, held_at}). A release date
-is looked up only for a `behind` row (a date under 3 days old turns it `waiting`); a lookup that fails leaves it out,
-and the readiness check counts a missing date as old.
+is looked up only for a `behind` row, and is the date of the oldest
+release newer than the pin; if that is under 3 days before the run day
+(and not after it) the row becomes `waiting`. A lookup that fails leaves
+the date out, and the readiness check counts a missing date as old.
 
 `apk add` pins may be exact (`name=ver`) or fuzzy (`name~=ver`, shown
 pinned as `~=ver`): a fuzzy pin is current when the index version starts
@@ -1896,11 +1898,17 @@ def add_release_dates(rows, fetcher):
 def mark_waiting(rows, today):
     """A behind row whose oldest newer release is under WAIT_DAYS old on
     `today` becomes `waiting`. Runs after the date lookup: no date (image
-    rows, a failed lookup) leaves the row behind -- not knowing buys no time."""
+    rows, a failed lookup) leaves the row behind -- not knowing buys no time.
+    Nor does a date after `today`: a tag's date is whatever its author set,
+    so a future one is not evidence the release is young. The report's note
+    carries the date, since the table has no column for it."""
     for row in rows:
         day = _utc_date(row.released) if row.status == "behind" and row.released else None
-        if day is not None and (today - day).days < WAIT_DAYS:
+        if day is not None and 0 <= (today - day).days < WAIT_DAYS:
             row.status = "waiting"
+            if not row.note:
+                due = day + datetime.timedelta(days=WAIT_DAYS)
+                row.note = f"released {day.isoformat()}; behind from {due.isoformat()}"
 
 
 # ---------------------------------------------------------------------------
@@ -1951,7 +1959,7 @@ def main(argv):
     root = args.root
     fetcher = Fetcher(args.upstream)
     today = (datetime.date.fromisoformat(args.today) if args.today
-             else datetime.date.today())
+             else datetime.datetime.now(datetime.timezone.utc).date())
     config = load_config(root)
 
     rows = []
