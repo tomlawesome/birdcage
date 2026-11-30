@@ -49,6 +49,7 @@ type foldKey struct {
 type foldEntry struct {
 	mu            sync.Mutex
 	start         time.Time
+	created       time.Time
 	stored        int
 	anchorEventID string
 	evicted       bool
@@ -58,6 +59,10 @@ type foldEntry struct {
 type foldTracker struct {
 	mu sync.Mutex
 	m  map[foldKey]*foldEntry
+	// scans counts runs of the removal search; lastScan is the time of the
+	// latest one (the search runs at most once a second).
+	scans    int
+	lastScan time.Time
 }
 
 func newFoldTracker() *foldTracker {
@@ -73,12 +78,17 @@ func (t *foldTracker) entry(k foldKey, now time.Time) *foldEntry {
 		return e
 	}
 	if len(t.m) >= foldMaxKeys {
+		if !t.lastScan.IsZero() && now.Sub(t.lastScan) < time.Second {
+			return nil
+		}
+		t.lastScan = now
+		t.scans++
 		for key, e := range t.m {
 			// TryLock: an entry in use is not finished.
 			if !e.mu.TryLock() {
 				continue
 			}
-			if e.stored > 0 && now.Sub(e.start) >= foldWindow {
+			if (e.stored > 0 && now.Sub(e.start) >= foldWindow) || (e.stored == 0 && now.Sub(e.created) >= foldWindow) {
 				e.evicted = true
 				delete(t.m, key)
 			}
@@ -88,14 +98,14 @@ func (t *foldTracker) entry(k foldKey, now time.Time) *foldEntry {
 			return nil
 		}
 	}
-	e := &foldEntry{}
+	e := &foldEntry{created: now}
 	t.m[k] = e
 	return e
 }
 
 // foldable reports whether an event may be folded at all.
 func foldable(in store.AlertInsert) bool {
-	return !in.Synthetic && in.SourceIP != "" && in.Service != foldPoisonerService
+	return !in.Synthetic && in.EventID != "" && in.SourceIP != "" && in.Service != foldPoisonerService
 }
 
 // storeOrFold stores in whole or folds it into its key's anchor row. ok means
