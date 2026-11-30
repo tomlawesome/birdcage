@@ -36,7 +36,7 @@ func usageBinary(t *testing.T) string {
 			return
 		}
 		usageBinPath = filepath.Join(dir, "birdcage")
-		cmd := exec.Command("go", "build", "-o", usageBinPath, ".")
+		cmd := exec.Command("go", "build", "-o", usageBinPath, ".") //nolint:gosec // test fixture, fixed go build arguments
 		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly", "GOPROXY=off")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			usageBinErr = errors.New("go build: " + err.Error() + "\n" + string(out))
@@ -68,7 +68,7 @@ func usageAccepting(addr string) bool {
 	if err != nil {
 		return false
 	}
-	c.Close()
+	_ = c.Close() // probe connection only; close error is irrelevant
 	return true
 }
 
@@ -99,7 +99,7 @@ func runBirdcage(t *testing.T, args ...string) runResult {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // test fixture, runs the binary this test just built
 	cmd.Dir = tmp
 	cmd.Env = append(os.Environ(),
 		envHTTPAddr+"="+httpAddr,
