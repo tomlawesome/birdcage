@@ -611,8 +611,13 @@ func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges [
 	canaryHits := map[string]int64{}
 	serviceSet := map[string]bool{}
 	classifyHits := make([]hitPoint, 0, len(hits))
+	var events int64
 	for _, a := range hits {
-		canaryHits[a.InstanceID]++
+		// A row stands for Repeats events (issue #49 slice 2); a
+		// hand-built Alert with no count stands for one.
+		n := int64(max(a.Repeats, 1))
+		events += n
+		canaryHits[a.InstanceID] += n
 		serviceSet[a.Service] = true
 		classifyHits = append(classifyHits, hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service})
 	}
@@ -638,7 +643,7 @@ func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges [
 		Kind:          classifyKind(sourceIP, classifyHits, internalRanges),
 		FirstAt:       oldest,
 		LastAt:        newest,
-		Hits:          int64(len(hits)),
+		Hits:          events,
 		Canaries:      canaries,
 		Services:      services,
 		Tried:         triedSummaries(hits),

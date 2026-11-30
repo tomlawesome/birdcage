@@ -201,7 +201,7 @@ func newestAlert(ctx context.Context, database *db.DB) (Alert, bool, error) {
 	// days" hero sentence must never be answered by birdcage's own
 	// self-test traffic.
 	rows, err := database.QueryContext(ctx, `
-		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic
+		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic, repeats, last_received_at
 		FROM alerts WHERE synthetic = 0 ORDER BY id DESC LIMIT 1`)
 	if err != nil {
 		return Alert{}, false, fmt.Errorf("query: %w", err)
