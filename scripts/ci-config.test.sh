@@ -1421,5 +1421,21 @@ done
 stale199="$(grep -nE '^[[:space:]]*#.*scan:trivy-images.*(report-only|report only)' "$ci" || true)"
 check "#199: no comment in .gitlab-ci.yml still says scan:trivy-images is report-only" "$(tf [ -z "$stale199" ])" "$(head -2 <<< "$stale199" | tr '\n' ';')"
 
+# The specification (note 63490) says the image scan covers operating-system
+# packages only, ignores unfixed vulnerabilities, and fails the job on a
+# finding like lint:trivy-config and lint:trivy-fs. Flag names are those of the
+# pinned Trivy v0.76.2 (pkg/flag at that tag: `pkg-types`; `vuln-type` is only
+# its deprecated alias, so it is not accepted here).
+img199="$(tget "j:scan:trivy-images:scripts" | grep -E 'trivy +image\b' || true)"
+check "#199: scan:trivy-images has a trivy image command to inspect" "$(tf [ -n "$img199" ])" "no trivy image line in the job's script"
+check "#199: the trivy image command passes --exit-code 1 (a finding fails the job)" \
+  "$(grep -qE -- '--exit-code[ =]1( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command passes --ignore-unfixed" \
+  "$(grep -qE -- '--ignore-unfixed( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command limits the scan to OS packages (--pkg-types os)" \
+  "$(grep -qE -- '--pkg-types[ =]os( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command keeps --severity HIGH,CRITICAL" \
+  "$(grep -qE -- '--severity[ =]HIGH,CRITICAL( |$)' <<< "$img199"; echo $?)" "$img199"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
