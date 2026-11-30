@@ -54,7 +54,11 @@ Ecosystems covered, and where each pin comes from:
     the pin (needs CI_REGISTRY_USER/PASSWORD; unverifiable without
     them).
 
-Every row gets a status: `current`, `behind`, `floating` (no version
+Every row gets a status: `current`, `behind`, `waiting` (the oldest newer
+release was published fewer than WAIT_DAYS = 3 days before the run day, by
+UTC calendar date: too new to adopt, so it does not fail the run and needs
+no entry in staleness.yml; a row with no known release date stays
+`behind`), `floating` (no version
 component in the pin at all -- never "behind"), `accepted` (a `behind` or
 `unverifiable` row covered by supply-chain/staleness.yml's `accepted:`
 list, while the pin still matches `held-at` and today is not after
@@ -82,8 +86,10 @@ moves on every rebuild), `file` (the Dockerfile of an apk pin), `credential_miss
 (unverifiable only because a CI credential is absent) and `hold` (a hold
 in supply-chain/staleness.yml that names this row but no longer applies:
 {lapsed: expired | held-at-differs, review_by, held_at}). A release date
-is looked up only for a `behind` row; a lookup that fails leaves it out,
-and the readiness check counts a missing date as old.
+is looked up only for a `behind` row, and is the date of the oldest
+release newer than the pin; if that is under 3 days before the run day
+(and not after it) the row becomes `waiting`. A lookup that fails leaves
+the date out, and the readiness check counts a missing date as old.
 
 `apk add` pins may be exact (`name=ver`) or fuzzy (`name~=ver`, shown
 pinned as `~=ver`): a fuzzy pin is current when the index version starts
@@ -1861,10 +1867,48 @@ def oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest):
     return None
 
 
+# Minimum release age before adoption (#204): the dependencies rule says
+# "latest means the newest release at least 3 days old; hijacked releases
+# have been pulled within hours". Compared by UTC calendar date.
+WAIT_DAYS = 3
+
+
+def _utc_date(when):
+    """The UTC calendar date of an ISO date or timestamp, or None."""
+    try:
+        if len(when) > 10:
+            stamp = datetime.datetime.fromisoformat(when.replace("Z", "+00:00"))
+            if stamp.tzinfo is not None:
+                stamp = stamp.astimezone(datetime.timezone.utc)
+            return stamp.date()
+        return datetime.date.fromisoformat(when)
+    except ValueError:
+        try:
+            return datetime.date.fromisoformat(when[:10])
+        except ValueError:
+            return None
+
+
 def add_release_dates(rows, fetcher):
     for row in rows:
         if row.status == "behind" and row.date_hint:
             row.released = release_date(fetcher, row.date_hint)
+
+
+def mark_waiting(rows, today):
+    """A behind row whose oldest newer release is under WAIT_DAYS old on
+    `today` becomes `waiting`. Runs after the date lookup: no date (image
+    rows, a failed lookup) leaves the row behind -- not knowing buys no time.
+    Nor does a date after `today`: a tag's date is whatever its author set,
+    so a future one is not evidence the release is young. The report's note
+    carries the date, since the table has no column for it."""
+    for row in rows:
+        day = _utc_date(row.released) if row.status == "behind" and row.released else None
+        if day is not None and 0 <= (today - day).days < WAIT_DAYS:
+            row.status = "waiting"
+            if not row.note:
+                due = day + datetime.timedelta(days=WAIT_DAYS)
+                row.note = f"released {day.isoformat()}; behind from {due.isoformat()}"
 
 
 # ---------------------------------------------------------------------------
@@ -1915,7 +1959,7 @@ def main(argv):
     root = args.root
     fetcher = Fetcher(args.upstream)
     today = (datetime.date.fromisoformat(args.today) if args.today
-             else datetime.date.today())
+             else datetime.datetime.now(datetime.timezone.utc).date())
     config = load_config(root)
 
     rows = []
@@ -1930,6 +1974,7 @@ def main(argv):
     rows += check_registry_fixture(root, fetcher)
 
     add_release_dates(rows, fetcher)
+    mark_waiting(rows, today)
     ok = apply_config(rows, config, today)
 
     table = render_table(rows)

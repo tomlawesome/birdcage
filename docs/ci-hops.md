@@ -77,6 +77,14 @@ compared like for like, or per-job queue time tracked over time -- not a
 before-and-after pair. Do not quote a saving from one pipeline; that is
 the mistake this paragraph exists to prevent.
 
+## Where the unit tests run (#272)
+
+The unit tests (`test:go` and `test:frontend`, with their coverage checks)
+run on the merge request into a batch branch (`batch-a` or `batch-b`), as
+well as on every later hop. A failing unit test refuses the batch merge.
+A catch-up merge request into a batch skips them. The end-to-end, smoke and
+image jobs still wait for the batch -> `dev` merge request.
+
 ## Hop 1 -- every merge request, and `dev`
 
 The baseline gate, in `.gitlab-ci.yml` as the `gate` anchor. Every lint
@@ -296,7 +304,10 @@ enforces the hop shape above.
 Reading the result: the job's `staleness-report.md` artifact (kept 90
 days) is a Markdown table, one row per pin, each with its pinned value,
 the latest one found upstream, a status (`current`, `behind`,
-`floating`, `accepted` or `unverifiable`), and a note. `behind` and
+`floating`, `waiting`, `accepted` or `unverifiable`), and a note. `waiting`
+means the oldest release newer than the pin is under 3 days old on the day
+of the run (minimum release age before adoption): it does not fail the job,
+and its note gives the release date. `behind` and
 `unverifiable` both fail the job -- a pin the check could not reach is
 not a pass by default, because a check that cannot check must not pass.
 

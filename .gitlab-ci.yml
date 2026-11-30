@@ -105,10 +105,12 @@ variables:
   RELEASE_APK_PACKAGES: bash curl python3
 
 # Batch intake (ai/agent-infra#114): a merge request into batch-a or batch-b
-# runs the static checks only, and a chore/catchup-* one into a batch also
+# runs the static checks and the unit tests (#272), and a chore/catchup-* one
+# into a batch also
 # gets catchup-check. The shared snippets set BATCH_INTAKE and CATCHUP_CHECK in
 # the workflow rules below; the first rules of `.gate` and `.higher_bar` stop
-# every heavy job when either is set. Static checks take `.static_gate`, which
+# every heavy job when either is set. test:go and test:frontend take
+# `.unit_gate`, which stops only on catch-up MRs. Static checks take `.static_gate`, which
 # has no such rule, so they run on every merge request as before.
 include:
   - project: ai/agent-infra
@@ -173,6 +175,21 @@ workflow:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.batch-intake, job_rule]
+    - !reference [.catchup-check, job_rule]
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "dev"
+    - if: $CI_COMMIT_BRANCH == "preview"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# The unit tests' gate (#272): `.gate` without the batch-intake stop, so
+# test:go and test:frontend run (and block) on a merge request into batch-a or
+# batch-b as well. The catch-up stop stays: a catch-up MR into a batch still
+# skips them. Every other heavy job keeps `.gate`.
+.unit_gate: &unit_gate
+  rules:
+    - !reference [.dev-landing, job_rule]
     - !reference [.catchup-check, job_rule]
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
@@ -1104,7 +1121,7 @@ audit:banner-currency:
 test:frontend:
   stage: test
   image: $NODE_IMAGE
-  <<: *gate
+  <<: *unit_gate
   # This job needs nothing any lint job produces, but with no needs: key
   # it waited for the whole lint stage anyway before starting, and
   # test:smoke then waited on its artifacts in turn -- the longest chain
@@ -1193,7 +1210,7 @@ test:frontend:
 test:go:
   stage: test
   image: $GOLANG_IMAGE
-  <<: [*gate, *git_safe]
+  <<: [*unit_gate, *git_safe]
   needs: [{job: release_readiness, optional: true}]
   services:
     - name: $POSTGRES18_IMAGE

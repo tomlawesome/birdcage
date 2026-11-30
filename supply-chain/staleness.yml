@@ -75,6 +75,12 @@ accepted:
     held-at: "7.2.0"
     reason: "8.0 measures colour difference in OKLab (HyAB), not YIQ, so every pixel-gate threshold reads differently (the dashboard gate read 6.7% against a 1.326% baseline); staying keeps a dev-only tool a major behind; move once the thresholds are re-measured under 8 as their own change (#211, inventory row 110)"
     review-by: "2026-12-27"
+  # #204: vite 8.4.0 adds a new transitive package (optional, win32-only);
+  # held until the owner approves it.
+  - pin: "npm:vite"
+    held-at: "8.3.8"
+    reason: "8.4.0 adds a new transitive package, napi-windows-process-start-time; waiting for the owner's approval, #204"
+    review-by: "2026-12-14"
   # A digest bump changes held-at and ends these entries, as intended.
   - pin: "image:docker:29.6.2-cli"
     held-at: "29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144"

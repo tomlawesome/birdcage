@@ -80,14 +80,6 @@ the whole account.
   full (13)"; the runner also warned of a disconnected postgres service
   container. Retried as job 51896, which passed.
 
-## TestSessionCookieSecureAttributeFollowsConfig (internal/auth) (host)
-
-- 2026-11-18 · d49652a · local
-  `go test ./... -race` against a throwaway Postgres on a shared host (load
-  average about 56) · SecureCookie_false: "POST .../api/auth/totp/confirm:
-  context deadline exceeded"; the package took 607 s. Passed alone straight
-  after (16 s) and in the full Postgres rerun on the same code.
-
 ## portscan step 3, the rate cap holds (e2e:portscan)
 
 - 2026-11-18 · bafbcfe · pipeline 4681 (!154) / e2e:portscan, job 56419 ·
@@ -124,29 +116,6 @@ the whole account.
   exit code, a second over the bound, on a runner also carrying the e2e
   journeys. The script is unchanged in batch-a's recent fixes.
 
-## Frontend tests hit Vitest's 5 s timeout (test:frontend) (host) -- ai/agent-infra#170
-
-- 2026-11-23 · 9cda877 (batch-a) · pipeline 5268 (!186) / test:frontend,
-  job 63180 · CanaryPage.admin.svelte.test.ts:53 and
-  src/door/bars.draw.test.ts:66, each "Test timed out in 5000ms", under the
-  same load. Neither file changed in batch-a's recent fixes.
-- 2026-11-27 · a81c1e4 plus the uncommitted #257 amendment · local full
-  `npx vitest run` on a shared host · src/door/bars.draw.test.ts "animates
-  frame by frame" failed once; passed alone and in the next full run.
-- 2026-11-27 · 470bcaf (feature/261-door-motion) · local `npm test` on a
-  shared host under heavy load · App.behind.svelte.test.ts:31 and
-  App.signout.more.svelte.test.ts:41, each "Test timed out in 5000ms"; both
-  files took 45 to 55 s to run. Both passed with a 60 s timeout, and the
-  whole suite passed straight after, unchanged.
-- 2026-11-27 · b47c9b4 plus a type-only change to bars.ts · local
-  `npm test`, load average about 100 · five tests "Test timed out in
-  5000ms": App.chrome ("draws no Sections tab row"), App.route,
-  App.signout.more, App.stream and CanaryPage.admin, three of them in files
-  the change does not touch. The suite passed straight after, unchanged.
-  Every sighting is on a host busy with other work: a host flake. The
-  nearest open issue is ai/agent-infra#170 (the runner admits more jobs
-  than there are cores).
-
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
 - 2026-11-27 · fe64f21 (feat/257-visitors) · local full `npx vitest run`
@@ -158,13 +127,19 @@ the whole account.
   of three App test files on a shared host under heavy load · "Unable to
   find role="main" and name "the cage"" after 1328 ms: the lookup's own 1 s
   wait ran out. The file passed alone straight after, unchanged.
-- 2026-11-27 · 470bcaf · local `npm test`, the same run as the 5 s
-  timeouts above · the same lookup failed again; the file passed alone (12
+- 2026-11-27 · 470bcaf · local `npm test`, the same run as a 5 s
+  test-timeout sighting (heading removed by #277) · the same lookup failed again; the file passed alone (12
   of 12) and in the next full run, unchanged.
 - 2026-11-27 · b47c9b4 plus a type-only change to bars.ts · the same
-  local `npm test` as the third 5 s timeout sighting above · the same lookup
+  local `npm test` as the third 5 s test-timeout sighting (heading removed by #277) · the same lookup
   failed; the next full run passed, unchanged. The same host flake as
-  the 5 s timeouts.
+  the 5 s test timeouts.
+- 2026-11-30 · 124a1ee (chore/204-pins, npm pins bumped) · local `npm test`
+  on a shared host · App.chrome.svelte.test.ts, the same test: element not
+  found, 1 failed of 1071. The file passed alone straight after, 12 of 12,
+  unchanged. Seen before the lookup wait was raised.
+- 2026-11-30 · #277 · frontend test setup · raised the lookup wait from 1 s
+  to 10 s for the whole suite. Remove this heading if no sighting follows.
 
 ## "after the door shows and the session resumes" (App.signout.more)
 
@@ -188,13 +163,6 @@ the whole account.
 - 2026-11-29 · bbaff78 (!232, #275 fix into batch-a) · pipeline 5901 job 71769 ·
   "not in squawk-report/*.json"; the other 35 checks in the suite passed.
   Passed on retry (job 71856) against the same commit.
-
-## TestAdminRoutesNeedASession (internal/auth) (host)
-
-- 2026-11-29 · 272c563 (!226, batch-a → dev) · pipeline 5893 job 71633 ·
-  "POST .../api/auth/totp/confirm: context deadline exceeded"; the package
-  took 915 s on a loaded runner. Passed in pipeline 5911, whose only change
-  was an image download URL (#275).
 
 ## test:release-scripts -- ci-ensure-image.test.sh, "a missing local tag with a recorded digest is pulled, retagged, and logged"
 
