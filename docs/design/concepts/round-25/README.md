@@ -138,4 +138,13 @@ screens, the owner answered:
   chip as a sheet over the dimmed dashboard; admins get one settings page
   (keep for, people, keys) with verbs that open inline rows.
 - **One thing at a time (AY): dropped.**
-- **The repeat line: not yet asked.**
+
+Asked next whether to build the repeat line as drawn, the owner answered:
+
+> 118a
+
+- **The repeat line: ratified as drawn.** A folded burst's row carries a
+  quiet `×N in 60 s` mark; its raw lines show the first five whole, then
+  one line saying how many more there were, until when, and that their
+  payloads were not kept. An ordinary row does not change. Built under
+  #49.
