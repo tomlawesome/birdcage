@@ -1227,5 +1227,120 @@ check "#271: an MR into dev from batch-b still blocks (the target decides, not t
 runjob fail CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=batch-b && rc=0 || rc=$?
 check "#271: a check exit of 1 into batch-b stays 1" "$(tf test "$rc" -eq 1)" "job exit $rc"
 
+# 9. (#272) Unit tests run on the merge into a batch. A merge request into
+#    batch-a or batch-b runs test:go and test:frontend, blocking (no
+#    allow_failure, no manual); the e2e, smoke and image jobs stay off it and
+#    run only on the batch -> dev merge request; nothing else newly starts
+#    running there. Same limit as ci-needs-stops.test.sh: the .batch-intake and
+#    .catchup-check stops live in templates from ai/agent-infra, so this reads
+#    `!reference [<stop>, job_rule]` as "stops the job when that pipeline kind
+#    is set" (.batch-intake: MR into batch-a or batch-b; .catchup-check: a
+#    catch-up MR; .dev-landing: a push to dev) and evaluates the job's own
+#    `if:` rules in order for each pipeline shape. Written before the change.
+b272="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda l, s, n: {"ref": l.construct_sequence(n)} if s == "reference" else None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+
+def rules_of(name, seen=()):
+    j = doc[name]
+    if "rules" in j:
+        return j["rules"]
+    e = j.get("extends") or []
+    for x in ([e] if isinstance(e, str) else e):
+        if x in doc and x not in seen and isinstance(doc[x], dict):
+            r = rules_of(x, seen + (x,))
+            if r is not None:
+                return r
+    return None
+
+def expr(s, v):
+    s = re.sub(r"(\$[A-Z_]+)\s*(=~|!~)\s*/(.*?)/(?=\s|\)|$)",
+               lambda m: "%sre.search(%r, %s)" % ("not " if m.group(2) == "!~" else "", m.group(3), m.group(1)), s)
+    s = re.sub(r"\$([A-Z_]+)", lambda m: "V.get(%r, '')" % m.group(1), s)
+    s = s.replace("&&", " and ").replace("||", " or ")
+    return bool(eval(s, {"V": v, "re": re}))
+
+def outcome(name, v, intake, catchup):
+    # "run", "manual" or "off"
+    for r in rules_of(name) or []:
+        if "ref" in r:
+            stop = r["ref"][0]
+            if (stop == ".batch-intake" and intake) or (stop == ".catchup-check" and catchup) \
+               or (stop == ".dev-landing" and v.get("CI_COMMIT_BRANCH") == "dev" and v.get("CI_PIPELINE_SOURCE") == "push"):
+                return "off"
+            continue
+        if "if" in r and not expr(r["if"], v):
+            continue
+        if r.get("when") == "never":
+            return "off"
+        return "manual" if r.get("when") == "manual" else "run"
+    return "off"
+
+def mr(target, src="feature/x"):
+    return {"CI_PIPELINE_SOURCE": "merge_request_event", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": target,
+            "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": src, "CI_MERGE_REQUEST_IID": "5"}
+def push(b):
+    return {"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": b}
+
+def blocking(name):
+    af = doc[name].get("allow_failure")
+    return not af
+
+jobs = [n for n, j in doc.items() if not n.startswith(".") and isinstance(j, dict) and rules_of(n) is not None]
+unit = ("test:go", "test:frontend")
+for t in ("batch-a", "batch-b"):
+    for n in unit:
+        print("unit-%s-%s=%s" % (n, t, outcome(n, mr(t), True, False)))
+        print("catchup-%s-%s=%s" % (n, t, outcome(n, mr(t, "chore/catchup-1"), True, True)))
+for n in unit:
+    print("blocking-%s=%s" % (n, blocking(n)))
+    for lbl, v in (("mr-dev", mr("dev", "batch-b")), ("mr-preview", mr("preview")), ("mr-main", mr("main")),
+                   ("push-preview", push("preview")), ("push-main", push("main"))):
+        print("keep-%s-%s=%s" % (n, lbl, outcome(n, v, False, False)))
+    print("keep-%s-push-dev=%s" % (n, outcome(n, push("dev"), False, False)))
+# Pinned: every job but the unit tests that the batch-intake stop keeps off an MR
+# into a batch (36 today without them), and no heavy job newly runs there.
+heavy = re.compile(r"^(e2e:|test:|build:|scan:)")
+free = set(unit) | {"test:release-scripts", "test:release-scripts:slow"}
+for t in ("batch-a", "batch-b"):
+    ran = sorted(n for n in jobs if outcome(n, mr(t), True, False) != "off")
+    leaked = [n for n in ran if heavy.match(n) and n not in free and n not in unit]
+    print("leaked-%s=%s" % (t, ",".join(leaked) or "-"))
+    for pat in ("e2e:", "test:smoke", "build:images", "scan:trivy-images", "test:image:", "test:go:quarantine", "e2e:poisoner"):
+        hit = [n for n in ran if n.startswith(pat)]
+        print("ran-%s-%s=%s" % (pat, t, ",".join(hit) or "-"))
+    # the batch -> dev merge request still has the heavy jobs
+    print("dev-mr-heavy=%d" % sum(1 for n in jobs if (n.startswith("e2e:") or n.startswith("test:smoke") or n.startswith("build:images")) and outcome(n, mr("dev", t), False, False) != "off"))
+PY
+)"
+b272v() { grep "^$1=" <<< "$b272" | head -1 | cut -d= -f2-; }
+for t in batch-a batch-b; do
+  for n in test:go test:frontend; do
+    check "#272: an MR into $t runs $n" "$(tf [ "$(b272v "unit-$n-$t")" = run ])" "outcome: '$(b272v "unit-$n-$t")' (run expected)"
+    check "#272: a catch-up MR into $t still skips $n" "$(tf [ "$(b272v "catchup-$n-$t")" = off ])" "outcome: '$(b272v "catchup-$n-$t")'"
+  done
+  check "#272: an MR into $t runs no e2e, smoke, image or scan job" \
+    "$(tf [ "$(b272v "leaked-$t")" = - ])" "heavy jobs that run there: $(b272v "leaked-$t")"
+  for pat in e2e: test:smoke build:images scan:trivy-images test:image: test:go:quarantine; do
+    check "#272: an MR into $t runs no $pat job (Responder scope/e2e:poisoner and the rest keep their stop)" \
+      "$(tf [ "$(b272v "ran-$pat-$t")" = - ])" "ran: $(b272v "ran-$pat-$t")"
+  done
+done
+for n in test:go test:frontend; do
+  check "#272: $n is blocking (no allow_failure)" "$(tf [ "$(b272v "blocking-$n")" = True ])" "allow_failure is set"
+  for lbl in mr-dev mr-preview mr-main push-preview push-main; do
+    check "#272: $n still runs on $lbl" "$(tf [ "$(b272v "keep-$n-$lbl")" = run ])" "outcome: '$(b272v "keep-$n-$lbl")'"
+  done
+  check "#272: $n still does not run on a push to dev (dev-landing)" "$(tf [ "$(b272v "keep-$n-push-dev")" = off ])" "outcome: '$(b272v "keep-$n-push-dev")'"
+done
+check "#272: the batch -> dev merge request still runs the e2e, smoke and image jobs" \
+  "$(tf [ "$(b272v dev-mr-heavy)" -ge 18 ])" "jobs that run: $(b272v dev-mr-heavy)"
+check "#272: docs/ci-hops.md says the unit tests run on the merge into a batch" \
+  "$(tf bash -c 'grep -iE "batch" "$1" | grep -qiE "unit test|test:go"' _ "$repo_root/docs/ci-hops.md")" "no line names a batch and the unit tests"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
