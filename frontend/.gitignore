@@ -26,3 +26,7 @@ scripts/.out
 # visitors-compare.mjs's screenshots (issue #257) -- same, regenerate with
 # `npm run compare:visitors`.
 .visitors-compare
+
+# account-compare.mjs's screenshots (#276) -- same, regenerate with
+# `npm run compare:account`.
+.account-compare

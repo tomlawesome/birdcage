@@ -17,6 +17,7 @@
     "compare:canary": "node scripts/canary-compare.mjs",
     "compare:door": "node scripts/door-compare.mjs",
     "compare:visitors": "node scripts/visitors-compare.mjs",
+    "compare:account": "node scripts/account-compare.mjs",
     "smoke": "node e2e/smoke.mjs",
     "test:e2e-helpers": "node e2e/ports.test.mjs && node e2e/smoke.test.mjs && node e2e/signin.test.mjs"
   },
