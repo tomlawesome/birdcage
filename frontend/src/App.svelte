@@ -25,6 +25,7 @@
   // session can be resumed, the full sign-in otherwise.
   import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
   import { onMount, tick } from 'svelte'
+  import ChangePassword from './account/ChangePassword.svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
   import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, Visitor } from './lib/types'
@@ -115,6 +116,7 @@
       // The about sheet is drawn above the door, and the shell can stay
       // behind it: left open it would cover the door's form.
       aboutOpen = false
+      passwordOpen = false
       // At once: no reply that left before the door came back is applied.
       epoch++
       // The door coming back is not the door leaving: the new instance
@@ -196,24 +198,49 @@
   }
 
   // The name chip's menu (owner 28a, docs/design/sign-in-screens.md,
-  // "Sign-out"): one item, Sign out. A failed request keeps the menu open
-  // with its alert; a click while one is in flight sends nothing.
+  // "Sign-out", #276): Change password (only with a local password), a
+  // separator, Sign out. A failed request keeps the menu open with its
+  // alert; a click while one is in flight sends nothing.
   let menuOpen = $state(false)
   let signingOut = $state(false)
   let signOutFailed = $state(false)
   let chipEl: HTMLButtonElement | undefined = $state()
   let menuBox: HTMLElement | undefined = $state()
-  let signOutEl: HTMLButtonElement | undefined = $state()
+  let passwordOpen = $state(false)
 
   async function openMenu() {
     menuOpen = true
     signOutFailed = false
     await tick()
-    signOutEl?.focus()
+    menuItems()[0]?.focus()
   }
   function closeMenu() {
     menuOpen = false
     signOutFailed = false
+    chipEl?.focus()
+  }
+  const menuItems = () => Array.from(menuBox?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])
+  function menuKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') return void (e.preventDefault(), closeMenu())
+    const items = menuItems()
+    const at = items.indexOf(document.activeElement as HTMLElement)
+    const to =
+      e.key === 'ArrowDown' ? (at + 1) % items.length
+      : e.key === 'ArrowUp' ? (at <= 0 ? items.length - 1 : at - 1)
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : -1
+    if (to < 0) return
+    e.preventDefault()
+    items[to]?.focus()
+  }
+  function openPassword() {
+    menuOpen = false
+    signOutFailed = false
+    passwordOpen = true
+  }
+  function closePassword() {
+    passwordOpen = false
     chipEl?.focus()
   }
   const toggleMenu = () => (menuOpen ? closeMenu() : void openMenu())
@@ -646,8 +673,10 @@
           onclick={toggleMenu}>{session.username} ({session.role})</button
         >
         {#if menuOpen}
-          <div class="menu" role="menu" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (e.preventDefault(), closeMenu())}>
-            <button type="button" role="menuitem" bind:this={signOutEl} onclick={signOut}>Sign out</button>
+          <div class="menu" role="menu" tabindex="-1" aria-label="account" onkeydown={menuKey}>
+            {#if session.hasLocalPassword}<button type="button" role="menuitem" onclick={openPassword}>Change password</button>
+              <hr />{/if}
+            <button type="button" role="menuitem" onclick={signOut}>Sign out</button>
             {#if signOutFailed}<p class="menu-error" role="alert">Could not sign out. Try again.</p>{/if}
           </div>
         {/if}
@@ -787,6 +816,16 @@
         (docs/configuration.md). The dashboard writes only a self-test and a maintenance window.
       </p>
     </div>
+  {/if}
+
+  {#if passwordOpen}
+    <ChangePassword
+      onclose={closePassword}
+      onsignedout={() => {
+        phase = 'checking'
+        void check()
+      }}
+    />
   {/if}
 </div>
 {/if}
@@ -942,6 +981,15 @@
     color: var(--ink);
     background: var(--hair-2);
     outline: none;
+  }
+  .status .menu hr {
+    border: 0;
+    border-top: 1px solid var(--hair-2);
+    margin: 4px 2px;
+  }
+  .status .who[aria-expanded='true'] {
+    color: var(--ink);
+    border-color: var(--accent);
   }
   .status .menu-error {
     margin: 4px 8px 2px;
