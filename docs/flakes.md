@@ -80,14 +80,6 @@ the whole account.
   full (13)"; the runner also warned of a disconnected postgres service
   container. Retried as job 51896, which passed.
 
-## TestSessionCookieSecureAttributeFollowsConfig (internal/auth) (host)
-
-- 2026-11-18 · d49652a · local
-  `go test ./... -race` against a throwaway Postgres on a shared host (load
-  average about 56) · SecureCookie_false: "POST .../api/auth/totp/confirm:
-  context deadline exceeded"; the package took 607 s. Passed alone straight
-  after (16 s) and in the full Postgres rerun on the same code.
-
 ## portscan step 3, the rate cap holds (e2e:portscan)
 
 - 2026-11-18 · bafbcfe · pipeline 4681 (!154) / e2e:portscan, job 56419 ·
@@ -171,13 +163,6 @@ the whole account.
 - 2026-11-29 · bbaff78 (!232, #275 fix into batch-a) · pipeline 5901 job 71769 ·
   "not in squawk-report/*.json"; the other 35 checks in the suite passed.
   Passed on retry (job 71856) against the same commit.
-
-## TestAdminRoutesNeedASession (internal/auth) (host)
-
-- 2026-11-29 · 272c563 (!226, batch-a → dev) · pipeline 5893 job 71633 ·
-  "POST .../api/auth/totp/confirm: context deadline exceeded"; the package
-  took 915 s on a loaded runner. Passed in pipeline 5911, whose only change
-  was an image download URL (#275).
 
 ## test:release-scripts -- ci-ensure-image.test.sh, "a missing local tag with a recorded digest is pulled, retagged, and logged"
 

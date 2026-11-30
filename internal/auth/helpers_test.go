@@ -35,6 +35,12 @@ const (
 	csrfValue         = "birdcage"
 )
 
+// testStepLimit bounds one request, or one auth.Open, in this package's
+// tests. It only has to stop a hung step: no test asserts how fast a step
+// is, and 20 s was too short for totp/confirm under -race on a busy runner
+// (#278).
+const testStepLimit = 2 * time.Minute
+
 // dashboardPaths is the dashboard API's route list (internal/api's own list,
 // dashboardRouteSpecs, is not exported to other packages), with a canary
 // seeded by seedCanary for the two routes that name one.
@@ -201,7 +207,7 @@ func call(t *testing.T, c *http.Client, method, url string, body any, header map
 		}
 		rd = bytes.NewReader(raw)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testStepLimit)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
