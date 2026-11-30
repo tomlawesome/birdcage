@@ -160,7 +160,7 @@ loop:
 }
 
 func TestHelpPrintsUsageAndExitsZero(t *testing.T) {
-	for _, flag := range []string{"--help", "-h"} {
+	for _, flag := range []string{"--help", "-h", "help"} {
 		t.Run(flag, func(t *testing.T) {
 			r := runBirdcage(t, flag)
 			if r.listened {
@@ -172,9 +172,16 @@ func TestHelpPrintsUsageAndExitsZero(t *testing.T) {
 			if r.exitCode != 0 {
 				t.Errorf("birdcage %s exit code = %d, want 0\nstderr: %s", flag, r.exitCode, r.stderr)
 			}
-			out := strings.ToLower(r.stdout + r.stderr)
-			if !strings.Contains(out, "usage") {
-				t.Errorf("birdcage %s output does not mention usage:\nstdout: %q\nstderr: %q", flag, r.stdout, r.stderr)
+			if r.stderr != "" {
+				t.Errorf("birdcage %s wrote to stderr, want it empty: %q", flag, r.stderr)
+			}
+			if !strings.Contains(r.stdout, "Usage: birdcage [command]\n") {
+				t.Errorf("birdcage %s stdout lacks the line %q:\n%q", flag, "Usage: birdcage [command]", r.stdout)
+			}
+			for _, name := range []string{"version", "agent", "settings"} {
+				if !strings.Contains(r.stdout, name) {
+					t.Errorf("birdcage %s stdout does not name the %q command:\n%q", flag, name, r.stdout)
+				}
 			}
 		})
 	}
