@@ -146,6 +146,11 @@ the whole account.
   Every sighting is on a host busy with other work: a host flake. The
   nearest open issue is ai/agent-infra#170 (the runner admits more jobs
   than there are cores).
+- 2026-11-30 · 695bba8 (fix/248-usage) · pipeline 6030 (!238) /
+  test:frontend, job 73020 · five tests "Test timed out in 5000ms":
+  App.chrome, App.door, App.signout.more, App.signout and App.visitors. The
+  change touches no frontend file; the job ran about 1.5 times slower than
+  on pipeline 6027.
 
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 

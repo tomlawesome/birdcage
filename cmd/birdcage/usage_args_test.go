@@ -36,7 +36,9 @@ func usageBinary(t *testing.T) string {
 			return
 		}
 		usageBinPath = filepath.Join(dir, "birdcage")
-		cmd := exec.Command("go", "build", "-o", usageBinPath, ".") //nolint:gosec // test fixture, fixed go build arguments
+		// -buildvcs=false: the CI checkout has no usable VCS state, and go build
+		// refuses to stamp the binary there ("error obtaining VCS status").
+		cmd := exec.Command("go", "build", "-buildvcs=false", "-o", usageBinPath, ".") //nolint:gosec // test fixture, fixed go build arguments
 		cmd.Env = append(os.Environ(), "GOFLAGS=-mod=readonly", "GOPROXY=off")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			usageBinErr = errors.New("go build: " + err.Error() + "\n" + string(out))
