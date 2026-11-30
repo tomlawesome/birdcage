@@ -713,6 +713,11 @@ def idx():
   .dir img { width: 100%; display: block; margin-bottom: 12px; border-bottom: 1px solid rgba(160,185,230,.26); }
   .dir a { display: block; color: #9db8e8; text-decoration: none; font: 13px ui-monospace, monospace; padding: 3px 0; }
   .dir .one { font-weight: 600; margin-bottom: 4px; }
+  h2.pairs { font-size: 18px; margin: 56px 0 4px; }
+  .pair { margin-top: 44px; } .pair h3 { font-size: 16px; margin: 0 0 10px; } .pair h3 span { color: #97a4c4; font-weight: 400; }
+  .pair figure { margin: 0 0 22px; } .pair figcaption { font: 600 13px ui-monospace, monospace; color: #9db8e8; margin-bottom: 6px; }
+  .pair figcaption a { color: #97a4c4; font-weight: 400; text-decoration: none; margin-left: 10px; }
+  .pair img { display: block; width: 100%; max-width: 1600px; height: auto; border: 1px solid rgba(160,185,230,.26); }
 """
     out = (f'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Birdcage · design round 25</title>\n<style>{css}</style>\n</head>\n<body>\n'
            '<h1>Birdcage <span>· design round 25 · account screens, keep-for settings and the repeat line (#276, #49)</span></h1>\n'
@@ -727,17 +732,26 @@ def idx():
            '</ul>\n<div class="grid">\n')
     for letter, name, fname, _, one in DIRS:
         out += (f'  <div class="dir">\n    <h2>{name}<small>{letter.upper()}</small></h2>\n    <p>{one}</p>\n'
-                f'    <img src="shots/small/{letter}-people.png" alt="{name}: the people at rest">\n'
                 f'    <a class="one" href="{fname}">{fname} ▸</a>\n')
         for i, (sid, aria, _) in enumerate(SCENES, 1):
             out += f'    <a href="{fname}#{letter}-{sid}">scene {i} · {aria}</a>\n'
         out += '  </div>\n'
     out += ('  <div class="dir">\n    <h2>The repeat line<small>shared</small></h2>\n'
             '    <p>Not a direction: the same in both. A burst keeps its first five raw lines whole and counts the rest in one quiet line; an ordinary row does not change.</p>\n'
-            '    <img src="shots/small/repeat-line.png" alt="The repeat line: five raw lines and a count">\n'
             '    <a class="one" href="shared-repeat-line.html">shared-repeat-line.html ▸</a>\n'
             '    <a href="shared-repeat-line.html#repeat-line">the repeat line · a burst folded, and an ordinary row</a>\n  </div>\n')
-    return out + '</div>\n</body>\n</html>\n'
+    out += ('</div>\n<h2 class="pairs">Every scene, full size, one direction above the other</h2>\n'
+            '<p>Each picture is the real mock-up at its drawn size (1600 px wide; narrower windows shrink it). "open live" goes to the page itself.</p>\n')
+    for i, (sid, aria, _) in enumerate(SCENES, 1):
+        out += f'<div class="pair">\n  <h3>Scene {i} <span>· {aria}</span></h3>\n'
+        for letter, name, fname, _, _ in DIRS:
+            out += (f'  <figure><figcaption>{name}<a href="{fname}#{letter}-{sid}">open live ▸</a></figcaption>'
+                    f'<img loading="lazy" src="shots/{letter}-{sid}.png" alt="{name}: {aria}"></figure>\n')
+        out += '</div>\n'
+    out += ('<div class="pair">\n  <h3>The repeat line <span>· shared by both</span></h3>\n'
+            '  <figure><figcaption>A burst folded, and an ordinary row<a href="shared-repeat-line.html#repeat-line">open live ▸</a></figcaption>'
+            '<img loading="lazy" src="shots/repeat-line.png" alt="The repeat line: five raw lines and a count"></figure>\n</div>\n')
+    return out + '</body>\n</html>\n'
 
 
 open(os.path.join(HERE, 'index.html'), 'w').write(idx())
