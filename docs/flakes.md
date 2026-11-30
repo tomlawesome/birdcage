@@ -165,6 +165,10 @@ the whole account.
   local `npm test` as the third 5 s timeout sighting above · the same lookup
   failed; the next full run passed, unchanged. The same host flake as
   the 5 s timeouts.
+- 2026-11-30 · 124a1ee (chore/204-pins, npm pins bumped) · local `npm test`
+  on a shared host · App.chrome.svelte.test.ts, the same test: element not
+  found, 1 failed of 1071. The file passed alone straight after, 12 of 12,
+  unchanged.
 
 ## "after the door shows and the session resumes" (App.signout.more)
 
