@@ -810,6 +810,23 @@ PYEOF
 then echo "ok   #204 waiting: the 3 days is one named WAIT* constant"; pass=$((pass + 1))
 else echo "FAIL #204 waiting: the 3 days is one named WAIT* constant"; fail=$((fail + 1)); fi
 
+# review fixes: a release dated AFTER the run day is not "young", it is a bad
+# date: the row stays behind. A same-day release is 0 days old: waiting.
+wait_run "{$npm_cur,\"1.1.0\":\"2026-12-25T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: a release dated after the run day stays behind, exit 1" 1 '
+assert rows["npm:widget"]["status"] == "behind", rows["npm:widget"]'
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-30T00:00:00Z\"}" "{$py_cur}"
+wait_ok "#204 waiting: a release dated on the run day (0 days old) is waiting, exit 0" 0 '
+assert rows["npm:widget"]["status"] == "waiting", rows["npm:widget"]'
+
+# the Markdown report lists a waiting row with its released date
+wait_run "{$npm_cur,\"1.1.0\":\"2026-11-28T00:00:00Z\"}" "{$py_cur}"
+python3 "$check" --root "$cd_root" --upstream "$work/dated.json" --today "$WT" \
+  --report "$work/report.md" >/dev/null 2>&1 || true
+if [ -f "$work/report.md" ] && grep 'npm:widget' "$work/report.md" | grep -q '2026-11-28'
+then echo "ok   #204 waiting: the report line for a waiting row shows its released date"; pass=$((pass + 1))
+else echo "FAIL #204 waiting: the report line for a waiting row shows its released date"; grep 'npm:widget' "$work/report.md" 2>&1 | sed 's/^/       /'; fail=$((fail + 1)); fi
+
 # --timeout: a per-call limit that is a usage error at 0, and it really
 # bounds a hung server (local HTTP server; nothing leaves this host).
 code=0; python3 "$check" --root "$root" --upstream "$work/upstream.json" --timeout 0 >/dev/null 2>&1 || code=$?
