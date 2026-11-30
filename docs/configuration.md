@@ -58,6 +58,9 @@ Alongside the database, back up the sign-in key file
 (below). Losing the key file loses every account -- see
 [Sign-in](#sign-in).
 
+The full records of folded repeat events are not in the database, so they are
+not in a backup either; only their count and the time of the last one are.
+
 A restore brings back only what had not yet expired when the backup was
 taken. Protected alerts are never removed by age, so a restore keeps them; see
 [Keeping old alerts, mail and history](#keeping-old-alerts-mail-and-history).
