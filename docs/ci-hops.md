@@ -77,6 +77,14 @@ compared like for like, or per-job queue time tracked over time -- not a
 before-and-after pair. Do not quote a saving from one pipeline; that is
 the mistake this paragraph exists to prevent.
 
+## Where the unit tests run (#272)
+
+The unit tests (`test:go` and `test:frontend`, with their coverage checks)
+run on the merge request into a batch branch (`batch-a` or `batch-b`), as
+well as on every later hop. A failing unit test refuses the batch merge.
+A catch-up merge request into a batch skips them. The end-to-end, smoke and
+image jobs still wait for the batch -> `dev` merge request.
+
 ## Hop 1 -- every merge request, and `dev`
 
 The baseline gate, in `.gitlab-ci.yml` as the `gate` anchor. Every lint
