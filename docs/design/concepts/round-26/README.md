@@ -127,3 +127,5 @@ with an empty strip between form and footer, now one. Part 2 needed nothing
 more after the first capture.
 
 ## Owner verdicts
+
+- 2026-12-01, question 119 (build all 16 scenes as drawn, including the one-time code for a new person): "119 Looks fine for now. But it's very basic and the wordings are super 'ai' sounding in style with the classic pointless information added by ai." Read as: the scenes and the one-time code are accepted for the build; every piece of wording is rewritten first, plain and with nothing the person does not need, and shown again before it is built.
