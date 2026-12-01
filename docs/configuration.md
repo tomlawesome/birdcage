@@ -290,9 +290,13 @@ start and name the setting. Unset them unless you need a different period.
   what, when and how many, and the full record of the first 5 each minute.
   What is not kept: the full record of the rest. Alerts that are protected
   (above) are counted apart from unprotected ones, and self-test, poisoner and
-  source-less alerts are never folded. Totals count events, not rows. After
-  a lost acknowledgement the agent resends its batch, and a count can read
-  high by at most that one batch (100 events). The counting state is held in
+  source-less alerts are never folded. Totals count events, not rows. An
+  event the agent sends again after a lost acknowledgement is counted once:
+  birdcage remembers the ids of the events it has counted for 10 minutes.
+  That memory is not kept across a restart and holds 200,000 ids, so a batch
+  sent again after a restart, more than 10 minutes late, or during a very
+  large flood can be counted twice; each such resend can make a count read
+  high by up to one batch (100 events). The counting state is held in
   memory, so after a restart the next alert of each kind is stored whole.
 - Removal is done 500 rows at a time, each batch committed on its own, so
   a stop part way leaves only whole batches and the next run finishes the
