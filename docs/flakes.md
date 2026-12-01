@@ -169,3 +169,11 @@ the whole account.
 - 2026-11-29 · 7d703d9 (!234, docs only) · pipeline 5916 job 71990 · the
   stubbed `docker login` failed: "could not log in to registry.example"; the
   other 8 checks passed. Passed 3 of 3 locally on the same commit.
+
+## CanaryPage.admin: "mark as maintenance · 24 h failing with 500 says the generic text" (test:frontend)
+
+- 2026-12-01 · 88a4c5a (!242, design pages only) · pipeline 6108 job 73930 ·
+  `CanaryPage.admin.svelte.test.ts:187`: "expected null to be truthy", the
+  `p.act-error` line never appeared inside `vi.waitFor`'s default wait; the
+  other 1,076 tests passed. Passed on retry (job 73968) against the same
+  commit. Not touched.

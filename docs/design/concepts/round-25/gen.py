@@ -226,7 +226,7 @@ def qr_svg(n=25):
 
 CODES = [f'EXAM-PLE0-{i:04d}' for i in range(1, 11)]
 KEY_VALUE = 'example-key-shown-once-0000-0000'
-SECRET = 'EXAMPLEEXAMPLE23'
+SECRET = 'EXAMPLEEXAMPLE23'  # noqa: S105 -- a made-up value drawn in the mock-up's set-up sheet, not a credential
 
 # ---------------------------------------------------------------- chrome
 MENU_AX = ['Change password', 'Authenticator app · on', 'Passkeys · 2', 'New recovery codes…']
