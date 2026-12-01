@@ -304,6 +304,9 @@ func TestB23_NoStatementReturnsMoreThanItsLimitAndJudgingIsPaged(t *testing.T) {
 // B23: with the day index gone and a 200 ms limit, the run fails the batch
 // that passes the limit, naming the step, and the failed batch removed nothing.
 func TestB23_AStatementPastTheLimitFailsTheBatchAndRemovesNothing(t *testing.T) {
+	if raceEnabled {
+		t.Skip("slow real-disk test; run without -race by the test:go CI job (#49, owner 126a)")
+	}
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		floodFixture(t, database)
 		if _, err := database.Exec(`DROP INDEX IF EXISTS idx_alerts_source_day`); err != nil {
@@ -335,6 +338,9 @@ func TestB23_AStatementPastTheLimitFailsTheBatchAndRemovesNothing(t *testing.T) 
 // for long, one run returns in time having removed a lot, and the day firsts
 // are kept until the passes that may take them.
 func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
+	if raceEnabled {
+		t.Skip("slow real-disk test; run without -race by the test:go CI job (#49, owner 126a)")
+	}
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		floodFixture(t, database)
 		scale := time.Duration(bRaceScale)
@@ -403,6 +409,9 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 // B24: after runs through the passes that leave day firsts, each UTC day's
 // lowest-id row of the address is still stored, and every other row is gone.
 func TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow(t *testing.T) {
+	if raceEnabled {
+		t.Skip("slow real-disk test; run without -race by the test:go CI job (#49, owner 126a)")
+	}
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		floodFixture(t, database)
 		firsts := dayFirsts(t, database, floodIP)

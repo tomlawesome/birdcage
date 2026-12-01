@@ -1557,6 +1557,9 @@ func fileBytes(t *testing.T, database *db.DB) int64 {
 // the space inside it is reused. The repository has no slow-test convention;
 // -short skips this one.
 func TestRealSpace_SpaceFreedByTheCleanupIsReusedOnSQLite(t *testing.T) {
+	if raceEnabled {
+		t.Skip("slow real-disk test; run without -race by the test:go CI job (#49, owner 126a)")
+	}
 	if testing.Short() {
 		t.Skip("fills a SQLite file with tens of thousands of rows")
 	}
