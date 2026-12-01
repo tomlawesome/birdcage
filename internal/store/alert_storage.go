@@ -68,6 +68,9 @@ func RecountAlertStorage(ctx context.Context, database *db.DB) (before, after Al
 		if _, err = tx.ExecContext(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
 			return before, after, fmt.Errorf("recount alert storage: %w", err)
 		}
+		if _, err = tx.ExecContext(ctx, `SET LOCAL statement_timeout = '10min'`); err != nil {
+			return before, after, fmt.Errorf("recount alert storage: %w", err)
+		}
 		if _, err = tx.ExecContext(ctx, `LOCK TABLE alerts IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return before, after, fmt.Errorf("recount alert storage: lock: %w", err)
 		}
