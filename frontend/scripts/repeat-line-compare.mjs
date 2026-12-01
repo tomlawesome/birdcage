@@ -3,8 +3,9 @@
 // and its mark, against round 25's own mock-up
 // (docs/design/concepts/round-25/shared-repeat-line.html, scene
 // #repeat-line). Both sides are rendered here in the same browser at the
-// mock-up's scene width (1280 wide, 1000 high @2x), so no reference files are
-// kept: the mock-up is the reference.
+// mock-up's scene width (1600 wide, 1000 high @2x: the mock-up is a fixed
+// 1600 px canvas, and the app lays its row out the same way from that width),
+// so no reference files are kept: the mock-up is the reference.
 //
 // Three checks, on the demo scene `?scene=repeat-line` (203.0.113.250, ssh on
 // canary-lan, 1,500 times, 22:03:31 to 22:04:29, and the ordinary 192.0.2.23
@@ -34,7 +35,7 @@ const mockUrl = pathToFileURL(join(root, '..', 'docs', 'design', 'concepts', 'ro
 const outDir = join(root, '.repeat-line-compare')
 mkdirSync(outDir, { recursive: true })
 
-const VIEWPORT = { width: 1280, height: 1000 }
+const VIEWPORT = { width: 1600, height: 1000 }
 const SCALE = 2
 const THRESHOLD_PCT = 2
 const BURST_IP = '203.0.113.250'
