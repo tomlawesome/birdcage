@@ -93,7 +93,7 @@ export function canaryCrumb(input: CanaryPageInput): Segment[] {
 
   const scene = canaryScene(input)
   if (scene.kind === 'visited') {
-    const hitsToday = (traceOf(input)?.hits ?? []).filter((h) => calendarDaysBetween(h.at, now) === 0).length
+    const hitsToday = (traceOf(input)?.hits ?? []).filter((h) => calendarDaysBetween(h.at, now) === 0).reduce((n, h) => n + (h.repeats ?? 1), 0)
     const flagged = visitorsHere(input).filter((v) => v.kind === 'sweep' && v.still_arriving).length
     const out = [...lead]
     if (flagged > 0) out.push({ text: ' · ' }, { text: `${flagged} flagged`, cls: 'r' })

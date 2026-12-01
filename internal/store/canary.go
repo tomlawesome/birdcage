@@ -1077,7 +1077,7 @@ func hitsSinceByInstance(ctx context.Context, database *db.DB, now time.Time, ra
 	since := now.Add(-rangeWindow).Format(receivedAtLayout)
 	nowStr := now.Format(receivedAtLayout)
 	query := fmt.Sprintf(`
-		SELECT instance_id, COUNT(*) FROM alerts
+		SELECT instance_id, COALESCE(SUM(repeats), 0) FROM alerts
 		WHERE %s AND %s AND synthetic = 0
 		GROUP BY instance_id`,
 		receivedAtCompare(database.Engine, ">="), receivedAtCompare(database.Engine, "<="))

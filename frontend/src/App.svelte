@@ -563,7 +563,7 @@
     const day = `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
     if (status?.kind === 'live') {
       const hitsToday = trace.canaries.reduce(
-        (sum, c) => sum + c.hits.filter((h) => isSameUTCDate(h.at, trace.now)).length,
+        (sum, c) => sum + c.hits.filter((h) => isSameUTCDate(h.at, trace.now)).reduce((n, h) => n + (h.repeats ?? 1), 0),
         0,
       )
       return { lead: `the cage · ${day} · `, flagged: `${status.flagCount} flagged`, tail: ` · ${hitsToday} hits today` }

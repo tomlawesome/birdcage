@@ -563,9 +563,9 @@ opencanary==0.9.10 \
     --hash=sha256:5d745ed88ca92db0096c6811af0a893461df9ec6672bdd0bc58fc28114752486 \
     --hash=sha256:7cfa77d861577a2cf8a415ef852fe8f03216497104e6b23ff05a0abd5b6e3b72
     # via -r build/opencanary/requirements.in
-packaging==26.3 \
-    --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
-    --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
+    --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
     # via incremental
 passlib==1.7.1 \
     --hash=sha256:3d948f64138c25633613f303bcc471126eae67c04d5e3f6b7b8ce6242f8653e0 \
