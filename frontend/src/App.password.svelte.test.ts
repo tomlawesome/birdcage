@@ -221,11 +221,13 @@ describe('sending (#276 S3)', () => {
 describe('success (#276 S4)', () => {
   it('closes the sheet and changes nothing else on the page', async () => {
     const { server, chip } = await shell()
+    // The shell's own status strip is role="status"; success must add none.
+    const statusBefore = screen.queryAllByRole('status').length
     const sheet = await openSheet(chip)
     await fillAndSubmit(sheet)
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Change your password' })).toBeNull())
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryAllByRole('status')).toHaveLength(statusBefore)
     expect(screen.getByRole('button', { name: 'wren (viewer)' })).toBeTruthy()
     expect(screen.queryByPlaceholderText('account')).toBeNull()
     expect(server.to('POST', '/api/auth/password')).toHaveLength(1)
