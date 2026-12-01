@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,14 +24,27 @@ func resendEvs(from, to int) []foldEv {
 	return evs
 }
 
-func drain(ch <-chan []byte) {
-	for {
-		select {
-		case <-ch:
-		default:
-			return
+// nudgeCounter counts every message the hub delivers, reading all the while so
+// the hub never evicts the subscriber for a full buffer.
+func nudgeCounter(ch <-chan []byte) *atomic.Int64 {
+	var n atomic.Int64
+	go func() {
+		for range ch {
+			n.Add(1)
 		}
+	}()
+	return &n
+}
+
+// waitNudges polls (real time, bounded) until the counter exceeds base.
+func waitNudges(n *atomic.Int64, base int64) bool {
+	for i := 0; i < 200; i++ {
+		if n.Load() > base {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+	return false
 }
 
 // T1: a resent burst of 20 is acked and changes nothing.
@@ -68,11 +82,13 @@ func TestFoldA_F1_NewEventAfterResendStillFoldsAndNudges(t *testing.T) {
 			t.Fatal("Subscribe refused")
 		}
 		defer cancel()
+		cnt := nudgeCounter(ch)
 		h := f.handler(hub)
 		f.send(h, token, resendEvs(1, 20)...)
 		f.clock.set(foldT0.Add(time.Second))
 		f.send(h, token, resendEvs(1, 20)...)
-		drain(ch)
+		time.Sleep(100 * time.Millisecond)
+		base := cnt.Load()
 		before := f.rows("instance_id = ?", "canary-a")[4].repeats
 
 		f.send(h, token, foldEv{id: 21, src: foldSrc})
@@ -82,9 +98,7 @@ func TestFoldA_F1_NewEventAfterResendStillFoldsAndNudges(t *testing.T) {
 		if rows[4].repeats != before+1 {
 			t.Errorf("row 5 repeats = %d, want %d (one more for the new event)", rows[4].repeats, before+1)
 		}
-		select {
-		case <-ch:
-		case <-time.After(2 * time.Second):
+		if !waitNudges(cnt, base) {
 			t.Fatal("no nudge for a genuinely new folded event")
 		}
 	})
@@ -115,16 +129,20 @@ func TestFoldA_F1_ResendPublishesNoNudge(t *testing.T) {
 			t.Fatal("Subscribe refused")
 		}
 		defer cancel()
+		cnt := nudgeCounter(ch)
 		h := f.handler(hub)
 		f.send(h, token, resendEvs(1, 20)...)
-		drain(ch)
+		time.Sleep(100 * time.Millisecond)
+		base := cnt.Load()
 
 		f.clock.set(foldT0.Add(time.Second))
 		f.send(h, token, resendEvs(1, 20)...)
-		select {
-		case <-ch:
+		if waitNudges(cnt, base) {
 			t.Fatal("a resent, already counted batch published a dashboard nudge")
-		case <-time.After(300 * time.Millisecond):
+		}
+		f.send(h, token, foldEv{id: 21, src: foldSrc})
+		if !waitNudges(cnt, base) {
+			t.Fatal("no nudge for the genuinely new event 21 (hub subscriber lost?)")
 		}
 	})
 }
