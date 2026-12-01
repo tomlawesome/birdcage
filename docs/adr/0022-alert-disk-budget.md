@@ -80,8 +80,9 @@ are warned about at 80% and 100% of their own size setting
 server processes take turns through one advisory lock.
 
 **Settings.** `BIRDCAGE_ALERTS_MAX_BYTES` (SQLite default: a quarter of the disk
-the database file is on, at least 512 MB; Postgres: no default yet, the server
-cannot see a Postgres server's disk) and `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES`
+the database file is on, at least 512 MB; Postgres: no default, the budget is
+off until set, because the server cannot see a Postgres server's disk; owner
+120a) and `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES`
 (a tenth of the budget, at least 128 MB).
 
 ## What this replaces in rev 3
@@ -96,6 +97,42 @@ reason to keep a row; the "moved in the last hour" rule.
   settles at its peak. The budget counts data held, not file size.
 - Per-row figure on Postgres is not yet measured; the 400-byte overhead is the
   SQLite measurement.
-- Open (owner): the Postgres default budget.
+- The Postgres default budget is none (owner 120a): the start-up line says the
+  budget is off.
 - The route and the screen are slice 3c; until then the work shows in the audit
   log and the server log.
+
+## Addendum: the review of the first build (rules B23 to B38, 2026-12-01)
+
+Measured on 216,000 rows of one address (30 days, 5 rows a minute), the first
+build held the one SQLite connection for seconds: the first-of-the-day check
+sat in the page read and cost 1.5 s for ten rows, and judging an address read
+all its rows in one statement. What changed, inside the same design:
+
+- **Every statement is bounded.** No page or DELETE returns more than 500 rows,
+  no judge page more than 1,000, each found by an index seek from its cursor
+  (new index `idx_alerts_source_day ON alerts(source_ip, substr(received_at, 1,
+  10), id)`, an expression index for a range seek; 500 rows in 1 ms against
+  1.5 s). Each runs under a deadline (default 5 s) and a statement that passes
+  it fails the batch.
+- **The first-of-the-day check is a guard condition in the DELETE itself**, as
+  the 24-hour and protected guards are, so it holds whatever changed since the
+  read; the page read filters only on what its index holds and skips what the
+  stage does not take in Go.
+- **A batch is optimistic concurrency**: read and judge outside any
+  transaction, then one short transaction takes the lock, checks the stored
+  cursor is the one read (otherwise it writes nothing and starts again), deletes
+  and moves the cursor.
+- **Judging is keyset pages of at most 1,000 rows** in `(UTC day, id)` order,
+  each its own statement with the connection released between pages, on the
+  first and last hit per canary and 10-minute span (the same `isSweep` and
+  `isRepeat` answer the same on those points), stopping at the first yes.
+- **A count ledger, committed with each batch and drained by the audit row** (a
+  transactional outbox): `alert_prune_state.unreported_removed` and
+  `unreported_before`. Rows removed equal the audit rows plus the ledger at every
+  instant, a kill included. A failed or cancelled run makes one closing attempt;
+  the next minute's check writes what is left, marked incomplete. Slice 2b's
+  start row is not used: it cannot say how many rows went after a kill.
+- The budget check waits for the totals recount; rows whose `received_at` is not
+  a timestamp are never removed; the last step reported is the step of the last
+  batch executed; the disk size on Linux is blocks times fragment size.

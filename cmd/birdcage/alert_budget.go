@@ -5,7 +5,6 @@ package main
 // checked at start-up as the keep periods are.
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -56,7 +55,7 @@ func parseByteSize(name, raw string) (int64, error) {
 
 // postgresDefaultAlertsBudget is the default budget on Postgres, where the
 // server cannot see the size of the database server's disk.
-// Postgres default pending owner decision (#49 question 120)
+// Postgres has no default budget (owner 120a, #49 note 78333)
 func postgresDefaultAlertsBudget() (bytes int64, source string) {
 	return 0, "none"
 }
@@ -91,7 +90,7 @@ func loadAlertBudget(cfg *startupConfig, getenv func(string) string, configLog *
 		switch {
 		case err != nil:
 			configLog.Warn(fmt.Sprintf("could not measure the disk the database is on (%v); using the %d MB floor for %s",
-				errors.Unwrap(err), alertsBudgetFloor/byteMB, envAlertsMaxBytes))
+				err, alertsBudgetFloor/byteMB, envAlertsMaxBytes))
 			cfg.alertsMaxBytes, cfg.alertsMaxBytesSource = alertsBudgetFloor, "floor"
 		case size/4 < alertsBudgetFloor:
 			cfg.alertsMaxBytes, cfg.alertsMaxBytesSource = alertsBudgetFloor, "floor"
@@ -99,7 +98,15 @@ func loadAlertBudget(cfg *startupConfig, getenv func(string) string, configLog *
 			cfg.alertsMaxBytes, cfg.alertsMaxBytesSource = size/4, "measured"
 		}
 	}
-	configLog.Info(fmt.Sprintf("%s=%d (%s)", envAlertsMaxBytes, cfg.alertsMaxBytes, cfg.alertsMaxBytesSource))
+	if cfg.alertsMaxBytes == 0 {
+		why := "no default on Postgres: set " + envAlertsMaxBytes + " to turn it on"
+		if cfg.alertsMaxBytesSource == "set" {
+			why = "set to 0"
+		}
+		configLog.Info(fmt.Sprintf("%s=0 (%s): the alert disk budget is off, %s; no alerts are removed for size", envAlertsMaxBytes, cfg.alertsMaxBytesSource, why))
+	} else {
+		configLog.Info(fmt.Sprintf("%s=%d (%s)", envAlertsMaxBytes, cfg.alertsMaxBytes, cfg.alertsMaxBytesSource))
+	}
 
 	if raw := getenv(envAlertsProtectedMaxBytes); raw != "" {
 		n, err := parseByteSize(envAlertsProtectedMaxBytes, raw)

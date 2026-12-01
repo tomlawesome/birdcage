@@ -341,7 +341,7 @@ type startupConfig struct {
 
 	// Issue #49 slice 3b: the alert disk budget (0 turns it off), the size
 	// the protected-alert warnings are measured against (0 turns them off),
-	// and where the budget came from: "set", "measured" or "floor".
+	// and where the budget came from: "set", "measured", "floor" or "none" (Postgres, nothing set).
 	alertsMaxBytes          int64
 	alertsProtectedMaxBytes int64
 	alertsMaxBytesSource    string

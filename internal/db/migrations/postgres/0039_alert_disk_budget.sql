@@ -13,8 +13,17 @@
 -- alert_prune_state: one row, the state the screen will need: when the last
 -- run began, the last step it reached, the state word, the protected-store
 -- warning level, and when each warning was last written (empty text = never).
+-- It also holds the count ledger (B30): unreported_removed is a JSON object of
+-- clean-up step to rows removed and not yet in an audit row (empty text when
+-- none), and unreported_before the counted size before the first of them. A
+-- batch adds to it in its own transaction; writing the audit row reports it
+-- and empties it in one transaction, so a kill loses no count (a transactional
+-- outbox).
 --
 -- idx_alerts_prune_synthetic serves step 1, which reads only synthetic rows.
+-- idx_alerts_source_day answers "is there an earlier row of this address on
+-- this UTC day" with one seek (B24) and pages an address's rows in day order
+-- (B27); an expression index for a range seek. It adds about 40 bytes a row.
 -- The migration runner applies each file in one transaction, which rules out
 -- CREATE INDEX CONCURRENTLY (see 0036); the timeouts bound the build.
 
@@ -42,10 +51,15 @@ CREATE TABLE IF NOT EXISTS alert_prune_state (
     last_step         INTEGER NOT NULL DEFAULT 0,
     last_exceeded_at  TEXT NOT NULL DEFAULT '',
     protected_level   INTEGER NOT NULL DEFAULT 0,
-    last_protected_at TEXT NOT NULL DEFAULT ''
+    last_protected_at TEXT NOT NULL DEFAULT '',
+    unreported_removed TEXT NOT NULL DEFAULT '',
+    unreported_before  BIGINT NOT NULL DEFAULT 0
 );
 
 INSERT INTO alert_prune_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 -- squawk-ignore require-concurrent-index-creation
 CREATE INDEX IF NOT EXISTS idx_alerts_prune_synthetic ON alerts(received_at, id) WHERE synthetic = 1 AND protected = 0;
+
+-- squawk-ignore require-concurrent-index-creation
+CREATE INDEX IF NOT EXISTS idx_alerts_source_day ON alerts(source_ip, substr(received_at, 1, 10), id);

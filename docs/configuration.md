@@ -309,16 +309,19 @@ valuable first, until the total is at 90% of the budget. Two settings:
 
 | Setting | Meaning | Default |
 | --- | --- | --- |
-| `BIRDCAGE_ALERTS_MAX_BYTES` | the budget for unprotected alerts | SQLite: a quarter of the disk the database file is on, measured at start-up, at least 512 MB. Postgres: none yet, so set it. |
+| `BIRDCAGE_ALERTS_MAX_BYTES` | the budget for unprotected alerts | SQLite: a quarter of the disk the database file is on, measured at start-up, at least 512 MB. Postgres: none; the budget is off until you set it. |
 | `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB |
 
 A value is whole bytes in digits, or digits followed by `MB` or `GB` with no
 space (1,024-based): `536870912`, `512MB`, `10GB`. `0` turns that budget (or
 those warnings) off. Unset or empty gives the default. Anything else makes
-birdcage refuse to start and name the setting. On Postgres, set
-`BIRDCAGE_ALERTS_MAX_BYTES`; there is no default yet. At start-up birdcage logs
-the budget in force and whether it was set, measured or the 512 MB floor (used
-too when the disk cannot be measured, with a warning).
+birdcage refuse to start and name the setting. On Postgres there is no default:
+the server cannot see the size of the database server's disk, so the budget is
+off until you set `BIRDCAGE_ALERTS_MAX_BYTES`. At start-up birdcage logs the
+budget in force and whether it was set, measured or the 512 MB floor (used too
+when the disk cannot be measured, with a warning). When the budget is 0 the line
+says it is off and why (`set to 0`, or `no default on Postgres`). The disk size
+on Linux is the number of blocks times the fragment size the filesystem reports.
 
 What goes, in this order, oldest first within a step; a step is used up before
 the next starts, and the run stops as soon as the total is at 90% of the budget:
@@ -340,11 +343,20 @@ the next starts, and the run stops as soon as the total is at 90% of the budget:
 - From step 4 the keep period is no longer being held. If every step is used up
   and the total is still over the budget, nothing more is removed, writing
   continues, and the state reads `over budget`.
+- The check does nothing until this process has recounted the running total
+  once (the first hourly retention run, retried each hour with an ERROR line if
+  it fails), so the first check comes one minute after start-up.
 - A run removes in batches of 500 rows, each committed on its own, and stops
-  after 20 seconds of work; the next minute carries on from where it stopped.
-  A run that removed anything writes one `alerts.size_pruned` audit row (rows
-  removed per step, the size before and after, the budget, the last step reached
-  and whether it got to 90%). Going over budget with nothing left to remove
+  after 20 seconds of work (it always finishes the batch it has begun); the
+  next minute carries on from where it stopped. Every statement runs under a
+  5-second limit, so ingest is never held for long: a statement that passes it
+  is cancelled and the run fails with an ERROR naming the step. A run that
+  removed anything writes one `alerts.size_pruned` audit row (rows removed per
+  step, the size before and after, the budget, the last step it executed and
+  whether it got to 90%). The count of rows removed is kept in the database
+  with each batch until an audit row reports it, so a failure or a kill loses
+  no count: the row is then written by the closing attempt of the failed run, or
+  by the next minute's check, marked `"incomplete": true`. Going over budget with nothing left to remove
   writes one `alerts.budget_exceeded` audit row and one WARN log line, repeated
   once a day while it lasts.
 - Protected alerts are counted apart. When they reach 80% of
@@ -355,7 +367,10 @@ the next starts, and the run stops as soon as the total is at 90% of the budget:
 The budget counts data held, not the size of the database file. On SQLite the
 file settles at its peak: removing rows leaves free space inside the file, which
 later alerts reuse, but the file does not shrink on its own. On Postgres the
-table likewise keeps its space for reuse until it is vacuumed.
+space of removed rows is reused once (auto)vacuum has processed the table; the
+files do not shrink without `VACUUM FULL`. The clean-up also relies on a new
+index, `idx_alerts_source_day`, which adds about 40 bytes a row that the counted
+size does not include.
 
 ## Dashboard TLS
 

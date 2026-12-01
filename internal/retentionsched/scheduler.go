@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
@@ -42,8 +43,9 @@ type Scheduler struct {
 	policy store.RetentionPolicy
 	now    func() time.Time
 	log    *slog.Logger
-	// recounted is set once a recount of alert_storage has succeeded.
-	recounted bool
+	// recounted is set once a recount of alert_storage has succeeded; Tick
+	// sets it and BudgetTick reads it, on different timers.
+	recounted atomic.Bool
 	// budget is the alert disk budget's settings; budgetSet is true once
 	// SetDiskBudget has been called (until then BudgetTick does nothing).
 	budget    store.DiskBudgetPolicy
@@ -63,8 +65,8 @@ func (s *Scheduler) Tick(ctx context.Context) {
 			s.log.Error("retention run panicked", "panic", fmt.Sprint(r))
 		}
 	}()
-	if !s.recounted {
-		s.recounted = s.recount(ctx)
+	if !s.recounted.Load() {
+		s.recounted.Store(s.recount(ctx))
 	}
 	res, err := store.RunRetention(ctx, s.db, s.policy, s.now().UTC())
 	if res.Alerts > 0 || res.Mail > 0 || len(res.History) > 0 {
@@ -152,7 +154,8 @@ func (s *Scheduler) recount(ctx context.Context) bool {
 }
 
 // SetDiskBudget gives the Scheduler the settings the budget check uses. Until
-// it is called the budget check does nothing.
+// it is called, and until a recount has succeeded, the budget check does
+// nothing.
 func (s *Scheduler) SetDiskBudget(p store.DiskBudgetPolicy) {
 	s.budget = p
 	s.budgetSet = true
@@ -163,7 +166,8 @@ func (s *Scheduler) SetDiskBudget(p store.DiskBudgetPolicy) {
 // failure is logged as one ERROR (the error names the step), and neither the
 // server nor Tick (the age-based clean-up) is affected (B20).
 func (s *Scheduler) BudgetTick(ctx context.Context) {
-	if !s.budgetSet {
+	// B34: the running total is trusted only once this process has recounted it.
+	if !s.budgetSet || !s.recounted.Load() {
 		return
 	}
 	defer func() {
