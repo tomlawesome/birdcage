@@ -1179,6 +1179,8 @@ test:frontend:
     # #257 (ADR-0020): the visitors page's three round-20 scenes, against
     # references captured from the build.
     - npm run compare:visitors
+    # #49: the repeat line's burst block and mark against round 25's mock-up.
+    - npm run compare:repeat-line
     - npm run build
   # Surfaces the total in the job list, and feeds GitLab the per-line
   # cobertura report so coverage shows on the merge request diff rather

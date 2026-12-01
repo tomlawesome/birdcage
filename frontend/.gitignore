@@ -26,3 +26,7 @@ scripts/.out
 # visitors-compare.mjs's screenshots (issue #257) -- same, regenerate with
 # `npm run compare:visitors`.
 .visitors-compare
+
+# repeat-line-compare.mjs's screenshots (issue #49) -- same, regenerate with
+# `npm run compare:repeat-line`.
+.repeat-line-compare
