@@ -639,7 +639,9 @@ func TestB6to9_OneStepAtATimeByLoweringTheBudget(t *testing.T) {
 				t.Fatalf("fixture: step %d cannot be isolated, budget %d >= size before %d", st.step, budget, prev)
 			}
 			p := DiskBudgetPolicy{MaxBytes: budget}
-			res := bRun(t, database, p, now.Add(time.Duration(i)*time.Minute))
+			// Stages are 10 seconds apart so Y (23h59m old at now) stays
+			// under 24 hours old through the last stage.
+			res := bRun(t, database, p, now.Add(time.Duration(i)*10*time.Second))
 			for _, r := range f.rows {
 				if want := !gone[r.label] || r.protected; bPresent(t, database, r.label) != want {
 					t.Errorf("after step %d: %s present = %v, want %v", st.step, r.label, !want, want)
@@ -870,13 +872,15 @@ func TestB12_FirstRowOfTheDayIsTheLowestIdOfTheUTCDay(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		src := "203.0.113.50"
 		ids := map[string]int64{}
-		ids["prev-day"] = bSeed(t, database, bRow{label: "prev-day", src: src, at: bAt(t, "2026-05-19T23:59:59Z")})
-		ids["tie1"] = bSeed(t, database, bRow{label: "tie1", src: src, at: bAt(t, "2026-05-20T10:00:00Z")})
-		ids["tie2"] = bSeed(t, database, bRow{label: "tie2", src: src, at: bAt(t, "2026-05-20T10:00:00Z")})
-		ids["next-day"] = bSeed(t, database, bRow{label: "next-day", src: src, at: bAt(t, "2026-05-21T00:00:01Z")})
+		// One canary per UTC day, so no canary is on three days (B11 repeat)
+		// and the address stays a one-off: steps 2 and 4 apply.
+		ids["prev-day"] = bSeed(t, database, bRow{label: "prev-day", src: src, canary: "node-1", at: bAt(t, "2026-05-19T23:59:59Z")})
+		ids["tie1"] = bSeed(t, database, bRow{label: "tie1", src: src, canary: "node-2", at: bAt(t, "2026-05-20T10:00:00Z")})
+		ids["tie2"] = bSeed(t, database, bRow{label: "tie2", src: src, canary: "node-2", at: bAt(t, "2026-05-20T10:00:00Z")})
+		ids["next-day"] = bSeed(t, database, bRow{label: "next-day", src: src, canary: "node-3", at: bAt(t, "2026-05-21T00:00:01Z")})
 		// Lower id but later time: the id decides, not the time.
-		ids["late-low-id"] = bSeed(t, database, bRow{label: "late-low-id", src: src, at: bAt(t, "2026-05-22T10:05:00Z")})
-		ids["early-high-id"] = bSeed(t, database, bRow{label: "early-high-id", src: src, at: bAt(t, "2026-05-22T10:00:00Z")})
+		ids["late-low-id"] = bSeed(t, database, bRow{label: "late-low-id", src: src, canary: "node-4", at: bAt(t, "2026-05-22T10:05:00Z")})
+		ids["early-high-id"] = bSeed(t, database, bRow{label: "early-high-id", src: src, canary: "node-4", at: bAt(t, "2026-05-22T10:00:00Z")})
 		rec := recordBudget(t)
 		bRun(t, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t))
 		want := map[string]int{"prev-day": 4, "tie1": 4, "tie2": 2, "next-day": 4, "late-low-id": 4, "early-high-id": 2}
@@ -907,7 +911,9 @@ func TestB13_ASecondRunWithNothingNewReadsNoAlertRow(t *testing.T) {
 			}
 		}
 		rec.reset()
-		res := bRun(t, database, p, now.Add(time.Minute))
+		// Runs are 20 seconds apart so the fixture's Y row (23h59m old at
+		// now) stays under 24 hours old and only N is new to the third run.
+		res := bRun(t, database, p, now.Add(20*time.Second))
 		if !res.Ran {
 			t.Fatal("the second run did not start although the size is still over the budget")
 		}
@@ -918,7 +924,7 @@ func TestB13_ASecondRunWithNothingNewReadsNoAlertRow(t *testing.T) {
 		// A new old row is read once per step, not more.
 		bSeed(t, database, bRow{label: "N", src: "203.0.113.66", at: bAt(t, "2026-05-28T10:00:00Z")})
 		rec.reset()
-		bRun(t, database, p, now.Add(2*time.Minute))
+		bRun(t, database, p, now.Add(40*time.Second))
 		for step, n := range rec.reads {
 			if n > 1 {
 				t.Errorf("step %d read the one new row %d times", step, n)
@@ -1115,8 +1121,10 @@ func TestB17_OverBudgetWarnsAndRecordsOnceThenOncePerDayWritingNeverStops(t *tes
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		logs := captureDefaultLog(t)
 		now := keepClock(t)
+		// Received an hour before the last run (+25h), so the rows are under
+		// 24 hours old at every run and nothing is ever removable.
 		for i := 0; i < 3; i++ {
-			bSeed(t, database, bRow{label: fmt.Sprintf("y%d", i), src: "203.0.113.9", raw: rawCreds, at: ts(now.Add(-time.Hour))})
+			bSeed(t, database, bRow{label: fmt.Sprintf("y%d", i), src: "203.0.113.9", raw: rawCreds, at: ts(now.Add(24 * time.Hour))})
 		}
 		p := DiskBudgetPolicy{MaxBytes: 1}
 		steps := []struct {
