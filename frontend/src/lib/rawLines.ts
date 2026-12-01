@@ -24,7 +24,7 @@ export function rawLinesFor(trace: TraceResponse, canaries: Canary[], ip: string
 
 /** A burst (#49): the fold row and up to four older lines kept whole with it,
  *  oldest first, and how many more the fold row stands for. */
-export interface RawBlock {
+interface RawBlock {
   lines: RawLine[]
   /** `repeats - 1` events counted but not kept. */
   more: number
@@ -34,7 +34,7 @@ export interface RawBlock {
   hits: number
 }
 
-export type RawEntry = { line: RawLine } | { block: RawBlock }
+type RawEntry = { line: RawLine } | { block: RawBlock }
 
 export interface RawModel {
   entries: RawEntry[]
