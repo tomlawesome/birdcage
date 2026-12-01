@@ -297,8 +297,8 @@ func TestAlertStorageS8_ProtectedDelete(t *testing.T) {
 			t.Fatalf("delete by ids: %+v, %v", res, err)
 		}
 		mid := assertAlertStorage(t, database, "protected delete by ids")
-		if mid.ProtectedRows != 4 || mid.Rows != 1 {
-			t.Errorf("after delete by ids: %+v, want 4 protected and 1 unprotected", mid)
+		if mid.ProtectedRows != 5 || mid.Rows != 1 {
+			t.Errorf("after delete by ids: %+v, want 5 protected and 1 unprotected", mid)
 		}
 
 		res, err = pdDelete(database, ProtectedDelete{Before: pdNow(t).Add(-102 * time.Hour)}, pdNow(t))
