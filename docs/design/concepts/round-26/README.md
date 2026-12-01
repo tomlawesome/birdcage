@@ -1,6 +1,6 @@
 # Design round 26 — the second-step states round 25 left out (#276)
 
-Date: 2026-12-01. Part 1 (slice 2) only; people and keys (slices 3 and 4) are added when their code map arrives.
+Date: 2026-12-01. Part 1 is your second steps (slice 2); Part 2 is people and keys (slices 3 and 4).
 
 ## The problem
 
@@ -62,15 +62,68 @@ before each of these changes.
   Sentence `This is the only second step this account has: removing it signs you out now, and you'll set one up again the next time you sign in.`
   Field `Your password`; `cancel`, pill `Remove passkey`.
 
-Part 2 (people and keys): not yet drawn.
+Part 1 after looking: on `passkey-rename`, `passkey-remove` and
+`passkey-remove-last` the amber mark runs down the row and its form
+together with no hairline between them; `passkey-add` has one hairline
+between its form and the footer.
+
+Part 2: people and keys (slices 3 and 4), on round 25's settings page
+(`ax_settings`'s rows, verbs, inline rows and amber mark). People are avery
+(admin, this is you), ines (can only look, authenticator app, signed in 3 h
+ago) and bo (can only look, never signed in — yet) unless a scene says
+otherwise.
+
+- `let-in`, "PEOPLE · LETTING SOMEONE IN (CHANGED FROM ROUND 25)". Replaces
+  round 25's scene 10. Inline form under `+ let someone in`: lead
+  `Let someone in.`; `Their name` (`marit`); `What they may do`:
+  `can only look` (on) | `admin`; `Your password` (focused); note
+  `You get a one-time code to give them. They sign in with it, choose their own password, then add a second step.`;
+  `cancel`, pill `let them in`. No first-password field.
+- `let-in-admin`, "PEOPLE · LETTING AN ADMIN IN". `admin` chosen; after
+  `Your password` a field `Code from your authenticator app` (`123456`,
+  mono); the note is followed by `An admin can change settings, people and keys, run self-tests and set maintenance windows.`;
+  `cancel`, pill `let them in — marit becomes an admin`.
+- `let-in-code`, "PEOPLE · THE ONE-TIME CODE FOR A NEW PERSON". Sheet over the
+  settings page (marit listed, `can only look`, `never signed in — yet`):
+  title `One-time code for marit`; `EXAM-PLE0-CODE-0001`; `Copy code`; lead
+  `Give this to them in person or over a call you trust. It stops working in 24 hours or on first use.`;
+  note `This is the only time it is shown. They sign in with it, choose their own password, then add a second step. If you lose the code, reset their password.`;
+  pill `Done`.
+- `reset-start`, "PEOPLE · RESETTING A PASSWORD, YOUR PASSWORD FIRST". ines's
+  row and form marked: lead `Reset ines's password.`; `Your password`
+  (focused); note `Their password stops working now and they are signed out everywhere. You get a one-time code to give them.`;
+  `cancel`, pill `confirm — their password stops working`.
+- `clear-steps`, "PEOPLE · CLEARING SOMEONE'S SECOND STEPS". Lead
+  `Clear ines's second steps.`; `Your password` (focused); note
+  `Their authenticator app, passkeys and recovery codes are removed. They will be asked to add a second step the next time they sign in.`;
+  `cancel`, pill `confirm — clears their second steps`.
+- `make-admin-passkey`, "PEOPLE · MAKING AN ADMIN WHEN YOUR SECOND STEP IS A PASSKEY".
+  Lead `Make ines an admin.`; `Your password` (focused); no code field;
+  `Your browser will ask for your passkey when you confirm.`, then the admin
+  note; `cancel`, pill `confirm — ines becomes an admin`.
+- `demote`, "PEOPLE · TWO ADMINS, AND STOPPING ONE BEING AN ADMIN". avery's
+  verbs are replaced by `your own account is under your name, top right`;
+  marit (`admin`, `authenticator app`, `signed in yesterday`) has `stop being admin · reset password · clear second steps · remove`.
+  marit's row and form marked: lead `Stop marit being an admin.`; note
+  `They keep their sign-in and can only look. They are signed out everywhere now.`;
+  no field; `cancel`, pill `confirm — marit can only look`.
+- `revoke`, "KEYS · REVOKING ONE". grafana's row and form marked: lead
+  `Revoke grafana.`; note `Anything using this key stops reading the cage at once. This cannot be undone.`;
+  no field; `cancel`, pill `confirm — the key stops working`.
 
 ## Capture
 
 `python3 gen.py`; `node capture.mjs` → `shots/<scene>.png` (1600 wide,
-scale 2) and `shots/small/<scene>.png` (800 wide). Sixteen shots (eight
-scenes, two sizes), every one looked at; all eight scenes are exactly 1000 px
-tall, so none passes the fold. Checked: the inline forms sit inside the
-520 px sheet, the amber mark shows at the row's left edge, nothing clips or
-wraps badly. Nothing needed fixing after looking.
+scale 2); the capture also writes review-only half-size copies to
+`shots/small/`, which are not committed. Sixteen shots, every one looked at. Part 1's scenes and
+`let-in-code` are 1000 px tall; the settings scenes with an inline row run
+from 1057 to 1209 px, so the dashed fold marks the 1000 px window as in
+round 25. Checked: inline forms fit the 520 px sheet and the settings column,
+the amber mark shows at the row's left edge, nothing clips or wraps badly.
+
+Fixed after looking: Part 1's passkey rows now share one amber mark with
+their form and have no hairline between them; `passkey-add` had two hairlines
+with an empty strip between form and footer, now one. Part 2 needed nothing
+more after the first capture.
 
 ## Owner verdicts
