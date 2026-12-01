@@ -142,7 +142,8 @@ the whole account.
   found, 1 failed of 1071. The file passed alone straight after, 12 of 12,
   unchanged. Seen before the lookup wait was raised.
 - 2026-11-30 · #277 · frontend test setup · raised the lookup wait from 1 s
-  to 10 s for the whole suite. Remove this heading if no sighting follows.
+  to 10 s for the whole suite. The next batch audit removes this heading
+  if no sighting has been added since.
 
 ## "after the door shows and the session resumes" (App.signout.more)
 
