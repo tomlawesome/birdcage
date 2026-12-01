@@ -12,7 +12,7 @@ page's inline row and amber mark. No new component, no new colour, no AY.
 Letters do not advance: this is AX, more scenes.
 
 Same data story: avery (admin), passkeys `this laptop` (added 3 Sep · last
-used 2 days ago) and `phone` (added 9 Sep · never used — yet), the sweep
+used 2 days ago) and `phone` (added 9 Sep · never used), the sweep
 night behind the sheet.
 
 ## The ratified base, carried forward
@@ -25,91 +25,92 @@ with round 25's amber `.arm` mark). Existing tokens only; no new colour.
 
 ## Scenes
 
-Words in `code` are exact. Each sheet's password field is focused.
+Words in `code` are exact, as rewritten by the wording pass below. Each
+sheet's password field is focused. Sheets say `Password`; the settings
+forms say `Your password`, because they act on someone else.
 
 Part 1: your second steps (slice 2). The server asks for your password
 before each of these changes.
 
-- `auth-start`, "AUTHENTICATOR APP · YOUR PASSWORD FIRST". Opened by the
-  menu item `Authenticator app · off`. Title `Authenticator app`. Lead:
-  `A six-digit code from an app on your phone, asked for at sign-in after your password.`
-  Field `Your password`; `cancel`, pill `Continue`. Next is round 25's scene 4.
-- `auth-off-kept`, "AUTHENTICATOR APP · TURNING IT OFF, A PASSKEY REMAINS".
-  Title `Turn off the authenticator app`. Lead:
-  `This removes the authenticator app from sign-in. Your passkeys will still be asked for.`
-  Field `Your password`; `cancel`, pill `Turn off authenticator app`.
-- `codes-start`, "NEW RECOVERY CODES · YOUR PASSWORD FIRST". Opened by
-  `New recovery codes…`. Title `New recovery codes`. Lead:
-  `This makes ten new codes. The old ones stop working at once.`
-  Field `Your password`; `cancel`, pill `Make new codes`. Next is round 25's scene 5.
-- `passkey-none`, "PASSKEYS · NONE YET". Round 25 scene 3's sheet with no
-  passkeys: the same lead, `None yet.` in the `fx` style, `+ add a passkey`,
-  the footer `Authenticator app: on` and `new recovery codes…`.
-- `passkey-add`, "PASSKEYS · ADDING ONE". Both rows. In place of
-  `+ add a passkey`, an inline form with the amber mark at its left edge:
-  field `Name` (`work laptop`), field `Your password`, note
-  `Your browser will ask for the passkey next.`, `cancel`, pill `Add passkey`.
-  The footer stays under it.
-- `passkey-rename`, "PASSKEYS · RENAMING ONE". The `phone` row carries the
-  amber mark; under it an inline form: field `Name` (`phone`, focused),
-  `cancel`, pill `Rename`. No password field. The other row and
-  `+ add a passkey` stay.
-- `passkey-remove`, "PASSKEYS · REMOVING ONE". The `phone` row carries the
-  amber mark; under it the sentence `This passkey will stop signing you in.`
-  (lead style), field `Your password`, `cancel`, pill `Remove passkey`.
-- `passkey-remove-last`, "PASSKEYS · REMOVING THE ONLY SECOND STEP". One
-  passkey (`this laptop`, row marked), footer `Authenticator app: off`.
-  Sentence `This is the only second step this account has: removing it signs you out now, and you'll set one up again the next time you sign in.`
-  Field `Your password`; `cancel`, pill `Remove passkey`.
+- `auth-start`. Opened by the menu item `Authenticator app · off`. Title
+  `Set up authenticator app`. No lead. Field `Password`; `cancel`, pill
+  `Continue`. Next is round 25's scene 4.
+- `auth-off-kept`. Title `Turn off authenticator app`. Lead
+  `Sign-in will still ask for a passkey.` Field `Password`; `cancel`, pill
+  `Turn off`.
+- `codes-start`. Opened by `New recovery codes…`. Title
+  `New recovery codes`. Lead `Your old codes stop working.` Field
+  `Password`; `cancel`, pill `Generate new codes`. Next is round 25's scene 5.
+- `passkey-none`. Round 25 scene 3's sheet with no passkeys and no lead:
+  `No passkeys.` in the `fx` style, `+ add passkey`, the footer
+  `Authenticator app: on` and `new recovery codes…`.
+- `passkey-add`. Both rows (`phone` reads `added 9 Sep · never used`). In
+  place of `+ add passkey`, an inline form with the amber mark at its left
+  edge: field `Name` (`work laptop`), field `Password`, `cancel`, pill
+  `Add passkey`. The footer stays under it.
+- `passkey-rename`. The `phone` row carries the amber mark; under it field
+  `Name` (`phone`, focused), `cancel`, pill `Rename`. No password field.
+- `passkey-remove`. The `phone` row carries the amber mark; under it field
+  `Password`, `cancel`, pill `Remove passkey`. No sentence.
+- `passkey-remove-last`. One passkey (`this laptop`, row marked), footer
+  `Authenticator app: off`. Lead
+  `This is your only second step. Removing it signs you out, and you add a new one at your next sign-in.`
+  Field `Password`; `cancel`, pill `Remove passkey`.
 
 Part 1 after looking: on `passkey-rename`, `passkey-remove` and
 `passkey-remove-last` the amber mark runs down the row and its form
 together with no hairline between them; `passkey-add` has one hairline
 between its form and the footer.
 
-Part 2: people and keys (slices 3 and 4), on round 25's settings page
-(`ax_settings`'s rows, verbs, inline rows and amber mark). People are avery
-(admin, this is you), ines (can only look, authenticator app, signed in 3 h
-ago) and bo (can only look, never signed in — yet) unless a scene says
-otherwise.
+Part 2: people and keys (slices 3 and 4), on round 25's settings page with
+its words rewritten: group line `admins only`, headline `Settings`, no
+sub-line, no hints beside `keep for`, `people` and `keys`. Keep-for small
+print: `Protected alerts stay until you remove them.`,
+`Set by BIRDCAGE_MAIL_KEEP_DAYS on the host.`,
+`State periods, self-test runs, revoked keys and tokens, enrolments, expired certificates.`,
+foot `Clean-up runs hourly.` People are avery (`admin`,
+`you · signed in just now`, `the only admin` in place of verbs), ines
+(`can only look`, `authenticator app`, `signed in 3 h ago`) and bo
+(`can only look`, `never signed in`) unless a scene says otherwise; the add
+link is `+ add person`. Keys: grafana
+`created 9 Sep · last used 2 h ago · expires 9 Sep 2026`, the-laptop
+`created just now · never used · expires 12 Sep 2026`, `+ new key`.
 
-- `let-in`, "PEOPLE · LETTING SOMEONE IN (CHANGED FROM ROUND 25)". Replaces
-  round 25's scene 10. Inline form under `+ let someone in`: lead
-  `Let someone in.`; `Their name` (`marit`); `What they may do`:
+- `let-in`. Replaces round 25's scene 10. Inline form in place of
+  `+ add person`: lead `Add person`; `Name` (`marit`); `Role`:
   `can only look` (on) | `admin`; `Your password` (focused); note
-  `You get a one-time code to give them. They sign in with it, choose their own password, then add a second step.`;
-  `cancel`, pill `let them in`. No first-password field.
-- `let-in-admin`, "PEOPLE · LETTING AN ADMIN IN". `admin` chosen; after
-  `Your password` a field `Code from your authenticator app` (`123456`,
-  mono); the note is followed by `An admin can change settings, people and keys, run self-tests and set maintenance windows.`;
-  `cancel`, pill `let them in — marit becomes an admin`.
-- `let-in-code`, "PEOPLE · THE ONE-TIME CODE FOR A NEW PERSON". Sheet over the
-  settings page (marit listed, `can only look`, `never signed in — yet`):
-  title `One-time code for marit`; `EXAM-PLE0-CODE-0001`; `Copy code`; lead
-  `Give this to them in person or over a call you trust. It stops working in 24 hours or on first use.`;
-  note `This is the only time it is shown. They sign in with it, choose their own password, then add a second step. If you lose the code, reset their password.`;
-  pill `Done`.
-- `reset-start`, "PEOPLE · RESETTING A PASSWORD, YOUR PASSWORD FIRST". ines's
-  row and form marked: lead `Reset ines's password.`; `Your password`
-  (focused); note `Their password stops working now and they are signed out everywhere. You get a one-time code to give them.`;
-  `cancel`, pill `confirm — their password stops working`.
-- `clear-steps`, "PEOPLE · CLEARING SOMEONE'S SECOND STEPS". Lead
-  `Clear ines's second steps.`; `Your password` (focused); note
-  `Their authenticator app, passkeys and recovery codes are removed. They will be asked to add a second step the next time they sign in.`;
-  `cancel`, pill `confirm — clears their second steps`.
-- `make-admin-passkey`, "PEOPLE · MAKING AN ADMIN WHEN YOUR SECOND STEP IS A PASSKEY".
-  Lead `Make ines an admin.`; `Your password` (focused); no code field;
-  `Your browser will ask for your passkey when you confirm.`, then the admin
-  note; `cancel`, pill `confirm — ines becomes an admin`.
-- `demote`, "PEOPLE · TWO ADMINS, AND STOPPING ONE BEING AN ADMIN". avery's
-  verbs are replaced by `your own account is under your name, top right`;
-  marit (`admin`, `authenticator app`, `signed in yesterday`) has `stop being admin · reset password · clear second steps · remove`.
-  marit's row and form marked: lead `Stop marit being an admin.`; note
-  `They keep their sign-in and can only look. They are signed out everywhere now.`;
-  no field; `cancel`, pill `confirm — marit can only look`.
-- `revoke`, "KEYS · REVOKING ONE". grafana's row and form marked: lead
-  `Revoke grafana.`; note `Anything using this key stops reading the cage at once. This cannot be undone.`;
-  no field; `cancel`, pill `confirm — the key stops working`.
+  `You get a one-time code to give them.`; `cancel`, pill `add person`.
+  No first-password field.
+- `let-in-admin`. `admin` chosen; after `Your password` a field
+  `Authenticator code` (`123456`, mono); a second note
+  `Admins can change settings, people and keys.`; `cancel`, pill
+  `add marit as admin`.
+- `let-in-code`. Sheet over the settings page (marit listed,
+  `can only look`, `never signed in`): title `One-time code for marit`;
+  `EXAM-PLE0-CODE-0001`; `Copy`; lead
+  `marit signs in with it. Works once, within 24 hours.`; note
+  `Not shown again. If it is lost, reset their password.`; pill `Done`.
+- `reset-start`. ines's row and form marked: lead `Reset ines's password`;
+  `Your password` (focused); note
+  `ines is signed out everywhere. You get a one-time code to give them.`;
+  `cancel`, pill `reset password`.
+- `clear-steps`. Lead `Clear ines's second steps`; `Your password`
+  (focused); note
+  `Removes their authenticator app, passkeys and recovery codes. They add a new second step at next sign-in.`;
+  `cancel`, pill `clear second steps`.
+- `make-admin-passkey`. Your second step is a passkey, so there is no code
+  field and no sentence about the browser: lead `Make ines an admin`;
+  `Your password` (focused); the admin note; `cancel`, pill `make admin`.
+- `demote`. Two admins. avery's verbs are replaced by
+  `your account is in the menu, top right`; marit (`admin`,
+  `authenticator app`, `signed in yesterday`) has
+  `revoke admin · reset password · clear second steps · remove`. marit's row
+  and form marked: lead `Revoke marit's admin role`; note
+  `marit can only look after this, and is signed out everywhere.`; no
+  field; `cancel`, pill `revoke admin`.
+- `revoke`. grafana's row and form marked: lead `Revoke grafana`; note
+  `Anything using this key loses access. This cannot be undone.`; no field;
+  `cancel`, pill `revoke key`.
 
 ## Capture
 
@@ -117,7 +118,7 @@ otherwise.
 scale 2); the capture also writes review-only half-size copies to
 `shots/small/`, which are not committed. Sixteen shots, every one looked at. Part 1's scenes and
 `let-in-code` are 1000 px tall; the settings scenes with an inline row run
-from 1057 to 1209 px, so the dashed fold marks the 1000 px window as in
+from 1017 to 1169 px, so the dashed fold marks the 1000 px window as in
 round 25. Checked: inline forms fit the 520 px sheet and the settings column,
 the amber mark shows at the row's left edge, nothing clips or wraps badly.
 
@@ -125,6 +126,17 @@ Fixed after looking: Part 1's passkey rows now share one amber mark with
 their form and have no hairline between them; `passkey-add` had two hairlines
 with an empty strip between form and footer, now one. Part 2 needed nothing
 more after the first capture.
+
+## Wording pass (2026-12-01)
+
+After verdict 119 every string in the 16 scenes was rewritten, round 25's
+settings-page words included (overridden in this round's `gen.py`; round 25's
+files are untouched). All 16 shots were recaptured and looked at again; the
+one-time code's lead wrapped to a lone word and was shortened.
+
+- A label, not a sentence; no sentence where the screen already says it (what a passkey is, what the page is for, what the browser does next).
+- One fact before a step that cannot be undone, stated as the outcome; the pill names the action, with no `confirm —` and no aside.
+- Usual admin words (`add person`, `Role`, `revoke admin`, `created`), no `— yet`, no "you'll", dates as dates.
 
 ## Owner verdicts
 

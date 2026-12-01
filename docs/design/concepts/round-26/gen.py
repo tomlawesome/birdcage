@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 R25_PATH = os.path.join(HERE, '..', 'round-25', 'gen.py')
 R25 = {'__file__': R25_PATH}
 exec(open(R25_PATH).read().split('for letter, name, fname, fn, _ in DIRS')[0], R25)  # noqa: S102 -- runs a tracked sibling file at a fixed path, no external input; importing it would re-run its file-writing loop
-for _n in ('CSS25', 'cage_page', 'sheet', 'fld', 'do', 'note', 'lk', 'verbs', 'PASSKEYS', 'scene25', 'page', 'CSS', 'chrome25', 'SET_HEAD_AX', 'keep_block', 'prow', 'PEOPLE', 'tg', 'seg', 'ADMIN_NOTE', 'GRAFANA_FACT'):
+for _n in ('CSS25', 'cage_page', 'sheet', 'fld', 'do', 'note', 'lk', 'verbs', 'scene25', 'page', 'CSS', 'chrome25', 'keep_block', 'prow', 'tg', 'seg'):
     globals()[_n] = R25[_n]
 
 # Round 26's only added style: the inline form inside a sheet, round 25's inline-row look (.inl) at the sheet's width.
@@ -30,13 +30,25 @@ CSS26 = CSS25 + """
   .sheet .pk.arm::before { top: 8px; bottom: 8px; }
 """
 
-AUTH_LEAD = 'A six-digit code from an app on your phone, asked for at sign-in after your password.'
-AUTH_OFF_LEAD = 'This removes the authenticator app from sign-in. Your passkeys will still be asked for.'
-CODES_NEW_LEAD = 'This makes ten new codes. The old ones stop working at once.'
-PK_LEAD = 'A fingerprint, face or device PIN, asked for at sign-in after your password.'
-REMOVE_LEAD = 'This passkey will stop signing you in.'
-REMOVE_LAST_LEAD = ('This is the only second step this account has: removing it signs you out now, '
-                    'and you\'ll set one up again the next time you sign in.')
+# Wording pass (2026-12-01, after verdict 119): every string a scene shows is set here, round 25's included.
+# Round 25's keep-for words are replaced in its namespace, where keep_block reads them.
+R25['KEEP'] = [('alerts', 'Alerts are kept for', 180, 'Protected alerts stay until you remove them.', True),
+               ('mail', 'Sent mail is kept for', 30, 'Set by <code>BIRDCAGE_MAIL_KEEP_DAYS</code> on the host.', False),
+               ('history', 'History is kept for', 365, 'State periods, self-test runs, revoked keys and tokens, enrolments, expired certificates.', True)]
+R25['KEEP_FOOT'] = 'Clean-up runs hourly.'
+PASSKEYS = [('this laptop', 'added 3 Sep · last used 2 days ago'), ('phone', 'added 9 Sep · never used')]
+AUTH_OFF_LEAD = 'Sign-in will still ask for a passkey.'
+CODES_NEW_LEAD = 'Your old codes stop working.'
+REMOVE_LAST_LEAD = 'This is your only second step. Removing it signs you out, and you add a new one at your next sign-in.'
+ADMIN_NOTE = 'Admins can change settings, people and keys.'
+GRAFANA_FACT = 'created 9 Sep · last used 2 h ago · expires 9 Sep 2026'
+SET_HEAD = ('  <div class="grp"><b>admins only</b></div>\n'
+            '  <div class="hero">Settings</div>\n')
+PEOPLE = {
+    'avery': ('avery', tg('admin', True), 'you · signed in just now', '<span class="said">the only admin</span>'),
+    'ines': ('ines', tg('can only look') + tg('authenticator app'), 'signed in 3 h ago', verbs('make admin', 'reset password', 'clear second steps', 'remove')),
+    'bo': ('bo', tg('can only look'), 'never signed in', verbs('make admin', 'reset password', 'remove')),
+}
 
 
 def pk_row(nm, fx, armed=False):
@@ -46,13 +58,13 @@ def pk_row(nm, fx, armed=False):
 
 def pk_sheet(rows, mid_for=None, inline='', app='on', add=True):
     """Round 25 scene 3's Passkeys sheet. `rows` is the HTML of the rows; `inline` replaces `+ add a passkey` when given."""
-    add_html = inline if inline else (f'<div class="addrow">{lk("+ add a passkey", True)}</div>' if add else '')
-    return (f'<p class="lead" style="color:var(--ink-2)">{PK_LEAD}</p>{rows}{add_html}'
+    add_html = inline if inline else (f'<div class="addrow">{lk("+ add passkey", True)}</div>' if add else '')
+    return (f'{rows}{add_html}'
             f'<div class="sfoot"><span>Authenticator app: <b>{app}</b></span>{lk("new recovery codes…")}</div>')
 
 
 def pw_only(lead, confirm):
-    return f'<p class="lead">{lead}</p>' + fld('Your password', cls='foc') + do(confirm)
+    return (f'<p class="lead">{lead}</p>' if lead else '') + fld('Password', cls='foc') + do(confirm)
 
 
 def both_rows(arm_phone=False):
@@ -61,47 +73,47 @@ def both_rows(arm_phone=False):
 
 def scene26(sid):
     if sid == 'auth-start':
-        return cage_page() + sheet('Authenticator app', pw_only(AUTH_LEAD, 'Continue'))
+        return cage_page() + sheet('Set up authenticator app', pw_only('', 'Continue'))
     if sid == 'auth-off-kept':
-        return cage_page() + sheet('Turn off the authenticator app', pw_only(AUTH_OFF_LEAD, 'Turn off authenticator app'))
+        return cage_page() + sheet('Turn off authenticator app', pw_only(AUTH_OFF_LEAD, 'Turn off'))
     if sid == 'codes-start':
-        return cage_page() + sheet('New recovery codes', pw_only(CODES_NEW_LEAD, 'Make new codes'))
+        return cage_page() + sheet('New recovery codes', pw_only(CODES_NEW_LEAD, 'Generate new codes'))
     if sid == 'passkey-none':
-        return cage_page() + sheet('Passkeys', pk_sheet('<div class="pk"><span class="fx">None yet.</span></div>'))
+        return cage_page() + sheet('Passkeys', pk_sheet('<div class="pk"><span class="fx">No passkeys.</span></div>'))
     if sid == 'passkey-add':
-        form = ('<div class="inl-s arm last">' + fld('Name', 'text', value='work laptop') + fld('Your password', cls='foc')
-                + note('Your browser will ask for the passkey next.') + do('Add passkey') + '</div>')
+        form = ('<div class="inl-s arm last">' + fld('Name', 'text', value='work laptop') + fld('Password', cls='foc')
+                + do('Add passkey') + '</div>')
         return cage_page() + sheet('Passkeys', pk_sheet(both_rows(), inline=form))
     if sid == 'passkey-rename':
         form = '<div class="inl-s">' + fld('Name', 'text', value='phone', cls='foc') + do('Rename') + '</div>'
         return cage_page() + sheet('Passkeys', pk_sheet(pk_row(*PASSKEYS[0]) + '<div class="arm">' + pk_row(*PASSKEYS[1]) + form + '</div>'))
     if sid == 'passkey-remove':
-        form = ('<div class="inl-s">' + f'<p class="lead">{REMOVE_LEAD}</p>' + fld('Your password', cls='foc') + do('Remove passkey') + '</div>')
+        form = ('<div class="inl-s">' + fld('Password', cls='foc') + do('Remove passkey') + '</div>')
         return cage_page() + sheet('Passkeys', pk_sheet(pk_row(*PASSKEYS[0]) + '<div class="arm">' + pk_row(*PASSKEYS[1]) + form + '</div>'))
     if sid == 'passkey-remove-last':
-        form = ('<div class="inl-s">' + f'<p class="lead">{REMOVE_LAST_LEAD}</p>' + fld('Your password', cls='foc') + do('Remove passkey') + '</div>')
+        form = ('<div class="inl-s">' + f'<p class="lead">{REMOVE_LAST_LEAD}</p>' + fld('Password', cls='foc') + do('Remove passkey') + '</div>')
         return cage_page() + sheet('Passkeys', pk_sheet('<div class="arm">' + pk_row(*PASSKEYS[0]) + form + '</div>', app='off'))
     raise KeyError(sid)
 
 
 # (id, plain name, tag). Part 2 scenes are added to the end of this list.
 SCENES26 = [
-    ('auth-start', 'turning on the authenticator app: your password first', 'AUTHENTICATOR APP · YOUR PASSWORD FIRST'),
-    ('auth-off-kept', 'turning off the authenticator app while a passkey remains', 'AUTHENTICATOR APP · TURNING IT OFF, A PASSKEY REMAINS'),
-    ('codes-start', 'new recovery codes: your password first', 'NEW RECOVERY CODES · YOUR PASSWORD FIRST'),
-    ('passkey-none', 'the Passkeys sheet for an account with none', 'PASSKEYS · NONE YET'),
-    ('passkey-add', 'adding a passkey, the inline form open', 'PASSKEYS · ADDING ONE'),
-    ('passkey-rename', 'renaming the phone passkey', 'PASSKEYS · RENAMING ONE'),
-    ('passkey-remove', 'removing the phone passkey', 'PASSKEYS · REMOVING ONE'),
-    ('passkey-remove-last', 'removing the only second step', 'PASSKEYS · REMOVING THE ONLY SECOND STEP'),
+    ('auth-start', 'authenticator app: password before setup', 'AUTHENTICATOR APP · PASSWORD FIRST'),
+    ('auth-off-kept', 'authenticator app: turn off, a passkey remains', 'AUTHENTICATOR APP · TURN OFF, PASSKEY REMAINS'),
+    ('codes-start', 'new recovery codes: password first', 'RECOVERY CODES · PASSWORD FIRST'),
+    ('passkey-none', 'passkeys: none', 'PASSKEYS · NONE'),
+    ('passkey-add', 'passkeys: add', 'PASSKEYS · ADD'),
+    ('passkey-rename', 'passkeys: rename', 'PASSKEYS · RENAME'),
+    ('passkey-remove', 'passkeys: remove', 'PASSKEYS · REMOVE'),
+    ('passkey-remove-last', 'passkeys: remove the only second step', 'PASSKEYS · REMOVE THE ONLY SECOND STEP'),
 ]
 
 
 # ---------------------------------------------------------------- Part 2: people and keys, on round 25's settings page
-SEQ = '<span class="said">your own account is under your name, top right</span>'
-MARIT_NEW = ('marit', tg('can only look'), 'never signed in — yet', verbs('make admin', 'reset password', 'remove'))
+SEQ = '<span class="said">your account is in the menu, top right</span>'
+MARIT_NEW = ('marit', tg('can only look'), 'never signed in', verbs('make admin', 'reset password', 'remove'))
 MARIT_ADMIN = ('marit', tg('admin', True) + tg('authenticator app'), 'signed in yesterday',
-               verbs('stop being admin', 'reset password', 'clear second steps', 'remove'))
+               verbs('revoke admin', 'reset password', 'clear second steps', 'remove'))
 
 
 def pform(lead, field='', notes=(), confirm=''):
@@ -112,11 +124,9 @@ def pform(lead, field='', notes=(), confirm=''):
 def settings26(people, armed=None, inline='', addrow=True, keys_armed=None, sheet_html=''):
     """Round 25's settings page (ax_settings) with a people list given by the scene.
     `armed` names the person whose row and form carry the amber mark; `armed == '+'` marks the let-in form alone."""
-    out = chrome25(page_on='settings') + '  <div class="main">\n' + SET_HEAD_AX + '  <div class="set">\n'
-    out += ('   <section class="sec" aria-label="keep for"><div class="sec-h"><span class="lbl">keep for</span>'
-            '<span class="hint">how long the cage keeps what it has seen</span></div>' + keep_block() + '</section>\n')
-    out += ('   <section class="sec" aria-label="people"><div class="sec-h"><span class="lbl">people</span>'
-            '<span class="hint">who may look in, and who may change things</span></div>')
+    out = chrome25(page_on='settings') + '  <div class="main">\n' + SET_HEAD + '  <div class="set">\n'
+    out += ('   <section class="sec" aria-label="keep for"><div class="sec-h"><span class="lbl">keep for</span></div>' + keep_block() + '</section>\n')
+    out += ('   <section class="sec" aria-label="people"><div class="sec-h"><span class="lbl">people</span></div>')
     for p in people:
         row = prow(*p)
         if armed == p[0]:
@@ -126,38 +136,36 @@ def settings26(people, armed=None, inline='', addrow=True, keys_armed=None, shee
     if armed == '+':
         out += f'<div class="arm"><div class="inl" style="padding-top:16px">{inline}</div></div>'
     else:
-        out += f'<div class="addrow">{lk("+ let someone in", True)}</div>'
-    out += ('</section>\n   <section class="sec" aria-label="keys"><div class="sec-h"><span class="lbl">keys</span>'
-            '<span class="hint">read-only keys for tools that read the cage; agents get their own at enrolment</span></div>')
+        out += f'<div class="addrow">{lk("+ add person", True)}</div>'
+    out += ('</section>\n   <section class="sec" aria-label="keys"><div class="sec-h"><span class="lbl">keys</span></div>')
     gr = prow('grafana', tg('read-only'), GRAFANA_FACT, lk('revoke'))
-    tl = prow('the-laptop', tg('read-only'), 'made just now · never used — yet · expires 12 Sep next year', lk('revoke'))
+    tl = prow('the-laptop', tg('read-only'), 'created just now · never used · expires 12 Sep 2026', lk('revoke'))
     if keys_armed:
         out += f'<div class="arm">{gr}<div class="inl">{inline}</div></div>' + tl
     else:
         out += gr + tl
-    out += f'<div class="addrow">{lk("+ make a key", True)}</div></section>\n  </div>\n  </div>\n' + sheet_html
+    out += f'<div class="addrow">{lk("+ new key", True)}</div></section>\n  </div>\n  </div>\n' + sheet_html
     return out
 
 
 AVERY, INES, BO = PEOPLE['avery'], PEOPLE['ines'], PEOPLE['bo']
 P3 = [AVERY, INES, BO]
-LETIN_NOTE2 = 'You get a one-time code to give them. They sign in with it, choose their own password, then add a second step.'
-ADMIN_CODE = fld('Code from your authenticator app', 'text', ph='123456', cls='m')
+LETIN_NOTE2 = 'You get a one-time code to give them.'
 
 
 def letin26(admin):
-    role = seg('role', 'What they may do', ['can only look', 'admin'], 'admin' if admin else 'can only look')
-    fields = fld('Their name', 'text', value='marit') + role + fld('Your password', cls='' if admin else 'foc') + (fld('Code from your authenticator app', 'text', ph='123456', cls='m foc') if admin else '')
+    role = seg('role', 'Role', ['can only look', 'admin'], 'admin' if admin else 'can only look')
+    fields = fld('Name', 'text', value='marit') + role + fld('Your password', cls='' if admin else 'foc') + (fld('Authenticator code', 'text', ph='123456', cls='m foc') if admin else '')
     if admin:
         fields = fields.replace('type="password" class=""', 'type="password" class="foc"', 1).replace('placeholder="123456" class="m foc"', 'placeholder="123456" class="m"')
     notes = (LETIN_NOTE2, ADMIN_NOTE) if admin else (LETIN_NOTE2,)
-    return pform('Let someone in.', fields, notes, 'let them in — marit becomes an admin' if admin else 'let them in')
+    return pform('Add person', fields, notes, 'add marit as admin' if admin else 'add person')
 
 
 def code_sheet():
-    inner = ('<div class="do start" style="margin-top:0"><span class="onecode">EXAM-PLE0-CODE-0001</span><button class="ghost">Copy code</button></div>'
-             '<p class="lead" style="margin:14px 0 0">Give this to them in person or over a call you trust. It stops working in 24 hours or on first use.</p>'
-             + note('This is the only time it is shown. They sign in with it, choose their own password, then add a second step. If you lose the code, reset their password.')
+    inner = ('<div class="do start" style="margin-top:0"><span class="onecode">EXAM-PLE0-CODE-0001</span><button class="ghost">Copy</button></div>'
+             '<p class="lead" style="margin:14px 0 0">marit signs in with it. Works once, within 24 hours.</p>'
+             + note('Not shown again. If it is lost, reset their password.')
              + '<div class="do"><button class="go">Done</button></div>')
     return sheet('One-time code for marit', inner)
 
@@ -171,33 +179,33 @@ def scene26b(sid):
     if sid == 'let-in-code':
         return settings26(P3 + [MARIT_NEW], sheet_html=code_sheet())
     if sid == 'reset-start':
-        return settings26(P3, 'ines', pform("Reset ines's password.", pw,
-                          ('Their password stops working now and they are signed out everywhere. You get a one-time code to give them.',), 'confirm — their password stops working'))
+        return settings26(P3, 'ines', pform("Reset ines's password", pw,
+                          ('ines is signed out everywhere. You get a one-time code to give them.',), 'reset password'))
     if sid == 'clear-steps':
-        return settings26(P3, 'ines', pform("Clear ines's second steps.", pw,
-                          ('Their authenticator app, passkeys and recovery codes are removed. They will be asked to add a second step the next time they sign in.',),
-                          'confirm — clears their second steps'))
+        return settings26(P3, 'ines', pform("Clear ines's second steps", pw,
+                          ('Removes their authenticator app, passkeys and recovery codes. They add a new second step at next sign-in.',),
+                          'clear second steps'))
     if sid == 'make-admin-passkey':
-        return settings26(P3, 'ines', pform('Make ines an admin.', pw, ('Your browser will ask for your passkey when you confirm.', ADMIN_NOTE), 'confirm — ines becomes an admin'))
+        return settings26(P3, 'ines', pform('Make ines an admin', pw, (ADMIN_NOTE,), 'make admin'))
     if sid == 'demote':
         av = (AVERY[0], AVERY[1], AVERY[2], SEQ)
-        return settings26([av, MARIT_ADMIN, INES, BO], 'marit', pform('Stop marit being an admin.', '',
-                          ('They keep their sign-in and can only look. They are signed out everywhere now.',), 'confirm — marit can only look'))
+        return settings26([av, MARIT_ADMIN, INES, BO], 'marit', pform("Revoke marit's admin role", '',
+                          ('marit can only look after this, and is signed out everywhere.',), 'revoke admin'))
     if sid == 'revoke':
-        return settings26(P3, keys_armed=True, inline=pform('Revoke grafana.', '',
-                          ('Anything using this key stops reading the cage at once. This cannot be undone.',), 'confirm — the key stops working'))
+        return settings26(P3, keys_armed=True, inline=pform('Revoke grafana', '',
+                          ('Anything using this key loses access. This cannot be undone.',), 'revoke key'))
     raise KeyError(sid)
 
 
 SCENES26B = [
-    ('let-in', 'letting someone in, with a one-time code instead of a first password', 'PEOPLE · LETTING SOMEONE IN (CHANGED FROM ROUND 25)'),
-    ('let-in-admin', 'letting an admin in', 'PEOPLE · LETTING AN ADMIN IN'),
-    ('let-in-code', 'the one-time code for a new person', 'PEOPLE · THE ONE-TIME CODE FOR A NEW PERSON'),
-    ('reset-start', 'resetting a password, your password first', 'PEOPLE · RESETTING A PASSWORD, YOUR PASSWORD FIRST'),
-    ('clear-steps', "clearing someone's second steps", "PEOPLE · CLEARING SOMEONE'S SECOND STEPS"),
-    ('make-admin-passkey', 'making an admin when your second step is a passkey', 'PEOPLE · MAKING AN ADMIN WHEN YOUR SECOND STEP IS A PASSKEY'),
-    ('demote', 'two admins, and stopping one being an admin', 'PEOPLE · TWO ADMINS, AND STOPPING ONE BEING AN ADMIN'),
-    ('revoke', 'revoking a key', 'KEYS · REVOKING ONE'),
+    ('let-in', 'people: add person (replaces round 25 scene 10)', 'PEOPLE · ADD PERSON (REPLACES ROUND 25 SCENE 10)'),
+    ('let-in-admin', 'people: add an admin', 'PEOPLE · ADD AN ADMIN'),
+    ('let-in-code', 'people: one-time code for a new person', 'PEOPLE · ONE-TIME CODE FOR A NEW PERSON'),
+    ('reset-start', 'people: reset password', 'PEOPLE · RESET PASSWORD'),
+    ('clear-steps', 'people: clear second steps', 'PEOPLE · CLEAR SECOND STEPS'),
+    ('make-admin-passkey', 'people: make admin, your second step is a passkey', 'PEOPLE · MAKE ADMIN, YOUR SECOND STEP IS A PASSKEY'),
+    ('demote', 'people: two admins, revoke admin', 'PEOPLE · TWO ADMINS, REVOKE ADMIN'),
+    ('revoke', 'keys: revoke', 'KEYS · REVOKE'),
 ]
 
 FNAME = 'direction-ax-the-states-left-out.html'
@@ -216,8 +224,8 @@ def idx():
   img { display: block; width: 1600px; max-width: none; height: auto; border: 1px solid rgba(160,185,230,.26); }
 """
     out = (f'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Birdcage · design round 26</title>\n<style>{css}</style>\n</head>\n<body>\n'
-           '<h1>Birdcage <span>· design round 26 · the states round 25 left out (#276)</span></h1>\n'
-           '<p>Direction AX, more scenes: the same sheet, field, refusal sentence and amber mark as round 25. Every scene is at drawn size (1600 px wide).</p>\n')
+           '<h1>Birdcage <span>· design round 26 · states round 25 left out (#276)</span></h1>\n'
+           '<p>Menu and sheets (AX), 16 more scenes. Wording rewritten 1 Dec after verdict 119. Shots are full size, 1600 px wide.</p>\n')
     for head, scs in (('Your second steps', SCENES26), ('People and keys', SCENES26B)):
       out += f'<h1 style="margin-top:56px">{head}</h1>\n'
       for sid, aria, tag in scs:
