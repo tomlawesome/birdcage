@@ -976,7 +976,9 @@ lint:semgrep:
 # with cosign -- never a vendor-published container image or a third-party
 # action: Trivy's release channels were hijacked in March 2026 (CVE-2026-33634). CI-only, never
 # shipped. The vulnerability database is fetched at run time and kept in a
-# GitLab cache (TRIVY_CACHE_DIR under the project dir), never committed.
+# GitLab cache (TRIVY_CACHE_DIR under the project dir), never committed. The
+# cache is kept apart for protected and unprotected refs so a pushed branch
+# cannot write the database a protected branch's scan reads.
 # $GOLANG_IMAGE (Debian) has curl, tar and bash, which ensure-trivy.sh and
 # ensure-cosign.sh need.
 .trivy_job: &trivy_job
@@ -984,7 +986,7 @@ lint:semgrep:
   variables:
     TRIVY_CACHE_DIR: $CI_PROJECT_DIR/.trivy-cache
   cache:
-    key: trivy-db
+    key: trivy-db-$CI_COMMIT_REF_PROTECTED
     paths: [.trivy-cache/]
   before_script:
     - scripts/ensure-trivy.sh /usr/local/bin
@@ -1179,6 +1181,10 @@ test:frontend:
     # #257 (ADR-0020): the visitors page's three round-20 scenes, against
     # references captured from the build.
     - npm run compare:visitors
+    # #276 (ADR-0021): the change-password sheet against the round-25 mock-up.
+    - npm run compare:account
+    # #49: the repeat line's burst block and mark against round 25's mock-up.
+    - npm run compare:repeat-line
     - npm run build
   # Surfaces the total in the job list, and feeds GitLab the per-line
   # cobertura report so coverage shows on the merge request diff rather

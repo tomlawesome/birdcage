@@ -509,6 +509,60 @@ for j in $all_jobs; do
     "$(tf [ "$(tget "j:$j:cache")" = 1 ])" "no cache: entry"
 done
 
+# The Trivy database cache is kept apart for protected and unprotected refs
+# (#199): a pipeline on any pushed branch can write a cache, and the blocking
+# scans on protected refs must never read one an unprotected ref wrote. Every
+# cache (in the shared anchor or in a job's own override) whose paths include
+# .trivy-cache/ needs a key containing $CI_COMMIT_REF_PROTECTED.
+trivy_cache_keys() { # <ci file>: prints "found N" then one "bad <where> <key>" per offender
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+found, bad = 0, []
+def walk(node, where):
+    global found
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "cache":
+                for c in (v if isinstance(v, list) else [v]):
+                    if not isinstance(c, dict):
+                        continue
+                    paths = c.get("paths") or []
+                    if any(".trivy-cache" in str(p) for p in paths):
+                        found += 1
+                        key = c.get("key")
+                        if isinstance(key, dict):
+                            key = key.get("files") and "" or key.get("prefix", "")
+                        if "$CI_COMMIT_REF_PROTECTED" not in str(key or ""):
+                            bad.append(f"{where} key={key!r}")
+            else:
+                walk(v, where + "." + str(k) if where else str(k))
+    elif isinstance(node, list):
+        for x in node:
+            walk(x, where)
+walk(doc, "")
+print(f"found {found}")
+for b in bad:
+    print("bad " + b)
+PY
+}
+tck="$(trivy_cache_keys "$ci")"
+check "every cache holding .trivy-cache/ has a key containing \$CI_COMMIT_REF_PROTECTED" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$tck")" = 0 ] )" "$(grep '^bad ' <<< "$tck" | tr '\n' ' ')"
+check "at least one cache holds .trivy-cache/ (the key check above reads something)" \
+  "$(tf [ "$(sed -n 's/^found //p' <<< "$tck")" -ge 1 ])" "no cache with .trivy-cache/ found"
+# Planted defects: the check must catch a constant key in the anchor, and a
+# job that overrides the shared cache with a key that drops the variable.
+planted_anchor="$(trivy_cache_keys <(sed 's/\$CI_COMMIT_REF_PROTECTED//g' "$ci"))"
+check "planted defect: a constant key on the shared Trivy cache is caught" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$planted_anchor")" -ge 1 ])" "constant key not flagged"
+planted_job="$(trivy_cache_keys <(cat "$ci"; printf '%s\n' 'planted:trivy-override:' '  script: [true]' '  cache:' '    key: trivy-db' '    paths: [.trivy-cache/]'))"
+check "planted defect: a job overriding the cache without the variable is caught" \
+  "$(tf [ "$(grep -c '^bad planted' <<< "$planted_job")" -ge 1 ])" "override not flagged"
+
 # The database is cached, never committed.
 tracked="$(git -C "$repo_root" ls-files | grep -E '(^|/)(trivy-db|db\.tar\.gz)|\.db$' || true)"
 check "no Trivy database path is tracked in git (trivy-db, db.tar.gz, *.db)" \

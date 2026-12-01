@@ -62,6 +62,15 @@ type VisitorPoisoner struct {
 	MAC string `json:"mac"`
 }
 
+// VisitorBurst is a visitor's largest folded burst (issue #49): Hits is the
+// fold row's repeats plus FoldWhole-1, Until when the last of them arrived.
+type VisitorBurst struct {
+	Hits    int64     `json:"hits"`
+	Canary  string    `json:"canary"`
+	Service string    `json:"service"`
+	Until   time.Time `json:"until"`
+}
+
 // Visitor is one source_ip's whole history within the requested range,
 // GET /api/visitors' per-entry shape. Field names and JSON shape match
 // frontend/src/lib/types.ts's Visitor exactly.
@@ -80,6 +89,9 @@ type Visitor struct {
 	// so its last entry is not the newest (#213).
 	LatestClient  string `json:"latest_client"`
 	StillArriving bool   `json:"still_arriving"`
+
+	// Burst is the largest burst in range, absent when there is none.
+	Burst *VisitorBurst `json:"burst,omitempty"`
 
 	// Poisoner is present only for a visitor with a poisoner hit (#86
 	// slice D) -- absent, not zeroed, for every other visitor, so the
@@ -110,6 +122,9 @@ type hitPoint struct {
 	// rule (#86 slice D) -- the only rule that looks at what a hit was
 	// rather than when or where it landed.
 	Service string
+
+	// Folded is true for a fold row (repeats above 1): a burst.
+	Folded bool
 }
 
 // ParseInternalRanges parses BIRDCAGE_INTERNAL_RANGES (issue #35): a
@@ -204,6 +219,16 @@ func isRepeat(hits []hitPoint) bool {
 	return false
 }
 
+// isFolded reports whether any hit is a fold row, a burst (issue #49).
+func isFolded(hits []hitPoint) bool {
+	for _, h := range hits {
+		if h.Folded {
+			return true
+		}
+	}
+	return false
+}
+
 // isPoisoner reports whether any of these hits is a poisoner hit -- #86's
 // detector catching something that answered a name nobody should answer.
 func isPoisoner(hits []hitPoint) bool {
@@ -253,7 +278,7 @@ func classifyKind(sourceIP string, hits []hitPoint, internalRanges []*net.IPNet)
 	if isSweep(hits) {
 		return KindSweep
 	}
-	if isRepeat(hits) {
+	if isRepeat(hits) || isFolded(hits) {
 		return KindRepeat
 	}
 	return KindTouch
@@ -606,6 +631,7 @@ func latestClient(hits []Alert) string {
 // alertsInRange/ListVisitors group them) into its Visitor summary.
 func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges []*net.IPNet) Visitor {
 	newest := hits[0].ReceivedAt
+	var burst *VisitorBurst
 	oldest := hits[len(hits)-1].ReceivedAt
 
 	canaryHits := map[string]int64{}
@@ -619,7 +645,16 @@ func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges [
 		events += n
 		canaryHits[a.InstanceID] += n
 		serviceSet[a.Service] = true
-		classifyHits = append(classifyHits, hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service})
+		classifyHits = append(classifyHits, hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service, Folded: a.Repeats > 1})
+		if end := a.lastAt(); end.After(newest) {
+			newest = end
+		}
+		if a.Repeats > 1 {
+			// hits is newest first, so > keeps the newest of equals (a later, equal burst does not replace it).
+			if h := int64(a.Repeats) + FoldWhole - 1; burst == nil || h > burst.Hits {
+				burst = &VisitorBurst{Hits: h, Canary: a.InstanceID, Service: a.Service, Until: a.lastAt()}
+			}
+		}
 	}
 
 	canaryIDs := make([]string, 0, len(canaryHits))
@@ -650,6 +685,7 @@ func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges [
 		Clients:       clientSummaries(hits),
 		LatestClient:  latestClient(hits),
 		StillArriving: !newest.Before(now.Add(-stillArrivingWindow)),
+		Burst:         burst,
 		Poisoner:      poisonerFor(hits),
 	}
 }
@@ -714,10 +750,17 @@ func ListVisitors(ctx context.Context, database *db.DB, now time.Time, filter Vi
 		bySource[a.SourceIP] = append(bySource[a.SourceIP], a)
 	}
 
+	// A fold row's last_at can be later than rows with higher ids, so the
+	// order and the cursor follow LastAt, not the scan order.
+	built := make([]Visitor, 0, len(order))
+	for _, ip := range order {
+		built = append(built, buildVisitor(ip, bySource[ip], now, internalRanges))
+	}
+	sort.SliceStable(built, func(i, j int) bool { return built[i].LastAt.After(built[j].LastAt) })
+
 	limit := NormalizeVisitorLimit(filter.Limit)
 	visitors := make([]Visitor, 0, limit)
-	for _, ip := range order {
-		v := buildVisitor(ip, bySource[ip], now, internalRanges)
+	for _, v := range built {
 		if !filter.Before.IsZero() && !v.LastAt.Before(filter.Before) {
 			continue
 		}

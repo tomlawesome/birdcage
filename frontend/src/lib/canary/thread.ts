@@ -6,8 +6,9 @@
 import type { HistoryPeriod, SelfTestRunSummary, TraceHit } from '../types'
 import type { Segment } from '../sentence/types'
 import { calendarDaysBetween, formatClockShort, relativeDayLabel } from '../sentence/time'
+import { groupThousands } from '../sentence/numbers'
 import { numberToWords, plural, wordOrNumber } from '../sentence/words'
-import { canaryScene, dateLower, medianGapS } from './sentence'
+import { burstShare, canaryScene, dateLower, medianGapS } from './sentence'
 import {
   canaryOf,
   periodsHere,
@@ -186,12 +187,21 @@ function visitorRows(input: CanaryPageInput): ThreadRow[] {
     if (visitor.kind === 'repeat') {
       const nights = new Set(own.map((h) => h.at.slice(0, 10))).size
       const port = newest.service ? portOfHit(input, newest) : null
-      const gap = medianGapS(own)
-      detail.push({
-        text:
-          ` knocks${port ? ` on :${port}` : ''}${gap === null ? '' : ` every ~${Math.max(1, Math.round(gap / 60 / 5) * 5)} min`}` +
-          `, ${own.length} ${plural(own.length, 'time')} in ${numberToWords(nights)} ${plural(nights, 'night')}`,
-      })
+      const { total, burst } = burstShare(own)
+      const onPort = port ? ` on :${port}` : ''
+      const nightsText = `${numberToWords(nights)} ${plural(nights, 'night')}`
+      let text: string
+      if (burst === null) {
+        const gap = medianGapS(own)
+        text =
+          ` knocks${onPort}${gap === null ? '' : ` every ~${Math.max(1, Math.round(gap / 60 / 5) * 5)} min`}` +
+          `, ${groupThousands(total)} ${plural(total, 'time')} in ${nightsText}`
+      } else if (total === burst) {
+        text = ` knocked${onPort} ${groupThousands(burst)} times in one minute`
+      } else {
+        text = ` knocks${onPort}, ${groupThousands(total)} times in ${nightsText}, ${groupThousands(burst)} of them in one minute`
+      }
+      detail.push({ text })
       rows.push({
         key: `visitor:${visitor.source_ip}:${visitor.kind}`,
         at,

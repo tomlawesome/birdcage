@@ -11,7 +11,7 @@
   // never the browser clock or a visitor's own last_at.
   import type { Canary, Range, TraceResponse, Visitor } from './lib/types'
   import { buildEventRows, computeEventsHeading, QUIET_LINE, type EventRow } from './lib/sentence'
-  import { RAW_MAX, rawLinesFor, type RawLine } from './lib/rawLines'
+  import { rawLinesFor, rawModelFor, type RawLine } from './lib/rawLines'
   import RawLines from './RawLines.svelte'
   import { isSilent } from './lib/sentence/eventRow'
 
@@ -55,6 +55,8 @@
   }
   const RAW_LINE_H = 19
   const RAW_PAD = 20
+  // a burst's fold line: 3px + 12px at 1.6 + 2px, rounded up
+  const FOLD_LINE_H = 25
   function ipOf(key: string): string | undefined {
     return visitors.find((v) => `${v.source_ip}-${v.kind}-${v.last_at}` === key)?.source_ip
   }
@@ -66,10 +68,10 @@
   // raw-lines block above it.
   function rawHeight(key: string): number {
     if (!open.includes(key)) return 0
-    const n = rawLinesOf(key).length
-    // padding + border, the lines, and each .more line (its 4px margin too)
-    const more = n > RAW_MAX ? 2 : 1
-    return RAW_PAD + 1 + Math.min(n, RAW_MAX) * RAW_LINE_H + more * (RAW_LINE_H + 4)
+    const m = rawModelFor(rawLinesOf(key))
+    // padding + border, the lines, each fold line, and each .more line (its 4px margin too)
+    const more = (m.earlier > 0 ? 2 : 1) * (RAW_LINE_H + 4)
+    return RAW_PAD + 1 + m.drawn * RAW_LINE_H + m.entries.filter((e) => 'block' in e).length * FOLD_LINE_H + more
   }
   let offsets = $derived.by(() => {
     let acc = 0
@@ -139,7 +141,7 @@
       </div>
       {#if row.actions.length > 0 || ipOf(row.key)}
         <div class="acts">
-          {#each row.actions as a, k (k)}{#if a.href}<a class="pill" class:quiet={a.quiet} href={a.href}>{a.label}</a>{:else}<span class="pill" class:quiet={a.quiet}>{a.label}</span>{/if}{/each}{#if ipOf(row.key)}<button type="button" class="pill" class:open={open.includes(row.key)} aria-expanded={open.includes(row.key)} onclick={() => toggleRaw(row.key)}>raw lines {open.includes(row.key) ? '▾' : '▸'}</button>{/if}{#if role === 'admin' && row.key.startsWith('dropped-') && canaryById.get(row.key.slice(8))}{@const c = canaryById.get(row.key.slice(8))!}<button type="button" class="pill" class:quiet={!c.maintenance_until} disabled={busy.includes(c.id)} onclick={() => maintain(row.key, c)}>{c.maintenance_until ? MAINTENANCE_END_LABEL : MAINTENANCE_SET_LABEL}</button>{/if}
+          {#each row.actions as a, k (k)}{#if a.href}<a class="pill" class:quiet={a.quiet} href={a.href}>{a.label}</a>{:else}<span class="pill" class:quiet={a.quiet} class:cnt={a.cnt}>{a.label}</span>{/if}{/each}{#if ipOf(row.key)}<button type="button" class="pill" class:open={open.includes(row.key)} aria-expanded={open.includes(row.key)} onclick={() => toggleRaw(row.key)}>raw lines {open.includes(row.key) ? '▾' : '▸'}</button>{/if}{#if role === 'admin' && row.key.startsWith('dropped-') && canaryById.get(row.key.slice(8))}{@const c = canaryById.get(row.key.slice(8))!}<button type="button" class="pill" class:quiet={!c.maintenance_until} disabled={busy.includes(c.id)} onclick={() => maintain(row.key, c)}>{c.maintenance_until ? MAINTENANCE_END_LABEL : MAINTENANCE_SET_LABEL}</button>{/if}
           {#if actError && actError.key === row.key}<p class="act-error" role="alert">{actError.text}</p>{/if}
         </div>
       {/if}
@@ -283,6 +285,11 @@
   }
   .pill.quiet {
     color: var(--ink-3);
+  }
+  .pill.cnt {
+    color: var(--ink-2);
+    font-family: var(--mono);
+    font-weight: 500;
   }
   button.pill {
     appearance: none;

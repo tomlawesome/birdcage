@@ -11,6 +11,7 @@ import { durationExact } from './duration'
 import { canariesPhrase, minutesPhrase, rangeLong, servicesNarrative, triedNarrative } from './narrative'
 import { portForService } from './ports'
 import { wordOrNumber } from './words'
+import { groupThousands } from './numbers'
 import type { Segment } from './types'
 import { MIKROVIEW_LINKS_LIVE } from '../writeActions'
 import { canaryHref } from '../route'
@@ -32,6 +33,8 @@ export interface EventAction {
   /** Where the pill goes, when it goes anywhere (#229): rendered as a
    * link; without one the pill is a plain label. */
   href?: string
+  /** The burst's mark (#49): mono, weight 500, as the round-25 mock-up draws it. */
+  cnt?: boolean
 }
 
 export interface EventRow {
@@ -68,6 +71,9 @@ function timeColumn(v: Visitor, now: string): EventTime {
     const minutes = Math.max(0, Math.round((Date.parse(v.last_at) - Date.parse(v.first_at)) / 60_000))
     return { primary: formatClock(v.last_at), small: `${minutes} m · still arriving` }
   }
+  if (v.kind === 'repeat' && v.burst) {
+    return { primary: formatClock(v.last_at), small: v.burst.until === v.last_at ? '1 min burst' : elapsedSmall(v.last_at, now) }
+  }
   if (v.kind === 'repeat') {
     const nights = calendarDaysBetween(v.first_at, v.last_at) + 1
     return { primary: formatClock(v.last_at), small: `${nights} nights · on schedule` }
@@ -79,7 +85,8 @@ function defaultActions(v: Visitor): EventAction[] {
   // "raw lines" is drawn by Events.svelte (it expands in place); "which
   // device?" and "clear with a note" were unwired and are gone (#168 S4).
   const mikroview = MIKROVIEW_LINKS_LIVE && v.kind === 'sweep' ? [{ label: 'lookback in mikroview ▸' }] : []
-  return v.kind === 'repeat' ? [...mikroview, { label: 'already blocked', quiet: true }] : mikroview
+  const mark: EventAction[] = v.burst ? [{ label: `×${groupThousands(v.burst.hits)} in 60 s`, quiet: true, cnt: true }] : []
+  return v.kind === 'repeat' && !v.burst ? [...mikroview, { label: 'already blocked', quiet: true }] : [...mikroview, ...mark]
 }
 
 /** The poisoner sentence (#86 slice D). Its own branch rather than a variant
@@ -136,6 +143,19 @@ function whoSentence(v: Visitor, canaries: Canary[]): Segment[] {
       v,
     )
   }
+  if (v.kind === 'repeat' && v.burst) {
+    const b = v.burst
+    const name = canaries.find((c) => c.id === b.canary)?.name ?? b.canary
+    return appendClientClause(
+      [
+        { text: v.source_ip, cls: 'ip' },
+        { text: ` tried ${b.service} on ` },
+        { text: name, bold: true },
+        { text: ` ${groupThousands(b.hits)} times in one minute.` },
+      ],
+      v,
+    )
+  }
   if (v.kind === 'repeat') {
     const spanMinutes = Math.max(1, Math.round((Date.parse(v.last_at) - Date.parse(v.first_at)) / 60_000))
     const interval = Math.max(1, Math.round(spanMinutes / Math.max(1, v.hits - 1)))
@@ -186,7 +206,7 @@ export function computeEventRow(v: Visitor, canaries: Canary[], now: string): Ev
     kind: {
       symbol: KIND_SYMBOL[v.kind],
       label,
-      small: `${v.hits}× · ${v.canaries.length} of ${canaries.length}`,
+      small: `${groupThousands(v.hits)}× · ${v.canaries.length} of ${canaries.length}`,
     },
     who: whoSentence(v, canaries),
     actions: defaultActions(v),
