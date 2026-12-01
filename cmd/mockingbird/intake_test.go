@@ -20,7 +20,13 @@ import (
 // varying src_port and a logdata field keeps every call's SHA-256 event
 // id distinct. logtype 4002 is "ssh" (internal/agent/event/fields_test.go).
 func fixtureEvent(n int) string {
-	return fmt.Sprintf(`{"dst_host": "203.0.113.9", "dst_port": 22, "logdata": {"n": %d}, "logtype": 4002, "node_id": "canary-1", "src_host": "198.51.100.5", "src_port": %d}`, n, 40000+n)
+	return fixtureEventFrom(n, "198.51.100.5")
+}
+
+// fixtureEventFrom is fixtureEvent with the source address chosen by the
+// caller, for tests that need events with distinct fold keys.
+func fixtureEventFrom(n int, srcHost string) string {
+	return fmt.Sprintf(`{"dst_host": "203.0.113.9", "dst_port": 22, "logdata": {"n": %d}, "logtype": 4002, "node_id": "canary-1", "src_host": %q, "src_port": %d}`, n, srcHost, 40000+n)
 }
 
 func wrapWebhook(t *testing.T, message string) []byte {
@@ -192,7 +198,8 @@ func TestBackpressureEvictsAndRecoversAfterDrain(t *testing.T) {
 
 		var logLines string
 		for i := 0; i < numLogEvents; i++ {
-			logLines += fixtureEvent(i) + "\n"
+			// Distinct sources: #49 folds same-key events within a minute after five.
+			logLines += fixtureEventFrom(i, fmt.Sprintf("198.51.100.%d", 10+i)) + "\n"
 		}
 		if err := os.WriteFile(logPath, []byte(logLines), 0o600); err != nil {
 			t.Fatalf("write log lines: %v", err)

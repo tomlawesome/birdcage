@@ -44,6 +44,13 @@ type Alert struct {
 	Raw        string    `json:"raw"`
 	ReceivedAt time.Time `json:"received_at"`
 	Synthetic  bool      `json:"synthetic"`
+
+	// Repeats (issue #49 slice 2) is how many events the row stands for:
+	// 1 unless ingest folded later repeats into it (FoldAlert).
+	// LastReceivedAt is the receive time of the newest folded event, in
+	// the same layout as received_at, and empty until one is folded in.
+	Repeats        int    `json:"repeats"`
+	LastReceivedAt string `json:"last_received_at,omitempty"`
 }
 
 // AlertInsert is the row InsertAlertIfNew writes: instance_id,
@@ -108,6 +115,26 @@ func InsertAlertIfNew(ctx context.Context, database *db.DB, a AlertInsert) (stor
 		a.InstanceID, a.SourceIP, a.DestPort, a.Service, a.Raw, a.ReceivedAt.UTC().Format(receivedAtLayout), eventID, synthetic, protected)
 	if err != nil {
 		return false, fmt.Errorf("insert alert: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("rows affected: %w", err)
+	}
+	return n > 0, nil
+}
+
+// FoldAlert counts one more event into the row (instance_id, anchorEventID)
+// instead of storing it: repeats goes up by one and last_received_at is set
+// to at, formatted as received_at is. It reports whether such a row existed;
+// false means the counter row is gone (pruned or deleted) and the caller must
+// store the event whole. Issue #49 slice 2.
+func FoldAlert(ctx context.Context, database *db.DB, instanceID, anchorEventID string, at time.Time) (folded bool, err error) {
+	res, err := database.ExecContext(ctx, `
+		UPDATE alerts SET repeats = repeats + 1, last_received_at = ?
+		WHERE instance_id = ? AND event_id = ?`,
+		at.UTC().Format(receivedAtLayout), instanceID, anchorEventID)
+	if err != nil {
+		return false, fmt.Errorf("fold alert: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -229,7 +256,7 @@ func ListAlerts(ctx context.Context, database *db.DB, filter AlertFilter) ([]Ale
 		args = append(args, filter.Before)
 	}
 
-	query := "SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic FROM alerts"
+	query := "SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic, repeats, last_received_at FROM alerts"
 	if len(where) > 0 {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -246,7 +273,8 @@ func ListAlerts(ctx context.Context, database *db.DB, filter AlertFilter) ([]Ale
 }
 
 // scanAlerts drains rows (already SELECTed as id, instance_id, source_ip,
-// dest_port, service, raw, received_at, in that order) into initial and
+// dest_port, service, raw, received_at, synthetic, repeats,
+// last_received_at, in that order) into initial and
 // returns it. Shared by ListAlerts and alertsInRange so the
 // received_at-parsing and error-wrapping live in one place rather than
 // two copies drifting apart. initial carries the caller's own choice of
@@ -260,8 +288,9 @@ func scanAlerts(rows *sql.Rows, initial []Alert) ([]Alert, error) {
 			a          Alert
 			receivedAt string
 			synthetic  int64
+			lastRecv   sql.NullString
 		)
-		if err := rows.Scan(&a.ID, &a.InstanceID, &a.SourceIP, &a.DestPort, &a.Service, &a.Raw, &receivedAt, &synthetic); err != nil {
+		if err := rows.Scan(&a.ID, &a.InstanceID, &a.SourceIP, &a.DestPort, &a.Service, &a.Raw, &receivedAt, &synthetic, &a.Repeats, &lastRecv); err != nil {
 			return nil, fmt.Errorf("scan alert: %w", err)
 		}
 		t, err := time.Parse(receivedAtLayout, receivedAt)
@@ -270,6 +299,7 @@ func scanAlerts(rows *sql.Rows, initial []Alert) ([]Alert, error) {
 		}
 		a.ReceivedAt = t
 		a.Synthetic = synthetic != 0
+		a.LastReceivedAt = lastRecv.String
 		alerts = append(alerts, a)
 	}
 	if err := rows.Err(); err != nil {
@@ -293,7 +323,7 @@ func alertsInRange(ctx context.Context, database *db.DB, since, until time.Time)
 	// lists) feed the dashboard directly, so a self-test's own traffic
 	// must never appear there.
 	query := fmt.Sprintf(`
-		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic
+		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic, repeats, last_received_at
 		FROM alerts WHERE %s AND %s AND synthetic = 0 ORDER BY id DESC`,
 		receivedAtCompare(database.Engine, ">="), receivedAtCompare(database.Engine, "<="))
 
@@ -330,8 +360,8 @@ func ListInstances(ctx context.Context, database *db.DB) ([]Instance, error) {
 	// exception is ListAlerts/GET /api/alerts alone), so a self-test's
 	// own count and last-seen must not show through it either.
 	const query = `
-SELECT instance_id, COUNT(*),
-    (SELECT received_at FROM alerts newest
+SELECT instance_id, COALESCE(SUM(repeats), 0),
+    (SELECT COALESCE(last_received_at, received_at) FROM alerts newest
         WHERE newest.instance_id = alerts.instance_id AND newest.synthetic = 0
         ORDER BY newest.id DESC LIMIT 1)
 FROM alerts
@@ -384,7 +414,7 @@ func GetStats(ctx context.Context, database *db.DB, now time.Time) (Stats, error
 	// self-test's own traffic must never inflate any of these four
 	// numbers.
 	var s Stats
-	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE synthetic = 0`).Scan(&s.Total); err != nil {
+	if err := database.QueryRowContext(ctx, `SELECT COALESCE(SUM(repeats), 0) FROM alerts WHERE synthetic = 0`).Scan(&s.Total); err != nil {
 		return Stats{}, fmt.Errorf("count total: %w", err)
 	}
 
@@ -395,7 +425,7 @@ func GetStats(ctx context.Context, database *db.DB, now time.Time) (Stats, error
 	now = now.UTC()
 	cutoff := now.Add(-24 * time.Hour).Format(receivedAtLayout)
 	nowStr := now.Format(receivedAtLayout)
-	last24hQuery := fmt.Sprintf("SELECT COUNT(*) FROM alerts WHERE %s AND %s AND synthetic = 0",
+	last24hQuery := fmt.Sprintf("SELECT COALESCE(SUM(repeats), 0) FROM alerts WHERE %s AND %s AND synthetic = 0",
 		receivedAtCompare(database.Engine, ">="), receivedAtCompare(database.Engine, "<="))
 	if err := database.QueryRowContext(ctx, last24hQuery, cutoff, nowStr).Scan(&s.Last24h); err != nil {
 		return Stats{}, fmt.Errorf("count last 24h: %w", err)

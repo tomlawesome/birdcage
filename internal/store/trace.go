@@ -37,6 +37,8 @@ type TraceHit struct {
 	Service string      `json:"service"`
 	Tried   string      `json:"tried"`
 	Client  string      `json:"client"`
+	// Repeats is how many events the row stands for (1 or more).
+	Repeats int `json:"repeats"`
 }
 
 // TraceCanary is one canary's line in the trace. Field names match
@@ -141,6 +143,7 @@ func ListTrace(ctx context.Context, database *db.DB, now time.Time, rangeStr str
 				Service: a.Service,
 				Tried:   triedFor(a.Service, a.Raw),
 				Client:  clientFor(a.Service, a.Raw),
+				Repeats: max(a.Repeats, 1),
 			})
 		}
 		canaryBeats := beats[c.ID]
@@ -201,7 +204,7 @@ func newestAlert(ctx context.Context, database *db.DB) (Alert, bool, error) {
 	// days" hero sentence must never be answered by birdcage's own
 	// self-test traffic.
 	rows, err := database.QueryContext(ctx, `
-		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic
+		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic, repeats, last_received_at
 		FROM alerts WHERE synthetic = 0 ORDER BY id DESC LIMIT 1`)
 	if err != nil {
 		return Alert{}, false, fmt.Errorf("query: %w", err)

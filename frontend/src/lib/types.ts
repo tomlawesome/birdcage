@@ -298,6 +298,8 @@ export interface TraceHit {
   /** What this one hit said it was (#143: USERAGENT / REMOTEVERSION), or
    * "" for a service with no client field, or an absent/odd/sentinel value. */
   client: string
+  /** How many events this row stands for (#49); absent counts as 1. */
+  repeats?: number
 }
 
 /** GET /api/trace's per-canary shape (issue #35). */
