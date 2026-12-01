@@ -299,6 +299,64 @@ start and name the setting. Unset them unless you need a different period.
   and one INFO log line. A kind that fails logs an ERROR naming it and does not
   stop the others.
 
+## Keeping the alerts under a disk budget
+
+Besides the keep periods above, birdcage keeps the unprotected alerts under a
+size budget, so a flood cannot fill the disk. Once a minute it reads the
+running total of what unprotected alerts take (400 bytes a row plus the length
+of the detail line). If that is over the budget it removes alerts, least
+valuable first, until the total is at 90% of the budget. Two settings:
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `BIRDCAGE_ALERTS_MAX_BYTES` | the budget for unprotected alerts | SQLite: a quarter of the disk the database file is on, measured at start-up, at least 512 MB. Postgres: none yet, so set it. |
+| `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB |
+
+A value is whole bytes in digits, or digits followed by `MB` or `GB` with no
+space (1,024-based): `536870912`, `512MB`, `10GB`. `0` turns that budget (or
+those warnings) off. Unset or empty gives the default. Anything else makes
+birdcage refuse to start and name the setting. On Postgres, set
+`BIRDCAGE_ALERTS_MAX_BYTES`; there is no default yet. At start-up birdcage logs
+the budget in force and whether it was set, measured or the 512 MB floor (used
+too when the disk cannot be measured, with a warning).
+
+What goes, in this order, oldest first within a step; a step is used up before
+the next starts, and the run stops as soon as the total is at 90% of the budget:
+
+| Step | What goes | What is still there afterwards |
+| --- | --- | --- |
+| 1 | Self-test traffic | the self-test record itself |
+| 2 | Rows of one-off outside addresses where nothing was tried (port scans, bare connects), except each address's first row of each UTC day and rows that carry a count | first sight of every address every day; every attempt; every count |
+| 3 | The same, where something was tried | who, when and how many, for every address |
+| 4 | What steps 2 and 3 left of one-off outside addresses | sweeps, repeats, inside addresses |
+| 5 | Rows of outside addresses that swept (two canaries within 15 minutes) or repeated (one canary on three UTC days), in the same three passes | inside addresses |
+| 6 | Every other unprotected row: inside addresses, anything earlier steps passed over | protected alerts |
+
+- Nothing received in the last 24 hours is touched, and protected alerts never
+  are, whatever the step says.
+- An address that only floods (one canary, one day) is a one-off visitor. An
+  address that earns the sweep or repeat mark keeps it, even after the rows that
+  earned it are removed.
+- From step 4 the keep period is no longer being held. If every step is used up
+  and the total is still over the budget, nothing more is removed, writing
+  continues, and the state reads `over budget`.
+- A run removes in batches of 500 rows, each committed on its own, and stops
+  after 20 seconds of work; the next minute carries on from where it stopped.
+  A run that removed anything writes one `alerts.size_pruned` audit row (rows
+  removed per step, the size before and after, the budget, the last step reached
+  and whether it got to 90%). Going over budget with nothing left to remove
+  writes one `alerts.budget_exceeded` audit row and one WARN log line, repeated
+  once a day while it lasts.
+- Protected alerts are counted apart. When they reach 80% of
+  `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES`, and again at 100%, birdcage writes one
+  WARN log line and one `alerts.protected_store_warning` audit row, repeated once
+  a day while it holds. Nothing is removed.
+
+The budget counts data held, not the size of the database file. On SQLite the
+file settles at its peak: removing rows leaves free space inside the file, which
+later alerts reuse, but the file does not shrink on its own. On Postgres the
+table likewise keeps its space for reuse until it is vacuumed.
+
 ## Dashboard TLS
 
 Issue #63, owner decision: "we must never allow the GUI to run without
