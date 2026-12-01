@@ -77,10 +77,10 @@ accepted:
     review-by: "2026-12-27"
   # #204: vite stays at 8.3.8. 8.4.0 adds napi-windows-process-start-time
   # (one maintainer, first published 2026-11-13), which the owner has not
-  # approved; reviewed again by 2027-03-01.
+  # approved; reviewed again by 2027-03-01 (owner, 2026-12-01, #204 note 78338).
   - pin: "npm:vite"
     held-at: "8.3.8"
-    reason: "8.4.0 adds napi-windows-process-start-time (first published 2026-11-13, one maintainer), not approved; staying misses vite 8.4+ features and fixes; move sooner if a security fix ships only in 8.4+, 8.3 stops getting fixes, or we need an 8.4+ feature (#204)"
+    reason: "8.4.0 adds napi-windows-process-start-time (first published 2026-11-13, one maintainer), not approved; staying misses vite 8.4+ features and fixes; move sooner if a security fix ships only in 8.4+, 8.3 stops getting fixes, or we need an 8.4+ feature (owner, 2026-12-01, #204 note 78338)"
     review-by: "2027-03-01"
   # A digest bump changes held-at and ends these entries, as intended.
   - pin: "image:docker:29.6.2-cli"
