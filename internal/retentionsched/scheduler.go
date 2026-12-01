@@ -36,6 +36,8 @@ type Scheduler struct {
 	policy store.RetentionPolicy
 	now    func() time.Time
 	log    *slog.Logger
+	// recounted is set once the first Tick has recounted alert_storage.
+	recounted bool
 }
 
 // New constructs a Scheduler.
@@ -51,6 +53,10 @@ func (s *Scheduler) Tick(ctx context.Context) {
 			s.log.Error("retention run panicked", "panic", fmt.Sprint(r))
 		}
 	}()
+	if !s.recounted {
+		s.recounted = true
+		s.recount(ctx)
+	}
 	res, err := store.RunRetention(ctx, s.db, s.policy, s.now().UTC())
 	if res.Alerts > 0 || res.Mail > 0 || len(res.History) > 0 {
 		s.log.Info("retention removed expired data", "alerts", res.Alerts, "mail", res.Mail, "history", historyText(res.History))
@@ -114,5 +120,23 @@ func (s *Scheduler) Run(ctx context.Context, startupDelay, interval time.Duratio
 			s.Tick(ctx)
 			timer.Reset(interval)
 		}
+	}
+}
+
+// recount rewrites the alert_storage totals from a fresh count, once per
+// process. A change is logged as one WARN with both sets; a failure as one
+// ERROR, and the clean-up goes on.
+func (s *Scheduler) recount(ctx context.Context) {
+	before, after, err := store.RecountAlertStorage(ctx, s.db)
+	if err != nil {
+		s.log.Error("alert storage recount failed", "err", err)
+		return
+	}
+	if before != after {
+		s.log.Warn("alert storage totals were wrong and have been recounted",
+			"old_rows", before.Rows, "old_raw_bytes", before.RawBytes,
+			"old_protected_rows", before.ProtectedRows, "old_protected_raw_bytes", before.ProtectedRawBytes,
+			"new_rows", after.Rows, "new_raw_bytes", after.RawBytes,
+			"new_protected_rows", after.ProtectedRows, "new_protected_raw_bytes", after.ProtectedRawBytes)
 	}
 }

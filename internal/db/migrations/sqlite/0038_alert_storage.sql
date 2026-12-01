@@ -16,8 +16,8 @@
 -- protected and really changes one. A fold sets repeats and last_received_at
 -- only, so it writes nothing here.
 --
--- The table is filled from alerts as it stands, so a database that already
--- holds alerts is right from the first start.
+-- The table is filled from alerts as it stands, overwriting any row already
+-- there, so after the migration it equals a fresh count.
 CREATE TABLE IF NOT EXISTS alert_storage (
     id                  INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     rows                INTEGER NOT NULL DEFAULT 0 CHECK (rows >= 0),
@@ -26,13 +26,18 @@ CREATE TABLE IF NOT EXISTS alert_storage (
     protected_raw_bytes INTEGER NOT NULL DEFAULT 0 CHECK (protected_raw_bytes >= 0)
 );
 
-INSERT OR IGNORE INTO alert_storage (id, rows, raw_bytes, protected_rows, protected_raw_bytes)
+INSERT INTO alert_storage (id, rows, raw_bytes, protected_rows, protected_raw_bytes)
 SELECT 1,
        COUNT(*) FILTER (WHERE protected = 0),
        COALESCE(SUM(LENGTH(CAST(raw AS BLOB))) FILTER (WHERE protected = 0), 0),
        COUNT(*) FILTER (WHERE protected <> 0),
        COALESCE(SUM(LENGTH(CAST(raw AS BLOB))) FILTER (WHERE protected <> 0), 0)
-FROM alerts;
+FROM alerts WHERE true
+ON CONFLICT (id) DO UPDATE SET
+    rows                = excluded.rows,
+    raw_bytes           = excluded.raw_bytes,
+    protected_rows      = excluded.protected_rows,
+    protected_raw_bytes = excluded.protected_raw_bytes;
 
 CREATE TRIGGER IF NOT EXISTS alert_storage_insert
 AFTER INSERT ON alerts

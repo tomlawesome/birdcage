@@ -20,7 +20,8 @@
 -- Concurrent writers queue on the one row's lock for the length of their
 -- transaction; the statement-level form keeps that hold to one write.
 --
--- The table is filled from alerts as it stands, under a lock that keeps
+-- The table is filled from alerts as it stands (overwriting any row already
+-- there, so it equals a fresh count afterwards), under a lock that keeps
 -- writers out until the triggers exist, so no alert is missed or counted
 -- twice. CREATE OR REPLACE keeps the migration safe to run again.
 
@@ -45,7 +46,11 @@ SELECT 1,
        COUNT(*) FILTER (WHERE protected <> 0),
        COALESCE(SUM(octet_length(raw)) FILTER (WHERE protected <> 0), 0)
 FROM alerts
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (id) DO UPDATE SET
+    rows                = EXCLUDED.rows,
+    raw_bytes           = EXCLUDED.raw_bytes,
+    protected_rows      = EXCLUDED.protected_rows,
+    protected_raw_bytes = EXCLUDED.protected_raw_bytes;
 
 CREATE OR REPLACE FUNCTION alert_storage_after_insert() RETURNS TRIGGER AS $$
 BEGIN
