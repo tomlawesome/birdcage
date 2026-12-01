@@ -1,0 +1,1437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Birdcage · round 26 · AX · the states left out</title>
+<style>
+  :root {
+    --void: #06080e; --raised: #0f1422;
+    --hair: rgba(160,185,230,.13); --hair-2: rgba(160,185,230,.26);
+    --ink: #e9eefb; --ink-2: #97a4c4; --ink-3: #55628a; --accent: #9db8e8;
+    --lan: #3987e5; --srv: #199e70; --iot: #c98500; --guest: #d76a9e;
+    --ok: #37b364; --alarm: #ff5470; --now: #e8b05a;
+    --sweep: #ff5470; --repeat: #ff9e64; --inside: #f072c8; --touch: #b8c56a;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--void); color: var(--ink); font: 13.5px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  .scene { position: relative; width: 1600px; height: 1000px; margin: 0 auto 40px; overflow: hidden;
+    background: radial-gradient(1100px 600px at 75% -15%, rgba(80,115,205,.07), transparent 60%), var(--void); border-bottom: 1px solid var(--hair-2); }
+  .page { position: absolute; inset: 0; }
+  .tag { position: absolute; left: 50%; transform: translateX(-50%); bottom: 0; white-space: nowrap; font: 9.5px var(--mono); letter-spacing: .12em; color: var(--ink-3); z-index: 9; }
+  .wordmark { position: absolute; top: 18px; left: 24px; font-weight: 800; font-size: 15px; letter-spacing: .04em; }
+  .wordmark em { font-style: normal; color: var(--accent); }
+  .tabs { position: absolute; top: 21px; left: 150px; display: flex; gap: 20px; font: 12px var(--sans); color: var(--ink-3); }
+  .tabs .on { color: var(--ink); position: relative; }
+  .tabs .on::after { content: ''; position: absolute; left: 0; right: 0; bottom: -4px; height: 1px; background: var(--accent); }
+  .tabs .crumb { color: var(--ink-3); } .tabs .crumb b { color: var(--iot); font: 700 12px var(--mono); }
+  .status { position: absolute; top: 20px; right: 40px; display: flex; gap: 16px; align-items: center; font: 11px var(--mono); color: var(--ink-2); }
+  .status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 5px; vertical-align: 1px; }
+  .status .dot.off { background: none; border: 1.5px solid var(--ink-2); animation: none; }
+  .status .flag { color: var(--alarm); } .status .flag b { color: var(--void); background: var(--alarm); border-radius: 9px; padding: 0 7px; font-weight: 700; font-size: 10.5px; }
+  .status .mute { color: var(--ink); font-weight: 700; }
+  .status .who { color: var(--ink-3); border: 1px solid var(--hair-2); border-radius: 999px; padding: 2px 10px; }
+  .ranges { display: flex; gap: 4px; margin-right: 8px; } .ranges span { font: 11px var(--mono); color: var(--ink-3); padding: 2px 9px; border-radius: 4px; }
+  .ranges .on { color: var(--ink); background: var(--raised); border: 1px solid var(--hair-2); }
+  .deck { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 30px; align-items: center; }
+  .deck span { writing-mode: sideways-lr; color: var(--ink-3); font: 500 9.5px var(--mono); letter-spacing: .22em; }
+  .deck .on { color: var(--ink); font-size: 12px; letter-spacing: .26em; }
+  .deck .k-lan { color: var(--lan); } .deck .k-srv { color: var(--srv); } .deck .k-iot { color: var(--iot); } .deck .k-guest { color: var(--guest); }
+  .deck .k-lan, .deck .k-srv, .deck .k-iot, .deck .k-guest { opacity: .55; }
+  .ibtn { position: absolute; left: 14px; bottom: 12px; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--hair-2); color: var(--ink-3); font: italic 600 11px Georgia, serif; text-align: center; line-height: 16px; }
+
+  .score { position: absolute; inset: 0; pointer-events: none; }
+  .ax { font: 600 9.5px var(--mono); letter-spacing: .12em; fill: var(--ink-3); text-transform: uppercase; }
+  .ax.now { fill: var(--now); letter-spacing: .06em; }
+  .axs { font: 9px var(--sans); fill: var(--ink-3); text-anchor: middle; opacity: .8; }
+  .axt { stroke: var(--hair-2); }
+  .brink { stroke: var(--now); stroke-width: 1.6; }
+  .bandlab { font: 600 9.5px var(--mono); }
+  .bl { font: 10.5px var(--mono); fill: var(--ink); } .bl.dim { fill: var(--ink-3); font-size: 9.5px; }
+  .bl.it { font: italic 11px var(--sans); fill: var(--ink-3); }
+
+  .grp { position: absolute; left: 54px; font: 600 9.5px var(--mono); letter-spacing: .16em; color: var(--ink-3); text-transform: uppercase; }
+  .grp b { color: var(--ink-2); font-weight: 600; } .grp .r { color: var(--alarm); } .grp .c { color: var(--iot); }
+  .hero { position: absolute; left: 54px; font: 500 26px/1.2 var(--sans); color: var(--ink); letter-spacing: -.01em; }
+  .hero b { font-weight: 700; } .hero .ok { color: var(--ok); } .hero .r { color: var(--alarm); } .hero .c { color: var(--iot); }
+  .sub { position: absolute; left: 54px; width: 900px; font: 13px/1.55 var(--sans); color: var(--ink-2); }
+  .sub b { color: var(--ink); font-weight: 600; } .sub .ip, .ip { font: 12.5px var(--mono); color: var(--ink); }
+  .quiet-line { position: absolute; left: 54px; font: italic 13px/1.5 var(--sans); color: var(--ink-3); }
+  .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pill { font: 600 11px var(--sans); color: var(--accent); border: 1px solid var(--hair-2); border-radius: 999px; padding: 3px 12px; white-space: nowrap; }
+  .pill.quiet { color: var(--ink-3); } .pill.open { color: var(--ink); background: var(--raised); }
+  code, .cmd { font: 12px var(--mono); color: var(--ink); }
+
+  /* the canary tiles (round 6 M) */
+  .tiles { position: absolute; left: 54px; right: 80px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .tile { --c: var(--ink-2); position: relative; padding: 14px 16px 12px; background: var(--raised); border: 1px solid var(--c); border-radius: 8px; }
+  .tile.silent { border-color: var(--ink-3); border-style: dashed; background: transparent; }
+  .tile .n { font: 700 12.5px var(--mono); color: var(--c); }
+  .tile .n small { font-weight: 500; color: var(--ink-3); margin-left: 8px; }
+  .tile .st { margin-top: 6px; padding-right: 96px; font: 11px var(--mono); color: var(--ink-2); }
+  .tile .st .ok { color: var(--ok); } .tile .st .al { color: var(--alarm); font-weight: 700; } .tile .st .rp { color: var(--repeat); font-weight: 700; }
+  .tile .pt { margin-top: 8px; font: 10px var(--mono); color: var(--ink-3); }
+  .tile .big { position: absolute; right: 16px; top: 12px; font: 600 20px var(--sans); color: var(--ink); letter-spacing: -.02em; }
+  .tile .big small { display: block; font: 9px var(--mono); color: var(--ink-3); letter-spacing: .12em; text-transform: uppercase; text-align: right; font-weight: 600; }
+  .tile.k-lan { --c: var(--lan); } .tile.k-srv { --c: var(--srv); } .tile.k-iot { --c: var(--iot); } .tile.k-guest { --c: var(--guest); }
+
+  /* the state history (#56, as built) */
+  .hist { position: absolute; left: 54px; right: 80px; }
+  .hist .hrow { display: grid; grid-template-columns: 110px 1fr 220px; column-gap: 14px; align-items: center; height: 22px; }
+  .hist .who { font: 600 10.5px var(--mono); } .hist .bar { position: relative; height: 6px; border-radius: 3px; background: var(--hair); overflow: hidden; }
+  .hist .sp { position: absolute; top: 0; bottom: 0; background: var(--ok); opacity: .45; } .hist .sp.sw { background: var(--sweep); opacity: .9; } .hist .sp.off { background: var(--ink-3); opacity: .9; }
+  .hist .sum { font: 10.5px var(--mono); color: var(--ink-3); }
+
+  /* the events (round 6) */
+  .row { position: absolute; left: 40px; right: 80px; height: 70px; display: grid; grid-template-columns: 92px 132px 1fr auto; column-gap: 16px; align-items: center; padding-left: 14px; border-bottom: 1px solid var(--hair); }
+  .row::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--k); }
+  .row.k-sw { --k: var(--sweep); } .row.k-rp { --k: var(--repeat); } .row.k-in { --k: var(--inside); } .row.k-tc { --k: var(--touch); } .row.k-off { --k: var(--ink-2); }
+  .row .t { font: 11px var(--mono); color: var(--ink); } .row .t small { display: block; font: 10px var(--mono); color: var(--ink-3); }
+  .row .kind { font: 700 11px var(--mono); letter-spacing: .06em; color: var(--k); white-space: nowrap; }
+  .row .kind small { display: block; font: 10px var(--mono); color: var(--ink-3); letter-spacing: 0; margin-top: 3px; font-weight: 500; }
+  .row .who { font: 12.5px var(--sans); color: var(--ink-2); line-height: 1.45; }
+  .row .who .ip { font: 12.5px var(--mono); color: var(--ink); } .row .who b { color: var(--ink); font-weight: 600; }
+  .row .who i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin: 0 1px 0 3px; vertical-align: 0; }
+  /* raw lines: the row opens in place, one mono line per hit (#168 call 4) */
+  .raw { position: absolute; left: 54px; right: 80px; padding: 10px 0 10px 146px; border-bottom: 1px solid var(--hair); font: 11px/1.7 var(--mono); color: var(--ink-2); }
+  .raw .l { display: grid; grid-template-columns: 92px 110px 90px 1fr; column-gap: 16px; } .raw .l b { color: var(--ink); font-weight: 600; } .raw .l .g { color: var(--ink-3); }
+  .raw .l .c-lan { color: var(--lan); } .raw .l .c-srv { color: var(--srv); } .raw .l .c-iot { color: var(--iot); } .raw .l .c-guest { color: var(--guest); }
+  .raw .more { color: var(--ink-3); font-style: italic; font-family: var(--sans); margin-top: 4px; }
+
+  .legend { position: absolute; left: 54px; right: 80px; font: 11px var(--sans); color: var(--ink-3); display: flex; gap: 22px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: -1px; margin-right: 5px; }
+  .legend .ln { display: inline-block; width: 22px; height: 0; border-top: 1.5px solid var(--lan); vertical-align: 3px; margin-right: 6px; opacity: .7; }
+  .legend .gap { display: inline-block; width: 22px; height: 0; border-top: 1.5px dashed var(--ink-3); vertical-align: 3px; margin-right: 6px; }
+  .legend .tick { display: inline-block; width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--ink-3); vertical-align: -1px; margin-right: 6px; }
+  .legend .nw { color: var(--now); }
+  .foot { position: absolute; left: 0; right: 40px; bottom: 14px; display: flex; justify-content: center; gap: 60px; font: 12.5px var(--sans); color: var(--ink-2); }
+  .foot b { color: var(--ink); font-weight: 600; } .foot .r { color: var(--alarm); } .foot .ok { color: var(--ok); font-weight: 600; }
+
+  /* the canary page's lower half (round 7 O) */
+  .col { position: absolute; }
+  .col h3 { margin: 0 0 10px; font: 600 9.5px var(--mono); letter-spacing: .16em; color: var(--ink-3); text-transform: uppercase; }
+  .col h3 b { color: var(--ink-2); font-weight: 600; } .col h3 .ok { color: var(--ok); } .col h3 .r { color: var(--ink); }
+  .facts { display: grid; grid-template-columns: 110px 1fr; row-gap: 6px; column-gap: 12px; font: 11.5px var(--mono); color: var(--ink); }
+  .facts span:nth-child(odd) { color: var(--ink-3); } .facts .c { color: var(--iot); } .facts .ok { color: var(--ok); } .facts .host { color: var(--ink-3); font-size: 10.5px; }
+  .strip { display: flex; gap: 12px; }
+  .svc { --b: var(--ok); width: 176px; padding: 10px 12px 9px; border: 1px solid var(--b); border-radius: 8px; background: var(--raised); }
+  .svc .n { font: 700 12px var(--mono); color: var(--ink); } .svc .n small { color: var(--ink-3); font-weight: 500; margin-left: 6px; }
+  .svc .r { margin-top: 4px; font: 11px var(--mono); color: var(--b); }
+  .svc .g { margin-top: 6px; font: 600 9px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); }
+  .svc.no { --b: var(--ink); background: transparent; } .svc.no .r { font-weight: 700; }
+  .svc.un { --b: var(--ink-3); border-style: dashed; background: transparent; } .svc.un .r { color: var(--ink-3); }
+  .strip-note { margin-top: 10px; font: italic 12px/1.5 var(--sans); color: var(--ink-3); }
+  .thread { position: relative; padding-left: 26px; }
+  .thread::before { content: ''; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 0; border-left: 1px solid var(--hair-2); }
+  .thread .ev { position: relative; margin: 0 0 9px; font: 12.5px/1.45 var(--sans); color: var(--ink-2); }
+  .thread .ev::before { content: ''; position: absolute; left: -24px; top: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--void); border: 1.4px solid var(--ink-3); }
+  .thread .ev.ok::before { border-color: var(--ok); background: var(--ok); }
+  .thread .ev.fault::before { border-color: var(--ink); background: var(--ink); }
+  .thread .ev.live::before { border-color: var(--ink); background: var(--void); border-width: 2px; }
+  .thread .ev .t { font: 11px var(--mono); color: var(--ink-3); display: inline-block; width: 120px; }
+  .thread .ev .a { font: 600 11px var(--mono); color: var(--ink-2); display: inline-block; width: 86px; }
+  .thread .ev b { color: var(--ink); font-weight: 600; } .thread .ev .dur { color: var(--ink-3); font: 11px var(--mono); }
+  .thread .more { color: var(--ink-3); font-style: italic; font-size: 12px; }
+
+  /* the empty install (#168 call 2) */
+  .steps { position: absolute; left: 54px; width: 980px; display: grid; grid-template-columns: 26px 1fr; row-gap: 14px; column-gap: 12px; font: 13px/1.5 var(--sans); color: var(--ink-2); }
+  .steps .k { font: 600 11px var(--mono); color: var(--ink-3); letter-spacing: .1em; padding-top: 3px; }
+  .steps b { color: var(--ink); font-weight: 600; }
+  .steps code { display: inline-block; margin-top: 3px; padding: 3px 9px; border: 1px solid var(--hair-2); border-radius: 5px; background: var(--raised); }
+  .steps .why { display: block; font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+  .emptyline { position: absolute; left: 54px; font: italic 13px/1.5 var(--sans); color: var(--ink-3); }
+
+  /* the small window (#168 call 1) */
+  .scene.win { width: 1280px; height: 800px; }
+  .scene.win .zoom { position: absolute; left: 0; top: 0; width: 1600px; height: 1000px; transform: scale(.8); transform-origin: 0 0; }
+  .scene.win .tag { bottom: auto; top: 0; }
+  .winlab { position: absolute; left: 44px; bottom: 8px; font: 9.5px var(--mono); letter-spacing: .12em; color: var(--ink-3); z-index: 9; }
+  .scene.flow { width: 1280px; height: auto; min-height: 800px; padding: 0 0 48px; }
+  .flow .fold { position: absolute; left: 0; right: 0; top: 800px; height: 0; border-top: 1px dashed var(--hair-2); z-index: 30; }
+  .flow .fold span { position: absolute; left: 16px; bottom: 6px; writing-mode: sideways-lr; font: 9.5px var(--mono); letter-spacing: .12em; color: var(--ink-3); white-space: nowrap; }
+  .flow .main { padding: 70px 80px 0 54px; }
+  .flow .grp, .flow .hero, .flow .sub, .flow .tiles, .flow .hist, .flow .row, .flow .raw, .flow .legend, .flow .foot, .flow .quiet-line, .flow .col { position: static; }
+  .flow .hero { margin-top: 10px; } .flow .sub { margin-top: 8px; width: auto; max-width: 900px; }
+  .flow svg.band { display: block; width: 100%; height: auto; margin-top: 6px; }
+  .flow .tiles { grid-template-columns: repeat(2, 1fr); margin-top: 14px; }
+  .flow .hist { margin-top: 26px; } .flow .hist .grp, .flow .ev-h { margin-bottom: 8px; }
+  .flow .ev-h { margin-top: 26px; } .flow .quiet-line { margin-top: 6px; }
+  .flow .row { height: 70px; margin-left: -14px; } .flow .raw { padding-left: 132px; }
+  .flow .legend { margin-top: 26px; } .flow .foot { margin-top: 22px; justify-content: center; }
+  .flow .deck { top: 400px; }
+  .flow .two { display: grid; grid-template-columns: 1fr 380px; column-gap: 40px; margin-top: 30px; align-items: start; }
+  .flow .strip { flex-wrap: wrap; } .flow .col h3 { margin-top: 0; }
+
+  /* the about sheet (#168 call 4, the i button) */
+  .dim { position: absolute; inset: 0; background: rgba(6,8,14,.72); z-index: 20; }
+  .sheet { position: absolute; left: 54px; bottom: 110px; width: 640px; padding: 22px 26px 20px; background: var(--raised); border: 1px solid var(--hair-2); border-radius: 10px; z-index: 21; font: 13px/1.55 var(--sans); color: var(--ink-2); }
+  .sheet h2 { margin: 0 0 2px; font: 800 15px var(--sans); color: var(--ink); letter-spacing: .04em; } .sheet h2 em { font-style: normal; color: var(--accent); }
+  .sheet .v { font: 11px var(--mono); color: var(--ink-3); margin-bottom: 14px; }
+  .sheet h3 { margin: 14px 0 4px; font: 600 9.5px var(--mono); letter-spacing: .16em; color: var(--ink-3); text-transform: uppercase; }
+  .sheet p { margin: 0 0 6px; } .sheet b { color: var(--ink); font-weight: 600; } .sheet code { font-size: 11.5px; }
+  .sheet .x { position: absolute; right: 14px; top: 12px; font: 11px var(--mono); color: var(--ink-3); }
+
+  @media (prefers-reduced-motion: no-preference) { .status .dot { animation: pulse 1.8s ease-in-out infinite; } .status .dot.off { animation: none; } @keyframes pulse { 50% { opacity: .4; } } }
+
+  /* round 20's reflowed scene, carried */
+  .scene.flow { width: 1600px; min-height: 1000px; height: auto; }
+  .flow .fold { top: 1000px; }
+  /* mock-up furniture only: the fold's label lies along the line at the right, clear of the amber mark at the column's edge */
+  .flow .fold span { left: auto; right: 64px; bottom: 5px; writing-mode: horizontal-tb; }
+  .flow .row { position: relative; } .flow .main { padding: 70px 80px 48px 54px; }
+  .flow .deck { top: 50%; }
+  .deck .pg { margin-top: 14px; }
+  .status .vl { color: var(--ink); text-decoration: underline dotted var(--accent); text-underline-offset: 3px; }
+  button.ibtn { background: none; padding: 0; cursor: pointer; }
+  h2.tag { margin: 0; font-weight: 400; z-index: 25; }
+  .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* round 25: the name chip is a button; its menu is the built one (sign-in-screens.md, owner 28a) */
+  .status .who-box { position: relative; }
+  .status button.who { background: none; font: inherit; cursor: pointer; }
+  .status button.who[aria-expanded="true"] { color: var(--ink); border-color: var(--accent); }
+  .status .menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 10; min-width: 100%; background: var(--raised);
+    border: 1px solid var(--hair-2); border-radius: 6px; padding: 4px; white-space: nowrap; }
+  .status .menu button { display: block; width: 100%; text-align: left; background: none; border: none; border-radius: 4px; padding: 4px 8px; color: var(--ink-2); font: inherit; cursor: pointer; }
+  .status .menu button:hover, .status .menu button.f { color: var(--ink); background: var(--hair-2); }
+  .status .menu hr { border: 0; border-top: 1px solid var(--hair-2); margin: 4px 2px; }
+
+  /* words and verbs */
+  .tg { display: inline-block; font: 10.5px/1.5 var(--mono); color: var(--ink-2); border: 1px solid var(--hair-2); border-radius: 999px; padding: 0 8px; margin-right: 6px; white-space: nowrap; }
+  .tg.a { color: var(--ink); }
+  .lk { background: none; border: 0; padding: 0; font: 12.5px var(--sans); color: var(--ink-2); text-decoration: underline; text-decoration-color: rgba(157,184,232,.45);
+    text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
+  .lk:hover { color: var(--ink); }
+  .lk.add { color: var(--accent); text-decoration: none; }
+  .dt { color: var(--ink-3); margin: 0 7px; }
+  .said { font: italic 12.5px var(--sans); color: var(--ink-2); }
+  .lbl { font: 600 9.5px var(--mono); letter-spacing: .16em; color: var(--ink-2); text-transform: uppercase; }
+
+  /* the door's form kit, in the dashboard: labels over underlined inputs, one outlined pill */
+  .fields { display: flex; gap: 34px; align-items: flex-end; flex-wrap: wrap; }
+  .fld { display: flex; flex-direction: column; gap: 3px; width: 236px; }
+  .fld .lb { font: 11.5px var(--sans); color: var(--ink-2); }
+  .fld input, input.days { background: transparent; border: 0; border-bottom: 1px solid var(--hair-2); border-radius: 0; color: var(--ink); padding: 6px 2px; font: 13.5px var(--sans); }
+  .fld input::placeholder { color: var(--ink-2); opacity: .55; }
+  .fld input.m { font: 14px var(--mono); letter-spacing: .2em; }
+  .fld input.foc, input.days.foc { border-bottom-color: var(--accent); }
+  .seg { border: 0; padding: 0; margin: 0; min-width: 0; }
+  .seg .opts { display: flex; gap: 6px; align-items: baseline; padding: 6px 0 5px; font: 12.5px var(--mono); color: var(--ink-2); }
+  .seg label { cursor: pointer; padding: 0 2px 2px; }
+  .seg label.on { color: var(--ink); border-bottom: 1px solid var(--accent); }
+  .seg .bar { color: var(--ink-3); }
+  .note { margin: 12px 0 0; font: 12px/1.55 var(--sans); color: var(--ink-2); max-width: 660px; }
+  .refuse { margin: 12px 0 0; font: 13px/1.5 var(--sans); color: var(--ink); }
+  .do { display: flex; gap: 22px; align-items: center; margin-top: 16px; }
+  .go { background: transparent; border: 1px solid var(--hair-2); color: var(--accent); font: 600 12.5px var(--sans); letter-spacing: .03em; border-radius: 999px; padding: 5px 22px; cursor: pointer; white-space: nowrap; }
+  .go:hover { border-color: var(--accent); }
+  .ghost { background: transparent; border: 1px solid var(--hair-2); border-radius: 5px; color: var(--ink-2); font: 11.5px var(--sans); padding: 4px 12px; cursor: pointer; }
+  .lead { margin: 0 0 12px; font: 13.5px var(--sans); color: var(--ink); }
+  .val { font: 13px var(--mono); color: var(--ink); background: rgba(6,8,14,.6); border: 1px solid var(--hair-2); border-radius: 5px; padding: 4px 10px; letter-spacing: .02em; }
+  .codes { display: grid; grid-template-columns: repeat(2, max-content); gap: 7px 40px; padding: 14px 24px; border: 1px solid var(--hair-2); border-radius: 6px;
+    background: rgba(6,8,14,.6); font: 13px var(--mono); color: var(--ink); letter-spacing: .04em; width: max-content; }
+  .qrw { display: flex; gap: 24px; align-items: center; margin: 4px 0 16px; }
+  .qr { width: 132px; height: 132px; background: #fff; border-radius: 6px; padding: 8px; flex: none; }
+  .qr svg { display: block; width: 100%; height: 100%; }
+  .cap { font: 600 9.5px var(--mono); letter-spacing: .14em; color: var(--ink-2); text-transform: uppercase; }
+  .secret { display: block; margin-top: 4px; font: 14px var(--mono); color: var(--ink); letter-spacing: .08em; }
+  .onecode { font: 22px var(--mono); color: var(--ink); letter-spacing: .1em; }
+
+  /* the one thing being changed right now: the amber mark, nothing else is amber */
+  .arm { position: relative; }
+  .arm::before { content: ''; position: absolute; left: -14px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--now); }
+
+  /* focus and motion */
+  .lk:focus-visible, .go:focus-visible, .ghost:focus-visible, .status button:focus-visible, .seg label:focus-within, .sheet .x:focus-visible, .li:focus-visible {
+    outline: 1px solid var(--accent); outline-offset: 3px; }
+  .fld input:focus-visible, input.days:focus-visible { outline: none; border-bottom-color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+  /* the sheets (AX): the About dialog's sheet, centred */
+  .sheet.acct { left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%); width: 520px; padding: 24px 30px 24px; }
+  .sheet.acct h2 { margin: 0 0 14px; font: 600 17px var(--sans); letter-spacing: 0; color: var(--ink); }
+  .sheet.acct .x { background: none; border: 0; padding: 0; cursor: pointer; }
+  .sheet.acct .fld { width: 300px; margin-bottom: 14px; }
+  .sheet.acct .do { justify-content: flex-end; margin-top: 22px; }
+  .sheet.acct .note { margin-top: 4px; }
+  .sheet.acct .refuse { margin: 0 0 14px; }
+  .sheet.acct .lead { margin: 0 0 14px; }
+  .sheet.acct .do.start, .do.start { justify-content: flex-start; margin-top: 14px; }
+  .sheet .pk { display: grid; grid-template-columns: 1fr auto; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--hair); }
+  .sheet .pk .nm { font: 13px var(--sans); color: var(--ink); } .sheet .pk .fx { display: block; font: 11px var(--mono); color: var(--ink-2); margin-top: 2px; }
+  .sheet .sfoot { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--hair-2); display: flex; justify-content: space-between; font: 12.5px var(--sans); color: var(--ink-2); }
+  .sheet .sfoot b { color: var(--ink); font-weight: 600; }
+
+  /* AX: the settings page, one column */
+  .set { max-width: 1140px; margin-top: 18px; }
+  .sec { margin-top: 30px; }
+  .sec-h { display: flex; align-items: baseline; gap: 16px; padding-bottom: 8px; border-bottom: 1px solid var(--hair-2); }
+  .sec-h .hint { font: italic 12.5px var(--sans); color: var(--ink-2); }
+  .pr { display: grid; grid-template-columns: 120px 260px 1fr auto; column-gap: 18px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--hair); }
+  .pr .nm { font: 500 13px var(--mono); color: var(--ink); }
+  .pr .fx { font: 12.5px var(--sans); color: var(--ink-2); }
+  .pr .vb { display: flex; align-items: baseline; justify-content: flex-end; }
+  .inl { padding: 4px 0 18px 138px; border-bottom: 1px solid var(--hair); }
+  .inl .do { margin-top: 18px; }
+  .addrow { padding: 12px 0 2px; }
+  .kl { display: grid; grid-template-columns: 1fr auto; column-gap: 18px; align-items: baseline; padding: 12px 0; border-bottom: 1px solid var(--hair); }
+  .kl .s { font: 14px var(--sans); color: var(--ink); } .kl .s b { font-weight: 650; }
+  .kl .sm { grid-column: 1; margin-top: 3px; font: 12px/1.5 var(--sans); color: var(--ink-2); } .kl .sm code { font-size: 11.5px; }
+  input.days { width: 56px; text-align: center; font: 15px var(--mono); padding: 2px; margin: 0 4px; }
+  .kl .opt { margin-left: 18px; }
+  .kfoot { margin-top: 12px; font: 12px var(--sans); color: var(--ink-2); }
+
+  /* AY: the Visitors page's list and dossier */
+  .two25 { display: grid; grid-template-columns: 330px 1fr; column-gap: 60px; margin-top: 26px; align-items: start; }
+  .list25 .lh { padding: 18px 0 7px; border-bottom: 1px solid var(--hair-2); }
+  .list25 .lh:first-child { padding-top: 0; }
+  .list25 .li { position: relative; display: grid; grid-template-columns: 1fr auto; row-gap: 1px; align-items: baseline; padding: 8px 34px 8px 14px; margin-left: -14px; border-bottom: 1px solid var(--hair); }
+  .list25 .li.sel { background: var(--raised); border-radius: 0 8px 8px 0; border-bottom-color: transparent; }
+  .list25 .li.sel::after { content: '▸'; position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--accent); font: 12px var(--mono); }
+  .li .nm { font: 12.5px var(--mono); color: var(--ink); } .li .tg { margin: 0; }
+  .li .mt { grid-column: 1 / 3; font: 10.5px var(--mono); color: var(--ink-2); }
+  .li.add .nm { font: 12.5px var(--sans); color: var(--accent); }
+  .list25 .lfoot { margin-top: 14px; font: italic 12px/1.5 var(--sans); color: var(--ink-2); }
+  .dos { max-width: 900px; }
+  .dos h3.hd { margin: 0; font: 500 24px var(--mono); color: var(--ink); letter-spacing: -.01em; }
+  .dos h3.hd .tg { font-size: 11px; vertical-align: 5px; margin-left: 14px; }
+  .dos .say { margin-top: 8px; font: 14px/1.55 var(--sans); color: var(--ink); }
+  .dos .gh { margin-top: 24px; padding-bottom: 7px; border-bottom: 1px solid var(--hair-2); }
+  .dos .ln { display: flex; gap: 14px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--hair); font: 13px/1.5 var(--sans); color: var(--ink-2); }
+  .dos .ln .nm { font: 13px var(--mono); color: var(--ink); min-width: 104px; }
+  .dos .ln .s { color: var(--ink); } .dos .ln .s b { font-weight: 650; }
+  .dos .ln .vb { margin-left: auto; display: flex; align-items: baseline; }
+  .dos .ln .sm { display: block; font: 12px/1.5 var(--sans); color: var(--ink-2); margin-top: 2px; }
+  .dos .verbs { margin-top: 16px; display: flex; align-items: baseline; }
+  .dos .form { padding: 16px 0 18px; border-bottom: 1px solid var(--hair); }
+  .dos .form.top { margin-top: 18px; border-top: 1px solid var(--hair); }
+  .dos .facts25 { margin-top: 14px; }
+  .dos .facts25 p { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--hair); font: 13px/1.5 var(--sans); color: var(--ink-2); }
+  .dim-out { opacity: .32; }
+
+  /* the shared scene: the repeat line (#49 slice 2) */
+  .pill.cnt { color: var(--ink-2); font-family: var(--mono); font-weight: 500; }
+  .raw .fold25 { padding: 3px 0 2px 24px; font: italic 12px/1.6 var(--sans); color: var(--ink-2); }
+  .raw .fold25::before { content: '⋯'; font-style: normal; color: var(--ink-3); margin-right: 10px; }
+  .cap25 { margin-top: 40px; }
+
+  /* round 26: an inline row inside a sheet; .arm draws the amber mark 14 px left of the row, inside the sheet's 30 px padding */
+  .sheet .inl-s { padding: 14px 0 4px; border-bottom: 1px solid var(--hair); }
+  .sheet .inl-s .fld { width: 300px; }
+  .sheet .inl-s .do { margin-top: 16px; margin-bottom: 14px; }
+  .sheet .inl-s .lead { margin: 0 0 14px; }
+  .sheet .inl-s .note { margin: 0; }
+  .sheet .pk.arm::before { top: 8px; bottom: 8px; }
+</style>
+</head>
+<body>
+
+<section class="scene flow" id="auth-start" aria-labelledby="auth-start-c">
+  <div class="wordmark">BIRD<em>CAGE</em></div>
+  <div class="status"><div class="ranges"><span>15 m</span><span>1 h</span><span>24 h</span><span class=on>14 d</span><span>90 d</span></div><span><span class="dot"></span>LIVE · 4 canaries</span><span class="flag">⚑ <b>1</b></span><span class="vl">4 visitors</span><span class="who-box"><button class="who" aria-haspopup="menu" aria-expanded="false">avery (admin)</button></span></div>
+  <nav class="deck" aria-label="Pages"><span class=on>THE CAGE</span><span class="k-lan">canary-lan</span><span class="k-srv">canary-srv</span><span class="k-iot">canary-iot</span><span class="k-guest">canary-guest</span><span class="pg">VISITORS</span><span class="pg">SETTINGS</span></nav>
+  <div class="main">
+  <div class="grp">the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today</div>
+  <div class="hero"><b class="r">One address is walking the cage.</b></div>
+  <div class="sub"><span class="ip">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div>
+<svg class="band" viewBox="0 24 1600 364" aria-hidden="true"><line x1="190" y1="290" x2="1520" y2="290" stroke="var(--lan)" stroke-width="1.2" opacity=".6"/>
+<rect x="1514.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1484.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1454.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1424.1" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1393.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1363.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1333.4" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1303.2" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1272.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1242.7" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1212.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1182.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1152.0" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1121.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1091.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="293" class="bandlab" fill="var(--lan)" text-anchor="end">canary-lan</text>
+<line x1="190" y1="302" x2="1520" y2="302" stroke="var(--srv)" stroke-width="1.2" opacity=".6"/>
+<rect x="1498.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1468.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1438.2" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1408.0" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1377.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1347.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1317.3" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1287.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1256.8" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1226.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1196.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1166.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1135.9" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1105.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1075.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="305" class="bandlab" fill="var(--srv)" text-anchor="end">canary-srv</text>
+<line x1="190" y1="314" x2="1520" y2="314" stroke="var(--iot)" stroke-width="1.2" opacity=".6"/>
+<rect x="1508.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1478.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1447.8" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1417.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1387.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1357.1" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1326.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1296.6" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1266.4" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1236.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1205.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1175.7" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1145.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1115.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1085.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="317" class="bandlab" fill="var(--iot)" text-anchor="end">canary-iot</text>
+<line x1="190" y1="326" x2="1520" y2="326" stroke="var(--guest)" stroke-width="1.2" opacity=".6"/>
+<rect x="1517.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1487.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1457.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1427.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1396.9" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1366.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1336.4" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1306.2" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1276.0" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1245.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1215.5" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1185.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1155.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1124.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1094.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="329" class="bandlab" fill="var(--guest)" text-anchor="end">canary-guest</text>
+<path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="var(--touch)" fill-opacity=".14" stroke="none"/><path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="none" stroke="var(--touch)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="474.1" y="252" class="bl" text-anchor="middle"><tspan fill="var(--touch)">✱ </tspan>anonymous ftp, once</text><text x="474.1" y="264" class="bl dim" text-anchor="middle">192.0.2.88 → canary-srv :21 · yesterday 03:18</text>
+<path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="820.2" y="264" class="bl" text-anchor="start"><tspan fill="var(--repeat)">✱ </tspan>37 knocks tonight, every 20 min · six nights</text><text x="820.2" y="276" class="bl dim" text-anchor="start">198.51.100.7 → canary-iot :445</text>
+<path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="var(--inside)" fill-opacity=".14" stroke="none"/><path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="none" stroke="var(--inside)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="769.7" y="210" class="bl" text-anchor="middle"><tspan fill="var(--inside)">✱ </tspan>/ then /admin</text><text x="769.7" y="222" class="bl dim" text-anchor="middle">192.0.2.23 → canary-lan :80 · 19:11</text>
+<path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1219.2" y="210" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / root · session libssh2</text><text x="1219.2" y="222" class="bl dim" text-anchor="end">203.0.113.42 → canary-lan · 21:55</text>
+<path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1247.0" y="162" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>mysql root / (empty) · root / password</text><text x="1247.0" y="174" class="bl dim" text-anchor="end">203.0.113.42 → canary-srv · 21:56</text>
+<path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1380.6" y="114" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / toor</text><text x="1380.6" y="126" class="bl dim" text-anchor="end">203.0.113.42 → canary-iot · 22:01</text>
+<path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1436.6" y="66" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / 123456 · admin / admin</text><text x="1436.6" y="78" class="bl dim" text-anchor="end">203.0.113.42 → canary-guest · 22:04</text>
+<path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<line x1="1520" y1="44" x2="1520" y2="366" class="brink"/>
+<text x="190.0" y="368" class="ax">14 d</text><line x1="190.0" y1="352" x2="190.0" y2="358" class="axt"/>
+<text x="492.3" y="368" class="ax">24 h</text><line x1="492.3" y1="352" x2="492.3" y2="358" class="axt"/>
+<text x="794.5" y="368" class="ax">1 h</text><line x1="794.5" y1="352" x2="794.5" y2="358" class="axt"/>
+<text x="1066.6" y="368" class="ax">15 m</text><line x1="1066.6" y1="352" x2="1066.6" y2="358" class="axt"/>
+<text x="1520" y="368" class="ax now" text-anchor="end">NOW · 22:04:31</text>
+<line x1="517.6" y1="354" x2="517.6" y2="358" class="axt" opacity=".6"/>
+<line x1="470.9" y1="354" x2="470.9" y2="358" class="axt" opacity=".6"/>
+<line x1="447.6" y1="354" x2="447.6" y2="358" class="axt" opacity=".6"/>
+<line x1="424.4" y1="354" x2="424.4" y2="358" class="axt" opacity=".6"/>
+<line x1="401.1" y1="354" x2="401.1" y2="358" class="axt" opacity=".6"/>
+<text x="401.1" y="384" class="axs">tue 8 sep</text>
+<line x1="377.9" y1="354" x2="377.9" y2="358" class="axt" opacity=".6"/>
+<line x1="354.6" y1="354" x2="354.6" y2="358" class="axt" opacity=".6"/>
+<line x1="331.4" y1="354" x2="331.4" y2="358" class="axt" opacity=".6"/>
+<line x1="308.1" y1="354" x2="308.1" y2="358" class="axt" opacity=".6"/>
+<text x="308.1" y="384" class="axs">fri 4 sep</text>
+<line x1="284.9" y1="354" x2="284.9" y2="358" class="axt" opacity=".6"/>
+<line x1="261.6" y1="354" x2="261.6" y2="358" class="axt" opacity=".6"/>
+<line x1="238.4" y1="354" x2="238.4" y2="358" class="axt" opacity=".6"/>
+<line x1="215.1" y1="354" x2="215.1" y2="358" class="axt" opacity=".6"/>
+<text x="215.1" y="384" class="axs">mon 31 aug</text>
+<line x1="191.9" y1="354" x2="191.9" y2="358" class="axt" opacity=".6"/>
+<text x="643.4" y="384" class="axs">23 hours, compressed</text>
+<text x="1293.3" y="384" class="axs">the last quarter hour, stretched</text></svg>  <div class="tiles">
+    <div class="tile k-lan "><div class="n">canary-lan<small>on lan</small></div><div class="st"><span class="ok">● 9 s</span> · <span class="al">✱ swept 21:55</span><br>from inside 19:11</div><div class="pt">ssh 22 · http 80 · smb 445</div><div class="big">4<small>hits · 14 d</small></div></div>
+    <div class="tile k-srv "><div class="n">canary-srv<small>on srv</small></div><div class="st"><span class="ok">● 41 s</span> · <span class="al">✱ swept 21:56</span><br>one touch yesterday</div><div class="pt">ssh 22 · mysql 3306 · ftp 21</div><div class="big">3<small>hits · 14 d</small></div></div>
+    <div class="tile k-iot "><div class="n">canary-iot<small>on iot</small></div><div class="st"><span class="ok">● 22 s</span> · <span class="al">✱ swept 22:01</span> · <span class="rp">repeat :445</span></div><div class="pt">telnet 23 · ssh 22 · smb 445</div><div class="big">222<small>hits · 14 d</small></div></div>
+    <div class="tile k-guest "><div class="n">canary-guest<small>on guest</small></div><div class="st"><span class="ok">● 3 s</span> · <span class="al">✱ swept 22:04</span></div><div class="pt">telnet 23 · ssh 22 · http 80</div><div class="big">2<small>hits · 14 d</small></div></div>
+  </div>
+  </div>
+  <div class="dim about-dim" role="presentation"></div>
+  <div class="sheet acct" role="dialog" aria-modal="true" aria-labelledby="t-authenticator-app"><button class="x" aria-label="close">esc · close</button><h2 id="t-authenticator-app">Authenticator app</h2><p class="lead">A six-digit code from an app on your phone, asked for at sign-in after your password.</p><label class="fld"><span class="lb">Your password</span><input type="password" class="foc"></label><div class="do"><button type="button" class="lk">cancel</button><button class="go">Continue</button></div></div>
+  <div class="fold"><span>1000 px · the window's bottom edge · the rest scrolls</span></div>
+  <button class="ibtn" aria-label="about birdcage">i</button>
+  <h2 class="tag" id="auth-start-c">AUTHENTICATOR APP · YOUR PASSWORD FIRST</h2>
+</section>
+
+<section class="scene flow" id="auth-off-kept" aria-labelledby="auth-off-kept-c">
+  <div class="wordmark">BIRD<em>CAGE</em></div>
+  <div class="status"><div class="ranges"><span>15 m</span><span>1 h</span><span>24 h</span><span class=on>14 d</span><span>90 d</span></div><span><span class="dot"></span>LIVE · 4 canaries</span><span class="flag">⚑ <b>1</b></span><span class="vl">4 visitors</span><span class="who-box"><button class="who" aria-haspopup="menu" aria-expanded="false">avery (admin)</button></span></div>
+  <nav class="deck" aria-label="Pages"><span class=on>THE CAGE</span><span class="k-lan">canary-lan</span><span class="k-srv">canary-srv</span><span class="k-iot">canary-iot</span><span class="k-guest">canary-guest</span><span class="pg">VISITORS</span><span class="pg">SETTINGS</span></nav>
+  <div class="main">
+  <div class="grp">the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today</div>
+  <div class="hero"><b class="r">One address is walking the cage.</b></div>
+  <div class="sub"><span class="ip">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div>
+<svg class="band" viewBox="0 24 1600 364" aria-hidden="true"><line x1="190" y1="290" x2="1520" y2="290" stroke="var(--lan)" stroke-width="1.2" opacity=".6"/>
+<rect x="1514.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1484.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1454.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1424.1" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1393.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1363.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1333.4" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1303.2" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1272.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1242.7" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1212.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1182.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1152.0" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1121.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1091.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="293" class="bandlab" fill="var(--lan)" text-anchor="end">canary-lan</text>
+<line x1="190" y1="302" x2="1520" y2="302" stroke="var(--srv)" stroke-width="1.2" opacity=".6"/>
+<rect x="1498.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1468.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1438.2" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1408.0" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1377.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1347.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1317.3" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1287.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1256.8" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1226.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1196.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1166.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1135.9" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1105.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1075.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="305" class="bandlab" fill="var(--srv)" text-anchor="end">canary-srv</text>
+<line x1="190" y1="314" x2="1520" y2="314" stroke="var(--iot)" stroke-width="1.2" opacity=".6"/>
+<rect x="1508.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1478.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1447.8" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1417.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1387.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1357.1" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1326.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1296.6" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1266.4" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1236.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1205.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1175.7" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1145.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1115.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1085.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="317" class="bandlab" fill="var(--iot)" text-anchor="end">canary-iot</text>
+<line x1="190" y1="326" x2="1520" y2="326" stroke="var(--guest)" stroke-width="1.2" opacity=".6"/>
+<rect x="1517.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1487.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1457.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1427.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1396.9" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1366.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1336.4" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1306.2" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1276.0" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1245.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1215.5" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1185.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1155.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1124.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1094.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="329" class="bandlab" fill="var(--guest)" text-anchor="end">canary-guest</text>
+<path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="var(--touch)" fill-opacity=".14" stroke="none"/><path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="none" stroke="var(--touch)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="474.1" y="252" class="bl" text-anchor="middle"><tspan fill="var(--touch)">✱ </tspan>anonymous ftp, once</text><text x="474.1" y="264" class="bl dim" text-anchor="middle">192.0.2.88 → canary-srv :21 · yesterday 03:18</text>
+<path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="820.2" y="264" class="bl" text-anchor="start"><tspan fill="var(--repeat)">✱ </tspan>37 knocks tonight, every 20 min · six nights</text><text x="820.2" y="276" class="bl dim" text-anchor="start">198.51.100.7 → canary-iot :445</text>
+<path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="var(--inside)" fill-opacity=".14" stroke="none"/><path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="none" stroke="var(--inside)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="769.7" y="210" class="bl" text-anchor="middle"><tspan fill="var(--inside)">✱ </tspan>/ then /admin</text><text x="769.7" y="222" class="bl dim" text-anchor="middle">192.0.2.23 → canary-lan :80 · 19:11</text>
+<path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1219.2" y="210" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / root · session libssh2</text><text x="1219.2" y="222" class="bl dim" text-anchor="end">203.0.113.42 → canary-lan · 21:55</text>
+<path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1247.0" y="162" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>mysql root / (empty) · root / password</text><text x="1247.0" y="174" class="bl dim" text-anchor="end">203.0.113.42 → canary-srv · 21:56</text>
+<path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1380.6" y="114" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / toor</text><text x="1380.6" y="126" class="bl dim" text-anchor="end">203.0.113.42 → canary-iot · 22:01</text>
+<path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1436.6" y="66" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / 123456 · admin / admin</text><text x="1436.6" y="78" class="bl dim" text-anchor="end">203.0.113.42 → canary-guest · 22:04</text>
+<path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<line x1="1520" y1="44" x2="1520" y2="366" class="brink"/>
+<text x="190.0" y="368" class="ax">14 d</text><line x1="190.0" y1="352" x2="190.0" y2="358" class="axt"/>
+<text x="492.3" y="368" class="ax">24 h</text><line x1="492.3" y1="352" x2="492.3" y2="358" class="axt"/>
+<text x="794.5" y="368" class="ax">1 h</text><line x1="794.5" y1="352" x2="794.5" y2="358" class="axt"/>
+<text x="1066.6" y="368" class="ax">15 m</text><line x1="1066.6" y1="352" x2="1066.6" y2="358" class="axt"/>
+<text x="1520" y="368" class="ax now" text-anchor="end">NOW · 22:04:31</text>
+<line x1="517.6" y1="354" x2="517.6" y2="358" class="axt" opacity=".6"/>
+<line x1="470.9" y1="354" x2="470.9" y2="358" class="axt" opacity=".6"/>
+<line x1="447.6" y1="354" x2="447.6" y2="358" class="axt" opacity=".6"/>
+<line x1="424.4" y1="354" x2="424.4" y2="358" class="axt" opacity=".6"/>
+<line x1="401.1" y1="354" x2="401.1" y2="358" class="axt" opacity=".6"/>
+<text x="401.1" y="384" class="axs">tue 8 sep</text>
+<line x1="377.9" y1="354" x2="377.9" y2="358" class="axt" opacity=".6"/>
+<line x1="354.6" y1="354" x2="354.6" y2="358" class="axt" opacity=".6"/>
+<line x1="331.4" y1="354" x2="331.4" y2="358" class="axt" opacity=".6"/>
+<line x1="308.1" y1="354" x2="308.1" y2="358" class="axt" opacity=".6"/>
+<text x="308.1" y="384" class="axs">fri 4 sep</text>
+<line x1="284.9" y1="354" x2="284.9" y2="358" class="axt" opacity=".6"/>
+<line x1="261.6" y1="354" x2="261.6" y2="358" class="axt" opacity=".6"/>
+<line x1="238.4" y1="354" x2="238.4" y2="358" class="axt" opacity=".6"/>
+<line x1="215.1" y1="354" x2="215.1" y2="358" class="axt" opacity=".6"/>
+<text x="215.1" y="384" class="axs">mon 31 aug</text>
+<line x1="191.9" y1="354" x2="191.9" y2="358" class="axt" opacity=".6"/>
+<text x="643.4" y="384" class="axs">23 hours, compressed</text>
+<text x="1293.3" y="384" class="axs">the last quarter hour, stretched</text></svg>  <div class="tiles">
+    <div class="tile k-lan "><div class="n">canary-lan<small>on lan</small></div><div class="st"><span class="ok">● 9 s</span> · <span class="al">✱ swept 21:55</span><br>from inside 19:11</div><div class="pt">ssh 22 · http 80 · smb 445</div><div class="big">4<small>hits · 14 d</small></div></div>
+    <div class="tile k-srv "><div class="n">canary-srv<small>on srv</small></div><div class="st"><span class="ok">● 41 s</span> · <span class="al">✱ swept 21:56</span><br>one touch yesterday</div><div class="pt">ssh 22 · mysql 3306 · ftp 21</div><div class="big">3<small>hits · 14 d</small></div></div>
+    <div class="tile k-iot "><div class="n">canary-iot<small>on iot</small></div><div class="st"><span class="ok">● 22 s</span> · <span class="al">✱ swept 22:01</span> · <span class="rp">repeat :445</span></div><div class="pt">telnet 23 · ssh 22 · smb 445</div><div class="big">222<small>hits · 14 d</small></div></div>
+    <div class="tile k-guest "><div class="n">canary-guest<small>on guest</small></div><div class="st"><span class="ok">● 3 s</span> · <span class="al">✱ swept 22:04</span></div><div class="pt">telnet 23 · ssh 22 · http 80</div><div class="big">2<small>hits · 14 d</small></div></div>
+  </div>
+  </div>
+  <div class="dim about-dim" role="presentation"></div>
+  <div class="sheet acct" role="dialog" aria-modal="true" aria-labelledby="t-turn-off-the-authenticator-app"><button class="x" aria-label="close">esc · close</button><h2 id="t-turn-off-the-authenticator-app">Turn off the authenticator app</h2><p class="lead">This removes the authenticator app from sign-in. Your passkeys will still be asked for.</p><label class="fld"><span class="lb">Your password</span><input type="password" class="foc"></label><div class="do"><button type="button" class="lk">cancel</button><button class="go">Turn off authenticator app</button></div></div>
+  <div class="fold"><span>1000 px · the window's bottom edge · the rest scrolls</span></div>
+  <button class="ibtn" aria-label="about birdcage">i</button>
+  <h2 class="tag" id="auth-off-kept-c">AUTHENTICATOR APP · TURNING IT OFF, A PASSKEY REMAINS</h2>
+</section>
+
+<section class="scene flow" id="codes-start" aria-labelledby="codes-start-c">
+  <div class="wordmark">BIRD<em>CAGE</em></div>
+  <div class="status"><div class="ranges"><span>15 m</span><span>1 h</span><span>24 h</span><span class=on>14 d</span><span>90 d</span></div><span><span class="dot"></span>LIVE · 4 canaries</span><span class="flag">⚑ <b>1</b></span><span class="vl">4 visitors</span><span class="who-box"><button class="who" aria-haspopup="menu" aria-expanded="false">avery (admin)</button></span></div>
+  <nav class="deck" aria-label="Pages"><span class=on>THE CAGE</span><span class="k-lan">canary-lan</span><span class="k-srv">canary-srv</span><span class="k-iot">canary-iot</span><span class="k-guest">canary-guest</span><span class="pg">VISITORS</span><span class="pg">SETTINGS</span></nav>
+  <div class="main">
+  <div class="grp">the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today</div>
+  <div class="hero"><b class="r">One address is walking the cage.</b></div>
+  <div class="sub"><span class="ip">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div>
+<svg class="band" viewBox="0 24 1600 364" aria-hidden="true"><line x1="190" y1="290" x2="1520" y2="290" stroke="var(--lan)" stroke-width="1.2" opacity=".6"/>
+<rect x="1514.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1484.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1454.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1424.1" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1393.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1363.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1333.4" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1303.2" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1272.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1242.7" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1212.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1182.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1152.0" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1121.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1091.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="293" class="bandlab" fill="var(--lan)" text-anchor="end">canary-lan</text>
+<line x1="190" y1="302" x2="1520" y2="302" stroke="var(--srv)" stroke-width="1.2" opacity=".6"/>
+<rect x="1498.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1468.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1438.2" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1408.0" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1377.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1347.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1317.3" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1287.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1256.8" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1226.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1196.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1166.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1135.9" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1105.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1075.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="305" class="bandlab" fill="var(--srv)" text-anchor="end">canary-srv</text>
+<line x1="190" y1="314" x2="1520" y2="314" stroke="var(--iot)" stroke-width="1.2" opacity=".6"/>
+<rect x="1508.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1478.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1447.8" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1417.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1387.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1357.1" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1326.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1296.6" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1266.4" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1236.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1205.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1175.7" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1145.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1115.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1085.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="317" class="bandlab" fill="var(--iot)" text-anchor="end">canary-iot</text>
+<line x1="190" y1="326" x2="1520" y2="326" stroke="var(--guest)" stroke-width="1.2" opacity=".6"/>
+<rect x="1517.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1487.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1457.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1427.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1396.9" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1366.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1336.4" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1306.2" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1276.0" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1245.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1215.5" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1185.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1155.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1124.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1094.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="329" class="bandlab" fill="var(--guest)" text-anchor="end">canary-guest</text>
+<path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="var(--touch)" fill-opacity=".14" stroke="none"/><path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="none" stroke="var(--touch)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="474.1" y="252" class="bl" text-anchor="middle"><tspan fill="var(--touch)">✱ </tspan>anonymous ftp, once</text><text x="474.1" y="264" class="bl dim" text-anchor="middle">192.0.2.88 → canary-srv :21 · yesterday 03:18</text>
+<path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="820.2" y="264" class="bl" text-anchor="start"><tspan fill="var(--repeat)">✱ </tspan>37 knocks tonight, every 20 min · six nights</text><text x="820.2" y="276" class="bl dim" text-anchor="start">198.51.100.7 → canary-iot :445</text>
+<path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="var(--inside)" fill-opacity=".14" stroke="none"/><path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="none" stroke="var(--inside)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="769.7" y="210" class="bl" text-anchor="middle"><tspan fill="var(--inside)">✱ </tspan>/ then /admin</text><text x="769.7" y="222" class="bl dim" text-anchor="middle">192.0.2.23 → canary-lan :80 · 19:11</text>
+<path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1219.2" y="210" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / root · session libssh2</text><text x="1219.2" y="222" class="bl dim" text-anchor="end">203.0.113.42 → canary-lan · 21:55</text>
+<path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1247.0" y="162" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>mysql root / (empty) · root / password</text><text x="1247.0" y="174" class="bl dim" text-anchor="end">203.0.113.42 → canary-srv · 21:56</text>
+<path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1380.6" y="114" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / toor</text><text x="1380.6" y="126" class="bl dim" text-anchor="end">203.0.113.42 → canary-iot · 22:01</text>
+<path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1436.6" y="66" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / 123456 · admin / admin</text><text x="1436.6" y="78" class="bl dim" text-anchor="end">203.0.113.42 → canary-guest · 22:04</text>
+<path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<line x1="1520" y1="44" x2="1520" y2="366" class="brink"/>
+<text x="190.0" y="368" class="ax">14 d</text><line x1="190.0" y1="352" x2="190.0" y2="358" class="axt"/>
+<text x="492.3" y="368" class="ax">24 h</text><line x1="492.3" y1="352" x2="492.3" y2="358" class="axt"/>
+<text x="794.5" y="368" class="ax">1 h</text><line x1="794.5" y1="352" x2="794.5" y2="358" class="axt"/>
+<text x="1066.6" y="368" class="ax">15 m</text><line x1="1066.6" y1="352" x2="1066.6" y2="358" class="axt"/>
+<text x="1520" y="368" class="ax now" text-anchor="end">NOW · 22:04:31</text>
+<line x1="517.6" y1="354" x2="517.6" y2="358" class="axt" opacity=".6"/>
+<line x1="470.9" y1="354" x2="470.9" y2="358" class="axt" opacity=".6"/>
+<line x1="447.6" y1="354" x2="447.6" y2="358" class="axt" opacity=".6"/>
+<line x1="424.4" y1="354" x2="424.4" y2="358" class="axt" opacity=".6"/>
+<line x1="401.1" y1="354" x2="401.1" y2="358" class="axt" opacity=".6"/>
+<text x="401.1" y="384" class="axs">tue 8 sep</text>
+<line x1="377.9" y1="354" x2="377.9" y2="358" class="axt" opacity=".6"/>
+<line x1="354.6" y1="354" x2="354.6" y2="358" class="axt" opacity=".6"/>
+<line x1="331.4" y1="354" x2="331.4" y2="358" class="axt" opacity=".6"/>
+<line x1="308.1" y1="354" x2="308.1" y2="358" class="axt" opacity=".6"/>
+<text x="308.1" y="384" class="axs">fri 4 sep</text>
+<line x1="284.9" y1="354" x2="284.9" y2="358" class="axt" opacity=".6"/>
+<line x1="261.6" y1="354" x2="261.6" y2="358" class="axt" opacity=".6"/>
+<line x1="238.4" y1="354" x2="238.4" y2="358" class="axt" opacity=".6"/>
+<line x1="215.1" y1="354" x2="215.1" y2="358" class="axt" opacity=".6"/>
+<text x="215.1" y="384" class="axs">mon 31 aug</text>
+<line x1="191.9" y1="354" x2="191.9" y2="358" class="axt" opacity=".6"/>
+<text x="643.4" y="384" class="axs">23 hours, compressed</text>
+<text x="1293.3" y="384" class="axs">the last quarter hour, stretched</text></svg>  <div class="tiles">
+    <div class="tile k-lan "><div class="n">canary-lan<small>on lan</small></div><div class="st"><span class="ok">● 9 s</span> · <span class="al">✱ swept 21:55</span><br>from inside 19:11</div><div class="pt">ssh 22 · http 80 · smb 445</div><div class="big">4<small>hits · 14 d</small></div></div>
+    <div class="tile k-srv "><div class="n">canary-srv<small>on srv</small></div><div class="st"><span class="ok">● 41 s</span> · <span class="al">✱ swept 21:56</span><br>one touch yesterday</div><div class="pt">ssh 22 · mysql 3306 · ftp 21</div><div class="big">3<small>hits · 14 d</small></div></div>
+    <div class="tile k-iot "><div class="n">canary-iot<small>on iot</small></div><div class="st"><span class="ok">● 22 s</span> · <span class="al">✱ swept 22:01</span> · <span class="rp">repeat :445</span></div><div class="pt">telnet 23 · ssh 22 · smb 445</div><div class="big">222<small>hits · 14 d</small></div></div>
+    <div class="tile k-guest "><div class="n">canary-guest<small>on guest</small></div><div class="st"><span class="ok">● 3 s</span> · <span class="al">✱ swept 22:04</span></div><div class="pt">telnet 23 · ssh 22 · http 80</div><div class="big">2<small>hits · 14 d</small></div></div>
+  </div>
+  </div>
+  <div class="dim about-dim" role="presentation"></div>
+  <div class="sheet acct" role="dialog" aria-modal="true" aria-labelledby="t-new-recovery-codes"><button class="x" aria-label="close">esc · close</button><h2 id="t-new-recovery-codes">New recovery codes</h2><p class="lead">This makes ten new codes. The old ones stop working at once.</p><label class="fld"><span class="lb">Your password</span><input type="password" class="foc"></label><div class="do"><button type="button" class="lk">cancel</button><button class="go">Make new codes</button></div></div>
+  <div class="fold"><span>1000 px · the window's bottom edge · the rest scrolls</span></div>
+  <button class="ibtn" aria-label="about birdcage">i</button>
+  <h2 class="tag" id="codes-start-c">NEW RECOVERY CODES · YOUR PASSWORD FIRST</h2>
+</section>
+
+<section class="scene flow" id="passkey-none" aria-labelledby="passkey-none-c">
+  <div class="wordmark">BIRD<em>CAGE</em></div>
+  <div class="status"><div class="ranges"><span>15 m</span><span>1 h</span><span>24 h</span><span class=on>14 d</span><span>90 d</span></div><span><span class="dot"></span>LIVE · 4 canaries</span><span class="flag">⚑ <b>1</b></span><span class="vl">4 visitors</span><span class="who-box"><button class="who" aria-haspopup="menu" aria-expanded="false">avery (admin)</button></span></div>
+  <nav class="deck" aria-label="Pages"><span class=on>THE CAGE</span><span class="k-lan">canary-lan</span><span class="k-srv">canary-srv</span><span class="k-iot">canary-iot</span><span class="k-guest">canary-guest</span><span class="pg">VISITORS</span><span class="pg">SETTINGS</span></nav>
+  <div class="main">
+  <div class="grp">the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today</div>
+  <div class="hero"><b class="r">One address is walking the cage.</b></div>
+  <div class="sub"><span class="ip">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div>
+<svg class="band" viewBox="0 24 1600 364" aria-hidden="true"><line x1="190" y1="290" x2="1520" y2="290" stroke="var(--lan)" stroke-width="1.2" opacity=".6"/>
+<rect x="1514.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1484.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1454.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1424.1" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1393.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1363.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1333.4" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1303.2" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1272.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1242.7" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1212.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1182.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1152.0" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1121.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1091.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="293" class="bandlab" fill="var(--lan)" text-anchor="end">canary-lan</text>
+<line x1="190" y1="302" x2="1520" y2="302" stroke="var(--srv)" stroke-width="1.2" opacity=".6"/>
+<rect x="1498.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1468.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1438.2" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1408.0" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1377.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1347.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1317.3" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1287.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1256.8" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1226.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1196.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1166.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1135.9" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1105.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1075.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="305" class="bandlab" fill="var(--srv)" text-anchor="end">canary-srv</text>
+<line x1="190" y1="314" x2="1520" y2="314" stroke="var(--iot)" stroke-width="1.2" opacity=".6"/>
+<rect x="1508.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1478.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1447.8" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1417.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1387.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1357.1" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1326.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1296.6" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1266.4" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1236.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1205.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1175.7" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1145.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1115.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1085.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="317" class="bandlab" fill="var(--iot)" text-anchor="end">canary-iot</text>
+<line x1="190" y1="326" x2="1520" y2="326" stroke="var(--guest)" stroke-width="1.2" opacity=".6"/>
+<rect x="1517.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1487.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1457.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1427.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1396.9" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1366.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1336.4" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1306.2" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1276.0" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1245.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1215.5" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1185.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1155.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1124.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1094.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="329" class="bandlab" fill="var(--guest)" text-anchor="end">canary-guest</text>
+<path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="var(--touch)" fill-opacity=".14" stroke="none"/><path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="none" stroke="var(--touch)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="474.1" y="252" class="bl" text-anchor="middle"><tspan fill="var(--touch)">✱ </tspan>anonymous ftp, once</text><text x="474.1" y="264" class="bl dim" text-anchor="middle">192.0.2.88 → canary-srv :21 · yesterday 03:18</text>
+<path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="820.2" y="264" class="bl" text-anchor="start"><tspan fill="var(--repeat)">✱ </tspan>37 knocks tonight, every 20 min · six nights</text><text x="820.2" y="276" class="bl dim" text-anchor="start">198.51.100.7 → canary-iot :445</text>
+<path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="var(--inside)" fill-opacity=".14" stroke="none"/><path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="none" stroke="var(--inside)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="769.7" y="210" class="bl" text-anchor="middle"><tspan fill="var(--inside)">✱ </tspan>/ then /admin</text><text x="769.7" y="222" class="bl dim" text-anchor="middle">192.0.2.23 → canary-lan :80 · 19:11</text>
+<path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1219.2" y="210" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / root · session libssh2</text><text x="1219.2" y="222" class="bl dim" text-anchor="end">203.0.113.42 → canary-lan · 21:55</text>
+<path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1247.0" y="162" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>mysql root / (empty) · root / password</text><text x="1247.0" y="174" class="bl dim" text-anchor="end">203.0.113.42 → canary-srv · 21:56</text>
+<path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1380.6" y="114" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / toor</text><text x="1380.6" y="126" class="bl dim" text-anchor="end">203.0.113.42 → canary-iot · 22:01</text>
+<path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1436.6" y="66" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / 123456 · admin / admin</text><text x="1436.6" y="78" class="bl dim" text-anchor="end">203.0.113.42 → canary-guest · 22:04</text>
+<path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<line x1="1520" y1="44" x2="1520" y2="366" class="brink"/>
+<text x="190.0" y="368" class="ax">14 d</text><line x1="190.0" y1="352" x2="190.0" y2="358" class="axt"/>
+<text x="492.3" y="368" class="ax">24 h</text><line x1="492.3" y1="352" x2="492.3" y2="358" class="axt"/>
+<text x="794.5" y="368" class="ax">1 h</text><line x1="794.5" y1="352" x2="794.5" y2="358" class="axt"/>
+<text x="1066.6" y="368" class="ax">15 m</text><line x1="1066.6" y1="352" x2="1066.6" y2="358" class="axt"/>
+<text x="1520" y="368" class="ax now" text-anchor="end">NOW · 22:04:31</text>
+<line x1="517.6" y1="354" x2="517.6" y2="358" class="axt" opacity=".6"/>
+<line x1="470.9" y1="354" x2="470.9" y2="358" class="axt" opacity=".6"/>
+<line x1="447.6" y1="354" x2="447.6" y2="358" class="axt" opacity=".6"/>
+<line x1="424.4" y1="354" x2="424.4" y2="358" class="axt" opacity=".6"/>
+<line x1="401.1" y1="354" x2="401.1" y2="358" class="axt" opacity=".6"/>
+<text x="401.1" y="384" class="axs">tue 8 sep</text>
+<line x1="377.9" y1="354" x2="377.9" y2="358" class="axt" opacity=".6"/>
+<line x1="354.6" y1="354" x2="354.6" y2="358" class="axt" opacity=".6"/>
+<line x1="331.4" y1="354" x2="331.4" y2="358" class="axt" opacity=".6"/>
+<line x1="308.1" y1="354" x2="308.1" y2="358" class="axt" opacity=".6"/>
+<text x="308.1" y="384" class="axs">fri 4 sep</text>
+<line x1="284.9" y1="354" x2="284.9" y2="358" class="axt" opacity=".6"/>
+<line x1="261.6" y1="354" x2="261.6" y2="358" class="axt" opacity=".6"/>
+<line x1="238.4" y1="354" x2="238.4" y2="358" class="axt" opacity=".6"/>
+<line x1="215.1" y1="354" x2="215.1" y2="358" class="axt" opacity=".6"/>
+<text x="215.1" y="384" class="axs">mon 31 aug</text>
+<line x1="191.9" y1="354" x2="191.9" y2="358" class="axt" opacity=".6"/>
+<text x="643.4" y="384" class="axs">23 hours, compressed</text>
+<text x="1293.3" y="384" class="axs">the last quarter hour, stretched</text></svg>  <div class="tiles">
+    <div class="tile k-lan "><div class="n">canary-lan<small>on lan</small></div><div class="st"><span class="ok">● 9 s</span> · <span class="al">✱ swept 21:55</span><br>from inside 19:11</div><div class="pt">ssh 22 · http 80 · smb 445</div><div class="big">4<small>hits · 14 d</small></div></div>
+    <div class="tile k-srv "><div class="n">canary-srv<small>on srv</small></div><div class="st"><span class="ok">● 41 s</span> · <span class="al">✱ swept 21:56</span><br>one touch yesterday</div><div class="pt">ssh 22 · mysql 3306 · ftp 21</div><div class="big">3<small>hits · 14 d</small></div></div>
+    <div class="tile k-iot "><div class="n">canary-iot<small>on iot</small></div><div class="st"><span class="ok">● 22 s</span> · <span class="al">✱ swept 22:01</span> · <span class="rp">repeat :445</span></div><div class="pt">telnet 23 · ssh 22 · smb 445</div><div class="big">222<small>hits · 14 d</small></div></div>
+    <div class="tile k-guest "><div class="n">canary-guest<small>on guest</small></div><div class="st"><span class="ok">● 3 s</span> · <span class="al">✱ swept 22:04</span></div><div class="pt">telnet 23 · ssh 22 · http 80</div><div class="big">2<small>hits · 14 d</small></div></div>
+  </div>
+  </div>
+  <div class="dim about-dim" role="presentation"></div>
+  <div class="sheet acct" role="dialog" aria-modal="true" aria-labelledby="t-passkeys"><button class="x" aria-label="close">esc · close</button><h2 id="t-passkeys">Passkeys</h2><p class="lead" style="color:var(--ink-2)">A fingerprint, face or device PIN, asked for at sign-in after your password.</p><div class="pk"><span class="fx">None yet.</span></div><div class="addrow"><button type="button" class="lk add">+ add a passkey</button></div><div class="sfoot"><span>Authenticator app: <b>on</b></span><button type="button" class="lk">new recovery codes…</button></div></div>
+  <div class="fold"><span>1000 px · the window's bottom edge · the rest scrolls</span></div>
+  <button class="ibtn" aria-label="about birdcage">i</button>
+  <h2 class="tag" id="passkey-none-c">PASSKEYS · NONE YET</h2>
+</section>
+
+<section class="scene flow" id="passkey-add" aria-labelledby="passkey-add-c">
+  <div class="wordmark">BIRD<em>CAGE</em></div>
+  <div class="status"><div class="ranges"><span>15 m</span><span>1 h</span><span>24 h</span><span class=on>14 d</span><span>90 d</span></div><span><span class="dot"></span>LIVE · 4 canaries</span><span class="flag">⚑ <b>1</b></span><span class="vl">4 visitors</span><span class="who-box"><button class="who" aria-haspopup="menu" aria-expanded="false">avery (admin)</button></span></div>
+  <nav class="deck" aria-label="Pages"><span class=on>THE CAGE</span><span class="k-lan">canary-lan</span><span class="k-srv">canary-srv</span><span class="k-iot">canary-iot</span><span class="k-guest">canary-guest</span><span class="pg">VISITORS</span><span class="pg">SETTINGS</span></nav>
+  <div class="main">
+  <div class="grp">the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today</div>
+  <div class="hero"><b class="r">One address is walking the cage.</b></div>
+  <div class="sub"><span class="ip">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div>
+<svg class="band" viewBox="0 24 1600 364" aria-hidden="true"><line x1="190" y1="290" x2="1520" y2="290" stroke="var(--lan)" stroke-width="1.2" opacity=".6"/>
+<rect x="1514.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1484.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1454.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1424.1" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1393.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1363.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1333.4" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1303.2" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1272.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1242.7" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1212.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1182.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1152.0" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1121.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1091.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="293" class="bandlab" fill="var(--lan)" text-anchor="end">canary-lan</text>
+<line x1="190" y1="302" x2="1520" y2="302" stroke="var(--srv)" stroke-width="1.2" opacity=".6"/>
+<rect x="1498.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1468.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1438.2" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1408.0" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1377.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1347.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1317.3" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1287.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1256.8" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1226.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1196.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1166.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1135.9" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1105.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1075.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="305" class="bandlab" fill="var(--srv)" text-anchor="end">canary-srv</text>
+<line x1="190" y1="314" x2="1520" y2="314" stroke="var(--iot)" stroke-width="1.2" opacity=".6"/>
+<rect x="1508.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1478.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1447.8" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1417.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1387.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1357.1" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1326.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1296.6" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1266.4" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1236.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1205.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1175.7" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1145.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1115.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1085.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="317" class="bandlab" fill="var(--iot)" text-anchor="end">canary-iot</text>
+<line x1="190" y1="326" x2="1520" y2="326" stroke="var(--guest)" stroke-width="1.2" opacity=".6"/>
+<rect x="1517.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1487.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1457.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1427.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1396.9" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1366.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1336.4" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1306.2" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1276.0" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1245.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1215.5" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1185.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1155.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1124.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1094.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="329" class="bandlab" fill="var(--guest)" text-anchor="end">canary-guest</text>
+<path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="var(--touch)" fill-opacity=".14" stroke="none"/><path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="none" stroke="var(--touch)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="474.1" y="252" class="bl" text-anchor="middle"><tspan fill="var(--touch)">✱ </tspan>anonymous ftp, once</text><text x="474.1" y="264" class="bl dim" text-anchor="middle">192.0.2.88 → canary-srv :21 · yesterday 03:18</text>
+<path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="820.2" y="264" class="bl" text-anchor="start"><tspan fill="var(--repeat)">✱ </tspan>37 knocks tonight, every 20 min · six nights</text><text x="820.2" y="276" class="bl dim" text-anchor="start">198.51.100.7 → canary-iot :445</text>
+<path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="var(--inside)" fill-opacity=".14" stroke="none"/><path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="none" stroke="var(--inside)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="769.7" y="210" class="bl" text-anchor="middle"><tspan fill="var(--inside)">✱ </tspan>/ then /admin</text><text x="769.7" y="222" class="bl dim" text-anchor="middle">192.0.2.23 → canary-lan :80 · 19:11</text>
+<path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1219.2" y="210" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / root · session libssh2</text><text x="1219.2" y="222" class="bl dim" text-anchor="end">203.0.113.42 → canary-lan · 21:55</text>
+<path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1247.0" y="162" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>mysql root / (empty) · root / password</text><text x="1247.0" y="174" class="bl dim" text-anchor="end">203.0.113.42 → canary-srv · 21:56</text>
+<path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1380.6" y="114" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / toor</text><text x="1380.6" y="126" class="bl dim" text-anchor="end">203.0.113.42 → canary-iot · 22:01</text>
+<path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1436.6" y="66" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / 123456 · admin / admin</text><text x="1436.6" y="78" class="bl dim" text-anchor="end">203.0.113.42 → canary-guest · 22:04</text>
+<path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<line x1="1520" y1="44" x2="1520" y2="366" class="brink"/>
+<text x="190.0" y="368" class="ax">14 d</text><line x1="190.0" y1="352" x2="190.0" y2="358" class="axt"/>
+<text x="492.3" y="368" class="ax">24 h</text><line x1="492.3" y1="352" x2="492.3" y2="358" class="axt"/>
+<text x="794.5" y="368" class="ax">1 h</text><line x1="794.5" y1="352" x2="794.5" y2="358" class="axt"/>
+<text x="1066.6" y="368" class="ax">15 m</text><line x1="1066.6" y1="352" x2="1066.6" y2="358" class="axt"/>
+<text x="1520" y="368" class="ax now" text-anchor="end">NOW · 22:04:31</text>
+<line x1="517.6" y1="354" x2="517.6" y2="358" class="axt" opacity=".6"/>
+<line x1="470.9" y1="354" x2="470.9" y2="358" class="axt" opacity=".6"/>
+<line x1="447.6" y1="354" x2="447.6" y2="358" class="axt" opacity=".6"/>
+<line x1="424.4" y1="354" x2="424.4" y2="358" class="axt" opacity=".6"/>
+<line x1="401.1" y1="354" x2="401.1" y2="358" class="axt" opacity=".6"/>
+<text x="401.1" y="384" class="axs">tue 8 sep</text>
+<line x1="377.9" y1="354" x2="377.9" y2="358" class="axt" opacity=".6"/>
+<line x1="354.6" y1="354" x2="354.6" y2="358" class="axt" opacity=".6"/>
+<line x1="331.4" y1="354" x2="331.4" y2="358" class="axt" opacity=".6"/>
+<line x1="308.1" y1="354" x2="308.1" y2="358" class="axt" opacity=".6"/>
+<text x="308.1" y="384" class="axs">fri 4 sep</text>
+<line x1="284.9" y1="354" x2="284.9" y2="358" class="axt" opacity=".6"/>
+<line x1="261.6" y1="354" x2="261.6" y2="358" class="axt" opacity=".6"/>
+<line x1="238.4" y1="354" x2="238.4" y2="358" class="axt" opacity=".6"/>
+<line x1="215.1" y1="354" x2="215.1" y2="358" class="axt" opacity=".6"/>
+<text x="215.1" y="384" class="axs">mon 31 aug</text>
+<line x1="191.9" y1="354" x2="191.9" y2="358" class="axt" opacity=".6"/>
+<text x="643.4" y="384" class="axs">23 hours, compressed</text>
+<text x="1293.3" y="384" class="axs">the last quarter hour, stretched</text></svg>  <div class="tiles">
+    <div class="tile k-lan "><div class="n">canary-lan<small>on lan</small></div><div class="st"><span class="ok">● 9 s</span> · <span class="al">✱ swept 21:55</span><br>from inside 19:11</div><div class="pt">ssh 22 · http 80 · smb 445</div><div class="big">4<small>hits · 14 d</small></div></div>
+    <div class="tile k-srv "><div class="n">canary-srv<small>on srv</small></div><div class="st"><span class="ok">● 41 s</span> · <span class="al">✱ swept 21:56</span><br>one touch yesterday</div><div class="pt">ssh 22 · mysql 3306 · ftp 21</div><div class="big">3<small>hits · 14 d</small></div></div>
+    <div class="tile k-iot "><div class="n">canary-iot<small>on iot</small></div><div class="st"><span class="ok">● 22 s</span> · <span class="al">✱ swept 22:01</span> · <span class="rp">repeat :445</span></div><div class="pt">telnet 23 · ssh 22 · smb 445</div><div class="big">222<small>hits · 14 d</small></div></div>
+    <div class="tile k-guest "><div class="n">canary-guest<small>on guest</small></div><div class="st"><span class="ok">● 3 s</span> · <span class="al">✱ swept 22:04</span></div><div class="pt">telnet 23 · ssh 22 · http 80</div><div class="big">2<small>hits · 14 d</small></div></div>
+  </div>
+  </div>
+  <div class="dim about-dim" role="presentation"></div>
+  <div class="sheet acct" role="dialog" aria-modal="true" aria-labelledby="t-passkeys"><button class="x" aria-label="close">esc · close</button><h2 id="t-passkeys">Passkeys</h2><p class="lead" style="color:var(--ink-2)">A fingerprint, face or device PIN, asked for at sign-in after your password.</p><div class="pk"><span><span class="nm">this laptop</span><span class="fx">added 3 Sep · last used 2 days ago</span></span><span><button type="button" class="lk">rename</button><span class="dt">·</span><button type="button" class="lk">remove</button></span></div><div class="pk"><span><span class="nm">phone</span><span class="fx">added 9 Sep · never used — yet</span></span><span><button type="button" class="lk">rename</button><span class="dt">·</span><button type="button" class="lk">remove</button></span></div><div class="inl-s arm"><label class="fld"><span class="lb">Name</span><input type="text" value="work laptop" class=""></label><label class="fld"><span class="lb">Your password</span><input type="password" class="foc"></label><p class="note">Your browser will ask for the passkey next.</p><div class="do"><button type="button" class="lk">cancel</button><button class="go">Add passkey</button></div></div><div class="sfoot"><span>Authenticator app: <b>on</b></span><button type="button" class="lk">new recovery codes…</button></div></div>
+  <div class="fold"><span>1000 px · the window's bottom edge · the rest scrolls</span></div>
+  <button class="ibtn" aria-label="about birdcage">i</button>
+  <h2 class="tag" id="passkey-add-c">PASSKEYS · ADDING ONE</h2>
+</section>
+
+<section class="scene flow" id="passkey-rename" aria-labelledby="passkey-rename-c">
+  <div class="wordmark">BIRD<em>CAGE</em></div>
+  <div class="status"><div class="ranges"><span>15 m</span><span>1 h</span><span>24 h</span><span class=on>14 d</span><span>90 d</span></div><span><span class="dot"></span>LIVE · 4 canaries</span><span class="flag">⚑ <b>1</b></span><span class="vl">4 visitors</span><span class="who-box"><button class="who" aria-haspopup="menu" aria-expanded="false">avery (admin)</button></span></div>
+  <nav class="deck" aria-label="Pages"><span class=on>THE CAGE</span><span class="k-lan">canary-lan</span><span class="k-srv">canary-srv</span><span class="k-iot">canary-iot</span><span class="k-guest">canary-guest</span><span class="pg">VISITORS</span><span class="pg">SETTINGS</span></nav>
+  <div class="main">
+  <div class="grp">the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today</div>
+  <div class="hero"><b class="r">One address is walking the cage.</b></div>
+  <div class="sub"><span class="ip">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div>
+<svg class="band" viewBox="0 24 1600 364" aria-hidden="true"><line x1="190" y1="290" x2="1520" y2="290" stroke="var(--lan)" stroke-width="1.2" opacity=".6"/>
+<rect x="1514.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1484.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1454.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1424.1" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1393.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1363.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1333.4" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1303.2" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1272.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1242.7" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1212.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1182.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1152.0" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1121.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1091.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="293" class="bandlab" fill="var(--lan)" text-anchor="end">canary-lan</text>
+<line x1="190" y1="302" x2="1520" y2="302" stroke="var(--srv)" stroke-width="1.2" opacity=".6"/>
+<rect x="1498.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1468.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1438.2" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1408.0" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1377.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1347.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1317.3" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1287.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1256.8" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1226.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1196.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1166.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1135.9" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1105.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1075.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="305" class="bandlab" fill="var(--srv)" text-anchor="end">canary-srv</text>
+<line x1="190" y1="314" x2="1520" y2="314" stroke="var(--iot)" stroke-width="1.2" opacity=".6"/>
+<rect x="1508.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1478.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1447.8" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1417.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1387.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1357.1" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1326.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1296.6" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1266.4" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1236.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1205.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1175.7" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1145.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1115.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1085.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="317" class="bandlab" fill="var(--iot)" text-anchor="end">canary-iot</text>
+<line x1="190" y1="326" x2="1520" y2="326" stroke="var(--guest)" stroke-width="1.2" opacity=".6"/>
+<rect x="1517.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1487.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1457.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1427.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1396.9" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1366.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1336.4" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1306.2" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1276.0" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1245.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1215.5" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1185.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1155.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1124.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1094.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="329" class="bandlab" fill="var(--guest)" text-anchor="end">canary-guest</text>
+<path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="var(--touch)" fill-opacity=".14" stroke="none"/><path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="none" stroke="var(--touch)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="474.1" y="252" class="bl" text-anchor="middle"><tspan fill="var(--touch)">✱ </tspan>anonymous ftp, once</text><text x="474.1" y="264" class="bl dim" text-anchor="middle">192.0.2.88 → canary-srv :21 · yesterday 03:18</text>
+<path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="820.2" y="264" class="bl" text-anchor="start"><tspan fill="var(--repeat)">✱ </tspan>37 knocks tonight, every 20 min · six nights</text><text x="820.2" y="276" class="bl dim" text-anchor="start">198.51.100.7 → canary-iot :445</text>
+<path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="var(--inside)" fill-opacity=".14" stroke="none"/><path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="none" stroke="var(--inside)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="769.7" y="210" class="bl" text-anchor="middle"><tspan fill="var(--inside)">✱ </tspan>/ then /admin</text><text x="769.7" y="222" class="bl dim" text-anchor="middle">192.0.2.23 → canary-lan :80 · 19:11</text>
+<path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1219.2" y="210" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / root · session libssh2</text><text x="1219.2" y="222" class="bl dim" text-anchor="end">203.0.113.42 → canary-lan · 21:55</text>
+<path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1247.0" y="162" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>mysql root / (empty) · root / password</text><text x="1247.0" y="174" class="bl dim" text-anchor="end">203.0.113.42 → canary-srv · 21:56</text>
+<path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1380.6" y="114" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / toor</text><text x="1380.6" y="126" class="bl dim" text-anchor="end">203.0.113.42 → canary-iot · 22:01</text>
+<path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1436.6" y="66" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / 123456 · admin / admin</text><text x="1436.6" y="78" class="bl dim" text-anchor="end">203.0.113.42 → canary-guest · 22:04</text>
+<path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<line x1="1520" y1="44" x2="1520" y2="366" class="brink"/>
+<text x="190.0" y="368" class="ax">14 d</text><line x1="190.0" y1="352" x2="190.0" y2="358" class="axt"/>
+<text x="492.3" y="368" class="ax">24 h</text><line x1="492.3" y1="352" x2="492.3" y2="358" class="axt"/>
+<text x="794.5" y="368" class="ax">1 h</text><line x1="794.5" y1="352" x2="794.5" y2="358" class="axt"/>
+<text x="1066.6" y="368" class="ax">15 m</text><line x1="1066.6" y1="352" x2="1066.6" y2="358" class="axt"/>
+<text x="1520" y="368" class="ax now" text-anchor="end">NOW · 22:04:31</text>
+<line x1="517.6" y1="354" x2="517.6" y2="358" class="axt" opacity=".6"/>
+<line x1="470.9" y1="354" x2="470.9" y2="358" class="axt" opacity=".6"/>
+<line x1="447.6" y1="354" x2="447.6" y2="358" class="axt" opacity=".6"/>
+<line x1="424.4" y1="354" x2="424.4" y2="358" class="axt" opacity=".6"/>
+<line x1="401.1" y1="354" x2="401.1" y2="358" class="axt" opacity=".6"/>
+<text x="401.1" y="384" class="axs">tue 8 sep</text>
+<line x1="377.9" y1="354" x2="377.9" y2="358" class="axt" opacity=".6"/>
+<line x1="354.6" y1="354" x2="354.6" y2="358" class="axt" opacity=".6"/>
+<line x1="331.4" y1="354" x2="331.4" y2="358" class="axt" opacity=".6"/>
+<line x1="308.1" y1="354" x2="308.1" y2="358" class="axt" opacity=".6"/>
+<text x="308.1" y="384" class="axs">fri 4 sep</text>
+<line x1="284.9" y1="354" x2="284.9" y2="358" class="axt" opacity=".6"/>
+<line x1="261.6" y1="354" x2="261.6" y2="358" class="axt" opacity=".6"/>
+<line x1="238.4" y1="354" x2="238.4" y2="358" class="axt" opacity=".6"/>
+<line x1="215.1" y1="354" x2="215.1" y2="358" class="axt" opacity=".6"/>
+<text x="215.1" y="384" class="axs">mon 31 aug</text>
+<line x1="191.9" y1="354" x2="191.9" y2="358" class="axt" opacity=".6"/>
+<text x="643.4" y="384" class="axs">23 hours, compressed</text>
+<text x="1293.3" y="384" class="axs">the last quarter hour, stretched</text></svg>  <div class="tiles">
+    <div class="tile k-lan "><div class="n">canary-lan<small>on lan</small></div><div class="st"><span class="ok">● 9 s</span> · <span class="al">✱ swept 21:55</span><br>from inside 19:11</div><div class="pt">ssh 22 · http 80 · smb 445</div><div class="big">4<small>hits · 14 d</small></div></div>
+    <div class="tile k-srv "><div class="n">canary-srv<small>on srv</small></div><div class="st"><span class="ok">● 41 s</span> · <span class="al">✱ swept 21:56</span><br>one touch yesterday</div><div class="pt">ssh 22 · mysql 3306 · ftp 21</div><div class="big">3<small>hits · 14 d</small></div></div>
+    <div class="tile k-iot "><div class="n">canary-iot<small>on iot</small></div><div class="st"><span class="ok">● 22 s</span> · <span class="al">✱ swept 22:01</span> · <span class="rp">repeat :445</span></div><div class="pt">telnet 23 · ssh 22 · smb 445</div><div class="big">222<small>hits · 14 d</small></div></div>
+    <div class="tile k-guest "><div class="n">canary-guest<small>on guest</small></div><div class="st"><span class="ok">● 3 s</span> · <span class="al">✱ swept 22:04</span></div><div class="pt">telnet 23 · ssh 22 · http 80</div><div class="big">2<small>hits · 14 d</small></div></div>
+  </div>
+  </div>
+  <div class="dim about-dim" role="presentation"></div>
+  <div class="sheet acct" role="dialog" aria-modal="true" aria-labelledby="t-passkeys"><button class="x" aria-label="close">esc · close</button><h2 id="t-passkeys">Passkeys</h2><p class="lead" style="color:var(--ink-2)">A fingerprint, face or device PIN, asked for at sign-in after your password.</p><div class="pk"><span><span class="nm">this laptop</span><span class="fx">added 3 Sep · last used 2 days ago</span></span><span><button type="button" class="lk">rename</button><span class="dt">·</span><button type="button" class="lk">remove</button></span></div><div class="pk arm"><span><span class="nm">phone</span><span class="fx">added 9 Sep · never used — yet</span></span><span><button type="button" class="lk">rename</button><span class="dt">·</span><button type="button" class="lk">remove</button></span></div><div class="inl-s"><label class="fld"><span class="lb">Name</span><input type="text" value="phone" class="foc"></label><div class="do"><button type="button" class="lk">cancel</button><button class="go">Rename</button></div></div><div class="addrow"><button type="button" class="lk add">+ add a passkey</button></div><div class="sfoot"><span>Authenticator app: <b>on</b></span><button type="button" class="lk">new recovery codes…</button></div></div>
+  <div class="fold"><span>1000 px · the window's bottom edge · the rest scrolls</span></div>
+  <button class="ibtn" aria-label="about birdcage">i</button>
+  <h2 class="tag" id="passkey-rename-c">PASSKEYS · RENAMING ONE</h2>
+</section>
+
+<section class="scene flow" id="passkey-remove" aria-labelledby="passkey-remove-c">
+  <div class="wordmark">BIRD<em>CAGE</em></div>
+  <div class="status"><div class="ranges"><span>15 m</span><span>1 h</span><span>24 h</span><span class=on>14 d</span><span>90 d</span></div><span><span class="dot"></span>LIVE · 4 canaries</span><span class="flag">⚑ <b>1</b></span><span class="vl">4 visitors</span><span class="who-box"><button class="who" aria-haspopup="menu" aria-expanded="false">avery (admin)</button></span></div>
+  <nav class="deck" aria-label="Pages"><span class=on>THE CAGE</span><span class="k-lan">canary-lan</span><span class="k-srv">canary-srv</span><span class="k-iot">canary-iot</span><span class="k-guest">canary-guest</span><span class="pg">VISITORS</span><span class="pg">SETTINGS</span></nav>
+  <div class="main">
+  <div class="grp">the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today</div>
+  <div class="hero"><b class="r">One address is walking the cage.</b></div>
+  <div class="sub"><span class="ip">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div>
+<svg class="band" viewBox="0 24 1600 364" aria-hidden="true"><line x1="190" y1="290" x2="1520" y2="290" stroke="var(--lan)" stroke-width="1.2" opacity=".6"/>
+<rect x="1514.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1484.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1454.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1424.1" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1393.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1363.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1333.4" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1303.2" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1272.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1242.7" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1212.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1182.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1152.0" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1121.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1091.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="293" class="bandlab" fill="var(--lan)" text-anchor="end">canary-lan</text>
+<line x1="190" y1="302" x2="1520" y2="302" stroke="var(--srv)" stroke-width="1.2" opacity=".6"/>
+<rect x="1498.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1468.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1438.2" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1408.0" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1377.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1347.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1317.3" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1287.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1256.8" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1226.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1196.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1166.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1135.9" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1105.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1075.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="305" class="bandlab" fill="var(--srv)" text-anchor="end">canary-srv</text>
+<line x1="190" y1="314" x2="1520" y2="314" stroke="var(--iot)" stroke-width="1.2" opacity=".6"/>
+<rect x="1508.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1478.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1447.8" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1417.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1387.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1357.1" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1326.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1296.6" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1266.4" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1236.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1205.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1175.7" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1145.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1115.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1085.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="317" class="bandlab" fill="var(--iot)" text-anchor="end">canary-iot</text>
+<line x1="190" y1="326" x2="1520" y2="326" stroke="var(--guest)" stroke-width="1.2" opacity=".6"/>
+<rect x="1517.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1487.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1457.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1427.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1396.9" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1366.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1336.4" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1306.2" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1276.0" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1245.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1215.5" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1185.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1155.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1124.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1094.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="329" class="bandlab" fill="var(--guest)" text-anchor="end">canary-guest</text>
+<path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="var(--touch)" fill-opacity=".14" stroke="none"/><path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="none" stroke="var(--touch)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="474.1" y="252" class="bl" text-anchor="middle"><tspan fill="var(--touch)">✱ </tspan>anonymous ftp, once</text><text x="474.1" y="264" class="bl dim" text-anchor="middle">192.0.2.88 → canary-srv :21 · yesterday 03:18</text>
+<path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="820.2" y="264" class="bl" text-anchor="start"><tspan fill="var(--repeat)">✱ </tspan>37 knocks tonight, every 20 min · six nights</text><text x="820.2" y="276" class="bl dim" text-anchor="start">198.51.100.7 → canary-iot :445</text>
+<path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="var(--inside)" fill-opacity=".14" stroke="none"/><path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="none" stroke="var(--inside)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="769.7" y="210" class="bl" text-anchor="middle"><tspan fill="var(--inside)">✱ </tspan>/ then /admin</text><text x="769.7" y="222" class="bl dim" text-anchor="middle">192.0.2.23 → canary-lan :80 · 19:11</text>
+<path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1219.2" y="210" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / root · session libssh2</text><text x="1219.2" y="222" class="bl dim" text-anchor="end">203.0.113.42 → canary-lan · 21:55</text>
+<path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1247.0" y="162" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>mysql root / (empty) · root / password</text><text x="1247.0" y="174" class="bl dim" text-anchor="end">203.0.113.42 → canary-srv · 21:56</text>
+<path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1380.6" y="114" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / toor</text><text x="1380.6" y="126" class="bl dim" text-anchor="end">203.0.113.42 → canary-iot · 22:01</text>
+<path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1436.6" y="66" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / 123456 · admin / admin</text><text x="1436.6" y="78" class="bl dim" text-anchor="end">203.0.113.42 → canary-guest · 22:04</text>
+<path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<line x1="1520" y1="44" x2="1520" y2="366" class="brink"/>
+<text x="190.0" y="368" class="ax">14 d</text><line x1="190.0" y1="352" x2="190.0" y2="358" class="axt"/>
+<text x="492.3" y="368" class="ax">24 h</text><line x1="492.3" y1="352" x2="492.3" y2="358" class="axt"/>
+<text x="794.5" y="368" class="ax">1 h</text><line x1="794.5" y1="352" x2="794.5" y2="358" class="axt"/>
+<text x="1066.6" y="368" class="ax">15 m</text><line x1="1066.6" y1="352" x2="1066.6" y2="358" class="axt"/>
+<text x="1520" y="368" class="ax now" text-anchor="end">NOW · 22:04:31</text>
+<line x1="517.6" y1="354" x2="517.6" y2="358" class="axt" opacity=".6"/>
+<line x1="470.9" y1="354" x2="470.9" y2="358" class="axt" opacity=".6"/>
+<line x1="447.6" y1="354" x2="447.6" y2="358" class="axt" opacity=".6"/>
+<line x1="424.4" y1="354" x2="424.4" y2="358" class="axt" opacity=".6"/>
+<line x1="401.1" y1="354" x2="401.1" y2="358" class="axt" opacity=".6"/>
+<text x="401.1" y="384" class="axs">tue 8 sep</text>
+<line x1="377.9" y1="354" x2="377.9" y2="358" class="axt" opacity=".6"/>
+<line x1="354.6" y1="354" x2="354.6" y2="358" class="axt" opacity=".6"/>
+<line x1="331.4" y1="354" x2="331.4" y2="358" class="axt" opacity=".6"/>
+<line x1="308.1" y1="354" x2="308.1" y2="358" class="axt" opacity=".6"/>
+<text x="308.1" y="384" class="axs">fri 4 sep</text>
+<line x1="284.9" y1="354" x2="284.9" y2="358" class="axt" opacity=".6"/>
+<line x1="261.6" y1="354" x2="261.6" y2="358" class="axt" opacity=".6"/>
+<line x1="238.4" y1="354" x2="238.4" y2="358" class="axt" opacity=".6"/>
+<line x1="215.1" y1="354" x2="215.1" y2="358" class="axt" opacity=".6"/>
+<text x="215.1" y="384" class="axs">mon 31 aug</text>
+<line x1="191.9" y1="354" x2="191.9" y2="358" class="axt" opacity=".6"/>
+<text x="643.4" y="384" class="axs">23 hours, compressed</text>
+<text x="1293.3" y="384" class="axs">the last quarter hour, stretched</text></svg>  <div class="tiles">
+    <div class="tile k-lan "><div class="n">canary-lan<small>on lan</small></div><div class="st"><span class="ok">● 9 s</span> · <span class="al">✱ swept 21:55</span><br>from inside 19:11</div><div class="pt">ssh 22 · http 80 · smb 445</div><div class="big">4<small>hits · 14 d</small></div></div>
+    <div class="tile k-srv "><div class="n">canary-srv<small>on srv</small></div><div class="st"><span class="ok">● 41 s</span> · <span class="al">✱ swept 21:56</span><br>one touch yesterday</div><div class="pt">ssh 22 · mysql 3306 · ftp 21</div><div class="big">3<small>hits · 14 d</small></div></div>
+    <div class="tile k-iot "><div class="n">canary-iot<small>on iot</small></div><div class="st"><span class="ok">● 22 s</span> · <span class="al">✱ swept 22:01</span> · <span class="rp">repeat :445</span></div><div class="pt">telnet 23 · ssh 22 · smb 445</div><div class="big">222<small>hits · 14 d</small></div></div>
+    <div class="tile k-guest "><div class="n">canary-guest<small>on guest</small></div><div class="st"><span class="ok">● 3 s</span> · <span class="al">✱ swept 22:04</span></div><div class="pt">telnet 23 · ssh 22 · http 80</div><div class="big">2<small>hits · 14 d</small></div></div>
+  </div>
+  </div>
+  <div class="dim about-dim" role="presentation"></div>
+  <div class="sheet acct" role="dialog" aria-modal="true" aria-labelledby="t-passkeys"><button class="x" aria-label="close">esc · close</button><h2 id="t-passkeys">Passkeys</h2><p class="lead" style="color:var(--ink-2)">A fingerprint, face or device PIN, asked for at sign-in after your password.</p><div class="pk"><span><span class="nm">this laptop</span><span class="fx">added 3 Sep · last used 2 days ago</span></span><span><button type="button" class="lk">rename</button><span class="dt">·</span><button type="button" class="lk">remove</button></span></div><div class="pk arm"><span><span class="nm">phone</span><span class="fx">added 9 Sep · never used — yet</span></span><span><button type="button" class="lk">rename</button><span class="dt">·</span><button type="button" class="lk">remove</button></span></div><div class="inl-s"><p class="lead">This passkey will stop signing you in.</p><label class="fld"><span class="lb">Your password</span><input type="password" class="foc"></label><div class="do"><button type="button" class="lk">cancel</button><button class="go">Remove passkey</button></div></div><div class="addrow"><button type="button" class="lk add">+ add a passkey</button></div><div class="sfoot"><span>Authenticator app: <b>on</b></span><button type="button" class="lk">new recovery codes…</button></div></div>
+  <div class="fold"><span>1000 px · the window's bottom edge · the rest scrolls</span></div>
+  <button class="ibtn" aria-label="about birdcage">i</button>
+  <h2 class="tag" id="passkey-remove-c">PASSKEYS · REMOVING ONE</h2>
+</section>
+
+<section class="scene flow" id="passkey-remove-last" aria-labelledby="passkey-remove-last-c">
+  <div class="wordmark">BIRD<em>CAGE</em></div>
+  <div class="status"><div class="ranges"><span>15 m</span><span>1 h</span><span>24 h</span><span class=on>14 d</span><span>90 d</span></div><span><span class="dot"></span>LIVE · 4 canaries</span><span class="flag">⚑ <b>1</b></span><span class="vl">4 visitors</span><span class="who-box"><button class="who" aria-haspopup="menu" aria-expanded="false">avery (admin)</button></span></div>
+  <nav class="deck" aria-label="Pages"><span class=on>THE CAGE</span><span class="k-lan">canary-lan</span><span class="k-srv">canary-srv</span><span class="k-iot">canary-iot</span><span class="k-guest">canary-guest</span><span class="pg">VISITORS</span><span class="pg">SETTINGS</span></nav>
+  <div class="main">
+  <div class="grp">the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today</div>
+  <div class="hero"><b class="r">One address is walking the cage.</b></div>
+  <div class="sub"><span class="ip">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div>
+<svg class="band" viewBox="0 24 1600 364" aria-hidden="true"><line x1="190" y1="290" x2="1520" y2="290" stroke="var(--lan)" stroke-width="1.2" opacity=".6"/>
+<rect x="1514.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1484.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1454.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1424.1" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1393.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1363.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1333.4" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1303.2" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1272.9" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1242.7" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1212.5" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1182.3" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1152.0" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1121.8" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1091.6" y="288" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="293" class="bandlab" fill="var(--lan)" text-anchor="end">canary-lan</text>
+<line x1="190" y1="302" x2="1520" y2="302" stroke="var(--srv)" stroke-width="1.2" opacity=".6"/>
+<rect x="1498.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1468.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1438.2" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1408.0" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1377.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1347.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1317.3" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1287.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1256.8" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1226.6" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1196.4" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1166.1" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1135.9" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1105.7" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1075.5" y="300" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="305" class="bandlab" fill="var(--srv)" text-anchor="end">canary-srv</text>
+<line x1="190" y1="314" x2="1520" y2="314" stroke="var(--iot)" stroke-width="1.2" opacity=".6"/>
+<rect x="1508.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1478.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1447.8" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1417.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1387.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1357.1" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1326.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1296.6" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1266.4" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1236.2" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1205.9" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1175.7" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1145.5" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1115.3" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1085.0" y="312" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="317" class="bandlab" fill="var(--iot)" text-anchor="end">canary-iot</text>
+<line x1="190" y1="326" x2="1520" y2="326" stroke="var(--guest)" stroke-width="1.2" opacity=".6"/>
+<rect x="1517.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1487.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1457.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1427.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1396.9" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1366.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1336.4" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1306.2" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1276.0" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1245.7" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1215.5" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1185.3" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1155.1" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1124.8" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<rect x="1094.6" y="324" width="1.4" height="4" fill="var(--ink-3)" opacity=".55"/>
+<text x="180" y="329" class="bandlab" fill="var(--guest)" text-anchor="end">canary-guest</text>
+<path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M375.9,314 C382.5,314 382.5,298 387.9,298 L399.2,298 C404.6,298 404.6,314 411.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M398.8,314 C405.4,314 405.4,298 410.8,298 L422.4,298 C427.8,298 427.8,314 434.4,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M422.1,314 C428.7,314 428.7,298 434.1,298 L445.7,298 C451.1,298 451.1,314 457.7,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M445.3,314 C451.9,314 451.9,298 457.3,298 L468.9,298 C474.3,298 474.3,314 480.9,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="var(--touch)" fill-opacity=".14" stroke="none"/><path d="M453.3,302 C464.7,302 464.7,268 474.1,268 L474.1,268 C483.5,268 483.5,302 494.9,302" fill="none" stroke="var(--touch)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="474.1" y="252" class="bl" text-anchor="middle"><tspan fill="var(--touch)">✱ </tspan>anonymous ftp, once</text><text x="474.1" y="264" class="bl dim" text-anchor="middle">192.0.2.88 → canary-srv :21 · yesterday 03:18</text>
+<path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M468.6,314 C475.2,314 475.2,298 480.6,298 L492.2,298 C497.6,298 497.6,314 504.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M628.0,314 C639.4,314 639.4,280 648.8,280 L793.4,280 C802.7,280 802.7,314 814.2,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="820.2" y="264" class="bl" text-anchor="start"><tspan fill="var(--repeat)">✱ </tspan>37 knocks tonight, every 20 min · six nights</text><text x="820.2" y="276" class="bl dim" text-anchor="start">198.51.100.7 → canary-iot :445</text>
+<path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="var(--inside)" fill-opacity=".14" stroke="none"/><path d="M742.9,290 C757.6,290 757.6,226 769.7,226 L769.8,226 C781.8,226 781.8,290 796.6,290" fill="none" stroke="var(--inside)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="769.7" y="210" class="bl" text-anchor="middle"><tspan fill="var(--inside)">✱ </tspan>/ then /admin</text><text x="769.7" y="222" class="bl dim" text-anchor="middle">192.0.2.23 → canary-lan :80 · 19:11</text>
+<path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M871.1,314 C877.7,314 877.7,298 883.1,298 L883.1,298 C888.5,298 888.5,314 895.1,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M992.0,314 C998.6,314 998.6,298 1004.0,298 L1004.0,298 C1009.4,298 1009.4,314 1016.0,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1225.2,290 C1239.9,290 1239.9,226 1252.0,226 L1252.5,226 C1264.5,226 1264.5,290 1279.3,290" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1219.2" y="210" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / root · session libssh2</text><text x="1219.2" y="222" class="bl dim" text-anchor="end">203.0.113.42 → canary-lan · 21:55</text>
+<path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1253.0,302 C1274.3,302 1274.3,178 1291.8,178 L1291.8,178 C1309.2,178 1309.2,302 1330.6,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1247.0" y="162" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>mysql root / (empty) · root / password</text><text x="1247.0" y="174" class="bl dim" text-anchor="end">203.0.113.42 → canary-srv · 21:56</text>
+<path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1291.9,302 C1298.5,302 1298.5,286 1303.9,286 L1303.9,286 C1309.3,286 1309.3,302 1315.9,302" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="var(--repeat)" fill-opacity=".14" stroke="none"/><path d="M1346.3,314 C1352.9,314 1352.9,298 1358.3,298 L1358.3,298 C1363.7,298 1363.7,314 1370.3,314" fill="none" stroke="var(--repeat)" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1386.6,314 C1414.5,314 1414.5,130 1437.4,130 L1437.4,130 C1460.2,130 1460.2,314 1488.2,314" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1380.6" y="114" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / toor</text><text x="1380.6" y="126" class="bl dim" text-anchor="end">203.0.113.42 → canary-iot · 22:01</text>
+<path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1442.6,326 C1477.1,326 1477.1,82 1505.4,82 L1505.4,82 C1512.0,82 1512.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<text x="1436.6" y="66" class="bl" text-anchor="end"><tspan fill="var(--sweep)">✱ </tspan>root / 123456 · admin / admin</text><text x="1436.6" y="78" class="bl dim" text-anchor="end">203.0.113.42 → canary-guest · 22:04</text>
+<path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="var(--sweep)" fill-opacity=".14" stroke="none"/><path d="M1508.0,326 C1514.6,326 1514.6,310 1520.0,310 L1520.0,310 C1520.0,310 1520.0,326 1520.0,326" fill="none" stroke="var(--sweep)" stroke-width="1.5" stroke-linejoin="round"/>
+<line x1="1520" y1="44" x2="1520" y2="366" class="brink"/>
+<text x="190.0" y="368" class="ax">14 d</text><line x1="190.0" y1="352" x2="190.0" y2="358" class="axt"/>
+<text x="492.3" y="368" class="ax">24 h</text><line x1="492.3" y1="352" x2="492.3" y2="358" class="axt"/>
+<text x="794.5" y="368" class="ax">1 h</text><line x1="794.5" y1="352" x2="794.5" y2="358" class="axt"/>
+<text x="1066.6" y="368" class="ax">15 m</text><line x1="1066.6" y1="352" x2="1066.6" y2="358" class="axt"/>
+<text x="1520" y="368" class="ax now" text-anchor="end">NOW · 22:04:31</text>
+<line x1="517.6" y1="354" x2="517.6" y2="358" class="axt" opacity=".6"/>
+<line x1="470.9" y1="354" x2="470.9" y2="358" class="axt" opacity=".6"/>
+<line x1="447.6" y1="354" x2="447.6" y2="358" class="axt" opacity=".6"/>
+<line x1="424.4" y1="354" x2="424.4" y2="358" class="axt" opacity=".6"/>
+<line x1="401.1" y1="354" x2="401.1" y2="358" class="axt" opacity=".6"/>
+<text x="401.1" y="384" class="axs">tue 8 sep</text>
+<line x1="377.9" y1="354" x2="377.9" y2="358" class="axt" opacity=".6"/>
+<line x1="354.6" y1="354" x2="354.6" y2="358" class="axt" opacity=".6"/>
+<line x1="331.4" y1="354" x2="331.4" y2="358" class="axt" opacity=".6"/>
+<line x1="308.1" y1="354" x2="308.1" y2="358" class="axt" opacity=".6"/>
+<text x="308.1" y="384" class="axs">fri 4 sep</text>
+<line x1="284.9" y1="354" x2="284.9" y2="358" class="axt" opacity=".6"/>
+<line x1="261.6" y1="354" x2="261.6" y2="358" class="axt" opacity=".6"/>
+<line x1="238.4" y1="354" x2="238.4" y2="358" class="axt" opacity=".6"/>
+<line x1="215.1" y1="354" x2="215.1" y2="358" class="axt" opacity=".6"/>
+<text x="215.1" y="384" class="axs">mon 31 aug</text>
+<line x1="191.9" y1="354" x2="191.9" y2="358" class="axt" opacity=".6"/>
+<text x="643.4" y="384" class="axs">23 hours, compressed</text>
+<text x="1293.3" y="384" class="axs">the last quarter hour, stretched</text></svg>  <div class="tiles">
+    <div class="tile k-lan "><div class="n">canary-lan<small>on lan</small></div><div class="st"><span class="ok">● 9 s</span> · <span class="al">✱ swept 21:55</span><br>from inside 19:11</div><div class="pt">ssh 22 · http 80 · smb 445</div><div class="big">4<small>hits · 14 d</small></div></div>
+    <div class="tile k-srv "><div class="n">canary-srv<small>on srv</small></div><div class="st"><span class="ok">● 41 s</span> · <span class="al">✱ swept 21:56</span><br>one touch yesterday</div><div class="pt">ssh 22 · mysql 3306 · ftp 21</div><div class="big">3<small>hits · 14 d</small></div></div>
+    <div class="tile k-iot "><div class="n">canary-iot<small>on iot</small></div><div class="st"><span class="ok">● 22 s</span> · <span class="al">✱ swept 22:01</span> · <span class="rp">repeat :445</span></div><div class="pt">telnet 23 · ssh 22 · smb 445</div><div class="big">222<small>hits · 14 d</small></div></div>
+    <div class="tile k-guest "><div class="n">canary-guest<small>on guest</small></div><div class="st"><span class="ok">● 3 s</span> · <span class="al">✱ swept 22:04</span></div><div class="pt">telnet 23 · ssh 22 · http 80</div><div class="big">2<small>hits · 14 d</small></div></div>
+  </div>
+  </div>
+  <div class="dim about-dim" role="presentation"></div>
+  <div class="sheet acct" role="dialog" aria-modal="true" aria-labelledby="t-passkeys"><button class="x" aria-label="close">esc · close</button><h2 id="t-passkeys">Passkeys</h2><p class="lead" style="color:var(--ink-2)">A fingerprint, face or device PIN, asked for at sign-in after your password.</p><div class="pk arm"><span><span class="nm">this laptop</span><span class="fx">added 3 Sep · last used 2 days ago</span></span><span><button type="button" class="lk">rename</button><span class="dt">·</span><button type="button" class="lk">remove</button></span></div><div class="inl-s"><p class="lead">This is the only second step this account has: removing it signs you out now, and you'll set one up again the next time you sign in.</p><label class="fld"><span class="lb">Your password</span><input type="password" class="foc"></label><div class="do"><button type="button" class="lk">cancel</button><button class="go">Remove passkey</button></div></div><div class="addrow"><button type="button" class="lk add">+ add a passkey</button></div><div class="sfoot"><span>Authenticator app: <b>off</b></span><button type="button" class="lk">new recovery codes…</button></div></div>
+  <div class="fold"><span>1000 px · the window's bottom edge · the rest scrolls</span></div>
+  <button class="ibtn" aria-label="about birdcage">i</button>
+  <h2 class="tag" id="passkey-remove-last-c">PASSKEYS · REMOVING THE ONLY SECOND STEP</h2>
+</section>
+
+</body>
+</html>
