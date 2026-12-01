@@ -39,6 +39,9 @@ type TraceHit struct {
 	Client  string      `json:"client"`
 	// Repeats is how many events the row stands for (1 or more).
 	Repeats int `json:"repeats"`
+	// LastReceivedAt is when the row's last event arrived; only for a fold
+	// row (repeats above 1).
+	LastReceivedAt *time.Time `json:"last_received_at,omitempty"`
 }
 
 // TraceCanary is one canary's line in the trace. Field names match
@@ -119,7 +122,7 @@ func ListTrace(ctx context.Context, database *db.DB, now time.Time, rangeStr str
 	hitsBySource := map[string][]hitPoint{}
 	hitsByCanary := map[string][]Alert{}
 	for _, a := range alerts {
-		hitsBySource[a.SourceIP] = append(hitsBySource[a.SourceIP], hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service})
+		hitsBySource[a.SourceIP] = append(hitsBySource[a.SourceIP], hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service, Folded: a.Repeats > 1})
 		hitsByCanary[a.InstanceID] = append(hitsByCanary[a.InstanceID], a)
 	}
 
@@ -136,6 +139,11 @@ func ListTrace(ctx context.Context, database *db.DB, now time.Time, rangeStr str
 		}
 		hits := make([]TraceHit, 0, len(canaryHits))
 		for _, a := range canaryHits {
+			var lastReceived *time.Time
+			if a.Repeats > 1 {
+				t := a.lastAt()
+				lastReceived = &t
+			}
 			hits = append(hits, TraceHit{
 				At:      a.ReceivedAt,
 				Visitor: a.SourceIP,
@@ -144,6 +152,8 @@ func ListTrace(ctx context.Context, database *db.DB, now time.Time, rangeStr str
 				Tried:   triedFor(a.Service, a.Raw),
 				Client:  clientFor(a.Service, a.Raw),
 				Repeats: max(a.Repeats, 1),
+
+				LastReceivedAt: lastReceived,
 			})
 		}
 		canaryBeats := beats[c.ID]
@@ -187,7 +197,7 @@ func buildLastHit(ctx context.Context, database *db.DB, internalRanges []*net.IP
 	}
 
 	return &LastHit{
-		At:      newest.ReceivedAt,
+		At:      newest.lastAt(),
 		Visitor: newest.SourceIP,
 		Canary:  newest.InstanceID,
 		Port:    newest.DestPort,
@@ -234,7 +244,7 @@ func alertsForSource(ctx context.Context, database *db.DB, sourceIP string) ([]h
 	// source's kind (VisitorKind) from its whole history, which must be
 	// its whole history of *real* hits.
 	rows, err := database.QueryContext(ctx, `
-		SELECT instance_id, service, received_at
+		SELECT instance_id, service, received_at, repeats
 		FROM alerts WHERE source_ip = ? AND synthetic = 0 ORDER BY id DESC`, sourceIP)
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
@@ -244,14 +254,15 @@ func alertsForSource(ctx context.Context, database *db.DB, sourceIP string) ([]h
 	var hits []hitPoint
 	for rows.Next() {
 		var canaryID, service, receivedAt string
-		if err := rows.Scan(&canaryID, &service, &receivedAt); err != nil {
+		var repeats int
+		if err := rows.Scan(&canaryID, &service, &receivedAt, &repeats); err != nil {
 			return nil, fmt.Errorf("scan alert: %w", err)
 		}
 		t, err := time.Parse(receivedAtLayout, receivedAt)
 		if err != nil {
 			return nil, fmt.Errorf("parse received_at %q: %w", receivedAt, err)
 		}
-		hits = append(hits, hitPoint{At: t, CanaryID: canaryID, Service: service})
+		hits = append(hits, hitPoint{At: t, CanaryID: canaryID, Service: service, Folded: repeats > 1})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate alerts: %w", err)
