@@ -238,7 +238,7 @@ func TestProtectedDelete_D1_AMalformedRequestNeverReachesTheStepUp(t *testing.T)
 		"oversize body": `{"ids":[1],"password":"` + strings.Repeat("x", 70*1024) + `"}`,
 	} {
 		rec := f.send(t, body)
-		if rec.Code != http.StatusBadRequest && !(name == "oversize body" && rec.Code == http.StatusRequestEntityTooLarge) {
+		if rec.Code != http.StatusBadRequest && (name != "oversize body" || rec.Code != http.StatusRequestEntityTooLarge) {
 			t.Errorf("%s: status = %d, want 400; body=%.200s", name, rec.Code, rec.Body.String())
 		}
 	}
