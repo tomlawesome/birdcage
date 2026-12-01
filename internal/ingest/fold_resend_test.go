@@ -1,12 +1,15 @@
 package ingest
 
 import (
+	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
 )
 
@@ -215,4 +218,156 @@ func TestFoldA_F1_SameIdFromTwoCanariesIsTwoEvents(t *testing.T) {
 		wantRepeats(t, f.rows("instance_id = ?", "canary-a"), 1, 1, 1, 1, 4)
 		wantRepeats(t, f.rows("instance_id = ?", "canary-b"), 1, 1, 1, 1, 4)
 	})
+}
+
+// setFoldSeenMax lowers the bound for one test and restores it afterwards.
+func setFoldSeenMax(t *testing.T, n int) {
+	t.Helper()
+	old := foldSeenMax
+	foldSeenMax = n
+	t.Cleanup(func() { foldSeenMax = old })
+}
+
+// T5 (design A-F1): with a bound of 10, ids 1-25 are counted; a resend of a
+// kept id (25) changes nothing, a resend of a dropped one (6) is counted again.
+func TestFoldA_F1_BoundDropsOldestAndResendOfDroppedCounts(t *testing.T) {
+	setFoldSeenMax(t, 10)
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		f := newFoldHarness(t, database)
+		token := mintToken(t, database, "canary-a")
+		h := f.handler(nil)
+		f.send(h, token, resendEvs(1, 25)...)
+		rows := f.rows("instance_id = ?", "canary-a")
+		f.mustHaveRows(rows, 5)
+		wantRepeats(t, rows, 1, 1, 1, 1, 21)
+
+		f.send(h, token, resendEvs(25, 25)...)
+		rows = f.rows("instance_id = ?", "canary-a")
+		wantRepeats(t, rows, 1, 1, 1, 1, 21)
+
+		f.send(h, token, resendEvs(6, 6)...)
+		rows = f.rows("instance_id = ?", "canary-a")
+		wantRepeats(t, rows, 1, 1, 1, 1, 22)
+	})
+}
+
+func seenK(n int) seenKey { return seenKey{instanceID: "c", eventID: string(rune('a' + n))} }
+
+func countSeen(s *foldSeen, k seenKey, now time.Time) {
+	if s.claim(k, now) == claimNew {
+		s.remember(k, now)
+	}
+}
+
+// The memory holds exactly the limit; the oldest-counted goes first, and a
+// dropped id counts again while a kept one does not.
+func TestFoldSeenBoundKeepsExactlyTheLimitOldestFirst(t *testing.T) {
+	setFoldSeenMax(t, 5)
+	s := newFoldSeen()
+	now := foldT0
+	for n := 0; n < 12; n++ {
+		countSeen(s, seenK(n), now.Add(time.Duration(n)*time.Second))
+	}
+	if got := len(s.done); got != 5 {
+		t.Fatalf("remembered ids = %d, want exactly 5", got)
+	}
+	at := now.Add(20 * time.Second)
+	for n := 7; n < 12; n++ {
+		if r := s.claim(seenK(n), at); r != claimDone {
+			t.Errorf("kept id %d: claim = %v, want claimDone", n, r)
+		}
+	}
+	for n := 0; n < 7; n++ {
+		if r := s.claim(seenK(n), at); r != claimNew {
+			t.Errorf("dropped id %d: claim = %v, want claimNew (counts again)", n, r)
+		}
+		s.release(seenK(n))
+	}
+}
+
+// Past the bound, expired ids go before live ones, even if a live one is older
+// in the queue than none: the live ids all survive.
+func TestFoldSeenBoundDropsExpiredBeforeOldestLive(t *testing.T) {
+	setFoldSeenMax(t, 4)
+	s := newFoldSeen()
+	// Two ids counted at T0 that will have expired, then two live ones.
+	countSeen(s, seenK(0), foldT0)
+	countSeen(s, seenK(1), foldT0)
+	late := foldT0.Add(foldSeenTTL + time.Minute)
+	countSeen(s, seenK(2), late)
+	countSeen(s, seenK(3), late.Add(time.Second))
+	// A fifth, counted now: expired 0 and 1 go, 2 and 3 stay.
+	countSeen(s, seenK(4), late.Add(2*time.Second))
+	if got := len(s.done); got != 3 {
+		t.Fatalf("remembered ids = %d, want 3 (expired dropped, live kept)", got)
+	}
+	at := late.Add(3 * time.Second)
+	for _, n := range []int{2, 3, 4} {
+		if r := s.claim(seenK(n), at); r != claimDone {
+			t.Errorf("live id %d: claim = %v, want claimDone", n, r)
+		}
+	}
+	for _, n := range []int{0, 1} {
+		if r := s.claim(seenK(n), at); r != claimNew {
+			t.Errorf("expired id %d: claim = %v, want claimNew", n, r)
+		}
+		s.release(seenK(n))
+	}
+}
+
+// Queue rebuild: many ids that expire on the injected clock must not let the
+// internal queue grow without bound.
+func TestFoldSeenQueueStaysBoundedAsIdsExpire(t *testing.T) {
+	setFoldSeenMax(t, 1000)
+	s := newFoldSeen()
+	for n := 0; n < 20000; n++ {
+		// Each id counted a minute apart on the clock: all but ~10 expire.
+		k := seenKey{instanceID: "c", eventID: fmt.Sprint(n)}
+		countSeen(s, k, foldT0.Add(time.Duration(n)*time.Minute))
+		if live := len(s.order) - s.head; live > 2*len(s.done)+64+1 {
+			t.Fatalf("after %d ids the queue holds %d live entries for %d remembered", n+1, live, len(s.done))
+		}
+	}
+	if len(s.order) > 5000 {
+		t.Errorf("queue backing slice = %d entries after 20000 expiring ids", len(s.order))
+	}
+}
+
+// Stale queue entries behind a live head (clocks interleave) are rebuilt away.
+func TestFoldSeenQueueRebuildsWhenStaleEntriesCollect(t *testing.T) {
+	setFoldSeenMax(t, 100000)
+	s := newFoldSeen()
+	live := foldT0.Add(time.Hour)
+	countSeen(s, seenKey{"c", "head"}, live) // a live head that blocks the front sweep
+	// The same key forgotten and counted again leaves a stale queue entry each time.
+	k := seenKey{"c", "again"}
+	for i := 0; i < 5000; i++ {
+		at := live.Add(time.Duration(i) * time.Millisecond)
+		s.mu.Lock()
+		delete(s.done, k)
+		s.mu.Unlock()
+		countSeen(s, k, at)
+	}
+	if n := len(s.order) - s.head; n > 2*len(s.done)+64+1 {
+		t.Errorf("queue holds %d entries for %d remembered ids", n, len(s.done))
+	}
+}
+
+// Claim release on panic: the counting work panics (no database), the claim is
+// released, and a later send of the same id is counted.
+func TestFoldA_F1_PanicInTheWorkReleasesTheClaim(t *testing.T) {
+	h := &ingestHandler{fold: newFoldTracker()} // db nil: the insert panics
+	in := store.AlertInsert{InstanceID: "c", EventID: "e1", Synthetic: true}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the work did not panic; the test cannot reach the release path")
+			}
+		}()
+		_, _, _ = h.storeOrFold(context.Background(), in, foldT0)
+	}()
+	k := seenKey{instanceID: "c", eventID: "e1"}
+	if r := h.fold.seen.claim(k, foldT0); r != claimNew {
+		t.Fatalf("after a panic claim = %v, want claimNew (released, not busy or done)", r)
+	}
 }
