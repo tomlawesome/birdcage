@@ -345,7 +345,8 @@ the next starts, and the run stops as soon as the total is at 90% of the budget:
   continues, and the state reads `over budget`.
 - The check does nothing until this process has recounted the running total
   once (the first hourly retention run, retried each hour with an ERROR line if
-  it fails), so the first check comes one minute after start-up.
+  it fails). That first run comes about 5 minutes after start-up, so the budget
+  first acts at about 6 minutes, on the next minute's check.
 - A run removes in batches of 500 rows, each committed on its own, and stops
   after 20 seconds of work (it always finishes the batch it has begun); the
   next minute carries on from where it stopped. Every statement runs under a

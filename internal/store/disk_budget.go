@@ -219,6 +219,13 @@ func stmtCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, diskBudgetStatementLimit)
 }
 
+// appendAudit writes one audit row under the statement deadline (B23).
+func appendAudit(ctx context.Context, tx *db.Tx, e audit.Entry) (int64, error) {
+	sctx, cancel := stmtCtx(ctx)
+	defer cancel()
+	return audit.Append(sctx, tx, e)
+}
+
 // budgetLedger is B30's count ledger: rows removed per step and not yet in an
 // audit row, and the counted size before the first of them.
 type budgetLedger struct {
@@ -438,7 +445,7 @@ func checkProtectedStore(ctx context.Context, database *db.DB, p DiskBudgetPolic
 		return fmt.Errorf("begin protected store check: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
+	res, err := execStmt(ctx, tx,
 		`UPDATE alert_prune_state SET protected_level = ?, last_protected_at = ?
 		 WHERE id = 1 AND protected_level = ? AND last_protected_at = ?`,
 		level, at, st.protectedLevel, st.lastProtectedAt)
@@ -454,7 +461,7 @@ func checkProtectedStore(ctx context.Context, database *db.DB, p DiskBudgetPolic
 			Size    int64 `json:"size"`
 			Setting int64 `json:"setting"`
 		}{level, size, p.ProtectedMaxBytes})
-		if _, err := audit.Append(ctx, tx, audit.Entry{
+		if _, err := appendAudit(ctx, tx, audit.Entry{
 			Action: AuditProtectedStoreWarning, Target: "alerts", Reason: string(reason),
 			TriggeredBy: budgetTriggeredBy, CreatedAt: now,
 		}); err != nil {
@@ -586,9 +593,12 @@ func timestampShaped(s string) bool {
 }
 
 // readRows is part one's page read (B23, B26): the next 500 unprotected rows
-// older than 24 hours past the stage's cursor (two comparisons, not an OR or a
-// row value: those do not seek), found through idx_alerts_prune
-// (or idx_alerts_prune_synthetic for step 1). What the stage does not take is
+// older than 24 hours from the stage's cursor. The cursor test is
+// `received_at >= ? AND (received_at > ? OR id > ?)`: the first comparison is
+// what lets SQLite seek, the second part is checked on the rows it finds (a row
+// value comparison does not seek). The seek is on idx_alerts_prune, or
+// idx_alerts_prune_synthetic for step 1; idx_alerts_source_day is not used
+// here, it serves the first-of-the-day guard in the DELETE. What the stage does not take is
 // skipped in Go.
 func (r *budgetRun) readRows(ctx context.Context, stg budgetStage, curAt string, curID int64) ([]budgetRow, error) {
 	raw := `'' AS raw`
@@ -1194,7 +1204,7 @@ func appendSizePruned(ctx context.Context, tx *db.Tx, now time.Time, led budgetL
 		UnderTarget bool             `json:"under_target"`
 		Incomplete  bool             `json:"incomplete,omitempty"`
 	}{led.removed, led.before, after, budget, step, under, incomplete})
-	if _, err := audit.Append(ctx, tx, audit.Entry{
+	if _, err := appendAudit(ctx, tx, audit.Entry{
 		Action: AuditSizePruned, Target: "alerts", Reason: string(reason),
 		TriggeredBy: budgetTriggeredBy, CreatedAt: now,
 	}); err != nil {
@@ -1240,7 +1250,7 @@ func (r *budgetRun) finish(ctx context.Context, tx *db.Tx, pre budgetPreRead, le
 		if pre.state != BudgetStateOver || budgetDue(pre.lastExceeded, r.now) {
 			reason := fmt.Sprintf("counted size %d bytes is over the budget of %d bytes (%s) and every clean-up step is exhausted; only protected alerts and the last 24 hours are left; alerts are still being stored",
 				after, r.p.MaxBytes, settingAlertsMaxBytes)
-			if _, err := audit.Append(ctx, tx, audit.Entry{
+			if _, err := appendAudit(ctx, tx, audit.Entry{
 				Action: AuditBudgetExceeded, Target: "alerts", Reason: reason,
 				TriggeredBy: budgetTriggeredBy, CreatedAt: r.now,
 			}); err != nil {
