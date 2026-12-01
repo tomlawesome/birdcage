@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/tomlawesome/birdcage/internal/auth"
 )
 
 // firstFactorWindow is gauntlet's five-minute first-factor enrolment window
-// (ADR-0019). birdcage has no clock seam, so the "after the window" test
-// waits it out for real.
+// (ADR-0019). The "after the window" test moves the gate clock past it.
 const firstFactorWindow = 5 * time.Minute
 
 // registerNoSecondStep creates the first admin and signs out, leaving an
@@ -74,14 +76,22 @@ func TestEnrolWindowAfterRegisterWithoutPassword(t *testing.T) {
 
 // 2. After the window, enrolment without the password is 401 password-required.
 func TestEnrolWindowClosesAfterFiveMinutes(t *testing.T) {
-	if testing.Short() {
-		t.Skip("waits out the real five-minute window (no clock seam in birdcage)")
-	}
-	t.Parallel()
+	// The gate clock is package state, so this test is not parallel. It
+	// moves 5m05s on, well inside the one-hour session idle limit, so the
+	// session stays valid and only the enrolment window has closed.
+	var mu sync.Mutex
+	offset := time.Duration(0)
+	auth.SetGateClock(t, func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return time.Now().Add(offset)
+	})
 	s := startSystem(t, openDatabase(t), testKey(3))
 	s.registerNoSecondStep(t)
 	c := s.passwordSignIn(t)
-	time.Sleep(firstFactorWindow + 5*time.Second)
+	mu.Lock()
+	offset = firstFactorWindow + 5*time.Second
+	mu.Unlock()
 	status, body := post(t, c, s.server.URL+"/api/auth/totp/enrol", struct{}{})
 	if status != http.StatusUnauthorized || problemType(body) == "" || !strings.Contains(problemType(body), "password-required") {
 		t.Fatalf("totp/enrol without password after the window: status %d type %q, want 401 password-required; body=%s", status, problemType(body), body)
