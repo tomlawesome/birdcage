@@ -61,6 +61,9 @@ advance:
 
 - **`alerts`**: `instance_id`, `source_ip`, `dest_port`, `service`, `raw`,
   `received_at`. One row per OpenCanary hit (#2).
+- **`alert_storage`**: one row, the running count of what `alerts` takes
+  (rows and raw bytes, unprotected and protected apart), kept by triggers
+  (#49).
 - **`audit_log`**: `action`, `target`, `reason`, `triggered_by`,
   `created_at`. One row per automated action birdcage takes. Append-only by
   convention and by a database trigger -- the application layer must never
