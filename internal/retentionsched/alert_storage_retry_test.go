@@ -124,9 +124,15 @@ func TestS16_RecountRunsUnderTenMinuteStatementTimeout(t *testing.T) {
 			}
 		}
 		t.Cleanup(func() {
-			database.Exec(`DROP TRIGGER recount_timeout_probe ON alert_storage`)
-			database.Exec(`DROP FUNCTION recount_timeout_probe()`)
-			database.Exec(`DROP TABLE recount_timeout_probe`)
+			for _, s := range []string{
+				`DROP TRIGGER recount_timeout_probe ON alert_storage`,
+				`DROP FUNCTION recount_timeout_probe()`,
+				`DROP TABLE recount_timeout_probe`,
+			} {
+				if _, err := database.Exec(s); err != nil {
+					t.Logf("remove probe: %v", err)
+				}
+			}
 		})
 		if _, _, err := store.RecountAlertStorage(context.Background(), database); err != nil {
 			t.Fatal(err)
