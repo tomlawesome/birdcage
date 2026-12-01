@@ -263,6 +263,22 @@ start and name the setting. Unset them unless you need a different period.
   unprotect it. Alerts stored before this version are marked once, before the
   first removal; if that fails, no alert is removed until it succeeds.
   Internet sources are never protected.
+- **Only an admin removes protected alerts**, with `DELETE
+  /api/admin/alerts/protected` from a signed-in browser session (there is no
+  screen for it yet). The request gives `ids` (1 to 1,000 alert ids) or
+  `before` (a time at least 24 hours ago), and the admin's password and a
+  second step: an authenticator or recovery code, or a passkey. Alerts
+  received less than 24 hours ago are refused. A request by `ids` is all or
+  nothing: if any id is missing, not protected or too young, nothing is
+  deleted and the answer lists them. It deletes oldest first, 500 at a time,
+  and never touches unprotected alerts. Each request writes one
+  `alerts.protected_deleted` audit row with the number of rows deleted (a
+  folded row counts once), the ids or the cutoff, the oldest and newest
+  alert, and the admin's name. If it stops part-way, the rows already gone
+  stay gone and the row says `incomplete`. A large delete also writes a
+  start record (`alerts.protected_delete_started`) with its first batch. A
+  start record with no closing record after it means a delete began and did
+  not finish.
 - **Repeated alerts are folded.** When one source keeps hitting the same
   service and port on one canary, birdcage stores the first 5 alerts of that
   kind in a minute whole, and counts the rest into the 5th row instead of

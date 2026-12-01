@@ -492,7 +492,7 @@ func (s *Service) Wrap(dashboard http.Handler) http.Handler {
 // api.WithActor. Call it once instead of Wrap, before serving.
 func (s *Service) WrapWithAdmin(dashboard, admin http.Handler) http.Handler {
 	if originOf(s.publicURL) == "" {
-		s.log.Warn("BIRDCAGE_PUBLIC_URL is not set (or is not an http(s) address): the admin actions on the canary page (run a self-test, maintenance) are refused until it is")
+		s.log.Warn("BIRDCAGE_PUBLIC_URL is not set (or is not an http(s) address): the admin actions on the canary page (run a self-test, maintenance, delete protected alerts) are refused until it is")
 	}
 	return s.wrap(dashboard, admin)
 }
@@ -657,4 +657,13 @@ func trimSlash(s string) string {
 		s = s[:len(s)-1]
 	}
 	return s
+}
+
+// StepUp re-checks the signed-in admin's password and a second step before
+// a sensitive action (#49), through the sign-in library's own hook for
+// application routes (gauntlet ADR-0017). It writes every refusal itself.
+// It maps api.StepUpProof onto the library's type so internal/api need not
+// import the library.
+func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, proof api.StepUpProof) bool {
+	return s.gate.StepUp(w, r, gate.StepUpProof{Password: proof.Password, Code: proof.Code, Assertion: proof.Assertion})
 }
