@@ -98,20 +98,27 @@ func TestS13_FirstTickCorrectsWrongTotalsAndLogsOneWarnWithBothSets(t *testing.T
 		if len(warns) != 1 {
 			t.Fatalf("WARN lines = %d, want exactly 1; log:\n%s", len(warns), buf.String())
 		}
-		for _, n := range []string{"777", "88888", "6666", "55555"} {
-			if !strings.Contains(warns[0], n) {
-				t.Errorf("WARN line lacks the old total %s: %s", n, warns[0])
-			}
-		}
-		for _, n := range []int64{right.Rows, right.RawBytes, right.ProtectedRows, right.ProtectedRawBytes} {
-			if !strings.Contains(warns[0], itoa(n)) {
-				t.Errorf("WARN line lacks the new total %d: %s", n, warns[0])
+		for k, n := range map[string]int64{"old_rows": 777, "old_raw_bytes": 88888, "old_protected_rows": 6666, "old_protected_raw_bytes": 55555,
+			"new_rows": right.Rows, "new_raw_bytes": right.RawBytes, "new_protected_rows": right.ProtectedRows, "new_protected_raw_bytes": right.ProtectedRawBytes} {
+			if !hasField(warns[0], k, n) {
+				t.Errorf("WARN line lacks field %s=%d: %s", k, n, warns[0])
 			}
 		}
 		if e := lines(&buf, "ERROR"); len(e) != 0 {
 			t.Errorf("unexpected ERROR lines: %v", e)
 		}
 	})
+}
+
+// hasField reports whether the log line carries key=value as a whole field
+// (space-delimited), so a digit elsewhere in the line cannot satisfy it.
+func hasField(line, key string, value int64) bool {
+	for _, f := range strings.Fields(line) {
+		if f == key+"="+itoa(value) {
+			return true
+		}
+	}
+	return false
 }
 
 func itoa(n int64) string {
