@@ -339,6 +339,13 @@ type startupConfig struct {
 	mailKeepDays    int
 	historyKeepDays int
 
+	// Issue #49 slice 3b: the alert disk budget (0 turns it off), the size
+	// the protected-alert warnings are measured against (0 turns them off),
+	// and where the budget came from: "set", "measured" or "floor".
+	alertsMaxBytes          int64
+	alertsProtectedMaxBytes int64
+	alertsMaxBytesSource    string
+
 	// auth is the sign-in layer's settings (issue #8, ADR-0016), read
 	// and checked by loadAuthConfig. Its secrets are held here only
 	// until auth.Open takes them.
