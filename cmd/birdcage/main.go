@@ -378,6 +378,15 @@ func main() {
 	}, time.Now, retentionLog)
 	go retentionScheduler.Run(ctx, retentionsched.StartupDelay, retentionsched.Interval)
 
+	// Issue #49 slice 3b: the alert disk budget, checked once a minute. Its
+	// first check waits until after the first run above, which recounts the
+	// running total it reads.
+	retentionScheduler.SetDiskBudget(store.DiskBudgetPolicy{
+		MaxBytes: cfg.alertsMaxBytes, ProtectedMaxBytes: cfg.alertsProtectedMaxBytes,
+		InternalRanges: cfg.internalRanges,
+	})
+	go retentionScheduler.RunBudget(ctx, retentionsched.StartupDelay+retentionsched.BudgetInterval, retentionsched.BudgetInterval)
+
 	// Started only when the mailbox is configured; there is no
 	// nil-safe no-op tick to run otherwise.
 	if mailboxEnabled {

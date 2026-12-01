@@ -30,6 +30,9 @@ const (
 	StartupDelay = 5 * time.Minute
 	// Interval is how often later runs happen; at most one hour.
 	Interval = time.Hour
+	// BudgetInterval is how often the alert disk-budget check runs (issue #49
+	// slice 3b, B3): once a minute.
+	BudgetInterval = time.Minute
 )
 
 // Scheduler holds what Tick needs: the database, the keep periods, the
@@ -41,6 +44,10 @@ type Scheduler struct {
 	log    *slog.Logger
 	// recounted is set once a recount of alert_storage has succeeded.
 	recounted bool
+	// budget is the alert disk budget's settings; budgetSet is true once
+	// SetDiskBudget has been called (until then BudgetTick does nothing).
+	budget    store.DiskBudgetPolicy
+	budgetSet bool
 }
 
 // New constructs a Scheduler.
@@ -142,4 +149,57 @@ func (s *Scheduler) recount(ctx context.Context) bool {
 			"new_protected_rows", after.ProtectedRows, "new_protected_raw_bytes", after.ProtectedRawBytes)
 	}
 	return true
+}
+
+// SetDiskBudget gives the Scheduler the settings the budget check uses. Until
+// it is called the budget check does nothing.
+func (s *Scheduler) SetDiskBudget(p store.DiskBudgetPolicy) {
+	s.budget = p
+	s.budgetSet = true
+}
+
+// BudgetTick runs one budget check: store.RunDiskBudget with the scheduler's
+// clock. It never returns an error and never lets a panic reach the server: a
+// failure is logged as one ERROR (the error names the step), and neither the
+// server nor Tick (the age-based clean-up) is affected (B20).
+func (s *Scheduler) BudgetTick(ctx context.Context) {
+	if !s.budgetSet {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			s.log.Error("alert disk budget check panicked", "panic", fmt.Sprint(r))
+		}
+	}()
+	res, err := store.RunDiskBudget(ctx, s.db, s.budget, s.now().UTC())
+	if res.Ran {
+		var removed int64
+		for _, n := range res.Removed {
+			removed += n
+		}
+		if removed > 0 || res.TimedOut {
+			s.log.Info("alert disk budget clean-up ran", "removed", removed, "last_step", res.LastStep,
+				"counted_before", res.Before, "counted_after", res.After, "budget", s.budget.MaxBytes,
+				"under_target", res.UnderTarget, "timed_out", res.TimedOut)
+		}
+	}
+	if err != nil {
+		s.log.Error("alert disk budget clean-up failed", "err", err)
+	}
+}
+
+// RunBudget runs BudgetTick once after startupDelay, then every interval,
+// until ctx is done.
+func (s *Scheduler) RunBudget(ctx context.Context, startupDelay, interval time.Duration) {
+	timer := time.NewTimer(startupDelay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			s.BudgetTick(ctx)
+			timer.Reset(interval)
+		}
+	}
 }

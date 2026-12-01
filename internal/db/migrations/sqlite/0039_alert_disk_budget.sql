@@ -1,0 +1,43 @@
+-- Issue #49 (data retention), slice 3b: what the alert disk budget keeps
+-- between runs (ADR-0022).
+--
+-- alert_source_marks: outside addresses that have earned a later clean-up
+-- step by sweeping (two canaries in 15 minutes) or repeating (one canary on
+-- three UTC days). A mark is never removed: deleting the rows that earned it
+-- does not lower it.
+--
+-- alert_prune_cursors: one row per clean-up step (and per pass of step 5),
+-- the last (received_at, id) it judged, so a run reads only what it has not
+-- judged yet. The cursor moves in the same transaction as the batch's deletes.
+--
+-- alert_prune_state: one row, the state the screen will need: when the last
+-- run began, the last step it reached, the state word, the protected-store
+-- warning level, and when each warning was last written (empty text = never).
+--
+-- idx_alerts_prune_synthetic serves step 1, which reads only synthetic rows.
+CREATE TABLE IF NOT EXISTS alert_source_marks (
+    source_ip TEXT PRIMARY KEY,
+    rule      TEXT NOT NULL CHECK (rule IN ('sweep', 'repeat')),
+    marked_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_prune_cursors (
+    step             TEXT PRIMARY KEY,
+    last_received_at TEXT NOT NULL,
+    last_id          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_prune_state (
+    id                INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    state             TEXT NOT NULL DEFAULT 'ok'
+                      CHECK (state IN ('ok', 'trimming', 'keep period not held', 'over budget')),
+    last_run_at       TEXT NOT NULL DEFAULT '',
+    last_step         INTEGER NOT NULL DEFAULT 0,
+    last_exceeded_at  TEXT NOT NULL DEFAULT '',
+    protected_level   INTEGER NOT NULL DEFAULT 0,
+    last_protected_at TEXT NOT NULL DEFAULT ''
+);
+
+INSERT INTO alert_prune_state (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS idx_alerts_prune_synthetic ON alerts(received_at, id) WHERE synthetic = 1 AND protected = 0;

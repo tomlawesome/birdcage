@@ -500,6 +500,11 @@ func loadStartupConfig(getenv func(string) string, configLog, httpLog, ingestLog
 		configLog.Info(fmt.Sprintf("%s=%d", k.env, days))
 	}
 
+	// Issue #49 slice 3b: the alert disk budget.
+	if err := loadAlertBudget(&cfg, getenv, configLog); err != nil {
+		return startupConfig{}, &startupError{configLog, err.Error()}
+	}
+
 	cfg.dashboardHostEnv = getenv(envDashboardHost)
 
 	cfg.internalRangesEnv = getenv(envInternalRanges)
