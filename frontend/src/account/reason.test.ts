@@ -31,4 +31,17 @@ describe('reasonSentence (#276 S5)', () => {
   it('falls back when the detail is only blanks', () => {
     expect(reasonSentence('   ')).toBe('Could not change the password. Try again.')
   })
+
+  // #276 S10: a reason keeps its own ending.
+  it('does not add a full stop after a question mark', () => {
+    expect(reasonSentence('is that right?')).toBe('Is that right?')
+  })
+
+  it('does not add a full stop after an exclamation mark', () => {
+    expect(reasonSentence('stop!')).toBe('Stop!')
+  })
+
+  it('keeps a question mark that ends the first of two sentences', () => {
+    expect(reasonSentence('is that right? -- try again')).toBe('Is that right? Try again.')
+  })
 })

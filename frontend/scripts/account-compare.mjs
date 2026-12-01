@@ -40,13 +40,18 @@ const baseUrl = `http://localhost:${server.httpServer.address().port}`
 
 const browser = await chromium.launch()
 const errors = []
-const newPage = async () => {
-  const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: 'reduce' })
+const newPage = async (viewport = VIEWPORT) => {
+  const page = await browser.newPage({ viewport, deviceScaleFactor: SCALE, reducedMotion: 'reduce' })
   page.on('pageerror', (e) => errors.push(String(e)))
   return page
 }
 
 let pct = 100
+const failures = []
+const check = (name, ok, detail) => {
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`)
+  if (!ok) failures.push(`${name}: ${detail}`)
+}
 try {
   // The sheet's box, cut out of a whole-window shot on device pixels: the
   // mock-up and the build centre the sheet half a CSS pixel apart (one device
@@ -105,6 +110,53 @@ try {
   writeFileSync(join(outDir, 'ax-password-mockup.png'), PNG.sync.write(reference))
   writeFileSync(join(outDir, 'ax-password-diff.png'), PNG.sync.write(diff))
   console.log(`ax-password: ${pct.toFixed(3)}% differing pixels (${diffPixels} / ${width * height})`)
+
+  // #276 S7, P4: place. At the wide window the sheet is centred in it.
+  const win = built.viewportSize()
+  const wb = await sheet.boundingBox()
+  const dx = wb.x + wb.width / 2 - win.width / 2
+  const dy = wb.y + wb.height / 2 - win.height / 2
+  check('ax-password centre at 1600 wide', Math.abs(dx) <= 1 && Math.abs(dy) <= 1, `sheet centre is ${dx.toFixed(2)} px across and ${dy.toFixed(2)} px down from the window centre (allowed 1 px)`)
+
+  // On a phone-sized window the sheet fits, with a margin; what does not fit
+  // scrolls inside the sheet.
+  const MARGIN = 8
+  const small = { width: 390, height: 700 }
+  const phone = await newPage(small)
+  await phone.route('**/api/auth/password', (route) => route.abort())
+  await phone.goto(`${baseUrl}/?scene=ax-password`, { waitUntil: 'networkidle' })
+  await phone.getByRole('button', { name: 'avery (admin)' }).click()
+  await phone.getByRole('menuitem', { name: 'Change password' }).click()
+  const psheet = phone.getByRole('dialog', { name: 'Change your password' })
+  await psheet.waitFor()
+  const sb = await psheet.boundingBox()
+  const room = {
+    left: sb.x,
+    top: sb.y,
+    right: small.width - (sb.x + sb.width),
+    bottom: small.height - (sb.y + sb.height),
+  }
+  check(
+    'ax-password inside a 390x700 window',
+    Object.values(room).every((v) => v >= MARGIN),
+    `room left ${room.left.toFixed(1)}, top ${room.top.toFixed(1)}, right ${room.right.toFixed(1)}, bottom ${room.bottom.toFixed(1)} px (at least ${MARGIN} each)`,
+  )
+  const outside = []
+  for (const name of ['Current password', 'New password', 'New password again']) {
+    const ib = await psheet.getByLabel(name, { exact: true }).boundingBox()
+    if (ib.x < sb.x || ib.x + ib.width > sb.x + sb.width) outside.push(`${name} spans ${ib.x.toFixed(1)}..${(ib.x + ib.width).toFixed(1)}`)
+  }
+  check('ax-password inputs inside the sheet at 390 wide', outside.length === 0, outside.length === 0 ? `all three within ${sb.x.toFixed(1)}..${(sb.x + sb.width).toFixed(1)}` : `${outside.join('; ')} (sheet ${sb.x.toFixed(1)}..${(sb.x + sb.width).toFixed(1)})`)
+  await psheet.evaluate((el) => {
+    for (const e of [el, ...el.querySelectorAll('*')]) if (e.scrollHeight > e.clientHeight) e.scrollTop = e.scrollHeight
+  })
+  const reach = []
+  for (const name of ['Change password', 'cancel']) {
+    const bb = await psheet.getByRole('button', { name, exact: true }).boundingBox()
+    const inside = bb.x >= 0 && bb.y >= 0 && bb.x + bb.width <= small.width && bb.y + bb.height <= small.height
+    if (!inside) reach.push(`${name} at ${bb.x.toFixed(1)},${bb.y.toFixed(1)} size ${bb.width.toFixed(1)}x${bb.height.toFixed(1)}`)
+  }
+  check('ax-password pill and cancel reachable at 390x700', reach.length === 0, reach.length === 0 ? 'both inside the window after scrolling the sheet to its end' : `outside the window: ${reach.join('; ')}`)
 } finally {
   await browser.close()
   await server.close()
@@ -112,6 +164,10 @@ try {
 
 if (errors.length > 0) {
   console.error(`\nPage errors: ${errors.join(' | ')}`)
+  process.exit(1)
+}
+if (failures.length > 0) {
+  console.error(`\nPlace checks failed: ${failures.join(' | ')}`)
   process.exit(1)
 }
 if (pct > THRESHOLD_PCT) {
