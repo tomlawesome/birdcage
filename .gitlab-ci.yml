@@ -976,7 +976,9 @@ lint:semgrep:
 # with cosign -- never a vendor-published container image or a third-party
 # action: Trivy's release channels were hijacked in March 2026 (CVE-2026-33634). CI-only, never
 # shipped. The vulnerability database is fetched at run time and kept in a
-# GitLab cache (TRIVY_CACHE_DIR under the project dir), never committed.
+# GitLab cache (TRIVY_CACHE_DIR under the project dir), never committed. The
+# cache is kept apart for protected and unprotected refs so a pushed branch
+# cannot write the database a protected branch's scan reads.
 # $GOLANG_IMAGE (Debian) has curl, tar and bash, which ensure-trivy.sh and
 # ensure-cosign.sh need.
 .trivy_job: &trivy_job
@@ -984,7 +986,7 @@ lint:semgrep:
   variables:
     TRIVY_CACHE_DIR: $CI_PROJECT_DIR/.trivy-cache
   cache:
-    key: trivy-db
+    key: trivy-db-$CI_COMMIT_REF_PROTECTED
     paths: [.trivy-cache/]
   before_script:
     - scripts/ensure-trivy.sh /usr/local/bin
