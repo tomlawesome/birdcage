@@ -969,8 +969,9 @@ lint:semgrep:
 
 # Trivy (#199 items 1-3, owner decision 66a, 2026-11-19): three jobs, each
 # keeping a JSON report of HIGH and CRITICAL findings for 30 days. The two lint
-# jobs (config, fs) block on a finding; scan:trivy-images stays report-only
-# (allow_failure: true). Trivy is installed only by
+# jobs (config, fs) block on a finding; scan:trivy-images blocks too, but only
+# on an OS-package finding that has a fixed version (--pkg-types os
+# --ignore-unfixed). Trivy is installed only by
 # scripts/ensure-trivy.sh -- a pinned release whose checksums file is verified
 # with cosign -- never a vendor-published container image or a third-party
 # action: Trivy's release channels were hijacked in March 2026 (CVE-2026-33634). CI-only, never
@@ -1026,7 +1027,6 @@ lint:trivy-fs:
 # The directory is mode 700, outside the cache and artifact paths, never
 # echoed, and removed by a trap on exit. base64 is coreutils in $GOLANG_IMAGE.
 scan:trivy-images:
-  allow_failure: true
   stage: test
   needs:
     - job: build:images
@@ -1051,8 +1051,13 @@ scan:trivy-images:
         upper="$(printf '%s' "$name" | tr 'a-z-' 'A-Z_')"
         ref_var="${upper}_BUILD_DIGEST"
         ref="${!ref_var:?${ref_var} missing from the release.env of build:images}"
-        trivy image --ignorefile .trivyignore.yaml --image-src remote --severity HIGH,CRITICAL --format json --output "trivy-reports/${name}.json" "$ref"
+        # Scan every image and write every report; fail after the loop.
+        trivy image --exit-code 1 --ignore-unfixed --pkg-types os --ignorefile .trivyignore.yaml --image-src remote --severity HIGH,CRITICAL --format json --output "trivy-reports/${name}.json" "$ref" || failed="${failed:-} ${name}"
       done
+      if [ -n "${failed:-}" ]; then
+        echo "image scan failed (a fixable HIGH or CRITICAL finding, or a scan error) for:${failed}" >&2
+        exit 1
+      fi
 
 # #139: nothing else in this file ever checks a pin against its own
 # upstream -- every version above is trusted to still be current for as
