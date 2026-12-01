@@ -28,6 +28,17 @@ import (
 // AuditProtectedDeleted is the audit action of one protected-alert delete.
 const AuditProtectedDeleted = "alerts.protected_deleted"
 
+// AuditProtectedDeleteStarted is written with the first batch of a delete
+// that may need more than one: a start row with no closing row after it
+// means a delete began and did not finish (write-ahead record).
+const AuditProtectedDeleteStarted = "alerts.protected_delete_started"
+
+// protectedDeleteHook is a test seam, nil in production. It is called with
+// "batch-selected" (candidates read, DELETE not yet run, c is the batch's
+// open transaction) and "batch-committed" (after each successful commit, c
+// is nil).
+var protectedDeleteHook func(stage string, c db.Conn)
+
 // protectedMinAge is how old an alert must be before this route may take it.
 const protectedMinAge = 24 * time.Hour
 
@@ -90,7 +101,13 @@ func DeleteProtectedAlerts(ctx context.Context, database *db.DB, req ProtectedDe
 		}
 	} else {
 		detail.Before = req.Before.UTC().Format(receivedAtLayout)
+		if err := ctx.Err(); err != nil {
+			return ProtectedDeleteResult{}, err
+		}
 	}
+	// The checks are done: from here the delete and its records no longer
+	// depend on the caller staying connected.
+	ctx = context.WithoutCancel(ctx)
 
 	// candidates: the rows this request may take, oldest first, keyset on id
 	// (id order agrees with receipt order; see ListAlerts).
@@ -105,23 +122,28 @@ func DeleteProtectedAlerts(ctx context.Context, database *db.DB, req ProtectedDe
 		total          int
 		oldest, newest time.Time
 		cursor         int64
+		started        bool
 	)
+	var write func(tx db.Conn, action string, incomplete bool) error
 	record := func(tx db.Conn, incomplete bool) error {
+		return write(tx, AuditProtectedDeleted, incomplete)
+	}
+	write = func(tx db.Conn, action string, incomplete bool) error {
 		d := detail
 		d.Rows, d.Incomplete = total, incomplete
-		if total > 0 {
+		if total > 0 && action == AuditProtectedDeleted {
 			d.Oldest, d.Newest = oldest.UTC().Format(receivedAtLayout), newest.UTC().Format(receivedAtLayout)
 		}
 		reason, err := json.Marshal(d)
 		if err != nil {
-			return fmt.Errorf("encode %s: %w", AuditProtectedDeleted, err)
+			return fmt.Errorf("encode %s: %w", action, err)
 		}
 		_, err = audit.Append(ctx, tx, audit.Entry{
-			Action: AuditProtectedDeleted, Target: "alerts", Reason: string(reason),
+			Action: action, Target: "alerts", Reason: string(reason),
 			TriggeredBy: req.Actor, CreatedAt: now,
 		})
 		if err != nil {
-			return fmt.Errorf("record %s: %w", AuditProtectedDeleted, err)
+			return fmt.Errorf("record %s: %w", action, err)
 		}
 		return nil
 	}
@@ -166,6 +188,9 @@ func DeleteProtectedAlerts(ctx context.Context, database *db.DB, req ProtectedDe
 				return false, fmt.Errorf("close protected delete candidates: %w", err)
 			}
 
+			if protectedDeleteHook != nil {
+				protectedDeleteHook("batch-selected", tx)
+			}
 			var stamps []time.Time
 			n := 0
 			if len(due) > 0 {
@@ -201,8 +226,19 @@ func DeleteProtectedAlerts(ctx context.Context, database *db.DB, req ProtectedDe
 			total += n
 			widen(&oldest, &newest, stamps, prevTotal == 0)
 			last = len(due) < retentionBatch
-			if last {
+			switch {
+			case last:
 				if err := record(tx, false); err != nil {
+					total, oldest, newest = prevTotal, prevOldest, prevNewest
+					return false, err
+				}
+			case !started:
+				// More may follow: the start row commits with the first batch.
+				saved := total
+				total = 0
+				err := write(tx, AuditProtectedDeleteStarted, false)
+				total = saved
+				if err != nil {
 					total, oldest, newest = prevTotal, prevOldest, prevNewest
 					return false, err
 				}
@@ -210,6 +246,12 @@ func DeleteProtectedAlerts(ctx context.Context, database *db.DB, req ProtectedDe
 			if err := tx.Commit(); err != nil {
 				total, oldest, newest = prevTotal, prevOldest, prevNewest
 				return false, fmt.Errorf("commit protected delete batch: %w", err)
+			}
+			if !last {
+				started = true
+			}
+			if protectedDeleteHook != nil {
+				protectedDeleteHook("batch-committed", nil)
 			}
 			return last, nil
 		}()

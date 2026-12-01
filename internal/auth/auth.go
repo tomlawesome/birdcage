@@ -492,7 +492,7 @@ func (s *Service) Wrap(dashboard http.Handler) http.Handler {
 // api.WithActor. Call it once instead of Wrap, before serving.
 func (s *Service) WrapWithAdmin(dashboard, admin http.Handler) http.Handler {
 	if originOf(s.publicURL) == "" {
-		s.log.Warn("BIRDCAGE_PUBLIC_URL is not set (or is not an http(s) address): the admin actions on the canary page (run a self-test, maintenance) are refused until it is")
+		s.log.Warn("BIRDCAGE_PUBLIC_URL is not set (or is not an http(s) address): the admin actions on the canary page (run a self-test, maintenance, delete protected alerts) are refused until it is")
 	}
 	return s.wrap(dashboard, admin)
 }

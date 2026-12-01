@@ -275,7 +275,10 @@ start and name the setting. Unset them unless you need a different period.
   `alerts.protected_deleted` audit row with the number of rows deleted (a
   folded row counts once), the ids or the cutoff, the oldest and newest
   alert, and the admin's name. If it stops part-way, the rows already gone
-  stay gone and the row says `incomplete`.
+  stay gone and the row says `incomplete`. A large delete also writes a
+  start record (`alerts.protected_delete_started`) with its first batch. A
+  start record with no closing record after it means a delete began and did
+  not finish.
 - **Repeated alerts are folded.** When one source keeps hitting the same
   service and port on one canary, birdcage stores the first 5 alerts of that
   kind in a minute whole, and counts the rest into the 5th row instead of
