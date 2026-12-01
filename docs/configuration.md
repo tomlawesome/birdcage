@@ -116,6 +116,8 @@ psql "postgres://user:pass@host:5432/dbname" -c 'select current_database();'
 
 Stop birdcage before restoring so it isn't writing to the database mid-restore.
 
+The totals of what alerts take are recounted a few minutes after each start, so a restore needs nothing extra.
+
 ### CA directory
 
 Back up `BIRDCAGE_CA_DIR` (default `/var/lib/birdcage/ca`) alongside the

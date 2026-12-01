@@ -115,6 +115,9 @@ the whole account.
   job 63167 · "--deadline: exit 1 after 7s (want 1, under 6s)": the right
   exit code, a second over the bound, on a runner also carrying the e2e
   journeys. The script is unchanged in batch-a's recent fixes.
+- 2026-12-01 · c8bc5d5 (!245) · pipeline 6142 / lint:scripts · "retries
+  never sleep past --deadline": the probe timed out; the script is untouched
+  by !245.
 
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
@@ -186,3 +189,10 @@ the whole account.
   (`mkorigin2`). The branch does not touch that part. Passed on the next
   pipeline (6129, job 74134) with the suite unchanged, and 277 of 277
   locally. Not touched.
+
+## ci-block-slice.test.sh -- squawk report missing a listed migration (lint:scripts)
+
+- 2026-12-01 · ec8bf84 (!245) · pipeline 6151 / lint:scripts, job 74357 ·
+  "listed-migration findings are still in the report: not in
+  squawk-report/*.json"; the same suite passed on pipeline 6142 and locally
+  on unchanged scripts; the job ran 1,245 s on a busy runner.
