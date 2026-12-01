@@ -115,6 +115,9 @@ the whole account.
   job 63167 · "--deadline: exit 1 after 7s (want 1, under 6s)": the right
   exit code, a second over the bound, on a runner also carrying the e2e
   journeys. The script is unchanged in batch-a's recent fixes.
+- 2026-12-01 · c8bc5d5 (!245) · pipeline 6142 / lint:scripts · "retries
+  never sleep past --deadline": the probe timed out; the script is untouched
+  by !245.
 
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
