@@ -25,14 +25,16 @@
       const first = items[0]
       const last = items[items.length - 1]
       const at = document.activeElement
-      if (e.shiftKey && (at === first || at === sheetEl)) (e.preventDefault(), last.focus())
+      if (at !== sheetEl && !sheetEl.contains(at)) (e.preventDefault(), (e.shiftKey ? last : first).focus())
+      else if (e.shiftKey && (at === first || at === sheetEl)) (e.preventDefault(), last.focus())
       else if (!e.shiftKey && at === last) (e.preventDefault(), first.focus())
     }
   }
 </script>
 
+<svelte:document onkeydown={key} />
 <div class="dim" role="presentation" onclick={onclose}></div>
-<div class="sheet" role="dialog" aria-modal="true" aria-labelledby={titleId} tabindex="-1" bind:this={sheetEl} onkeydown={key}>
+<div class="sheet" role="dialog" aria-modal="true" aria-labelledby={titleId} tabindex="-1" bind:this={sheetEl}>
   <button type="button" class="x" aria-label="close" onclick={onclose}>esc &middot; close</button>
   <h2 id={titleId}>{title}</h2>
   {@render children()}
@@ -54,6 +56,9 @@
     top: 50%;
     transform: translate(-50%, -50%);
     width: 520px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    overflow: auto;
     box-sizing: border-box;
     padding: 24px 30px 24px;
     background: var(--raised);

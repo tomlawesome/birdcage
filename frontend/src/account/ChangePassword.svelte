@@ -2,7 +2,7 @@
   // Change your password (#276 slice 1, round 25 scene 2): the sheet's
   // body. Three fields, one refusal sentence above the note, `cancel` and
   // the pill. Nothing typed outlives the sheet: closing unmounts it.
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { sendJSON } from '../lib/api'
   import { CONFIRM_PASSWORD, ENTER_PASSWORD, kindOf, MISMATCH, statusOf, TOO_MANY, detailOf } from '../door/messages'
   import { CHANGE_FAILED, CURRENT_NOT_RIGHT, NO_PASSWORD_HERE } from './messages'
@@ -21,6 +21,9 @@
   let againEl: HTMLInputElement | undefined = $state()
 
   onMount(() => currentEl?.focus({ preventScroll: true }))
+  // An answer that arrives after the sheet closed is ignored.
+  let open = true
+  onDestroy(() => (open = false))
 
   function refuse(text: string, at?: HTMLInputElement) {
     refusal = text
@@ -38,8 +41,10 @@
     refusal = ''
     try {
       await sendJSON('POST', '/api/auth/password', { currentPassword: current, newPassword: next })
+      if (!open) return
       onclose()
     } catch (err) {
+      if (!open) return
       const status = statusOf(err)
       const kind = kindOf(err)
       busy = false
@@ -80,6 +85,7 @@
     flex-direction: column;
     gap: 3px;
     width: 300px;
+    max-width: 100%;
     margin-bottom: 14px;
   }
   .fld .lb {

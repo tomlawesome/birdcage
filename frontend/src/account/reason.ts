@@ -8,5 +8,7 @@ export function reasonSentence(detail: string): string {
     .map((p) => p.trim().replace(/\.+$/, ''))
     .filter(Boolean)
     .map((p) => p[0].toUpperCase() + p.slice(1))
-  return parts.length ? `${parts.join('. ')}.` : CHANGE_FAILED
+  if (!parts.length) return CHANGE_FAILED
+  const end = (p: string) => (/[?!]$/.test(p) ? p : `${p}.`)
+  return parts.map(end).join(' ')
 }
