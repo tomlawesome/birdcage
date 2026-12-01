@@ -498,13 +498,8 @@ for j in $all_jobs; do
   s="$(tget "j:$j:scripts")"
   check "$j installs trivy via scripts/ensure-trivy.sh" \
     "$(grep -q 'scripts/ensure-trivy.sh' <<< "$s"; echo $?)" "scripts/ensure-trivy.sh not in the job"
-  if [ "$j" = scan:trivy-images ]; then
-    check "$j is allow_failure: true (still report only)" \
-      "$(tf [ "$(tget "j:$j:allow_failure")" = True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
-  else
-    check "$j is not allow_failure (#199 blocks)" \
-      "$(tf [ "$(tget "j:$j:allow_failure")" != True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
-  fi
+  check "$j is not allow_failure (#199 blocks)" \
+    "$(tf [ "$(tget "j:$j:allow_failure")" != True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
   check "$j keeps a JSON report as an artifact" \
     "$([ -n "$(tget "j:$j:artifact_paths")" ] && grep -qE -- '(--format|-f)[ =]json' <<< "$s"; echo $?)" \
     "artifact paths '$(tget "j:$j:artifact_paths")' / no --format json"
@@ -1341,6 +1336,101 @@ check "#272: the batch -> dev merge request still runs the e2e, smoke and image 
   "$(tf [ "$(b272v dev-mr-heavy)" -ge 18 ])" "jobs that run: $(b272v dev-mr-heavy)"
 check "#272: docs/ci-hops.md says the unit tests run on the merge into a batch" \
   "$(tf bash -c 'grep -iE "batch" "$1" | grep -qiE "unit test|test:go"' _ "$repo_root/docs/ci-hops.md")" "no line names a batch and the unit tests"
+
+
+# 10. (#199) The image scan blocks. scan:trivy-images drops allow_failure (its
+#     last report-only step), runs exactly where it runs today -- the batch ->
+#     dev merge request, merge requests into preview and main, pushes to
+#     preview and main -- and still does not run on a merge request into
+#     batch-a or batch-b, nor on a push to dev. No comment in .gitlab-ci.yml
+#     may still call it report-only. Same rule evaluation as section 9.
+b199="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda l, s, n: {"ref": l.construct_sequence(n)} if s == "reference" else None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+
+def rules_of(name, seen=()):
+    j = doc[name]
+    if "rules" in j:
+        return j["rules"]
+    e = j.get("extends") or []
+    for x in ([e] if isinstance(e, str) else e):
+        if x in doc and x not in seen and isinstance(doc[x], dict):
+            r = rules_of(x, seen + (x,))
+            if r is not None:
+                return r
+    return None
+
+def expr(s, v):
+    s = re.sub(r"(\$[A-Z_]+)\s*(=~|!~)\s*/(.*?)/(?=\s|\)|$)",
+               lambda m: "%sre.search(%r, %s)" % ("not " if m.group(2) == "!~" else "", m.group(3), m.group(1)), s)
+    s = re.sub(r"\$([A-Z_]+)", lambda m: "V.get(%r, '')" % m.group(1), s)
+    s = s.replace("&&", " and ").replace("||", " or ")
+    return bool(eval(s, {"V": v, "re": re}))
+
+def outcome(name, v, intake, catchup):
+    # "run", "manual" or "off"
+    for r in rules_of(name) or []:
+        if "ref" in r:
+            stop = r["ref"][0]
+            if (stop == ".batch-intake" and intake) or (stop == ".catchup-check" and catchup) \
+               or (stop == ".dev-landing" and v.get("CI_COMMIT_BRANCH") == "dev" and v.get("CI_PIPELINE_SOURCE") == "push"):
+                return "off"
+            continue
+        if "if" in r and not expr(r["if"], v):
+            continue
+        if r.get("when") == "never":
+            return "off"
+        return "manual" if r.get("when") == "manual" else "run"
+    return "off"
+
+def mr(target, src="feature/x"):
+    return {"CI_PIPELINE_SOURCE": "merge_request_event", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": target,
+            "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": src, "CI_MERGE_REQUEST_IID": "5"}
+def push(b):
+    return {"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": b}
+
+
+n = "scan:trivy-images"
+af = doc[n].get("allow_failure")
+print("allow-failure=%r" % (af,))
+for lbl, v, ik in (("mr-dev-from-batch-b", mr("dev", "batch-b"), False), ("mr-dev-from-batch-a", mr("dev", "batch-a"), False),
+                   ("mr-preview", mr("preview"), False), ("mr-main", mr("main"), False),
+                   ("push-preview", push("preview"), False), ("push-main", push("main"), False),
+                   ("push-dev", push("dev"), False), ("mr-batch-a", mr("batch-a"), True), ("mr-batch-b", mr("batch-b"), True)):
+    print("out-%s=%s" % (lbl, outcome(n, v, ik, False)))
+PY
+)"
+b199v() { grep "^$1=" <<< "$b199" | head -1 | cut -d= -f2-; }
+check "#199: scan:trivy-images must be blocking (no allow_failure: true, no allow_failure with exit codes)" \
+  "$(tf [ "$(b199v allow-failure)" = None ] || [ "$(b199v allow-failure)" = False ])" "allow_failure is $(b199v allow-failure)"
+for lbl in mr-dev-from-batch-b mr-dev-from-batch-a mr-preview mr-main push-preview push-main; do
+  check "#199: scan:trivy-images still runs on $lbl" "$(tf [ "$(b199v "out-$lbl")" = run ])" "outcome: '$(b199v "out-$lbl")'"
+done
+for lbl in mr-batch-a mr-batch-b push-dev; do
+  check "#199: scan:trivy-images still does not run on $lbl" "$(tf [ "$(b199v "out-$lbl")" = off ])" "outcome: '$(b199v "out-$lbl")'"
+done
+stale199="$(grep -nE '^[[:space:]]*#.*scan:trivy-images.*(report-only|report only)' "$ci" || true)"
+check "#199: no comment in .gitlab-ci.yml still says scan:trivy-images is report-only" "$(tf [ -z "$stale199" ])" "$(head -2 <<< "$stale199" | tr '\n' ';')"
+
+# The specification (note 63490) says the image scan covers operating-system
+# packages only, ignores unfixed vulnerabilities, and fails the job on a
+# finding like lint:trivy-config and lint:trivy-fs. Flag names are those of the
+# pinned Trivy v0.76.2 (pkg/flag at that tag: `pkg-types`; `vuln-type` is only
+# its deprecated alias, so it is not accepted here).
+img199="$(tget "j:scan:trivy-images:scripts" | grep -E 'trivy +image\b' || true)"
+check "#199: scan:trivy-images has a trivy image command to inspect" "$(tf [ -n "$img199" ])" "no trivy image line in the job's script"
+check "#199: the trivy image command passes --exit-code 1 (a finding fails the job)" \
+  "$(grep -qE -- '--exit-code[ =]1( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command passes --ignore-unfixed" \
+  "$(grep -qE -- '--ignore-unfixed( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command limits the scan to OS packages (--pkg-types os)" \
+  "$(grep -qE -- '--pkg-types[ =]os( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command keeps --severity HIGH,CRITICAL" \
+  "$(grep -qE -- '--severity[ =]HIGH,CRITICAL( |$)' <<< "$img199"; echo $?)" "$img199"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

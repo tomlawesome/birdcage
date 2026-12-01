@@ -64,7 +64,7 @@ func TestMigrateIdempotent(t *testing.T) {
 			}
 
 			assertTableHasColumns(t, database, "alerts",
-				"id,instance_id,source_ip,dest_port,service,raw,received_at,event_id,synthetic,protected")
+				"id,instance_id,source_ip,dest_port,service,raw,received_at,event_id,synthetic,protected,repeats,last_received_at")
 			assertRowInsertable(t, database, "alerts", "audit_log", "agent_tokens")
 			assertAuditLogAppendOnly(t, database)
 		})
