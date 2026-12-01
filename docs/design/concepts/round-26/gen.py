@@ -3,7 +3,8 @@
 Round 25's generator is executed without its file-writing part (everything from its
 `for letter, name, fname, fn, _ in DIRS` loop on is left out), as round 25 does with round 19's,
 so the chrome, the cage page, the sheet and every style are the same code.
-Generates direction-ax-the-states-left-out.html and index.html.
+Generates direction-ax-the-states-left-out.html, scroll.html (all states on one long page of pictures) and
+index.html (the live scenes one at a time with a switcher, owner 124a).
 Run here: python3 gen.py"""
 import os
 
@@ -234,5 +235,99 @@ def idx():
     return out + '</body>\n</html>\n'
 
 
-open(os.path.join(HERE, 'index.html'), 'w').write(idx())
+open(os.path.join(HERE, 'scroll.html'), 'w').write(idx())
+
+
+# ---------------------------------------------------------------- index.html: one state at a time (owner 124a)
+# (id, name in the switcher, what to check). The checks name the words to read (verdict 119); every quoted string is the scene's own.
+STATES = [
+    ('Your second steps', [
+        ('auth-start', 'Set up authenticator app', 'the title "Set up authenticator app", the "Password" label and the "Continue" button.'),
+        ('auth-off-kept', 'Turn off authenticator app', 'the one-line warning "Sign-in will still ask for a passkey." and the "Turn off" button.'),
+        ('codes-start', 'New recovery codes', 'the one-line warning "Your old codes stop working." and the "Generate new codes" button.'),
+        ('passkey-none', 'No passkeys', 'the line "No passkeys.", the "+ add passkey" link and the footer "Authenticator app: on".'),
+        ('passkey-add', 'Add a passkey', 'the "Name" and "Password" labels and the "Add passkey" button.'),
+        ('passkey-rename', 'Rename a passkey', 'the "Name" label and the "Rename" button. There is no password field.'),
+        ('passkey-remove', 'Remove a passkey', 'the "Password" label and the "Remove passkey" button. There is no warning.'),
+        ('passkey-remove-last', 'Remove the last passkey', 'the button and the one-line warning before removing the last passkey: "This is your only second step. Removing it signs you out, and you add a new one at your next sign-in."'),
+    ]),
+    ('People and keys', [
+        ('let-in', 'Add person', 'the heading "Add person", the labels "Name", "Role" and "Your password", the note "You get a one-time code to give them." and the "add person" button.'),
+        ('let-in-admin', 'Add an admin', 'the extra "Authenticator code" label, the second note "Admins can change settings, people and keys." and the "add marit as admin" button.'),
+        ('let-in-code', 'One-time code', 'the title "One-time code for marit", the line "marit signs in with it. Works once, within 24 hours." and the note "Not shown again. If it is lost, reset their password."'),
+        ('reset-start', 'Reset password', 'the heading "Reset ines\'s password", the note "ines is signed out everywhere. You get a one-time code to give them." and the "reset password" button.'),
+        ('clear-steps', 'Clear second steps', 'the note "Removes their authenticator app, passkeys and recovery codes. They add a new second step at next sign-in." and the "clear second steps" button.'),
+        ('make-admin-passkey', 'Make admin', 'the heading "Make ines an admin", the note "Admins can change settings, people and keys." and the "make admin" button.'),
+        ('demote', 'Revoke admin', 'the note "marit can only look after this, and is signed out everywhere.", the "revoke admin" button and, on avery\'s row, "your account is in the menu, top right".'),
+        ('revoke', 'Revoke key', 'the note "Anything using this key loses access. This cannot be undone." and the "revoke key" button.'),
+    ]),
+]
+assert [i for _, g in STATES for i, _, _ in g] == [i for i, _, _ in SCENES26 + SCENES26B]
+
+SWITCH_CSS = """
+  /* round 26 switcher (owner 124a): furniture around the live scenes, not part of the design */
+  body { padding-top: 0; }
+  .x-sw { position: sticky; top: 0; z-index: 100; background: var(--raised); border-bottom: 1px solid var(--hair-2); padding: 10px 16px 8px; font: 13px/1.4 var(--sans); }
+  .x-sw .x-ttl { color: var(--ink-2); margin: 0 0 6px; } .x-sw .x-ttl b { color: var(--ink); } .x-sw .x-ttl a { color: var(--ink-2); margin-left: 12px; }
+  .x-sw .x-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+  .x-sw .x-gl { color: var(--ink-3); font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; width: 130px; flex: none; }
+  .x-sw button { font: 13px var(--sans); color: var(--ink-2); background: transparent; border: 1px solid var(--hair-2); border-radius: 14px; padding: 3px 11px; cursor: pointer; white-space: nowrap; }
+  .x-sw button:hover { color: var(--ink); } .x-sw button.on { color: var(--void); background: var(--accent); border-color: var(--accent); }
+  .x-wrap { display: flex; align-items: flex-start; }
+  .x-view { flex: 1; min-width: 0; overflow: hidden; }
+  .x-stage { width: 1600px; transform-origin: 0 0; }
+  .x-stage .scene { display: none; margin: 0; border-bottom: 0; } .x-stage .scene.cur { display: block; }
+  .x-stage .tag { display: none; }
+  .x-chk { flex: none; width: 270px; position: sticky; top: 112px; padding: 18px 20px; margin: 16px 16px 0 0; border: 1px solid var(--hair-2); border-radius: 8px; background: var(--raised); font: 14px/1.5 var(--sans); }
+  .x-chk h2 { margin: 0 0 8px; font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  .x-chk p { margin: 0; color: var(--ink); } .x-chk .x-n { margin-top: 12px; color: var(--ink-3); font: 11px var(--mono); }
+"""
+SWITCH_JS = """
+(function () {
+  var ids = [].map.call(document.querySelectorAll('.x-sw button'), function (b) { return b.dataset.id; });
+  var stage = document.querySelector('.x-stage'), view = document.querySelector('.x-view');
+  function fit() {
+    var cur = stage.querySelector('.scene.cur'); if (!cur) return;
+    document.querySelector('.x-chk').style.top = (document.querySelector('.x-sw').offsetHeight + 12) + 'px';
+    var k = Math.min(1, view.clientWidth / 1600);
+    stage.style.transform = 'scale(' + k + ')';
+    view.style.height = (cur.offsetHeight * k) + 'px';
+  }
+  function show(id, push) {
+    if (ids.indexOf(id) < 0) id = ids[0];
+    [].forEach.call(document.querySelectorAll('.scene'), function (s) { s.classList.toggle('cur', s.id === id); });
+    [].forEach.call(document.querySelectorAll('.x-sw button'), function (b) { b.classList.toggle('on', b.dataset.id === id); });
+    [].forEach.call(document.querySelectorAll('.x-chk [data-for]'), function (e) { e.hidden = e.dataset.for !== id; });
+    document.querySelector('.x-chk .x-n').textContent = (ids.indexOf(id) + 1) + ' of ' + ids.length;
+    if (push) history.replaceState(null, '', '#' + id);
+    fit();
+  }
+  document.querySelector('.x-sw').addEventListener('click', function (e) { if (e.target.dataset.id) show(e.target.dataset.id, true); });
+  document.addEventListener('keydown', function (e) {
+    var i = ids.indexOf(location.hash.slice(1)); if (i < 0) i = 0;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { show(ids[Math.min(i + 1, ids.length - 1)], true); e.preventDefault(); }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { show(ids[Math.max(i - 1, 0)], true); e.preventDefault(); }
+  });
+  window.addEventListener('resize', fit); window.addEventListener('hashchange', function () { show(location.hash.slice(1)); });
+  show(location.hash.slice(1));
+})();
+"""
+
+
+def switcher():
+    scenes = [scene25(sid, aria, scene26(sid), tag) for sid, aria, tag in SCENES26] + [scene25(sid, aria, scene26b(sid), tag) for sid, aria, tag in SCENES26B]
+    sw = ('<div class="x-sw"><p class="x-ttl"><b>Birdcage · design round 26</b> · account screens, one state at a time · arrow keys also flip '
+          '<a href="scroll.html">all states on one long page</a></p>\n')
+    chk = ''
+    for head, items in STATES:
+        sw += f'<div class="x-row"><span class="x-gl">{head}</span>' + ''.join(f'<button type="button" data-id="{i}">{n}</button>' for i, n, _ in items) + '</div>\n'
+        chk += ''.join(f'<div data-for="{i}" hidden><h2>{n}</h2><p>Check: {c}</p></div>\n' for i, n, c in items)
+    sw += '</div>\n'
+    out = html.split('<body>')[0].replace('</style>', SWITCH_CSS + '</style>')
+    out = out.replace('<title>Birdcage · round 26 · AX · the states left out</title>', '<title>Birdcage · design round 26</title>')
+    return (out + '<body>\n' + sw + '<div class="x-wrap"><div class="x-view"><div class="x-stage">\n' + '\n'.join(scenes) + '\n</div></div>\n'
+            '<aside class="x-chk" aria-live="polite">\n' + chk + '<p class="x-n"></p></aside></div>\n<script>' + SWITCH_JS + '</script>\n</body>\n</html>\n')
+
+
+open(os.path.join(HERE, 'index.html'), 'w').write(switcher())
 print('ok')

@@ -138,6 +138,19 @@ one-time code's lead wrapped to a lone word and was shortened.
 - One fact before a step that cannot be undone, stated as the outcome; the pill names the action, with no `confirm —` and no aside.
 - Usual admin words (`add person`, `Role`, `revoke admin`, `created`), no `— yet`, no "you'll", dates as dates.
 
+## How it is shown (owner 124a)
+
+`index.html` is one screen that works like the real app: the live scene HTML
+(not pictures), one state at a time, a small switcher at the top (state names
+in plain words, arrow keys also flip, `#scene-id` opens one), and beside it one
+line per state saying what to check: the words to read, after verdict 119.
+The scene is scaled to fit the window; its fold line stays, its caption tag is
+hidden (the switcher names it). `scroll.html` keeps the earlier long page of
+pictures for the record. Both are built by `gen.py`; the scenes, their words
+and `shots/` are unchanged.
+
 ## Owner verdicts
+
+- 2026-12-01, answer 124a (how to show the 16 scenes): "really hard to see what I am supposed to be checking" about the long scrolling page of pictures; chose one screen that works like the real app, with a small switcher at the top to flip between states, one at a time. Read as: `index.html` is that screen, with a "Check:" line per state; the old page stays as `scroll.html`.
 
 - 2026-12-01, question 119 (build all 16 scenes as drawn, including the one-time code for a new person): "119 Looks fine for now. But it's very basic and the wordings are super 'ai' sounding in style with the classic pointless information added by ai." Read as: the scenes and the one-time code are accepted for the build; every piece of wording is rewritten first, plain and with nothing the person does not need, and shown again before it is built.
