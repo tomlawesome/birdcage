@@ -60,7 +60,7 @@ func actorFrom(ctx context.Context) string {
 	return a
 }
 
-// adminRouteSpecs is the entire admin write API: three unsafe routes, in
+// adminRouteSpecs is the entire admin write API: four unsafe routes, in
 // their own table so the dashboard table and its read-only test stay as
 // they are.
 func adminRouteSpecs(h *handler) []dashboardRouteSpec {
@@ -68,6 +68,7 @@ func adminRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodPost, "/api/admin/canaries/{id}/self-test", h.handleAdminSelfTest},
 		{http.MethodPut, "/api/admin/canaries/{id}/maintenance", h.handleAdminMaintenanceSet},
 		{http.MethodDelete, "/api/admin/canaries/{id}/maintenance", h.handleAdminMaintenanceClear},
+		{http.MethodDelete, "/api/admin/alerts/protected", h.handleAdminProtectedDelete},
 	}
 }
 
@@ -75,10 +76,17 @@ func adminRouteSpecs(h *handler) []dashboardRouteSpec {
 // A method a path's table does not list is 405, anything else 404, both
 // as problem+json.
 func NewAdminHandler(database *db.DB, now func() time.Time, runner SelfTestRunner) http.Handler {
+	return NewAdminHandlerWithStepUp(database, now, runner, nil)
+}
+
+// NewAdminHandlerWithStepUp is NewAdminHandler with the step-up check the
+// protected-alert delete needs (#49). With stepUp nil that route refuses
+// and deletes nothing.
+func NewAdminHandlerWithStepUp(database *db.DB, now func() time.Time, runner SelfTestRunner, stepUp StepUpFunc) http.Handler {
 	if now == nil {
 		now = time.Now
 	}
-	h := &handler{db: database, now: now, runner: runner}
+	h := &handler{db: database, now: now, runner: runner, stepUp: stepUp}
 	mux := http.NewServeMux()
 	allowed := map[string][]string{}
 	for _, spec := range adminRouteSpecs(h) {

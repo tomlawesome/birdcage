@@ -384,7 +384,7 @@ only at the point that text is displayed, per surface:
   mirrors, and `TestSecurityDocListsEveryDashboardRoute` fails when a
   route is registered there without a row here.
 
-  The three write routes (issue #227) are a separate admin surface
+  The write routes (issue #227, and #49 for protected alerts) are a separate admin surface
   (`internal/api/admin.go`'s `adminRouteSpecs`), not part of the table
   above. They are mounted on the signed-in-session side only, so a read
   API token gets 404 on every one of them, and 403 if a token is somehow
@@ -403,11 +403,20 @@ only at the point that text is displayed, per surface:
   | `/api/admin/canaries/{id}/self-test`          | POST   | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`   |
   | `/api/admin/canaries/{id}/maintenance`        | PUT    | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`   |
   | `/api/admin/canaries/{id}/maintenance`        | DELETE | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`   |
+  | `/api/admin/alerts/protected`                 | DELETE | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`, plus the admin's password and a second step in the body |
 
   `PUT` takes an optional `{"until": <RFC 3339>}`, at most 7 days ahead
   (default 24 hours), and quiets the canary's health warnings (silent,
   failed self-test) until then; hits are reported exactly as before.
   Maintenance always ends, so a dead canary cannot stay quiet forever.
+
+  `DELETE /api/admin/alerts/protected` is the only way a protected alert is
+  removed. It takes `ids` (1 to 1,000) or `before` (a time at least 24 hours
+  ago), plus the admin's password and one of an authenticator or recovery
+  code or a passkey, checked on that request by the sign-in library's
+  step-up. A stolen session alone cannot do it. The request's shape is
+  checked first, then the step-up, then the rows. The row it writes
+  (`alerts.protected_deleted`) names the admin and the count.
 
   `/api/stream` (issue #44) is a server-sent-events connection birdcage
   holds open rather than answering once, so it caps

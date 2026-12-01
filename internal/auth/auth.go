@@ -658,3 +658,12 @@ func trimSlash(s string) string {
 	}
 	return s
 }
+
+// StepUp re-checks the signed-in admin's password and a second step before
+// a sensitive action (#49), through the sign-in library's own hook for
+// application routes (gauntlet ADR-0017). It writes every refusal itself.
+// It maps api.StepUpProof onto the library's type so internal/api need not
+// import the library.
+func (s *Service) StepUp(w http.ResponseWriter, r *http.Request, proof api.StepUpProof) bool {
+	return s.gate.StepUp(w, r, gate.StepUpProof{Password: proof.Password, Code: proof.Code, Assertion: proof.Assertion})
+}
