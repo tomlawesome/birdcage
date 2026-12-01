@@ -30,3 +30,7 @@ scripts/.out
 # account-compare.mjs's screenshots (#276) -- same, regenerate with
 # `npm run compare:account`.
 .account-compare
+
+# repeat-line-compare.mjs's screenshots (issue #49) -- same, regenerate with
+# `npm run compare:repeat-line`.
+.repeat-line-compare

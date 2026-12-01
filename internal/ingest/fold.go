@@ -20,8 +20,8 @@ import (
 // is stored whole. Nothing here ever drops an event: when folding cannot be
 // done (key table full, anchor row gone) the event is stored whole.
 const (
-	foldWindow = 60 * time.Second
-	foldWhole  = 5
+	foldWindow = store.FoldWindow
+	foldWhole  = store.FoldWhole
 
 	// foldPoisonerService is the service name store.ProtectedAlert also
 	// special-cases; poisoner events are never folded.

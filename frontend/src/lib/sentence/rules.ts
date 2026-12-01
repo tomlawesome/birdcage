@@ -16,6 +16,7 @@ import { agoWords } from './duration'
 import { formatClock, formatClockShort } from './time'
 import { canariesPhrase, minutesPhrase, rangeNoun, servicesNarrative, triedNarrative } from './narrative'
 import { buildQuietStory, computeQuietDays } from './quietStory'
+import { groupThousands } from './numbers'
 import { wordOrNumber } from './words'
 import { shortVersion } from './version'
 import { stageLabel } from './stage'
@@ -486,7 +487,16 @@ function rule3(visitors: Visitor[], canaries: Canary[], range: Range): SentenceR
     if (kind === 'sweep') {
       lines.push(`One address swept ${canariesPhrase(v.canaries.length, canaries.length)} on ${weekday(v.last_at)}.`)
     } else if (kind === 'repeat') {
-      lines.push(`${v.source_ip} keeps knocking on ${canaryName}${port ? ` :${port}` : ''}.`)
+      if (v.burst && v.hits === v.burst.hits) {
+        // One burst and nothing else (#49 R17): name where the burst was.
+        const bc = byId.get(v.burst.canary)
+        const bPort = bc ? (bc.ports.match(new RegExp(`${v.burst.service}\\s+(\\S+)`)) ?? [])[1] : undefined
+        lines.push(
+          `${v.source_ip} knocked on ${bc?.name ?? v.burst.canary}${bPort ? ` :${bPort}` : ''} ${groupThousands(v.burst.hits)} times in one minute.`,
+        )
+      } else {
+        lines.push(`${v.source_ip} keeps knocking on ${canaryName}${port ? ` :${port}` : ''}.`)
+      }
     } else if (kind === 'inside') {
       lines.push(`${v.source_ip} browsed ${canaryName}${port ? ` :${port}` : ''} from inside.`)
     } else {

@@ -170,6 +170,9 @@ type SceneName =
   // #276: the change-password sheet's pixel-gate scene (round 25, AX): the
   // sweep night behind it, avery (admin) signed in as every scene has it.
   | 'ax-password'
+  // #49: a burst of 1,500 ssh knocks in a minute, folded to five lines and
+  // a count, and an ordinary inside row beside it (round 25).
+  | 'repeat-line'
 
 const SCENES: SceneName[] = [
   'quiet',
@@ -190,6 +193,7 @@ const SCENES: SceneName[] = [
   'visitors-ninety',
   'visitors-quiet',
   'ax-password',
+  'repeat-line',
 ]
 
 // Static imports (not a dynamic fetch of the JSON file) so a production
@@ -217,6 +221,8 @@ async function loadFixture(scene: SceneName): Promise<Fixture> {
       return (await import('../dev/fixtures/night.json')) as unknown as Fixture
     case 'visitors-quiet':
       return (await import('../dev/fixtures/quiet.json')) as unknown as Fixture
+    case 'repeat-line':
+      return (await import('../dev/fixtures/repeat-line.json')) as unknown as Fixture
     case 'canary-quiet':
       return (await import('../dev/fixtures/canary-quiet.json')) as unknown as Fixture
     case 'canary-failed':

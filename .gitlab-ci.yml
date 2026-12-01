@@ -1181,6 +1181,8 @@ test:frontend:
     - npm run compare:visitors
     # #276 (ADR-0021): the change-password sheet against the round-25 mock-up.
     - npm run compare:account
+    # #49: the repeat line's burst block and mark against round 25's mock-up.
+    - npm run compare:repeat-line
     - npm run build
   # Surfaces the total in the job list, and feeds GitLab the per-line
   # cobertura report so coverage shows on the merge request diff rather
