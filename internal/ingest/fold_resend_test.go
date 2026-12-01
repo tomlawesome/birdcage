@@ -251,7 +251,7 @@ func TestFoldA_F1_BoundDropsOldestAndResendOfDroppedCounts(t *testing.T) {
 	})
 }
 
-func seenK(n int) seenKey { return seenKey{instanceID: "c", eventID: string(rune('a' + n))} }
+func seenK(n int) seenKey { return seenKey{instanceID: "c", eventID: fmt.Sprintf("e%d", n)} }
 
 func countSeen(s *foldSeen, k seenKey, now time.Time) {
 	if s.claim(k, now) == claimNew {
