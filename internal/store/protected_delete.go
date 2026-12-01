@@ -7,7 +7,9 @@ package store
 // ids (every id must be eligible or nothing is touched); batched deletes
 // with the guard in the DELETE itself, as the age-based cleanup does
 // (retention_policy.go): each batch is its own transaction of at most
-// retentionBatch rows, and the audit row commits in the last one. The
+// retentionBatch rows, and the closing audit row commits in the last one;
+// a delete that needs more than one batch also writes a start row with its
+// first, so no batch is ever committed without a record (D13, D14). The
 // DELETE carries `protected = 1` and the 24-hour bound whatever the caller
 // passed, so a row that changed after the checks is skipped, never wrongly
 // deleted.
@@ -79,7 +81,8 @@ type protectedDeleteDetail struct {
 
 // DeleteProtectedAlerts deletes protected alerts at least 24 hours old,
 // oldest first, retentionBatch rows per transaction, and writes one
-// alerts.protected_deleted audit row (also when nothing matched). If a
+// alerts.protected_deleted audit row (also when nothing matched), plus an
+// alerts.protected_delete_started row with a full first batch. If a
 // later batch fails, the rows already deleted stay deleted, the audit row
 // is written with the count so far and incomplete true, and the error is
 // returned with that count.
