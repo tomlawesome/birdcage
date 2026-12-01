@@ -177,3 +177,12 @@ the whole account.
   `p.act-error` line never appeared inside `vi.waitFor`'s default wait; the
   other 1,076 tests passed. Passed on retry (job 73968) against the same
   commit. Not touched.
+
+## lint:scripts -- ci-config.test.sh stops with no error after "an origin that cannot be fetched from"
+
+- 2026-12-01 · bd23cad (!243) · pipeline 6123 job 74039 · the suite printed
+  136 of its 277 `ok` lines and stopped, with no failing check and no error
+  text, at the first check that builds a second scratch git origin
+  (`mkorigin2`). The branch does not touch that part. Passed on the next
+  pipeline (6129, job 74134) with the suite unchanged, and 277 of 277
+  locally. Not touched.
