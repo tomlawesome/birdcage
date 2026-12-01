@@ -206,9 +206,18 @@ func buildLastHit(ctx context.Context, database *db.DB, internalRanges []*net.IP
 	}, nil
 }
 
-// newestAlert returns the single newest row in the alerts table (highest
-// id, which -- per ListAlerts' own doc comment -- agrees with received_at
-// order), or ok=false when the table is empty.
+// newestAlert returns the row whose newest event is newest (issue #49 R3):
+// the newer of received_at and last_received_at (Alert.lastAt), ties to the
+// highest id; ok=false when the table is empty.
+//
+// Exact without reading the table: the highest-id row N is the newest by
+// received_at (ListAlerts' doc comment), so N's own lastAt is at least
+// N.received_at. A row W that beats N has lastAt(W) >= N.received_at, and a
+// row's last event is at most FoldWindow after its own received_at (the fold
+// window opens no later than the row), so W.received_at is within one
+// FoldWindow before N.received_at. That small set is fetched, the time
+// compared the same way alertsInRange does (julianday on SQLite, a
+// timestamp cast on Postgres), and the winner chosen in Go with lastAt.
 func newestAlert(ctx context.Context, database *db.DB) (Alert, bool, error) {
 	// synthetic = 0 (issue #46 item 2): buildLastHit's "quiet for N
 	// days" hero sentence must never be answered by birdcage's own
@@ -228,7 +237,30 @@ func newestAlert(ctx context.Context, database *db.DB) (Alert, bool, error) {
 	if len(alerts) == 0 {
 		return Alert{}, false, nil
 	}
-	return alerts[0], true, nil
+	best := alerts[0]
+	_ = rows.Close()
+
+	recent, err := database.QueryContext(ctx, fmt.Sprintf(`
+		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic, repeats, last_received_at
+		FROM alerts WHERE %s AND synthetic = 0 ORDER BY id DESC`,
+		receivedAtCompare(database.Engine, ">=")),
+		best.ReceivedAt.Add(-FoldWindow).UTC().Format(receivedAtLayout))
+	if err != nil {
+		return Alert{}, false, fmt.Errorf("query recent: %w", err)
+	}
+	defer func() { _ = recent.Close() }()
+	candidates, err := scanAlerts(recent, []Alert{})
+	if err != nil {
+		return Alert{}, false, err
+	}
+	// Newest id first, so a strictly newer time is needed to displace an
+	// earlier pick: equal times keep the highest id.
+	for _, a := range candidates {
+		if a.lastAt().After(best.lastAt()) {
+			best = a
+		}
+	}
+	return best, true, nil
 }
 
 // alertsForSource returns every alert ever received from sourceIP, newest

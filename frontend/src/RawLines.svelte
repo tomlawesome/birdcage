@@ -16,7 +16,7 @@
 
 <div class="raw" class:placed={top !== undefined} class:dossier style:--top={top === undefined ? undefined : `${top}px`}>
   {#each model.entries as e, n (n)}{#if 'block' in e}{#each e.block.lines as l, k (k)}{@render line(l)}{/each}<div class="fold25">and {groupThousands(e.block.more)} more like it, until {formatClock(e.block.until)}. Their payloads were not kept.</div>{:else}{@render line(e.line)}{/if}{/each}
-  {#if model.earlier > 0}<div class="more">and {model.earlier} earlier in this range</div>{/if}
+  {#if model.earlier > 0}<div class="more">and {model.earlier} earlier in this range{#if model.earlierBursts > 0}, {model.earlierBursts} {model.earlierBursts === 1 ? 'burst' : 'bursts'} among them{/if}</div>{/if}
   {#if model.pure}<div class="more">{groupThousands(model.pure.hits)} hits · the first five of the burst, whole · what the canary logged, verbatim</div>
   {:else}<div class="more">{model.drawn} {model.drawn === 1 ? 'line' : 'lines'} · this address's hits in the chosen range, newest first · what the canary logged, verbatim</div>{/if}
 </div>

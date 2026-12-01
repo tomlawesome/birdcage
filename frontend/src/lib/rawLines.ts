@@ -42,6 +42,8 @@ export interface RawModel {
   drawn: number
   /** Whole lines left out by the cap. */
   earlier: number
+  /** Blocks (bursts) among the lines left out by the cap. */
+  earlierBursts: number
   /** Set when the panel is one block of five whole lines and nothing else. */
   pure: RawBlock | null
 }
@@ -54,7 +56,8 @@ const BLOCK_SPAN_MS = 60_000
 /** Groups newest-first lines into entries: a fold row (repeats above 1) takes
  *  up to four older lines of the same canary, service and port, no more than
  *  60 s before it, into one block that sits where the fold row sat. Then at
- *  most RAW_MAX whole lines are drawn, stopping before a block that does not fit. */
+ *  most RAW_MAX whole lines are drawn, stopping before a block that does not fit (it and all older ones are
+ *  counted as earlier, bursts among them in earlierBursts). */
 export function rawModelFor(all: RawLine[]): RawModel {
   const taken = new Set<RawLine>()
   const blockOf = new Map<RawLine, RawLine[]>()
@@ -82,6 +85,7 @@ export function rawModelFor(all: RawLine[]): RawModel {
   let drawn = 0
   let total = 0
   let blocks = 0
+  let earlierBursts = 0
   let full = false
   for (const l of all) {
     const older = blockOf.get(l)
@@ -90,6 +94,7 @@ export function rawModelFor(all: RawLine[]): RawModel {
     total += size
     if (full || drawn + size > RAW_MAX) {
       full = true
+      if (older) earlierBursts++
       continue
     }
     drawn += size
@@ -100,5 +105,5 @@ export function rawModelFor(all: RawLine[]): RawModel {
     } else entries.push({ line: l })
   }
   const only = entries.length === 1 ? entries[0] : null
-  return { entries, drawn, earlier: total - drawn, pure: blocks === 1 && only && 'block' in only && only.block.lines.length === 5 && total === drawn ? only.block : null }
+  return { entries, drawn, earlier: total - drawn, earlierBursts, pure: blocks === 1 && only && 'block' in only && only.block.lines.length === 5 && total === drawn ? only.block : null }
 }

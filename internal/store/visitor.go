@@ -650,7 +650,7 @@ func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges [
 			newest = end
 		}
 		if a.Repeats > 1 {
-			// hits is newest first, so >= keeps the newest of equals.
+			// hits is newest first, so > keeps the newest of equals (a later, equal burst does not replace it).
 			if h := int64(a.Repeats) + FoldWhole - 1; burst == nil || h > burst.Hits {
 				burst = &VisitorBurst{Hits: h, Canary: a.InstanceID, Service: a.Service, Until: a.lastAt()}
 			}

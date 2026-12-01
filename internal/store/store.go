@@ -128,6 +128,10 @@ func InsertAlertIfNew(ctx context.Context, database *db.DB, a AlertInsert) (stor
 // A fold row's burst is therefore its repeats plus FoldWhole-1 events.
 const FoldWhole = 5
 
+// FoldWindow is how long a burst's window stays open (ingest/fold.go): a fold
+// row's last event arrives at most this long after the row itself.
+const FoldWindow = 60 * time.Second
+
 // lastAt is when the newest event the row stands for arrived: the later of
 // received_at and last_received_at (a fold row's last folded event).
 func (a Alert) lastAt() time.Time {
