@@ -47,6 +47,7 @@ func TestBudgetTick_RunsTheCleanUpWhenOverTheBudget(t *testing.T) {
 		var buf bytes.Buffer
 		s := New(database, policy, func() time.Time { return base }, logger(&buf))
 		s.SetDiskBudget(store.DiskBudgetPolicy{MaxBytes: 1})
+		s.Tick(context.Background()) // B34: the budget check waits for the totals recount
 		s.BudgetTick(context.Background())
 		if eventPresent(t, database, "syn") {
 			t.Error("BudgetTick did not remove the old synthetic row")
@@ -80,11 +81,13 @@ func plantSyntheticBlock(t *testing.T, database *db.DB) {
 func TestBudgetTick_AFailedBatchLogsAnErrorNamingTheStepAndTheAgeCleanUpStillRuns(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		seedBudgetRow(t, database, "syn", 1, base.Add(-72*time.Hour))
-		seedBudgetRow(t, database, "aged", 0, base.AddDate(0, 0, -300))
 		plantSyntheticBlock(t, database)
 		var buf bytes.Buffer
 		s := New(database, policy, func() time.Time { return base }, logger(&buf))
 		s.SetDiskBudget(store.DiskBudgetPolicy{MaxBytes: 1})
+		s.Tick(context.Background()) // B34: the recount must have succeeded before the budget check acts
+		seedBudgetRow(t, database, "aged", 0, base.AddDate(0, 0, -300))
+		buf.Reset()
 
 		s.BudgetTick(context.Background())
 		errs := lines(&buf, "ERROR")

@@ -255,6 +255,7 @@ type sizePrunedDetail struct {
 	Budget      int64            `json:"budget"`
 	LastStep    int              `json:"last_step"`
 	UnderTarget bool             `json:"under_target"`
+	Incomplete  bool             `json:"incomplete"` // B31
 }
 
 func sizePruned(t *testing.T, database *db.DB) []sizePrunedDetail {
@@ -324,14 +325,27 @@ func seedAllKinds(t *testing.T, database *db.DB) bFixture {
 // --- B3 ---------------------------------------------------------------------
 
 // B3: a check that finds the size not over the budget reads the running total
-// and does nothing else: no alerts read, no write.
+// and does nothing else: no alerts read, no write. Addendum: on both engines;
+// "no write" is seen as unchanged row versions (xmin) on Postgres.
 func TestB3_UnderTheBudgetTheCheckIsOneReadAndNoWrite(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
-		if database.Engine != db.SQLite {
-			t.Skip("statements are counted on SQLite's driver wrapper")
-		}
 		seedAllKinds(t, database)
 		size := bCounted(t, database)
+		p := DiskBudgetPolicy{MaxBytes: size + 1}
+		if database.Engine == db.Postgres {
+			before := budgetRowVersions(t, database)
+			res, err := RunDiskBudget(context.Background(), database, p, keepClock(t))
+			if err != nil {
+				t.Fatalf("RunDiskBudget: %v", err)
+			}
+			if res.Ran {
+				t.Error("the check ran a clean-up although the size is under the budget")
+			}
+			if after := budgetRowVersions(t, database); after != before {
+				t.Errorf("the check wrote: row versions %q before, %q after", before, after)
+			}
+			return
+		}
 		traced, trace := tracedCopy(t, database)
 		var before, after int64
 		if err := traced.QueryRow(`SELECT total_changes()`).Scan(&before); err != nil {
@@ -340,7 +354,7 @@ func TestB3_UnderTheBudgetTheCheckIsOneReadAndNoWrite(t *testing.T) {
 		trace.mu.Lock()
 		trace.on = true
 		trace.mu.Unlock()
-		res, err := RunDiskBudget(context.Background(), traced, DiskBudgetPolicy{MaxBytes: size + 1}, keepClock(t))
+		res, err := RunDiskBudget(context.Background(), traced, p, keepClock(t))
 		trace.mu.Lock()
 		trace.on = false
 		queries := trace.queries
@@ -357,11 +371,10 @@ func TestB3_UnderTheBudgetTheCheckIsOneReadAndNoWrite(t *testing.T) {
 		if after != before {
 			t.Errorf("the check wrote %d rows, want none", after-before)
 		}
-		storage, onAlerts := 0, 0
+		storage := 0
 		for _, q := range queries {
 			s := strings.Join(strings.Fields(q.sql), " ")
 			if regexp.MustCompile(`(?i)\balerts\b`).MatchString(s) {
-				onAlerts++
 				t.Errorf("the check read the alerts table: %s", s)
 			}
 			if regexp.MustCompile(`(?i)\balert_storage\b`).MatchString(s) {
@@ -371,7 +384,6 @@ func TestB3_UnderTheBudgetTheCheckIsOneReadAndNoWrite(t *testing.T) {
 		if storage != 1 {
 			t.Errorf("the check read alert_storage %d times, want exactly 1 (%d statements in all)", storage, len(queries))
 		}
-		_ = onAlerts
 	})
 }
 
@@ -452,6 +464,14 @@ func TestB4_StopsAtTwentySecondsOfWorkAndCarriesOnFromTheCursor(t *testing.T) {
 		}
 		if left := rowCount(t, database, "alerts", "instance_id", "node-1"); left != 2000 {
 			t.Errorf("rows left after the first run = %d, want 2000", left)
+		}
+		// Addendum: the cut run also leaves its audit row and its state.
+		rows := sizePruned(t, database)
+		if len(rows) != 1 || rows[0].LastStep != 1 || rows[0].Removed["1"] != 1000 || rows[0].Incomplete {
+			t.Errorf("audit rows after the cut run = %+v, want one at step 1 with 1000 removed, not incomplete", rows)
+		}
+		if st := bStatus(t, database, p); st.State != BudgetStateTrimming || st.LastStep != 1 {
+			t.Errorf("state after the cut run = %q at step %d, want %q at step 1", st.State, st.LastStep, BudgetStateTrimming)
 		}
 		bRun(t, database, p, now.Add(time.Minute))
 		if left := rowCount(t, database, "alerts", "instance_id", "node-1"); left != 1000 {
@@ -1037,16 +1057,37 @@ func TestB15_UnderTargetIsReportedAndNoRunNoRow(t *testing.T) {
 func TestB15_TheAuditRowCommitsWithTheLastBatch(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		bSeedMany(t, database, 1200, "syn", keepAgo(t, 10, 0), true)
+		size0 := bCounted(t, database)
 		remove := failStatements(t, database, "audit_log", "INSERT")
-		defer remove()
+		removed := false
+		defer func() {
+			if !removed {
+				remove()
+			}
+		}()
 		// A budget of 100 rows: batches of 500 and 500 leave 200 rows, still over
 		// 90%; the third batch (200 rows) reaches the target and is the last.
-		_, err := RunDiskBudget(context.Background(), database, DiskBudgetPolicy{MaxBytes: 100 * bCost(rawCreds)}, keepClock(t))
+		p := DiskBudgetPolicy{MaxBytes: 100 * bCost(rawCreds)}
+		_, err := RunDiskBudget(context.Background(), database, p, keepClock(t))
 		if err == nil {
 			t.Fatal("RunDiskBudget = nil error although its audit row could not be written")
 		}
 		if left := rowCount(t, database, "alerts", "instance_id", "node-1"); left != 200 {
 			t.Errorf("rows left = %d, want 200: the last batch (200 rows) must roll back with its audit row, the two before it stay", left)
+		}
+		// Addendum (B30): the 1,000 rows that went are in the ledger, not lost.
+		if got, _ := ledgerOf(t, database); got["1"] != 1000 || len(got) != 1 {
+			t.Errorf("ledger after the failed last batch = %v, want step 1 = 1000", got)
+		}
+		remove()
+		removed = true
+		bRun(t, database, p, keepClock(t).Add(time.Minute))
+		rows := sizePruned(t, database)
+		if len(rows) != 1 || rows[0].Removed["1"] != 1200 || rows[0].Before != size0 {
+			t.Errorf("audit rows after the next check = %+v, want one with step 1 = 1200 and before = %d", rows, size0)
+		}
+		if got, _ := ledgerOf(t, database); len(got) != 0 {
+			t.Errorf("ledger after the row was written = %v, want empty", got)
 		}
 	})
 }
@@ -1321,6 +1362,15 @@ func TestB20_AFailureInTheSecondBatchLeavesNoHalfBatchAndTheNextRunResumes(t *te
 		}
 		assertAlertStorage(t, database, "after a failed batch")
 		remove()
+		// Addendum (B31): the failed run still leaves one incomplete row that
+		// accounts for the first batch, and an empty ledger.
+		rows := sizePruned(t, database)
+		if len(rows) != 1 || !rows[0].Incomplete || rows[0].Removed["1"] != 500 {
+			t.Errorf("audit rows after the failed run = %+v, want one incomplete row with step 1 = 500", rows)
+		}
+		if got, _ := ledgerOf(t, database); len(got) != 0 {
+			t.Errorf("ledger after the failed run = %v, want empty", got)
+		}
 
 		rec.after = nil
 		rec.reset()
@@ -1330,6 +1380,13 @@ func TestB20_AFailureInTheSecondBatchLeavesNoHalfBatchAndTheNextRunResumes(t *te
 		}
 		if res.Removed[1] != 700 {
 			t.Errorf("the resumed run removed %d rows, want 700", res.Removed[1])
+		}
+		var accounted int64
+		for _, d := range sizePruned(t, database) {
+			accounted += d.Removed["1"]
+		}
+		if accounted != 1200 {
+			t.Errorf("audit rows account for %d removed rows after the resumed run, want 1200", accounted)
 		}
 		if rec.reads[1] != 700 {
 			t.Errorf("the resumed run read %d rows in step 1, want 700: the failed batch must not have moved the cursor", rec.reads[1])
@@ -1351,6 +1408,15 @@ func TestB20_AKillLeavesNoHalfBatchAndTheNextRunCarriesOn(t *testing.T) {
 		left := rowCount(t, database, "alerts", "instance_id", "node-1")
 		if left == 1200 || left == 0 || (1200-left)%500 != 0 {
 			t.Fatalf("rows left = %d: want some whole batches of 500 removed and not all", left)
+		}
+		// Addendum (B31): after the cancelled context one closing attempt, with a
+		// context that is not cancelled, writes the incomplete row.
+		rows := sizePruned(t, database)
+		if len(rows) != 1 || !rows[0].Incomplete || rows[0].Removed["1"] != int64(1200-left) {
+			t.Errorf("audit rows after the kill = %+v, want one incomplete row with step 1 = %d", rows, 1200-left)
+		}
+		if got, _ := ledgerOf(t, database); len(got) != 0 {
+			t.Errorf("ledger after the kill = %v, want empty", got)
 		}
 		rec.after = nil
 		rec.reset()
