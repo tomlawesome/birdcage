@@ -115,6 +115,9 @@ the whole account.
   job 63167 · "--deadline: exit 1 after 7s (want 1, under 6s)": the right
   exit code, a second over the bound, on a runner also carrying the e2e
   journeys. The script is unchanged in batch-a's recent fixes.
+- 2026-12-01 · c8bc5d5 (!245) · pipeline 6142 / lint:scripts · "retries
+  never sleep past --deadline": the probe timed out; the script is untouched
+  by !245.
 
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
@@ -169,3 +172,27 @@ the whole account.
 - 2026-11-29 · 7d703d9 (!234, docs only) · pipeline 5916 job 71990 · the
   stubbed `docker login` failed: "could not log in to registry.example"; the
   other 8 checks passed. Passed 3 of 3 locally on the same commit.
+
+## CanaryPage.admin: "mark as maintenance · 24 h failing with 500 says the generic text" (test:frontend)
+
+- 2026-12-01 · 88a4c5a (!242, design pages only) · pipeline 6108 job 73930 ·
+  `CanaryPage.admin.svelte.test.ts:187`: "expected null to be truthy", the
+  `p.act-error` line never appeared inside `vi.waitFor`'s default wait; the
+  other 1,076 tests passed. Passed on retry (job 73968) against the same
+  commit. Not touched.
+
+## lint:scripts -- ci-config.test.sh stops with no error after "an origin that cannot be fetched from"
+
+- 2026-12-01 · bd23cad (!243) · pipeline 6123 job 74039 · the suite printed
+  136 of its 277 `ok` lines and stopped, with no failing check and no error
+  text, at the first check that builds a second scratch git origin
+  (`mkorigin2`). The branch does not touch that part. Passed on the next
+  pipeline (6129, job 74134) with the suite unchanged, and 277 of 277
+  locally. Not touched.
+
+## ci-block-slice.test.sh -- squawk report missing a listed migration (lint:scripts)
+
+- 2026-12-01 · ec8bf84 (!245) · pipeline 6151 / lint:scripts, job 74357 ·
+  "listed-migration findings are still in the report: not in
+  squawk-report/*.json"; the same suite passed on pipeline 6142 and locally
+  on unchanged scripts; the job ran 1,245 s on a busy runner.

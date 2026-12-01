@@ -96,8 +96,11 @@ func TestFoldF6_CountsCountEventsNotRows(t *testing.T) {
 		if len(v.Canaries) != 1 || v.Canaries[0].Hits != 8 {
 			t.Errorf("visitor per-canary hits = %+v, want one canary with 8", v.Canaries)
 		}
-		if v.Kind != KindTouch {
-			t.Errorf("visitor kind = %q, want %q (the kind does not depend on how many events a row stands for)", v.Kind, KindTouch)
+		// The repeat line (R1 on #49) replaced F6's "the kind does not depend
+		// on how many events a row stands for": a fold row is a burst, and a
+		// burst is a repeat.
+		if v.Kind != KindRepeat {
+			t.Errorf("visitor kind = %q, want %q (a fold row is a burst, and a burst is a repeat)", v.Kind, KindRepeat)
 		}
 	})
 }

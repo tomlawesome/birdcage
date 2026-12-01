@@ -1,6 +1,9 @@
 // Package api serves birdcage's dashboard HTTP API (#3): a read-only
 // JSON view over the alerts table -- no handler here can mutate it or
-// anything else. Issue #34 once added a write path, POST
+// anything else. The one exception sits in admin.go, not in the dashboard
+// handler: DELETE /api/admin/alerts/protected (#49), an admin's session,
+// password and a second step, the only way a protected alert is removed.
+// Issue #34 once added a write path, POST
 // /api/heartbeat, that let a caller record a heartbeat for any known
 // canary id with no credential at all; issue #135 removed it once #32's
 // per-canary ingest token gave real agents their own authenticated path
@@ -51,6 +54,9 @@ type handler struct {
 	// runner queues a self-test on request (#227). Only the admin
 	// handler uses it; nil elsewhere.
 	runner SelfTestRunner
+	// stepUp re-checks the admin's password and a second step (#49). Only
+	// the admin handler uses it; nil elsewhere.
+	stepUp StepUpFunc
 }
 
 // NewHandler wires the dashboard API. It does no sign-in of its own:
