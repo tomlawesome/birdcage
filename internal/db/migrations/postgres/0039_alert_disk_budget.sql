@@ -48,9 +48,9 @@ CREATE TABLE IF NOT EXISTS alert_prune_state (
     state             TEXT NOT NULL DEFAULT 'ok'
                       CHECK (state IN ('ok', 'trimming', 'keep period not held', 'over budget')),
     last_run_at       TEXT NOT NULL DEFAULT '',
-    last_step         INTEGER NOT NULL DEFAULT 0,
+    last_step         BIGINT NOT NULL DEFAULT 0,
     last_exceeded_at  TEXT NOT NULL DEFAULT '',
-    protected_level   INTEGER NOT NULL DEFAULT 0,
+    protected_level   BIGINT NOT NULL DEFAULT 0,
     last_protected_at TEXT NOT NULL DEFAULT '',
     unreported_removed TEXT NOT NULL DEFAULT '',
     unreported_before  BIGINT NOT NULL DEFAULT 0
