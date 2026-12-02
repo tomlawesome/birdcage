@@ -48,9 +48,12 @@ RUN python3 /make-bait.py /templates /content
 # Stage 2: the image that runs.
 FROM alpine:3.24
 
-# libcrypto3 and libssl3 pinned past the base image's: 3.5.10-r0 fixes two
-# HIGH CVEs (CVE-2026-107494, CVE-2026-124709) that scan:trivy-images blocks on.
-RUN apk add --no-cache samba-server=4.23.8-r0 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0
+# Base-image packages pinned past the base image's where scan:trivy-images
+# blocks on a fixable HIGH: libcrypto3 and libssl3 3.5.10-r0 (CVE-2026-107494,
+# CVE-2026-124709); busybox, busybox-binsh and ssl_client 1.37.0-r32
+# (CVE-2026-140044).
+RUN apk add --no-cache samba-server=4.23.8-r0 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
+    busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32
 
 COPY build/smb-lure/smb.conf /etc/samba/smb.conf.in
 COPY build/smb-lure/entrypoint.sh /entrypoint.sh
