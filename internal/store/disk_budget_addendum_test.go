@@ -524,8 +524,11 @@ func TestB25_TwoRunsAtOnceDeleteNoRowTwiceAndTheCursorsEndAtTheLastRow(t *testin
 		}
 		const n = 3000
 		bSeedMany(t, database, n, "syn", keepAgo(t, 10, 0), true)
+		// The last row is the last in the cursor's own order, (received_at, id)
+		// as text: RFC3339Nano drops trailing zeros, so a whole second ("02Z")
+		// sorts after its milliseconds ("02.999Z") and MAX(id) is not last.
 		var lastID int64
-		if err := database.QueryRow(`SELECT MAX(id) FROM alerts`).Scan(&lastID); err != nil {
+		if err := database.QueryRow(`SELECT id FROM alerts ORDER BY received_at DESC, id DESC LIMIT 1`).Scan(&lastID); err != nil {
 			t.Fatal(err)
 		}
 		rec := recordBudget(t)
