@@ -1064,7 +1064,8 @@ func applyStatus(c *Canary, now time.Time) {
 	c.BeatsMissed = &missed
 }
 
-// hitsSinceByInstance counts alerts rows per instance_id received within
+// hitsSinceByInstance counts events (the sum of each alerts row's repeats, so
+// a folded row counts for every hit it stands for) per instance_id received within
 // rangeWindow of now (inclusive both ends, matching GetStats' Last24h
 // bound), keyed by instance_id so ListCanaries can look its own
 // canaries' counts up directly -- an instance_id with no alerts in the
