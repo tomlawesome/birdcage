@@ -197,3 +197,11 @@ the whole account.
   "listed-migration findings are still in the report: not in
   squawk-report/*.json"; the same suite passed on pipeline 6142 and locally
   on unchanged scripts; the job ran 1,245 s on a busy runner.
+
+## test:go and test:go:quarantine -- a Go module download is cut off (proxy.golang.org, unexpected EOF)
+
+- 2026-12-02 · 8ad8540 (!249) · pipeline 6281, jobs 76084 and 76085 ·
+  `go test` stopped in setup: fetching modernc.org/libc v1.80.1's .mod from
+  the module proxy ended with "unexpected EOF", so every package that
+  imports it failed [setup failed] before any test ran. Both jobs passed on
+  retry (76268, 76269) with nothing changed.
