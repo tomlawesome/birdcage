@@ -69,6 +69,39 @@ settled_base() {
   echo "$a"
 }
 
+# Events, not rows (#49 slice 2): ingest stores the first 5 hits a minute from
+# one source on one service and port whole and counts the rest into the 5th
+# row's `repeats`, so a request this script sends may add no row. helper is a
+# fresh container per call, so a request's source address is known only
+# after it is sent. settled_events prints "<source_ip> <events>" per source
+# of non-synthetic port-80 http alerts (plus a "- 0" line, never empty) once
+# two reads 2 s apart agree; events_of <src> <snapshot> reads one source's
+# count from it; src_events_cmd <src> is the helper command printing that
+# source's count now.
+events_query() {
+  printf '%s' "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http&limit=1000' | jq -r '$1'"
+}
+settled_events() {
+  local q a b
+  q="$(events_query '"- 0", ([.alerts[] | select(.dest_port == 80 and .synthetic == false)] | group_by(.source_ip) | .[] | "\(.[0].source_ip) \(map(.repeats) | add)")')"
+  a="$(poll_out 6 helper "$q")" || return 1
+  for _ in $(seq 1 15); do
+    sleep 2
+    b="$(poll_out 6 helper "$q")" || return 1
+    [ "$a" = "$b" ] && { echo "$b"; return 0; }
+    a="$b"
+  done
+  echo "$a"
+}
+events_of() { printf '%s\n' "$2" | awk -v s="$1" '$1 == s { n = $2 } END { print n + 0 }'; }
+src_events_cmd() {
+  events_query "[.alerts[] | select(.dest_port == 80 and .synthetic == false and .source_ip == \"$1\") | .repeats] | add // 0"
+}
+# events_above <src> <n>: that source's events are now above n.
+events_above() { local now; now="$(helper "$(src_events_cmd "$1")")" && [ "$now" -gt "$2" ]; }
+# events_exactly <src> <n>: that source's events are now exactly n.
+events_exactly() { local now; now="$(helper "$(src_events_cmd "$1")")" && [ "$now" -eq "$2" ]; }
+
 helper_logs_ready() { docker logs "$E2E_CANARY" 2>&1 | grep -q 'readiness: every enabled module answered'; }
 
 banner() { # banner <host> <port> <send>: the first line the service sends
@@ -107,15 +140,17 @@ ok "no readiness warning"
 # leave a trace. The baseline is the highest http alert id held before the
 # request, and the alert must be non-synthetic, newer, and from the helper's
 # own address (read in the same run as the request, as enrol-and-hit.sh does).
+# Counted as events, not rows (settled_events): an earlier step's visits may
+# already fill the fold window, so this one can land in a row's repeats.
 # Only the nas canary reports to this stack's birdcage, so the server lure
 # (which posts to a sink) is checked on its own log instead.
 visit_reported() {
-  local host="$1" path="$2" base src
-  base="$(settled_base)" \
+  local host="$1" path="$2" before src
+  before="$(settled_events)" \
     || fail "could not read the http alerts before GET $path" "$E2E_BIRDCAGE"
   src="$(helper "hostname -i | cut -d' ' -f1; curl -sS -o /dev/null --max-time 10 'http://$host$path'")" \
     || fail "GET $path could not be sent to $host" "$E2E_OPENCANARY"
-  poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length > 0'" \
+  poll 30 events_above "$src" "$(events_of "$src" "$before")" \
     || fail "a GET of $path on $host left no http alert from $src (a scanner fetching only that path would leave no trace)" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
   ok "GET $path on $host is an http alert from $src"
 }
@@ -200,11 +235,11 @@ ok "the JSON login is one alert with the username and password, answer still 400
 
 step "any other request to /rpc.php is an http visit alert"
 for how in "GET" "POST"; do
-  base="$(settled_base)" \
+  before="$(settled_events)" \
     || fail "could not read the http alerts before $how /rpc.php" "$E2E_BIRDCAGE"
   src="$(helper "hostname -i | cut -d' ' -f1; curl -sS -o /dev/null --max-time 10 -X $how -H 'Content-Type: application/json' -d '{\"service\":\"Config\",\"method\":\"getList\",\"params\":{}}' 'http://$E2E_CANARY/rpc.php'")" \
     || fail "$how /rpc.php could not be sent" "$E2E_OPENCANARY"
-  poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length > 0'" \
+  poll 30 events_above "$src" "$(events_of "$src" "$before")" \
     || fail "$how /rpc.php (not a login) left no http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
   ok "$how /rpc.php is an http alert from $src"
 done
@@ -217,16 +252,19 @@ bigpw_user="omv-big-$$"
 while IFS='|' read -r label gen; do
   base="$(settled_base)" \
     || fail "could not read the http alerts before the $label body" "$E2E_BIRDCAGE"
+  before="$(settled_events)" \
+    || fail "could not count the http alerts before the $label body" "$E2E_BIRDCAGE"
   out="$(helper "hostname -i | cut -d' ' -f1; ( $gen ) | curl -sS -w '\n%{http_code}' --max-time 20 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://$E2E_CANARY/rpc.php'")" \
     || fail "the $label body could not be sent" "$E2E_OPENCANARY"
   src="$(printf '%s\n' "$out" | head -n 1)"
   code="$(printf '%s\n' "$out" | tail -n 1)"
   [ "$code" = 400 ] || fail "the $label body to /rpc.php answered $code, want OMV's 400 (no 500)" "$E2E_OPENCANARY"
   printf '%s' "$out" | grep -q 'Incorrect username or password.' || fail "the $label body's answer lacks OMV's failure text" "$E2E_OPENCANARY"
-  poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length > 0'" \
+  n0="$(events_of "$src" "$before")"
+  poll 30 events_above "$src" "$n0" \
     || fail "the $label body to /rpc.php left no http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
   sleep 3
-  helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length == 1'" >/dev/null \
+  events_exactly "$src" "$((n0 + 1))" \
     || fail "the $label body to /rpc.php did not leave exactly one http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
   if [ "$label" = "60000-character password" ]; then
     helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.id > $base and (tojson | contains(\"$bigpw_user\"))) | (tojson | length)] | length == 1 and .[0] < 20000'" >/dev/null \
@@ -242,17 +280,18 @@ EOF
 # Round 5 (#141): /rpc.php reads at most 64 KiB of a body; a longer one is a
 # plain visit answered with OMV's 400, and cannot take the canary down.
 step "a 2 MiB body to /rpc.php is one alert, OMV's 400, and the canary stays up"
-base="$(settled_base)" \
+before="$(settled_events)" \
   || fail "could not read the http alerts before the 2 MiB body" "$E2E_BIRDCAGE"
 out="$(helper "hostname -i | cut -d' ' -f1; head -c 2097152 /dev/zero | tr '\\0' 'A' | curl -sS -w '\n%{http_code}' --max-time 30 -X POST -H 'Content-Type: application/json' --data-binary @- 'http://$E2E_CANARY/rpc.php'")" \
   || fail "the 2 MiB body could not be sent (did the canary drop the connection?)" "$E2E_OPENCANARY"
 src="$(printf '%s\n' "$out" | head -n 1)"
 [ "$(printf '%s\n' "$out" | tail -n 1)" = 400 ] || fail "the 2 MiB body answered $(printf '%s\n' "$out" | tail -n 1), want OMV's 400" "$E2E_OPENCANARY"
 printf '%s' "$out" | grep -q 'Incorrect username or password.' || fail "the 2 MiB body's answer lacks OMV's failure text" "$E2E_OPENCANARY"
-poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length > 0'" \
+n0="$(events_of "$src" "$before")"
+poll 30 events_above "$src" "$n0" \
   || fail "the 2 MiB body left no http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
 sleep 3
-helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -e '[.alerts[] | select(.dest_port == 80 and .id > $base and .synthetic == false and .source_ip == \"$src\")] | length == 1'" >/dev/null \
+events_exactly "$src" "$((n0 + 1))" \
   || fail "the 2 MiB body did not leave exactly one http alert from $src" "$E2E_OPENCANARY" "$E2E_CANARY" "$E2E_BIRDCAGE"
 [ "$(docker inspect -f '{{.State.Running}}' "$E2E_OPENCANARY")" = true ] || fail "OpenCanary is no longer running after the 2 MiB body" "$E2E_OPENCANARY"
 helper "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 'http://$E2E_CANARY/'" | grep -q '^200$' \
