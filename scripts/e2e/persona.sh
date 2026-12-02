@@ -317,7 +317,8 @@ ok "2 MiB body: 400, one alert, canary still serving"
 #   kind server: events counted in OpenCanary's own log (its webhook is a sink)
 count_http_once() { # count_http_once <kind> <container>: http alerts so far
   if [ "$1" = nas ]; then
-    helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq '[.alerts[] | select(.synthetic == false)] | length'"
+    # Events, not rows: a folded event adds to a row's repeats (#49).
+    helper "$(events_query '[.alerts[] | select(.synthetic == false) | .repeats] | add // 0')"
   else
     docker logs "$2" 2>&1 | grep -c -E '"logtype": 300[0-3]' || true
   fi
