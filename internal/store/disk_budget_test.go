@@ -527,7 +527,7 @@ func TestB4_ExhaustsEveryStepInOrderAndReportsOverBudget(t *testing.T) {
 			}
 			return -1
 		}
-		if !(pos("M2") < pos("M3") && pos("M3") < pos("M1")) {
+		if pos("M2") >= pos("M3") || pos("M3") >= pos("M1") {
 			t.Errorf("step 5 removed in the order M2=%d M3=%d M1=%d, want the three passes M2, M3, M1", pos("M2"), pos("M3"), pos("M1"))
 		}
 		if st := bStatus(t, database, DiskBudgetPolicy{MaxBytes: 1}); st.State != BudgetStateOver || st.LastStep != 6 {

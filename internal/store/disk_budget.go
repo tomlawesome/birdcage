@@ -920,7 +920,7 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 	// A page that takes nothing and is not the run's last needs no transaction
 	// on SQLite (one process, one connection): one compare-and-set statement
 	// moves the cursor. Postgres takes the lock as every other batch does.
-	if len(ids) == 0 && len(rows) > 0 && r.database.Engine == db.SQLite && !(lastStage && len(rows) < retentionBatch) {
+	if len(ids) == 0 && len(rows) > 0 && r.database.Engine == db.SQLite && (!lastStage || len(rows) >= retentionBatch) {
 		last := rows[len(rows)-1]
 		moved, err := r.moveCursorIf(ctx, stg.key, curAt, curID, last)
 		if err != nil {
