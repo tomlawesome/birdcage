@@ -7,5 +7,6 @@
 - Docs: 12 of #280's findings corrected in !247, the 13th with the resend fix; reviewed by a non-author.
 - Also in !247: test:go fits its time limit again (#287: the store tests' seed helpers insert 500 rows per statement, guard tests first by a different agent, reviewed by a non-author), and a lint:go gosec false positive in a test helper.
 - batch-b already contains dev's tip; no catch-up needed.
+- Intake (#288, !250): the batch → dev pipeline's e2e and image-scan jobs, which batch merges do not run, failed on code already audited here: the persona test predated alert folding, and Alpine's openssl 3.5.10-r0 broke the mail image's pin and left smb-lure with two fixable HIGH CVEs. Fixed test-side and with pins only; reviewed by a separate agent, no High or Medium.
 
-Audited-through: c4a8eb6816c1cdaa75a7dc0656e14c752fed94f8
+Audited-through: 3d76791a527d97a2cc9107c7a842a164a9355d59
