@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,31 @@ import (
 // Issue #213: ListFindings gains States and Limit; ApplyFindingSnapshot
 // keeps at most 50,000 fixed rows per agent (write-time retention
 // pruning, CWE-770 backstop).
+
+// insertChunked inserts n rows with one multi-row INSERT per 500 rows.
+// head is "INSERT ... VALUES ", tuple the per-row "(?, ...)" group and args
+// the row's bound values; a failure rolls back and fails the test.
+func insertChunked(t *testing.T, tx *db.Tx, head, tuple string, n int, args func(i int) []any) {
+	t.Helper()
+	const chunk = 500
+	for lo := 0; lo < n; lo += chunk {
+		hi := min(lo+chunk, n)
+		var sb strings.Builder
+		sb.WriteString(head)
+		var all []any
+		for i := lo; i < hi; i++ {
+			if i > lo {
+				sb.WriteByte(',')
+			}
+			sb.WriteString(tuple)
+			all = append(all, args(i)...)
+		}
+		if _, err := tx.ExecContext(context.Background(), sb.String(), all...); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("seed rows %d-%d: %v", lo, hi-1, err)
+		}
+	}
+}
 
 // insertFindingRows inserts n rows for agentID directly, one transaction,
 // ids ascending: vulnerability ids are prefix-000000, prefix-000001, ...
@@ -24,18 +50,14 @@ func insertFindingRows(t *testing.T, database *db.DB, agentID, prefix string, st
 	}
 	defer func() { _ = tx.Rollback() }()
 	ts := seen.UTC().Format(receivedAtLayout)
-	for i := 0; i < n; i++ {
-		var by, at any
-		if state == FindingAccepted {
-			by, at = "tester", ts
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO findings (agent_id, target, vulnerability_id, severity, installed_version, fixing_version, first_seen, last_seen, state, accepted_by, accepted_at)
-			VALUES (?, 'deb:pkg', ?, 'high', '1', '', ?, ?, ?, ?, ?)`,
-			agentID, fmt.Sprintf("%s-%06d", prefix, i), ts, ts, string(state), by, at); err != nil {
-			t.Fatalf("insert %s %d: %v", prefix, i, err)
-		}
-	}
+	insertChunked(t, tx, `INSERT INTO findings (agent_id, target, vulnerability_id, severity, installed_version, fixing_version, first_seen, last_seen, state, accepted_by, accepted_at) VALUES `,
+		`(?, 'deb:pkg', ?, 'high', '1', '', ?, ?, ?, ?, ?)`, n, func(i int) []any {
+			var by, at any
+			if state == FindingAccepted {
+				by, at = "tester", ts
+			}
+			return []any{agentID, fmt.Sprintf("%s-%06d", prefix, i), ts, ts, string(state), by, at}
+		})
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}

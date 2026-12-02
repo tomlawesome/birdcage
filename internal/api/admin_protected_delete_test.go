@@ -374,8 +374,8 @@ func TestProtectedDelete_D3_WithoutAStepUpTheRouteFailsClosed(t *testing.T) {
 	f.seed(t, "p", 48*time.Hour, true)
 	bare := NewAdminHandler(f.database, fixedNow(f.now), nil)
 	rec := f.del(t, bare, beforeBody(f.now.Add(-30*time.Hour)))
-	if rec.Code < 400 {
-		t.Errorf("status = %d without a step-up, want an error", rec.Code)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d without a step-up, want exactly 503 (D16)", rec.Code)
 	}
 	if f.alerts(t) != 1 {
 		t.Errorf("alerts left = %d, want 1", f.alerts(t))

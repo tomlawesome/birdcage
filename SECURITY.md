@@ -416,7 +416,12 @@ only at the point that text is displayed, per surface:
   code or a passkey, checked on that request by the sign-in library's
   step-up. A stolen session alone cannot do it. The request's shape is
   checked first, then the step-up, then the rows. The row it writes
-  (`alerts.protected_deleted`) names the admin and the count.
+  (`alerts.protected_deleted`) names the admin and the count. A delete of
+  500 rows or more also writes a start row with its first batch
+  (`alerts.protected_delete_started`), so no protected alert goes without
+  a record; a start row with no closing row after it means a delete began
+  and did not finish. Once started, a delete finishes even if the admin's
+  browser goes away.
 
   `/api/stream` (issue #44) is a server-sent-events connection birdcage
   holds open rather than answering once, so it caps
