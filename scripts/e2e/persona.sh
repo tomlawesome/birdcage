@@ -56,7 +56,8 @@ poll_out() { # poll_out <tries> cmd...: the command's output, retried while it f
 # Alerts reach the API asynchronously, so a baseline read right after the
 # previous request can miss a late alert and make the next step count it.
 # settled_base prints the highest http alert id once it has stopped moving
-# (two reads 2 s apart agree); settled_count does the same for the count.
+# (two reads 2 s apart agree); settled_events does the same for each source's
+# event count (rows plus repeats, since alerts fold).
 settled_base() {
   local a b
   a="$(poll_out 6 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=http' | jq -r '[.alerts[].id] | max // 0'")" || return 1
