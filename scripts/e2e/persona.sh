@@ -251,6 +251,12 @@ step "hostile /rpc.php bodies each give OMV's 400 and exactly one alert, with th
 bigpw_user="omv-big-$$"
 # name|generator of the body (runs inside the helper container)
 while IFS='|' read -r label gen; do
+  # The capped-password check needs the login's own row. Every helper has
+  # the same address, and steps 7-11 make more than FoldWhole (5) logins from
+  # it, so a login now would be folded into an earlier row's repeats
+  # (docs/configuration.md, "Repeated alerts are folded"). A fold window is
+  # fixed at 60 s from its first event: after 61 s this login opens a new one.
+  if [ "$label" = "60000-character password" ]; then sleep 61; fi
   base="$(settled_base)" \
     || fail "could not read the http alerts before the $label body" "$E2E_BIRDCAGE"
   before="$(settled_events)" \
