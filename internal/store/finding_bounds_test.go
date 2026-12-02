@@ -14,8 +14,6 @@ import (
 // keeps at most 50,000 fixed rows per agent (write-time retention
 // pruning, CWE-770 backstop).
 
-// insertFindingRows inserts n rows for agentID directly, one transaction,
-// ids ascending: vulnerability ids are prefix-000000, prefix-000001, ...
 // insertChunked inserts n rows with one multi-row INSERT per 500 rows.
 // head is "INSERT ... VALUES ", tuple the per-row "(?, ...)" group and args
 // the row's bound values; a failure rolls back and fails the test.
@@ -41,6 +39,8 @@ func insertChunked(t *testing.T, tx *db.Tx, head, tuple string, n int, args func
 	}
 }
 
+// insertFindingRows inserts n rows for agentID directly, one transaction,
+// ids ascending: vulnerability ids are prefix-000000, prefix-000001, ...
 func insertFindingRows(t *testing.T, database *db.DB, agentID, prefix string, state FindingState, n int, seen time.Time) {
 	t.Helper()
 	ctx := context.Background()
