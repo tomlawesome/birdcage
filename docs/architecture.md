@@ -60,7 +60,14 @@ Tables designed alongside the issue that needed them, rather than fixed in
 advance:
 
 - **`alerts`**: `instance_id`, `source_ip`, `dest_port`, `service`, `raw`,
-  `received_at`. One row per OpenCanary hit (#2).
+  `received_at`, `repeats`, `last_received_at`. One row per OpenCanary hit
+  (#2), except that once a source repeats itself, the extra events are
+  folded into a counter row: `repeats` is how many events the row stands
+  for, and `last_received_at` is the time of the last one folded in. Add
+  up `repeats` rather than counting rows.
+- **`alert_storage`**: one row, the running count of what `alerts` takes
+  (rows and raw bytes, unprotected and protected apart), kept by triggers
+  (#49).
 - **`audit_log`**: `action`, `target`, `reason`, `triggered_by`,
   `created_at`. One row per automated action birdcage takes. Append-only by
   convention and by a database trigger -- the application layer must never

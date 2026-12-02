@@ -75,11 +75,12 @@ describe('sign-out menu', () => {
     expect(screen.queryByRole('menuitem')).toBeNull()
   })
 
-  it('a click opens a menu with one item, Sign out, which has focus', async () => {
+  it('a click opens a menu of Change password and Sign out; focus is on Change password', async () => {
     const { chip } = await shell()
     const item = await open(chip)
-    expect(screen.getAllByRole('menuitem')).toHaveLength(1)
-    expect(document.activeElement).toBe(item)
+    expect(screen.getAllByRole('menuitem').map((e) => e.textContent?.trim())).toEqual(['Change password', 'Sign out'])
+    expect(item).toBe(screen.getByRole('menuitem', { name: 'Sign out' }))
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Change password' })))
     expect(chip.getAttribute('aria-expanded')).toBe('true')
   })
 

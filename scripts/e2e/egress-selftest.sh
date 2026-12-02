@@ -48,7 +48,7 @@ esac
 # connect/refusal lines, with every address but 192.0.2.1 and 192.0.2.2
 # replaced by <ip>, so a refusal can be read without the log.
 probe_marker() {
-  local where="$1" out rc start=$SECONDS line seen="" shown
+  local where="$1" out rc start=$SECONDS line seen="" shown hint=""
   shift
   out="$("$@" 2>&1)"; rc=$?
   while IFS= read -r line; do
@@ -63,7 +63,8 @@ probe_marker() {
     | sed -E -e 's/192\.0\.2\.1([^0-9]|$)/@KEEP1@\1/g' -e 's/192\.0\.2\.2([^0-9]|$)/@KEEP2@\1/g' \
         -e 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' -e 's/@KEEP1@/192.0.2.1/g' -e 's/@KEEP2@/192.0.2.2/g' \
     | head -n 12)"
-  fail "the isolation boundary is not loaded ($where: a connect to 192.0.2.1 gave curl exit $rc, not a prompt 'Connection refused'); refusing to start the fixture. curl said:
+  [ "$rc" = 28 ] && hint=" Likely cause: the runner firewall's final drop is missing 'meta skuid <uid>', so it also drops the kernel's reset; see docs/testing.md."
+  fail "the isolation boundary is not loaded ($where: a connect to 192.0.2.1 gave curl exit $rc, not a prompt 'Connection refused');${hint} refusing to start the fixture. curl said:
 $shown"
 }
 # probe_drop <where> <command...> -- the second documentation address on 443

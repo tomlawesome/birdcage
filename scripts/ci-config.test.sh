@@ -498,13 +498,8 @@ for j in $all_jobs; do
   s="$(tget "j:$j:scripts")"
   check "$j installs trivy via scripts/ensure-trivy.sh" \
     "$(grep -q 'scripts/ensure-trivy.sh' <<< "$s"; echo $?)" "scripts/ensure-trivy.sh not in the job"
-  if [ "$j" = scan:trivy-images ]; then
-    check "$j is allow_failure: true (still report only)" \
-      "$(tf [ "$(tget "j:$j:allow_failure")" = True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
-  else
-    check "$j is not allow_failure (#199 blocks)" \
-      "$(tf [ "$(tget "j:$j:allow_failure")" != True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
-  fi
+  check "$j is not allow_failure (#199 blocks)" \
+    "$(tf [ "$(tget "j:$j:allow_failure")" != True ])" "allow_failure is '$(tget "j:$j:allow_failure")'"
   check "$j keeps a JSON report as an artifact" \
     "$([ -n "$(tget "j:$j:artifact_paths")" ] && grep -qE -- '(--format|-f)[ =]json' <<< "$s"; echo $?)" \
     "artifact paths '$(tget "j:$j:artifact_paths")' / no --format json"
@@ -513,6 +508,60 @@ for j in $all_jobs; do
   check "$j caches the vulnerability database through cache:" \
     "$(tf [ "$(tget "j:$j:cache")" = 1 ])" "no cache: entry"
 done
+
+# The Trivy database cache is kept apart for protected and unprotected refs
+# (#199): a pipeline on any pushed branch can write a cache, and the blocking
+# scans on protected refs must never read one an unprotected ref wrote. Every
+# cache (in the shared anchor or in a job's own override) whose paths include
+# .trivy-cache/ needs a key containing $CI_COMMIT_REF_PROTECTED.
+trivy_cache_keys() { # <ci file>: prints "found N" then one "bad <where> <key>" per offender
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+found, bad = 0, []
+def walk(node, where):
+    global found
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "cache":
+                for c in (v if isinstance(v, list) else [v]):
+                    if not isinstance(c, dict):
+                        continue
+                    paths = c.get("paths") or []
+                    if any(".trivy-cache" in str(p) for p in paths):
+                        found += 1
+                        key = c.get("key")
+                        if isinstance(key, dict):
+                            key = key.get("files") and "" or key.get("prefix", "")
+                        if "$CI_COMMIT_REF_PROTECTED" not in str(key or ""):
+                            bad.append(f"{where} key={key!r}")
+            else:
+                walk(v, where + "." + str(k) if where else str(k))
+    elif isinstance(node, list):
+        for x in node:
+            walk(x, where)
+walk(doc, "")
+print(f"found {found}")
+for b in bad:
+    print("bad " + b)
+PY
+}
+tck="$(trivy_cache_keys "$ci")"
+check "every cache holding .trivy-cache/ has a key containing \$CI_COMMIT_REF_PROTECTED" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$tck")" = 0 ] )" "$(grep '^bad ' <<< "$tck" | tr '\n' ' ')"
+check "at least one cache holds .trivy-cache/ (the key check above reads something)" \
+  "$(tf [ "$(sed -n 's/^found //p' <<< "$tck")" -ge 1 ])" "no cache with .trivy-cache/ found"
+# Planted defects: the check must catch a constant key in the anchor, and a
+# job that overrides the shared cache with a key that drops the variable.
+planted_anchor="$(trivy_cache_keys <(sed 's/\$CI_COMMIT_REF_PROTECTED//g' "$ci"))"
+check "planted defect: a constant key on the shared Trivy cache is caught" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$planted_anchor")" -ge 1 ])" "constant key not flagged"
+planted_job="$(trivy_cache_keys <(cat "$ci"; printf '%s\n' 'planted:trivy-override:' '  script: [true]' '  cache:' '    key: trivy-db' '    paths: [.trivy-cache/]'))"
+check "planted defect: a job overriding the cache without the variable is caught" \
+  "$(tf [ "$(grep -c '^bad planted' <<< "$planted_job")" -ge 1 ])" "override not flagged"
 
 # The database is cached, never committed.
 tracked="$(git -C "$repo_root" ls-files | grep -E '(^|/)(trivy-db|db\.tar\.gz)|\.db$' || true)"
@@ -1159,6 +1208,283 @@ bt="$(sed -n 's/^BASE_TAG=//p' <<< "$ei")"
 bt_sub="${bt//\$\{CI_COMMIT_SHA\}/0123456789abcdef0123456789abcdef01234567}"; bt_sub="${bt_sub//\$CI_COMMIT_SHA/0123456789abcdef0123456789abcdef01234567}"
 check "registry-only runner (#187): build:isolated-base pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
 check "registry-only runner (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
+
+# 9. (#271) lint:fixture-scope warns, not blocks, on an unapproved scope into the
+#    batch branches (note 75572, owner 115a): the check's exit 3 ("no Owner
+#    approval and nothing else wrong") is allowed to fail the job
+#    (`allow_failure: exit_codes: [3]`, no blanket allow_failure), and the job's
+#    script lets exit 3 through only for an MR into / a push to batch-a or
+#    batch-b; for MRs into and pushes to dev, preview and main it becomes exit 1.
+#    Every other exit code (1, tag rule, parse refusal...) stays a hard failure.
+#    Run through check 8's harness: the stub python3 exits with a fetched copy's
+#    "# EXIT:" line, here 3, and prints the approval line like the real check.
+af="$(python3 -I - "$ci" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+a = yaml.load(open(sys.argv[1]), Loader=L)["lint:fixture-scope"].get("allow_failure", "unset")
+print("exit_codes=" + ",".join(str(c) for c in (a.get("exit_codes") if isinstance(a, dict) and isinstance(a.get("exit_codes"), list) else [a.get("exit_codes")]))
+      if isinstance(a, dict) and "exit_codes" in a else "other=" + repr(a))
+PY
+)"
+check "lint:fixture-scope has allow_failure: exit_codes: [3] (and no blanket allow_failure)" "$(tf test "$af" = "exit_codes=3")" "allow_failure reads [$af]"
+mkorigin3() { # an origin whose check copy exits 3 and prints the approval line, on all protected branches
+  local w="$fx/w-x3" b
+  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
+  for b in batch-a batch-b dev preview main; do
+    git -C "$w" checkout -q --orphan "$b"; git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
+    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+    mkdir -p "$w/scripts"
+    printf '# MARK: fetched:%s\n# EXIT: 3\n# OUT: Approve responder scope %064d\n' "$b" 5 > "$w/scripts/responder-scope-check.py"
+    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$b" >/dev/null 2>&1
+  done
+  git clone -q --bare "$w" "$fx/origin-x3.git" 2>/dev/null
+}
+mkorigin3
+# the stub of check 8 does not print an "# OUT:" line; a printing copy goes first on PATH
+cat > "$fx/bin/python3" <<'STUB'
+#!/bin/sh
+for a in "$@"; do
+  if [ "$a" = -c ]; then echo inline > "$MARK_DIR/inline"; exit 0; fi
+done
+f=""
+for a in "$@"; do case "$a" in -*) ;; *) f="$a"; break ;; esac; done
+[ -f "$f" ] || exit 2
+m="$(sed -n 's/^# MARK: //p' "$f" | head -1)"; e="$(sed -n 's/^# EXIT: //p' "$f" | head -1)"; o="$(sed -n 's/^# OUT: //p' "$f" | head -1)"
+printf '%s\n' "$m" > "$MARK_DIR/ran"
+[ -z "$o" ] || printf '%s\n' "$o" >&2
+exit "${e:-0}"
+STUB
+chmod +x "$fx/bin/python3"
+for br in batch-a batch-b; do
+  runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
+  check "#271: an MR into $br: the check's exit 3 passes through as 3" "$(tf test "$rc" -eq 3)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
+  check "#271: an MR into $br: the approval line to post is printed" "$(tf grep -qF "Approve responder scope $(printf '%064d' 5)" "$fx/job.out")" "output: $(tail -c 300 "$fx/job.out")"
+  runjob x3 CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
+  check "#271: a push to $br: the check's exit 3 passes through as 3" "$(tf test "$rc" -eq 3)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
+done
+for br in dev preview main; do
+  runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
+  check "#271: an MR into $br: exit 3 becomes 1, so it blocks" "$(tf test "$rc" -eq 1)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
+  check "#271: an MR into $br: the approval line to post is still printed" "$(tf grep -qF "Approve responder scope $(printf '%064d' 5)" "$fx/job.out")" "output: $(tail -c 300 "$fx/job.out")"
+  runjob x3 CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
+  check "#271: a push to $br: exit 3 becomes 1, so it blocks" "$(tf test "$rc" -eq 1)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
+done
+runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=dev CI_COMMIT_BRANCH=batch-b && rc=0 || rc=$?
+check "#271: an MR into dev from batch-b still blocks (the target decides, not the source)" "$(tf test "$rc" -eq 1)" "job exit $rc"
+runjob fail CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=batch-b && rc=0 || rc=$?
+check "#271: a check exit of 1 into batch-b stays 1" "$(tf test "$rc" -eq 1)" "job exit $rc"
+
+# 9. (#272) Unit tests run on the merge into a batch. A merge request into
+#    batch-a or batch-b runs test:go and test:frontend, blocking (no
+#    allow_failure, no manual); the e2e, smoke and image jobs stay off it and
+#    run only on the batch -> dev merge request; nothing else newly starts
+#    running there. Same limit as ci-needs-stops.test.sh: the .batch-intake and
+#    .catchup-check stops live in templates from ai/agent-infra, so this reads
+#    `!reference [<stop>, job_rule]` as "stops the job when that pipeline kind
+#    is set" (.batch-intake: MR into batch-a or batch-b; .catchup-check: a
+#    catch-up MR; .dev-landing: a push to dev) and evaluates the job's own
+#    `if:` rules in order for each pipeline shape. Written before the change.
+b272="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda l, s, n: {"ref": l.construct_sequence(n)} if s == "reference" else None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+
+def rules_of(name, seen=()):
+    j = doc[name]
+    if "rules" in j:
+        return j["rules"]
+    e = j.get("extends") or []
+    for x in ([e] if isinstance(e, str) else e):
+        if x in doc and x not in seen and isinstance(doc[x], dict):
+            r = rules_of(x, seen + (x,))
+            if r is not None:
+                return r
+    return None
+
+def expr(s, v):
+    s = re.sub(r"(\$[A-Z_]+)\s*(=~|!~)\s*/(.*?)/(?=\s|\)|$)",
+               lambda m: "%sre.search(%r, %s)" % ("not " if m.group(2) == "!~" else "", m.group(3), m.group(1)), s)
+    s = re.sub(r"\$([A-Z_]+)", lambda m: "V.get(%r, '')" % m.group(1), s)
+    s = s.replace("&&", " and ").replace("||", " or ")
+    return bool(eval(s, {"V": v, "re": re}))
+
+def outcome(name, v, intake, catchup):
+    # "run", "manual" or "off"
+    for r in rules_of(name) or []:
+        if "ref" in r:
+            stop = r["ref"][0]
+            if (stop == ".batch-intake" and intake) or (stop == ".catchup-check" and catchup) \
+               or (stop == ".dev-landing" and v.get("CI_COMMIT_BRANCH") == "dev" and v.get("CI_PIPELINE_SOURCE") == "push"):
+                return "off"
+            continue
+        if "if" in r and not expr(r["if"], v):
+            continue
+        if r.get("when") == "never":
+            return "off"
+        return "manual" if r.get("when") == "manual" else "run"
+    return "off"
+
+def mr(target, src="feature/x"):
+    return {"CI_PIPELINE_SOURCE": "merge_request_event", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": target,
+            "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": src, "CI_MERGE_REQUEST_IID": "5"}
+def push(b):
+    return {"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": b}
+
+def blocking(name):
+    af = doc[name].get("allow_failure")
+    return not af
+
+jobs = [n for n, j in doc.items() if not n.startswith(".") and isinstance(j, dict) and rules_of(n) is not None]
+unit = ("test:go", "test:frontend")
+for t in ("batch-a", "batch-b"):
+    for n in unit:
+        print("unit-%s-%s=%s" % (n, t, outcome(n, mr(t), True, False)))
+        print("catchup-%s-%s=%s" % (n, t, outcome(n, mr(t, "chore/catchup-1"), True, True)))
+for n in unit:
+    print("blocking-%s=%s" % (n, blocking(n)))
+    for lbl, v in (("mr-dev", mr("dev", "batch-b")), ("mr-preview", mr("preview")), ("mr-main", mr("main")),
+                   ("push-preview", push("preview")), ("push-main", push("main"))):
+        print("keep-%s-%s=%s" % (n, lbl, outcome(n, v, False, False)))
+    print("keep-%s-push-dev=%s" % (n, outcome(n, push("dev"), False, False)))
+# Pinned: every job but the unit tests that the batch-intake stop keeps off an MR
+# into a batch (36 today without them), and no heavy job newly runs there.
+heavy = re.compile(r"^(e2e:|test:|build:|scan:)")
+free = set(unit) | {"test:release-scripts", "test:release-scripts:slow"}
+for t in ("batch-a", "batch-b"):
+    ran = sorted(n for n in jobs if outcome(n, mr(t), True, False) != "off")
+    leaked = [n for n in ran if heavy.match(n) and n not in free and n not in unit]
+    print("leaked-%s=%s" % (t, ",".join(leaked) or "-"))
+    for pat in ("e2e:", "test:smoke", "build:images", "scan:trivy-images", "test:image:", "test:go:quarantine", "e2e:poisoner"):
+        hit = [n for n in ran if n.startswith(pat)]
+        print("ran-%s-%s=%s" % (pat, t, ",".join(hit) or "-"))
+    # the batch -> dev merge request still has the heavy jobs
+    print("dev-mr-heavy=%d" % sum(1 for n in jobs if (n.startswith("e2e:") or n.startswith("test:smoke") or n.startswith("build:images")) and outcome(n, mr("dev", t), False, False) != "off"))
+PY
+)"
+b272v() { grep "^$1=" <<< "$b272" | head -1 | cut -d= -f2-; }
+for t in batch-a batch-b; do
+  for n in test:go test:frontend; do
+    check "#272: an MR into $t runs $n" "$(tf [ "$(b272v "unit-$n-$t")" = run ])" "outcome: '$(b272v "unit-$n-$t")' (run expected)"
+    check "#272: a catch-up MR into $t still skips $n" "$(tf [ "$(b272v "catchup-$n-$t")" = off ])" "outcome: '$(b272v "catchup-$n-$t")'"
+  done
+  check "#272: an MR into $t runs no e2e, smoke, image or scan job" \
+    "$(tf [ "$(b272v "leaked-$t")" = - ])" "heavy jobs that run there: $(b272v "leaked-$t")"
+  for pat in e2e: test:smoke build:images scan:trivy-images test:image: test:go:quarantine; do
+    check "#272: an MR into $t runs no $pat job (Responder scope/e2e:poisoner and the rest keep their stop)" \
+      "$(tf [ "$(b272v "ran-$pat-$t")" = - ])" "ran: $(b272v "ran-$pat-$t")"
+  done
+done
+for n in test:go test:frontend; do
+  check "#272: $n is blocking (no allow_failure)" "$(tf [ "$(b272v "blocking-$n")" = True ])" "allow_failure is set"
+  for lbl in mr-dev mr-preview mr-main push-preview push-main; do
+    check "#272: $n still runs on $lbl" "$(tf [ "$(b272v "keep-$n-$lbl")" = run ])" "outcome: '$(b272v "keep-$n-$lbl")'"
+  done
+  check "#272: $n still does not run on a push to dev (dev-landing)" "$(tf [ "$(b272v "keep-$n-push-dev")" = off ])" "outcome: '$(b272v "keep-$n-push-dev")'"
+done
+check "#272: the batch -> dev merge request still runs the e2e, smoke and image jobs" \
+  "$(tf [ "$(b272v dev-mr-heavy)" -ge 18 ])" "jobs that run: $(b272v dev-mr-heavy)"
+check "#272: docs/ci-hops.md says the unit tests run on the merge into a batch" \
+  "$(tf bash -c 'grep -iE "batch" "$1" | grep -qiE "unit test|test:go"' _ "$repo_root/docs/ci-hops.md")" "no line names a batch and the unit tests"
+
+
+# 10. (#199) The image scan blocks. scan:trivy-images drops allow_failure (its
+#     last report-only step), runs exactly where it runs today -- the batch ->
+#     dev merge request, merge requests into preview and main, pushes to
+#     preview and main -- and still does not run on a merge request into
+#     batch-a or batch-b, nor on a push to dev. No comment in .gitlab-ci.yml
+#     may still call it report-only. Same rule evaluation as section 9.
+b199="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda l, s, n: {"ref": l.construct_sequence(n)} if s == "reference" else None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+
+def rules_of(name, seen=()):
+    j = doc[name]
+    if "rules" in j:
+        return j["rules"]
+    e = j.get("extends") or []
+    for x in ([e] if isinstance(e, str) else e):
+        if x in doc and x not in seen and isinstance(doc[x], dict):
+            r = rules_of(x, seen + (x,))
+            if r is not None:
+                return r
+    return None
+
+def expr(s, v):
+    s = re.sub(r"(\$[A-Z_]+)\s*(=~|!~)\s*/(.*?)/(?=\s|\)|$)",
+               lambda m: "%sre.search(%r, %s)" % ("not " if m.group(2) == "!~" else "", m.group(3), m.group(1)), s)
+    s = re.sub(r"\$([A-Z_]+)", lambda m: "V.get(%r, '')" % m.group(1), s)
+    s = s.replace("&&", " and ").replace("||", " or ")
+    return bool(eval(s, {"V": v, "re": re}))
+
+def outcome(name, v, intake, catchup):
+    # "run", "manual" or "off"
+    for r in rules_of(name) or []:
+        if "ref" in r:
+            stop = r["ref"][0]
+            if (stop == ".batch-intake" and intake) or (stop == ".catchup-check" and catchup) \
+               or (stop == ".dev-landing" and v.get("CI_COMMIT_BRANCH") == "dev" and v.get("CI_PIPELINE_SOURCE") == "push"):
+                return "off"
+            continue
+        if "if" in r and not expr(r["if"], v):
+            continue
+        if r.get("when") == "never":
+            return "off"
+        return "manual" if r.get("when") == "manual" else "run"
+    return "off"
+
+def mr(target, src="feature/x"):
+    return {"CI_PIPELINE_SOURCE": "merge_request_event", "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": target,
+            "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": src, "CI_MERGE_REQUEST_IID": "5"}
+def push(b):
+    return {"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": b}
+
+
+n = "scan:trivy-images"
+af = doc[n].get("allow_failure")
+print("allow-failure=%r" % (af,))
+for lbl, v, ik in (("mr-dev-from-batch-b", mr("dev", "batch-b"), False), ("mr-dev-from-batch-a", mr("dev", "batch-a"), False),
+                   ("mr-preview", mr("preview"), False), ("mr-main", mr("main"), False),
+                   ("push-preview", push("preview"), False), ("push-main", push("main"), False),
+                   ("push-dev", push("dev"), False), ("mr-batch-a", mr("batch-a"), True), ("mr-batch-b", mr("batch-b"), True)):
+    print("out-%s=%s" % (lbl, outcome(n, v, ik, False)))
+PY
+)"
+b199v() { grep "^$1=" <<< "$b199" | head -1 | cut -d= -f2-; }
+check "#199: scan:trivy-images must be blocking (no allow_failure: true, no allow_failure with exit codes)" \
+  "$(tf [ "$(b199v allow-failure)" = None ] || [ "$(b199v allow-failure)" = False ])" "allow_failure is $(b199v allow-failure)"
+for lbl in mr-dev-from-batch-b mr-dev-from-batch-a mr-preview mr-main push-preview push-main; do
+  check "#199: scan:trivy-images still runs on $lbl" "$(tf [ "$(b199v "out-$lbl")" = run ])" "outcome: '$(b199v "out-$lbl")'"
+done
+for lbl in mr-batch-a mr-batch-b push-dev; do
+  check "#199: scan:trivy-images still does not run on $lbl" "$(tf [ "$(b199v "out-$lbl")" = off ])" "outcome: '$(b199v "out-$lbl")'"
+done
+stale199="$(grep -nE '^[[:space:]]*#.*scan:trivy-images.*(report-only|report only)' "$ci" || true)"
+check "#199: no comment in .gitlab-ci.yml still says scan:trivy-images is report-only" "$(tf [ -z "$stale199" ])" "$(head -2 <<< "$stale199" | tr '\n' ';')"
+
+# The specification (note 63490) says the image scan covers operating-system
+# packages only, ignores unfixed vulnerabilities, and fails the job on a
+# finding like lint:trivy-config and lint:trivy-fs. Flag names are those of the
+# pinned Trivy v0.76.2 (pkg/flag at that tag: `pkg-types`; `vuln-type` is only
+# its deprecated alias, so it is not accepted here).
+img199="$(tget "j:scan:trivy-images:scripts" | grep -E 'trivy +image\b' || true)"
+check "#199: scan:trivy-images has a trivy image command to inspect" "$(tf [ -n "$img199" ])" "no trivy image line in the job's script"
+check "#199: the trivy image command passes --exit-code 1 (a finding fails the job)" \
+  "$(grep -qE -- '--exit-code[ =]1( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command passes --ignore-unfixed" \
+  "$(grep -qE -- '--ignore-unfixed( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command limits the scan to OS packages (--pkg-types os)" \
+  "$(grep -qE -- '--pkg-types[ =]os( |$)' <<< "$img199"; echo $?)" "$img199"
+check "#199: the trivy image command keeps --severity HIGH,CRITICAL" \
+  "$(grep -qE -- '--severity[ =]HIGH,CRITICAL( |$)' <<< "$img199"; echo $?)" "$img199"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

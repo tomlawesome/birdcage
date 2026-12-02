@@ -85,7 +85,8 @@ type ingestBatch struct {
 // agent can always match a rejection back to the event it sent. An id
 // present in neither list got no ack at all -- issue #32's "infra error
 // is never a rejection; uncertainty resolves to no ack" -- and the agent
-// retries it, which the dedup index makes free.
+// retries it, which the dedup index and the counted-id memory (fold.go)
+// make free.
 type ackResponse struct {
 	Stored   []string          `json:"stored"`
 	Rejected map[string]string `json:"rejected"`
@@ -256,19 +257,25 @@ func (h *ingestHandler) handleBatch(w http.ResponseWriter, r *http.Request) {
 		// flag) and never recomputed.
 		insert.Protected = store.ProtectedAlert(insert.Service, insert.SourceIP, insert.Raw, insert.Synthetic, h.internalRanges)
 
-		stored, err := store.InsertAlertIfNew(r.Context(), h.db, insert)
+		// Issue #49 slice 2: a repeat past the first few of its key in a
+		// minute is counted into an earlier row instead of stored; it is
+		// acknowledged and nudges the dashboard all the same.
+		ok, publish, err := h.storeOrFold(r.Context(), insert, receivedAt)
 		if err != nil {
 			// An infrastructure failure is never turned into a rejection
 			// (issue #32 fail-closed): this id gets no ack at all, and
-			// the agent's retry is free because of the dedup index.
+			// the agent's retry is free because of the dedup index and
+			// the counted-id memory (fold.go).
 			slog.Error("ingest: insert alert failed; no ack, agent will retry",
 				"canary", tok.CanaryID, "event_id", ev.EventID, "err", err)
 			noAck++
 			continue
 		}
 
-		resp.Stored = append(resp.Stored, ev.EventID)
-		if stored && h.hub != nil {
+		if ok {
+			resp.Stored = append(resp.Stored, ev.EventID)
+		}
+		if publish && h.hub != nil {
 			h.hub.PublishAlert(insert)
 		}
 	}

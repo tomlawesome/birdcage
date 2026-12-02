@@ -10,6 +10,7 @@ import { MIKROVIEW_LINKS_LIVE } from '../writeActions'
 import { agoWords, durationCoarse, durationExact } from '../sentence/duration'
 import { calendarDaysBetween, formatClock, formatClockShort, relativeDayLabel, stamp } from '../sentence/time'
 import { canariesPhrase, triedNarrative } from '../sentence/narrative'
+import { groupThousands } from '../sentence/numbers'
 import { numberToWords, plural, wordOrNumber } from '../sentence/words'
 import { shortVersion } from '../sentence/version'
 import { stageLabel } from '../sentence/stage'
@@ -93,7 +94,7 @@ export function canaryCrumb(input: CanaryPageInput): Segment[] {
 
   const scene = canaryScene(input)
   if (scene.kind === 'visited') {
-    const hitsToday = (traceOf(input)?.hits ?? []).filter((h) => calendarDaysBetween(h.at, now) === 0).length
+    const hitsToday = (traceOf(input)?.hits ?? []).filter((h) => calendarDaysBetween(h.at, now) === 0).reduce((n, h) => n + (h.repeats ?? 1), 0)
     const flagged = visitorsHere(input).filter((v) => v.kind === 'sweep' && v.still_arriving).length
     const out = [...lead]
     if (flagged > 0) out.push({ text: ' · ' }, { text: `${flagged} flagged`, cls: 'r' })
@@ -679,6 +680,21 @@ function cadenceWords(gapS: number): string {
   return `every ${numberToWords(minutes)} ${plural(minutes, 'minute')}`
 }
 
+/** T and B of a repeat visitor's stored lines on one canary (#49 R14):
+ * T the events they stand for (the sum of repeats, 1 when absent), B the
+ * largest burst among them (repeats + 4 of a fold row), or null when no
+ * line is a fold row. */
+export function burstShare(own: TraceHit[]): { total: number; burst: number | null } {
+  let total = 0
+  let burst: number | null = null
+  for (const h of own) {
+    const r = h.repeats ?? 1
+    total += r
+    if (r > 1) burst = Math.max(burst ?? 0, r + 4)
+  }
+  return { total, burst }
+}
+
 function visitedSentence(input: CanaryPageInput, visitor: Visitor, hit: TraceHit): CanarySentence {
   const canary = canaryOf(input)
   const fleetSize = input.trace.canaries.length
@@ -711,13 +727,25 @@ function visitedSentence(input: CanaryPageInput, visitor: Visitor, hit: TraceHit
     const gap = medianGapS(repeatHits)
     const nights = new Set(repeatHits.map((h) => h.at.slice(0, 10))).size
     const port = repeatHits[0] ? portOf(canary, repeatHits[0].service) : null
+    const { total, burst } = burstShare(repeatHits)
+    const onPort = port ? ` on :${port}` : ''
     sub.push({ text: 'Underneath it, ' })
     sub.push({ text: repeat.source_ip, cls: 'ip' })
-    sub.push({
-      text:
-        ` has knocked${port ? ` on :${port}` : ''}${gap === null ? '' : ` ${cadenceWords(gap)}`}` +
-        `${nights > 1 ? ` for ${numberToWords(nights)} nights` : ''}. `,
-    })
+    if (burst === null) {
+      sub.push({
+        text:
+          ` has knocked${onPort}${gap === null ? '' : ` ${cadenceWords(gap)}`}` +
+          `${nights > 1 ? ` for ${numberToWords(nights)} nights` : ''}. `,
+      })
+    } else if (total === burst) {
+      sub.push({ text: ` knocked${onPort} ${groupThousands(burst)} times in one minute. ` })
+    } else {
+      sub.push({
+        text:
+          ` has knocked${onPort} ${groupThousands(total)} times` +
+          `${nights > 1 ? ` for ${numberToWords(nights)} nights` : ''}, ${groupThousands(burst)} of them in one minute. `,
+      })
+    }
   }
   if (MIKROVIEW_LINKS_LIVE) {
     sub.push({ text: 'Nothing here blocks: ' })
@@ -727,7 +755,14 @@ function visitedSentence(input: CanaryPageInput, visitor: Visitor, hit: TraceHit
     sub.push({ text: 'Nothing here blocks.' })
   }
 
-  const stillKnocking = repeat !== undefined || visitor.still_arriving
+  // A repeat visitor that is one burst and nothing else is knocking only
+  // while its own lines are still arriving (#49 R16).
+  let repeatKnocking = repeat !== undefined
+  if (repeat) {
+    const { total, burst } = burstShare(traceHits.filter((h) => h.visitor === repeat.source_ip))
+    if (burst !== null && total === burst) repeatKnocking = repeat.still_arriving
+  }
+  const stillKnocking = repeatKnocking || visitor.still_arriving
   return {
     hero: [
       { text: canary.name, cls: 'c' },

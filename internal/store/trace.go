@@ -37,6 +37,11 @@ type TraceHit struct {
 	Service string      `json:"service"`
 	Tried   string      `json:"tried"`
 	Client  string      `json:"client"`
+	// Repeats is how many events the row stands for (1 or more).
+	Repeats int `json:"repeats"`
+	// LastReceivedAt is when the row's last event arrived; only for a fold
+	// row (repeats above 1).
+	LastReceivedAt *time.Time `json:"last_received_at,omitempty"`
 }
 
 // TraceCanary is one canary's line in the trace. Field names match
@@ -117,7 +122,7 @@ func ListTrace(ctx context.Context, database *db.DB, now time.Time, rangeStr str
 	hitsBySource := map[string][]hitPoint{}
 	hitsByCanary := map[string][]Alert{}
 	for _, a := range alerts {
-		hitsBySource[a.SourceIP] = append(hitsBySource[a.SourceIP], hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service})
+		hitsBySource[a.SourceIP] = append(hitsBySource[a.SourceIP], hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service, Folded: a.Repeats > 1})
 		hitsByCanary[a.InstanceID] = append(hitsByCanary[a.InstanceID], a)
 	}
 
@@ -134,6 +139,11 @@ func ListTrace(ctx context.Context, database *db.DB, now time.Time, rangeStr str
 		}
 		hits := make([]TraceHit, 0, len(canaryHits))
 		for _, a := range canaryHits {
+			var lastReceived *time.Time
+			if a.Repeats > 1 {
+				t := a.lastAt()
+				lastReceived = &t
+			}
 			hits = append(hits, TraceHit{
 				At:      a.ReceivedAt,
 				Visitor: a.SourceIP,
@@ -141,6 +151,9 @@ func ListTrace(ctx context.Context, database *db.DB, now time.Time, rangeStr str
 				Service: a.Service,
 				Tried:   triedFor(a.Service, a.Raw),
 				Client:  clientFor(a.Service, a.Raw),
+				Repeats: max(a.Repeats, 1),
+
+				LastReceivedAt: lastReceived,
 			})
 		}
 		canaryBeats := beats[c.ID]
@@ -184,7 +197,7 @@ func buildLastHit(ctx context.Context, database *db.DB, internalRanges []*net.IP
 	}
 
 	return &LastHit{
-		At:      newest.ReceivedAt,
+		At:      newest.lastAt(),
 		Visitor: newest.SourceIP,
 		Canary:  newest.InstanceID,
 		Port:    newest.DestPort,
@@ -193,15 +206,24 @@ func buildLastHit(ctx context.Context, database *db.DB, internalRanges []*net.IP
 	}, nil
 }
 
-// newestAlert returns the single newest row in the alerts table (highest
-// id, which -- per ListAlerts' own doc comment -- agrees with received_at
-// order), or ok=false when the table is empty.
+// newestAlert returns the row whose newest event is newest (issue #49 R3):
+// the newer of received_at and last_received_at (Alert.lastAt), ties to the
+// highest id; ok=false when the table is empty.
+//
+// Exact without reading the table: the highest-id row N is the newest by
+// received_at (ListAlerts' doc comment), so N's own lastAt is at least
+// N.received_at. A row W that beats N has lastAt(W) >= N.received_at, and a
+// row's last event is at most FoldWindow after its own received_at (the fold
+// window opens no later than the row), so W.received_at is within one
+// FoldWindow before N.received_at. That small set is fetched, the time
+// compared the same way alertsInRange does (julianday on SQLite, a
+// timestamp cast on Postgres), and the winner chosen in Go with lastAt.
 func newestAlert(ctx context.Context, database *db.DB) (Alert, bool, error) {
 	// synthetic = 0 (issue #46 item 2): buildLastHit's "quiet for N
 	// days" hero sentence must never be answered by birdcage's own
 	// self-test traffic.
 	rows, err := database.QueryContext(ctx, `
-		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic
+		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic, repeats, last_received_at
 		FROM alerts WHERE synthetic = 0 ORDER BY id DESC LIMIT 1`)
 	if err != nil {
 		return Alert{}, false, fmt.Errorf("query: %w", err)
@@ -215,7 +237,30 @@ func newestAlert(ctx context.Context, database *db.DB) (Alert, bool, error) {
 	if len(alerts) == 0 {
 		return Alert{}, false, nil
 	}
-	return alerts[0], true, nil
+	best := alerts[0]
+	_ = rows.Close()
+
+	recent, err := database.QueryContext(ctx, fmt.Sprintf(`
+		SELECT id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic, repeats, last_received_at
+		FROM alerts WHERE %s AND synthetic = 0 ORDER BY id DESC`,
+		receivedAtCompare(database.Engine, ">=")),
+		best.ReceivedAt.Add(-FoldWindow).UTC().Format(receivedAtLayout))
+	if err != nil {
+		return Alert{}, false, fmt.Errorf("query recent: %w", err)
+	}
+	defer func() { _ = recent.Close() }()
+	candidates, err := scanAlerts(recent, []Alert{})
+	if err != nil {
+		return Alert{}, false, err
+	}
+	// Newest id first, so a strictly newer time is needed to displace an
+	// earlier pick: equal times keep the highest id.
+	for _, a := range candidates {
+		if a.lastAt().After(best.lastAt()) {
+			best = a
+		}
+	}
+	return best, true, nil
 }
 
 // alertsForSource returns every alert ever received from sourceIP, newest
@@ -231,7 +276,7 @@ func alertsForSource(ctx context.Context, database *db.DB, sourceIP string) ([]h
 	// source's kind (VisitorKind) from its whole history, which must be
 	// its whole history of *real* hits.
 	rows, err := database.QueryContext(ctx, `
-		SELECT instance_id, service, received_at
+		SELECT instance_id, service, received_at, repeats
 		FROM alerts WHERE source_ip = ? AND synthetic = 0 ORDER BY id DESC`, sourceIP)
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
@@ -241,14 +286,15 @@ func alertsForSource(ctx context.Context, database *db.DB, sourceIP string) ([]h
 	var hits []hitPoint
 	for rows.Next() {
 		var canaryID, service, receivedAt string
-		if err := rows.Scan(&canaryID, &service, &receivedAt); err != nil {
+		var repeats int
+		if err := rows.Scan(&canaryID, &service, &receivedAt, &repeats); err != nil {
 			return nil, fmt.Errorf("scan alert: %w", err)
 		}
 		t, err := time.Parse(receivedAtLayout, receivedAt)
 		if err != nil {
 			return nil, fmt.Errorf("parse received_at %q: %w", receivedAt, err)
 		}
-		hits = append(hits, hitPoint{At: t, CanaryID: canaryID, Service: service})
+		hits = append(hits, hitPoint{At: t, CanaryID: canaryID, Service: service, Folded: repeats > 1})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate alerts: %w", err)
