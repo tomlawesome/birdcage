@@ -205,3 +205,10 @@ the whole account.
   the module proxy ended with "unexpected EOF", so every package that
   imports it failed [setup failed] before any test ran. Both jobs passed on
   retry (76268, 76269) with nothing changed.
+
+## lint:scripts -- licence-check-python.test.sh reports "(no RECORD file)" missing though it is in the output
+
+- 2026-12-02 · 83d9159 (!255) · pipeline 6303, job 76311 · "a package with
+  no RECORD is caught": exit 1 as wanted, and the printed output contains
+  `(no RECORD file)`, yet the check reported the text missing. The same
+  scripts passed on pipeline 6281; the retry (job 76435) passed.
