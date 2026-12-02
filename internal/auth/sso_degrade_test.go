@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tomlawesome/birdcage/internal/auth"
 )
@@ -44,7 +43,7 @@ func TestOpenStartsWithoutSSOWhenIssuerUnreachable(t *testing.T) {
 	database := openDatabase(t)
 	issuer := closedIssuerURL(t)
 	logger, capture := newLogCapture()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testStepLimit)
 	defer cancel()
 	svc, err := auth.Open(ctx, database, auth.Config{
 		Key:              testKey('b'),
@@ -101,7 +100,7 @@ func TestOpenWiresSSOWhenIssuerAnswers(t *testing.T) {
 
 	database := openDatabase(t)
 	logger, _ := newLogCapture()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testStepLimit)
 	defer cancel()
 	svc, err := auth.Open(ctx, database, auth.Config{
 		Key:              testKey('c'),
@@ -124,7 +123,7 @@ func TestOpenWiresSSOWhenIssuerAnswers(t *testing.T) {
 func TestOpenRefusesSharedIssuer(t *testing.T) {
 	database := openDatabase(t)
 	logger, _ := newLogCapture()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testStepLimit)
 	defer cancel()
 	svc, err := auth.Open(ctx, database, auth.Config{
 		Key:              testKey('d'),

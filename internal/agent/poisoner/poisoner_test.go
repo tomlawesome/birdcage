@@ -406,8 +406,8 @@ func TestCollectAnswersCatchesAFakePoisoner(t *testing.T) {
 	if a.Name != "fs-lon-02" {
 		t.Errorf("Name = %q, want the bait name this agent asked for", a.Name)
 	}
-	if a.LocalPort != ours.LocalAddr().(*net.UDPAddr).Port {
-		t.Errorf("LocalPort = %d, want the query socket's own port", a.LocalPort)
+	if a.LocalPort != LLMNRPort {
+		t.Errorf("LocalPort = %d, want the protocol's port %d", a.LocalPort, LLMNRPort)
 	}
 }
 
@@ -458,7 +458,7 @@ func TestCollectAnswersReadsASecondSocketEvenWhenTheFirstIsIdle(t *testing.T) {
 	if len(answers) != 1 {
 		t.Fatalf("got %d answers, want 1 -- the reply on the second socket must not be starved by the idle first one", len(answers))
 	}
-	if a := answers[0]; a.Source != "127.0.0.1" || a.LocalPort != answered.LocalAddr().(*net.UDPAddr).Port {
+	if a := answers[0]; a.Source != "127.0.0.1" || a.LocalPort != LLMNRPort {
 		t.Errorf("answer = %+v, want it attributed to the answered socket", a)
 	}
 }

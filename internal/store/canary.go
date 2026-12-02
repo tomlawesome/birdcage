@@ -1064,7 +1064,8 @@ func applyStatus(c *Canary, now time.Time) {
 	c.BeatsMissed = &missed
 }
 
-// hitsSinceByInstance counts alerts rows per instance_id received within
+// hitsSinceByInstance counts events (the sum of each alerts row's repeats, so
+// a folded row counts for every hit it stands for) per instance_id received within
 // rangeWindow of now (inclusive both ends, matching GetStats' Last24h
 // bound), keyed by instance_id so ListCanaries can look its own
 // canaries' counts up directly -- an instance_id with no alerts in the
@@ -1077,7 +1078,7 @@ func hitsSinceByInstance(ctx context.Context, database *db.DB, now time.Time, ra
 	since := now.Add(-rangeWindow).Format(receivedAtLayout)
 	nowStr := now.Format(receivedAtLayout)
 	query := fmt.Sprintf(`
-		SELECT instance_id, COUNT(*) FROM alerts
+		SELECT instance_id, COALESCE(SUM(repeats), 0) FROM alerts
 		WHERE %s AND %s AND synthetic = 0
 		GROUP BY instance_id`,
 		receivedAtCompare(database.Engine, ">="), receivedAtCompare(database.Engine, "<="))

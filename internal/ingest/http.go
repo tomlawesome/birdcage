@@ -47,6 +47,10 @@ type ingestHandler struct {
 	certTTL time.Duration
 	dualUse *dualUseTracker
 
+	// fold is issue #49 slice 2's per-handler repeat tracker (fold.go);
+	// memory only, so a new handler starts empty.
+	fold *foldTracker
+
 	// findingsRetentionDays is issue #213's age window for fixed
 	// findings and scan snapshots (WithFindingsRetentionDays); 0 keeps
 	// them for good.
@@ -145,7 +149,7 @@ func ingestRoutes(h *ingestHandler) []ingestRoute {
 // internal/api's own newHandler/NewHandler split.
 func newHandler(database *db.DB, hub *stream.Hub, now func() time.Time, limits limiterLimits, idx *store.SelfTestIndex, hook SelfTestRotationHook, opts ...Option) http.Handler {
 	h := &ingestHandler{db: database, hub: hub, now: now, limiters: newLimiterRegistry(limits), scanLimiters: newScanLimiters(), coalescer: newAuditCoalescer(), selfTestIndex: idx, rotationHook: hook,
-		certTTL: DefaultClientCertTTL, dualUse: newDualUseTracker(), findingsRetentionDays: DefaultFindingsRetentionDays}
+		certTTL: DefaultClientCertTTL, dualUse: newDualUseTracker(), fold: newFoldTracker(), findingsRetentionDays: DefaultFindingsRetentionDays}
 	for _, opt := range opts {
 		opt(h)
 	}

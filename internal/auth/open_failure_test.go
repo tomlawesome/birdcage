@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tomlawesome/birdcage/internal/auth"
 )
@@ -31,7 +30,7 @@ func TestNoSetupCodeUntilOpenHasSucceeded(t *testing.T) {
 	key := testKey('a')
 
 	failedLog, failed := newLogCapture()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testStepLimit)
 	defer cancel()
 	svc, err := auth.Open(ctx, database, auth.Config{
 		Key:              key,

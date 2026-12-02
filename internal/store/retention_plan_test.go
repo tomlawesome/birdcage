@@ -267,13 +267,10 @@ func seedProtectedOld(t *testing.T, database *db.DB, n int) {
 		t.Fatalf("begin: %v", err)
 	}
 	at := keepAgo(t, 1000, 0)
-	for i := 0; i < n; i++ {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, protected)
-			VALUES ('protected-old', ?, 22, 'ssh', ?, ?, 0, 1)`, addrLAN, rawCreds, ts(at.Add(time.Duration(i)*time.Millisecond))); err != nil {
-			_ = tx.Rollback()
-			t.Fatalf("seed: %v", err)
-		}
-	}
+	insertChunked(t, tx, `INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, protected) VALUES `,
+		`('protected-old', ?, 22, 'ssh', ?, ?, 0, 1)`, n, func(i int) []any {
+			return []any{addrLAN, rawCreds, ts(at.Add(time.Duration(i) * time.Millisecond))}
+		})
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}

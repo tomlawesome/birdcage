@@ -105,10 +105,12 @@ variables:
   RELEASE_APK_PACKAGES: bash curl python3
 
 # Batch intake (ai/agent-infra#114): a merge request into batch-a or batch-b
-# runs the static checks only, and a chore/catchup-* one into a batch also
+# runs the static checks and the unit tests (#272), and a chore/catchup-* one
+# into a batch also
 # gets catchup-check. The shared snippets set BATCH_INTAKE and CATCHUP_CHECK in
 # the workflow rules below; the first rules of `.gate` and `.higher_bar` stop
-# every heavy job when either is set. Static checks take `.static_gate`, which
+# every heavy job when either is set. test:go and test:frontend take
+# `.unit_gate`, which stops only on catch-up MRs. Static checks take `.static_gate`, which
 # has no such rule, so they run on every merge request as before.
 include:
   - project: ai/agent-infra
@@ -173,6 +175,21 @@ workflow:
   rules:
     - !reference [.dev-landing, job_rule]
     - !reference [.batch-intake, job_rule]
+    - !reference [.catchup-check, job_rule]
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "dev"
+    - if: $CI_COMMIT_BRANCH == "preview"
+    - if: $CI_COMMIT_BRANCH == "main"
+
+# The unit tests' gate (#272): `.gate` without the batch-intake stop, so
+# test:go and test:frontend run (and block) on a merge request into batch-a or
+# batch-b as well. The catch-up stop stays: a catch-up MR into a batch still
+# skips them. Every other heavy job keeps `.gate`.
+.unit_gate: &unit_gate
+  rules:
+    - !reference [.dev-landing, job_rule]
     - !reference [.catchup-check, job_rule]
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
@@ -510,6 +527,10 @@ lint:fixture-scope:
   stage: lint
   image: $PYTHON_ALPINE_IMAGE
   needs: [{job: release_readiness, optional: true}]
+  # #271: exit 3 (no Owner approval, nothing else wrong) only warns, and the
+  # script lets 3 through only for batch-a and batch-b; elsewhere it is 1.
+  allow_failure:
+    exit_codes: [3]
   variables:
     GIT_DEPTH: "1"
   before_script:
@@ -577,7 +598,17 @@ lint:fixture-scope:
       [ "$size" -gt 0 ] || { echo "lint:fixture-scope: the check on $from is empty; refusing"; exit 1; }
       [ "$size" -le 1048576 ] || { echo "lint:fixture-scope: the check on $from is over 1 MiB; refusing"; exit 1; }
       echo "lint:fixture-scope: running the check from $from"
-      python3 -I "$check" check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all"
+      rc=0
+      python3 -I "$check" check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all" || rc=$?
+      # #271: an unapproved scope (3) warns for batch-a and batch-b only; the
+      # target decides, never the source branch. Anywhere else it blocks.
+      if [ "$rc" -eq 3 ]; then
+        case "$target" in
+          batch-a|batch-b) echo "lint:fixture-scope: warning only on $target; a project Owner must approve before this reaches dev" ;;
+          *) echo "lint:fixture-scope: an unapproved scope blocks on $target"; rc=1 ;;
+        esac
+      fi
+      exit "$rc"
 
 # ---------------------------------------------------------------------------
 # Every scripts/*.test.sh, in one job (#100). Before this, three of the
@@ -938,13 +969,16 @@ lint:semgrep:
 
 # Trivy (#199 items 1-3, owner decision 66a, 2026-11-19): three jobs, each
 # keeping a JSON report of HIGH and CRITICAL findings for 30 days. The two lint
-# jobs (config, fs) block on a finding; scan:trivy-images stays report-only
-# (allow_failure: true). Trivy is installed only by
+# jobs (config, fs) block on a finding; scan:trivy-images blocks too, but only
+# on an OS-package finding that has a fixed version (--pkg-types os
+# --ignore-unfixed). Trivy is installed only by
 # scripts/ensure-trivy.sh -- a pinned release whose checksums file is verified
 # with cosign -- never a vendor-published container image or a third-party
 # action: Trivy's release channels were hijacked in March 2026 (CVE-2026-33634). CI-only, never
 # shipped. The vulnerability database is fetched at run time and kept in a
-# GitLab cache (TRIVY_CACHE_DIR under the project dir), never committed.
+# GitLab cache (TRIVY_CACHE_DIR under the project dir), never committed. The
+# cache is kept apart for protected and unprotected refs so a pushed branch
+# cannot write the database a protected branch's scan reads.
 # $GOLANG_IMAGE (Debian) has curl, tar and bash, which ensure-trivy.sh and
 # ensure-cosign.sh need.
 .trivy_job: &trivy_job
@@ -952,7 +986,7 @@ lint:semgrep:
   variables:
     TRIVY_CACHE_DIR: $CI_PROJECT_DIR/.trivy-cache
   cache:
-    key: trivy-db
+    key: trivy-db-$CI_COMMIT_REF_PROTECTED
     paths: [.trivy-cache/]
   before_script:
     - scripts/ensure-trivy.sh /usr/local/bin
@@ -995,7 +1029,6 @@ lint:trivy-fs:
 # The directory is mode 700, outside the cache and artifact paths, never
 # echoed, and removed by a trap on exit. base64 is coreutils in $GOLANG_IMAGE.
 scan:trivy-images:
-  allow_failure: true
   stage: test
   needs:
     - job: build:images
@@ -1020,8 +1053,13 @@ scan:trivy-images:
         upper="$(printf '%s' "$name" | tr 'a-z-' 'A-Z_')"
         ref_var="${upper}_BUILD_DIGEST"
         ref="${!ref_var:?${ref_var} missing from the release.env of build:images}"
-        trivy image --ignorefile .trivyignore.yaml --image-src remote --severity HIGH,CRITICAL --format json --output "trivy-reports/${name}.json" "$ref"
+        # Scan every image and write every report; fail after the loop.
+        trivy image --exit-code 1 --ignore-unfixed --pkg-types os --ignorefile .trivyignore.yaml --image-src remote --severity HIGH,CRITICAL --format json --output "trivy-reports/${name}.json" "$ref" || failed="${failed:-} ${name}"
       done
+      if [ -n "${failed:-}" ]; then
+        echo "image scan failed (a fixable HIGH or CRITICAL finding, or a scan error) for:${failed}" >&2
+        exit 1
+      fi
 
 # #139: nothing else in this file ever checks a pin against its own
 # upstream -- every version above is trusted to still be current for as
@@ -1090,7 +1128,7 @@ audit:banner-currency:
 test:frontend:
   stage: test
   image: $NODE_IMAGE
-  <<: *gate
+  <<: *unit_gate
   # This job needs nothing any lint job produces, but with no needs: key
   # it waited for the whole lint stage anyway before starting, and
   # test:smoke then waited on its artifacts in turn -- the longest chain
@@ -1143,6 +1181,10 @@ test:frontend:
     # #257 (ADR-0020): the visitors page's three round-20 scenes, against
     # references captured from the build.
     - npm run compare:visitors
+    # #276 (ADR-0021): the change-password sheet against the round-25 mock-up.
+    - npm run compare:account
+    # #49: the repeat line's burst block and mark against round 25's mock-up.
+    - npm run compare:repeat-line
     - npm run build
   # Surfaces the total in the job list, and feeds GitLab the per-line
   # cobertura report so coverage shows on the merge request diff rather
@@ -1179,7 +1221,7 @@ test:frontend:
 test:go:
   stage: test
   image: $GOLANG_IMAGE
-  <<: [*gate, *git_safe]
+  <<: [*unit_gate, *git_safe]
   needs: [{job: release_readiness, optional: true}]
   services:
     - name: $POSTGRES18_IMAGE

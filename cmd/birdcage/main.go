@@ -414,7 +414,7 @@ func main() {
 	// before anything serves. The admin write routes (#227: run a
 	// self-test now, set and clear maintenance) are mounted beside it, on
 	// the session side only, with the real scheduler as their runner.
-	adminHandler := api.NewAdminHandler(database, time.Now, selfTestScheduler)
+	adminHandler := api.NewAdminHandlerWithStepUp(database, time.Now, selfTestScheduler, authService.StepUp)
 	dashboardServer.Handler = authService.WrapWithAdmin(dashboardServer.Handler, adminHandler)
 
 	ingestServer, enrolServer, err := buildIngestServers(cfg, database, birdcageCA, hub, selfTestIndex, selfTestScheduler, configLog, ingestLog, enrolLog)

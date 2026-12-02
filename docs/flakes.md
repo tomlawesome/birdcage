@@ -80,14 +80,6 @@ the whole account.
   full (13)"; the runner also warned of a disconnected postgres service
   container. Retried as job 51896, which passed.
 
-## TestSessionCookieSecureAttributeFollowsConfig (internal/auth) (host)
-
-- 2026-11-18 · d49652a · local
-  `go test ./... -race` against a throwaway Postgres on a shared host (load
-  average about 56) · SecureCookie_false: "POST .../api/auth/totp/confirm:
-  context deadline exceeded"; the package took 607 s. Passed alone straight
-  after (16 s) and in the full Postgres rerun on the same code.
-
 ## portscan step 3, the rate cap holds (e2e:portscan)
 
 - 2026-11-18 · bafbcfe · pipeline 4681 (!154) / e2e:portscan, job 56419 ·
@@ -123,29 +115,9 @@ the whole account.
   job 63167 · "--deadline: exit 1 after 7s (want 1, under 6s)": the right
   exit code, a second over the bound, on a runner also carrying the e2e
   journeys. The script is unchanged in batch-a's recent fixes.
-
-## Frontend tests hit Vitest's 5 s timeout (test:frontend) (host) -- ai/agent-infra#170
-
-- 2026-11-23 · 9cda877 (batch-a) · pipeline 5268 (!186) / test:frontend,
-  job 63180 · CanaryPage.admin.svelte.test.ts:53 and
-  src/door/bars.draw.test.ts:66, each "Test timed out in 5000ms", under the
-  same load. Neither file changed in batch-a's recent fixes.
-- 2026-11-27 · a81c1e4 plus the uncommitted #257 amendment · local full
-  `npx vitest run` on a shared host · src/door/bars.draw.test.ts "animates
-  frame by frame" failed once; passed alone and in the next full run.
-- 2026-11-27 · 470bcaf (feature/261-door-motion) · local `npm test` on a
-  shared host under heavy load · App.behind.svelte.test.ts:31 and
-  App.signout.more.svelte.test.ts:41, each "Test timed out in 5000ms"; both
-  files took 45 to 55 s to run. Both passed with a 60 s timeout, and the
-  whole suite passed straight after, unchanged.
-- 2026-11-27 · b47c9b4 plus a type-only change to bars.ts · local
-  `npm test`, load average about 100 · five tests "Test timed out in
-  5000ms": App.chrome ("draws no Sections tab row"), App.route,
-  App.signout.more, App.stream and CanaryPage.admin, three of them in files
-  the change does not touch. The suite passed straight after, unchanged.
-  Every sighting is on a host busy with other work: a host flake. The
-  nearest open issue is ai/agent-infra#170 (the runner admits more jobs
-  than there are cores).
+- 2026-12-01 · c8bc5d5 (!245) · pipeline 6142 / lint:scripts · "retries
+  never sleep past --deadline": the probe timed out; the script is untouched
+  by !245.
 
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
@@ -158,13 +130,20 @@ the whole account.
   of three App test files on a shared host under heavy load · "Unable to
   find role="main" and name "the cage"" after 1328 ms: the lookup's own 1 s
   wait ran out. The file passed alone straight after, unchanged.
-- 2026-11-27 · 470bcaf · local `npm test`, the same run as the 5 s
-  timeouts above · the same lookup failed again; the file passed alone (12
+- 2026-11-27 · 470bcaf · local `npm test`, the same run as a 5 s
+  test-timeout sighting (heading removed by #277) · the same lookup failed again; the file passed alone (12
   of 12) and in the next full run, unchanged.
 - 2026-11-27 · b47c9b4 plus a type-only change to bars.ts · the same
-  local `npm test` as the third 5 s timeout sighting above · the same lookup
+  local `npm test` as the third 5 s test-timeout sighting (heading removed by #277) · the same lookup
   failed; the next full run passed, unchanged. The same host flake as
-  the 5 s timeouts.
+  the 5 s test timeouts.
+- 2026-11-30 · 124a1ee (chore/204-pins, npm pins bumped) · local `npm test`
+  on a shared host · App.chrome.svelte.test.ts, the same test: element not
+  found, 1 failed of 1071. The file passed alone straight after, 12 of 12,
+  unchanged. Seen before the lookup wait was raised.
+- 2026-11-30 · #277 · frontend test setup · raised the lookup wait from 1 s
+  to 10 s for the whole suite. The next batch audit removes this heading
+  if no sighting has been added since.
 
 ## "after the door shows and the session resumes" (App.signout.more)
 
@@ -179,3 +158,42 @@ the whole account.
   ran alongside · the subtest was still running at 9m15s when the package
   hit the 10 m timeout. Passed alone straight after (12 s). Not diagnosed.
   First sighting.
+
+## lint:scripts -- ci-block-slice.test.sh, "squawk: listed-migration findings are still in the report"
+
+- 2026-11-28 · 542a61b (!222, design pages only) · pipeline 5778 job 70525 ·
+  "not in squawk-report/*.json"; the other 35 checks in the suite passed.
+  Passed on retry (job 70620) against the same commit.
+- 2026-11-29 · bbaff78 (!232, #275 fix into batch-a) · pipeline 5901 job 71769 ·
+  "not in squawk-report/*.json"; the other 35 checks in the suite passed.
+  Passed on retry (job 71856) against the same commit.
+
+## test:release-scripts -- ci-ensure-image.test.sh, "a missing local tag with a recorded digest is pulled, retagged, and logged"
+
+- 2026-11-29 · 7d703d9 (!234, docs only) · pipeline 5916 job 71990 · the
+  stubbed `docker login` failed: "could not log in to registry.example"; the
+  other 8 checks passed. Passed 3 of 3 locally on the same commit.
+
+## CanaryPage.admin: "mark as maintenance · 24 h failing with 500 says the generic text" (test:frontend)
+
+- 2026-12-01 · 88a4c5a (!242, design pages only) · pipeline 6108 job 73930 ·
+  `CanaryPage.admin.svelte.test.ts:187`: "expected null to be truthy", the
+  `p.act-error` line never appeared inside `vi.waitFor`'s default wait; the
+  other 1,076 tests passed. Passed on retry (job 73968) against the same
+  commit. Not touched.
+
+## lint:scripts -- ci-config.test.sh stops with no error after "an origin that cannot be fetched from"
+
+- 2026-12-01 · bd23cad (!243) · pipeline 6123 job 74039 · the suite printed
+  136 of its 277 `ok` lines and stopped, with no failing check and no error
+  text, at the first check that builds a second scratch git origin
+  (`mkorigin2`). The branch does not touch that part. Passed on the next
+  pipeline (6129, job 74134) with the suite unchanged, and 277 of 277
+  locally. Not touched.
+
+## ci-block-slice.test.sh -- squawk report missing a listed migration (lint:scripts)
+
+- 2026-12-01 · ec8bf84 (!245) · pipeline 6151 / lint:scripts, job 74357 ·
+  "listed-migration findings are still in the report: not in
+  squawk-report/*.json"; the same suite passed on pipeline 6142 and locally
+  on unchanged scripts; the job ran 1,245 s on a busy runner.

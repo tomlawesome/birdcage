@@ -1,5 +1,6 @@
 export * from './types'
 export * from './words'
+export * from './numbers'
 export * from './time'
 export * from './duration'
 export * from './ports'

@@ -16,6 +16,8 @@ import { agoWords } from './duration'
 import { formatClock, formatClockShort } from './time'
 import { canariesPhrase, minutesPhrase, rangeNoun, servicesNarrative, triedNarrative } from './narrative'
 import { buildQuietStory, computeQuietDays } from './quietStory'
+import { groupThousands } from './numbers'
+import { portForService } from './ports'
 import { wordOrNumber } from './words'
 import { shortVersion } from './version'
 import { stageLabel } from './stage'
@@ -482,11 +484,21 @@ function rule3(visitors: Visitor[], canaries: Canary[], range: Range): SentenceR
     const v = matches.reduce((a, b) => (new Date(b.last_at) > new Date(a.last_at) ? b : a))
     const canary = byId.get(v.canaries[0]?.id ?? '')
     const canaryName = canary?.name ?? v.canaries[0]?.id ?? 'a canary'
-    const port = canary ? (canary.ports.match(new RegExp(`${v.services[0]}\\s+(\\S+)`)) ?? [])[1] : undefined
+    // Exact name compare, never a pattern built from canary data (S-F1, #279).
+    const port = canary && v.services[0] ? (portForService(canary.ports, v.services[0]) ?? undefined) : undefined
     if (kind === 'sweep') {
       lines.push(`One address swept ${canariesPhrase(v.canaries.length, canaries.length)} on ${weekday(v.last_at)}.`)
     } else if (kind === 'repeat') {
-      lines.push(`${v.source_ip} keeps knocking on ${canaryName}${port ? ` :${port}` : ''}.`)
+      if (v.burst && v.hits === v.burst.hits) {
+        // One burst and nothing else (#49 R17): name where the burst was.
+        const bc = byId.get(v.burst.canary)
+        const bPort = bc ? (portForService(bc.ports, v.burst.service) ?? undefined) : undefined
+        lines.push(
+          `${v.source_ip} knocked on ${bc?.name ?? v.burst.canary}${bPort ? ` :${bPort}` : ''} ${groupThousands(v.burst.hits)} times in one minute.`,
+        )
+      } else {
+        lines.push(`${v.source_ip} keeps knocking on ${canaryName}${port ? ` :${port}` : ''}.`)
+      }
     } else if (kind === 'inside') {
       lines.push(`${v.source_ip} browsed ${canaryName}${port ? ` :${port}` : ''} from inside.`)
     } else {

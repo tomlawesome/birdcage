@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tomlawesome/birdcage/internal/auth"
 )
@@ -17,7 +16,7 @@ import (
 func openHeld(t *testing.T) (*auth.Service, *logCapture) {
 	t.Helper()
 	log, capture := newLogCapture()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testStepLimit)
 	defer cancel()
 	svc, err := auth.Open(ctx, openDatabase(t), auth.Config{Key: testKey('a')}, log)
 	if err != nil {

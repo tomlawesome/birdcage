@@ -279,6 +279,10 @@ export interface Visitor {
    * address if the canary's neighbour table had one. Absent for every other
    * visitor, so test presence rather than comparing empty strings. */
   poisoner?: { name: string; protocol: string; mac: string }
+  /** Present only for a visitor with a folded burst in range (#49): its
+   * largest, as the canary and service it hit, how many events it was, and
+   * when the last of them arrived. */
+  burst?: { hits: number; canary: string; service: string; until: string }
   still_arriving: boolean
 }
 
@@ -298,6 +302,10 @@ export interface TraceHit {
   /** What this one hit said it was (#143: USERAGENT / REMOTEVERSION), or
    * "" for a service with no client field, or an absent/odd/sentinel value. */
   client: string
+  /** How many events this row stands for (#49); absent counts as 1. */
+  repeats?: number
+  /** When the last event this row stands for arrived; only with repeats above 1. */
+  last_received_at?: string
 }
 
 /** GET /api/trace's per-canary shape (issue #35). */
