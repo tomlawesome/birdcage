@@ -789,13 +789,10 @@ func seedManyAlerts(t *testing.T, database *db.DB, n int, prefix string, at time
 	if err != nil {
 		t.Fatalf("begin: %v", err)
 	}
-	for i := 0; i < n; i++ {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic)
-			VALUES (?, '203.0.113.9', 22, 'ssh', ?, ?, 0)`, prefix, rawCreds, ts(at.Add(time.Duration(i)*time.Millisecond))); err != nil {
-			_ = tx.Rollback()
-			t.Fatalf("seed: %v", err)
-		}
-	}
+	insertChunked(t, tx, `INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic) VALUES `,
+		`(?, '203.0.113.9', 22, 'ssh', ?, ?, 0)`, n, func(i int) []any {
+			return []any{prefix, rawCreds, ts(at.Add(time.Duration(i) * time.Millisecond))}
+		})
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}

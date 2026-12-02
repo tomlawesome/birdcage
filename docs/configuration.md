@@ -272,7 +272,8 @@ start and name the setting. Unset them unless you need a different period.
   second step: an authenticator or recovery code, or a passkey. Alerts
   received less than 24 hours ago are refused. A request by `ids` is all or
   nothing: if any id is missing, not protected or too young, nothing is
-  deleted and the answer lists them. It deletes oldest first, 500 at a time,
+  deleted and the answer lists them (for each of the three groups, the first
+  50 ids and a count of all of them). It deletes oldest first, 500 at a time,
   and never touches unprotected alerts. Each request writes one
   `alerts.protected_deleted` audit row with the number of rows deleted (a
   folded row counts once), the ids or the cutoff, the oldest and newest
@@ -289,9 +290,13 @@ start and name the setting. Unset them unless you need a different period.
   what, when and how many, and the full record of the first 5 each minute.
   What is not kept: the full record of the rest. Alerts that are protected
   (above) are counted apart from unprotected ones, and self-test, poisoner and
-  source-less alerts are never folded. Totals count events, not rows. After
-  a lost acknowledgement the agent resends its batch, and a count can read
-  high by at most that one batch (100 events). The counting state is held in
+  source-less alerts are never folded. Totals count events, not rows. An
+  event the agent sends again after a lost acknowledgement is counted once:
+  birdcage remembers the ids of the events it has counted for 10 minutes.
+  That memory is not kept across a restart and holds 200,000 ids, so a batch
+  sent again after a restart, more than 10 minutes late, or during a very
+  large flood can be counted twice; each such resend can make a count read
+  high by up to one batch (100 events). The counting state is held in
   memory, so after a restart the next alert of each kind is stored whole.
 - Removal is done 500 rows at a time, each batch committed on its own, so
   a stop part way leaves only whole batches and the next run finishes the
@@ -462,7 +467,7 @@ and revocation, and the like) are written to the audit log.
 | Setting | Needed | What it does |
 | --- | --- | --- |
 | `BIRDCAGE_AUTH_KEY_FILE` | **yes** | Path to a file of at least 32 bytes that every sign-in store is sealed under. Birdcage will not start without it. |
-| `BIRDCAGE_PUBLIC_URL` | no | The address people type to reach the dashboard, such as `https://birdcage.example.net`. Passkeys and SSO are built from it; without it both stay off. The admin actions on the canary page (run a self-test now, maintenance) also need it: they accept only requests from this address, and without it they are refused (birdcage logs a warning at start). |
+| `BIRDCAGE_PUBLIC_URL` | no | The address people type to reach the dashboard, such as `https://birdcage.example.net`. Passkeys and SSO are built from it; without it both stay off. The admin actions on the canary page (run a self-test now, maintenance, delete protected alerts) also need it: they accept only requests from this address, and without it they are refused (birdcage logs a warning at start). |
 | `BIRDCAGE_AUTH_ADMIN_PASSKEY` | no | `required` or `optional`; overrides the admin-passkey rule below. Matched without regard to case and ignoring spaces around it. Any other value is refused, and so is `required` where browsers cannot make a passkey (see below). |
 | `BIRDCAGE_GEOIP_IPINFO_TOKEN_FILE` | no | Path to a file holding your IPinfo access token. Turns on country lookup, using IPinfo's free Lite data. Not together with MaxMind: setting both is refused with "choose one country provider". |
 | `BIRDCAGE_GEOIP_MAXMIND_ACCOUNT_ID` and `BIRDCAGE_GEOIP_MAXMIND_LICENCE_KEY_FILE` | no | Your MaxMind account ID, and the path to a file holding its licence key. Turns on country lookup, using MaxMind's free GeoLite2 data. Both or neither, and not together with IPinfo: setting both providers is refused with "choose one country provider". |

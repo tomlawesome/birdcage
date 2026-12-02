@@ -19,6 +19,12 @@ import (
 // The window state is memory only: after a restart the next event for a key
 // is stored whole. Nothing here ever drops an event: when folding cannot be
 // done (key table full, anchor row gone) the event is stored whole.
+//
+// A-F1 (#279): every event storeOrFold counts has its id remembered
+// (fold_seen.go), memory only, for foldSeenTTL (10 minutes) on the injected
+// clock, at most foldSeenMax ids, expired then oldest dropped first. A resend
+// of a remembered id is acked and changes nothing, so a resent batch is
+// counted once.
 const (
 	foldWindow = store.FoldWindow
 	foldWhole  = store.FoldWhole
@@ -63,10 +69,12 @@ type foldTracker struct {
 	// latest one (the search runs at most once a second).
 	scans    int
 	lastScan time.Time
+	// seen is the counted-id memory (A-F1); it has its own lock.
+	seen *foldSeen
 }
 
 func newFoldTracker() *foldTracker {
-	return &foldTracker{m: make(map[foldKey]*foldEntry)}
+	return &foldTracker{m: make(map[foldKey]*foldEntry), seen: newFoldSeen()}
 }
 
 // entry returns the key's entry, creating it when absent. nil means the
@@ -108,11 +116,43 @@ func foldable(in store.AlertInsert) bool {
 	return !in.Synthetic && in.EventID != "" && in.SourceIP != "" && in.Service != foldPoisonerService
 }
 
-// storeOrFold stores in whole or folds it into its key's anchor row. ok means
-// the event counts as stored for the acknowledgement; newRow means a row was
-// written (a duplicate resend writes none and is not a nudge). A non-nil err
-// is an infrastructure failure: no acknowledgement, the agent retries.
+// storeOrFold counts in once: it stores it whole or folds it into its key's
+// anchor row, unless its id was already counted (fold_seen.go).
+//
+// ok means the event is acked as stored. publish means the dashboard changed
+// and gets a nudge: a row was written or a count went up. A recognised resend
+// (already counted, or already stored by the unique index) is acked, writes
+// nothing and is not a nudge. ok false with a nil err means another request
+// is counting this id right now: no ack and no error, the agent retries. A
+// non-nil err is an infrastructure failure: no ack, the claim is released and
+// the agent's retry is counted.
 func (h *ingestHandler) storeOrFold(ctx context.Context, in store.AlertInsert, now time.Time) (ok, publish bool, err error) {
+	if in.EventID == "" {
+		return h.countEvent(ctx, in, now)
+	}
+	k := seenKey{instanceID: in.InstanceID, eventID: in.EventID}
+	switch h.fold.seen.claim(k, now) {
+	case claimDone:
+		return true, false, nil
+	case claimBusy:
+		return false, false, nil
+	}
+	counted := false
+	defer func() {
+		// Also on a panic: a claim left in flight would never be acked.
+		if counted {
+			h.fold.seen.remember(k, now)
+		} else {
+			h.fold.seen.release(k)
+		}
+	}()
+	ok, publish, err = h.countEvent(ctx, in, now)
+	counted = err == nil && ok
+	return ok, publish, err
+}
+
+// countEvent is storeOrFold's work once the id is claimed.
+func (h *ingestHandler) countEvent(ctx context.Context, in store.AlertInsert, now time.Time) (ok, publish bool, err error) {
 	if !foldable(in) {
 		stored, err := store.InsertAlertIfNew(ctx, h.db, in)
 		return err == nil, stored, err
