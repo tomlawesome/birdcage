@@ -42,6 +42,11 @@ import (
 // through export_test.go.
 var sessionIdle = gauntlet.MaxSessionIdle
 
+// gateNow is the clock the sign-in gate reads; nil means the real clock.
+// It is a variable only so tests can move time on (for example past the
+// five-minute enrolment window, #281), through export_test.go.
+var gateNow func() time.Time
+
 const (
 	// productName is the deployment's name in authenticator-app and
 	// passkey prompts, and a word no password may be.
@@ -321,6 +326,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		AdminPasskey: rule,
 		OnEscapeCode: escapeCode(log),
 		Audit:        auditor{db: database, log: log},
+		Now:          gateNow, // nil: the real clock
 		// PasskeySignIn stays off, and UnusualSignIns at gauntlet's default
 		// (flag): ADR-0016 decisions 7 and 9.
 	}

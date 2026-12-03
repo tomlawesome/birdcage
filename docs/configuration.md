@@ -157,7 +157,7 @@ chmod 0644 /var/lib/birdcage/ca/ca.pem
 
 ### Rolling back after an upgrade
 
-Birdcage's sign-in library (gauntlet, v0.4.7 in this release) rewrites the accounts document
+Birdcage's sign-in library (gauntlet, v0.4.8 in this release) rewrites the accounts document
 from version 10 to version 11 on the first save after the upgrade (any
 sign-in). Older builds refuse version 11. **After this upgrade, going back
 to an earlier birdcage image locks every account out unless the accounts
@@ -272,7 +272,8 @@ start and name the setting. Unset them unless you need a different period.
   second step: an authenticator or recovery code, or a passkey. Alerts
   received less than 24 hours ago are refused. A request by `ids` is all or
   nothing: if any id is missing, not protected or too young, nothing is
-  deleted and the answer lists them. It deletes oldest first, 500 at a time,
+  deleted and the answer lists them (for each of the three groups, the first
+  50 ids and a count of all of them). It deletes oldest first, 500 at a time,
   and never touches unprotected alerts. Each request writes one
   `alerts.protected_deleted` audit row with the number of rows deleted (a
   folded row counts once), the ids or the cutoff, the oldest and newest
@@ -289,9 +290,13 @@ start and name the setting. Unset them unless you need a different period.
   what, when and how many, and the full record of the first 5 each minute.
   What is not kept: the full record of the rest. Alerts that are protected
   (above) are counted apart from unprotected ones, and self-test, poisoner and
-  source-less alerts are never folded. Totals count events, not rows. After
-  a lost acknowledgement the agent resends its batch, and a count can read
-  high by at most that one batch (100 events). The counting state is held in
+  source-less alerts are never folded. Totals count events, not rows. An
+  event the agent sends again after a lost acknowledgement is counted once:
+  birdcage remembers the ids of the events it has counted for 10 minutes.
+  That memory is not kept across a restart and holds 200,000 ids, so a batch
+  sent again after a restart, more than 10 minutes late, or during a very
+  large flood can be counted twice; each such resend can make a count read
+  high by up to one batch (100 events). The counting state is held in
   memory, so after a restart the next alert of each kind is stored whole.
 - Removal is done 500 rows at a time, each batch committed on its own, so
   a stop part way leaves only whole batches and the next run finishes the
@@ -301,6 +306,80 @@ start and name the setting. Unset them unless you need a different period.
   `history.retention_pruned`) with the count, the cutoff and the setting name,
   and one INFO log line. A kind that fails logs an ERROR naming it and does not
   stop the others.
+
+## Keeping the alerts under a disk budget
+
+Besides the keep periods above, birdcage keeps the unprotected alerts under a
+size budget, so a flood cannot fill the disk. Once a minute it reads the
+running total of what unprotected alerts take (400 bytes a row plus the length
+of the detail line). If that is over the budget it removes alerts, least
+valuable first, until the total is at 90% of the budget. Two settings:
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `BIRDCAGE_ALERTS_MAX_BYTES` | the budget for unprotected alerts | SQLite: a quarter of the disk the database file is on, measured at start-up, at least 512 MB. Postgres: none; the budget is off until you set it. |
+| `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB |
+
+A value is whole bytes in digits, or digits followed by `MB` or `GB` with no
+space (1,024-based): `536870912`, `512MB`, `10GB`. `0` turns that budget (or
+those warnings) off. Unset or empty gives the default. Anything else makes
+birdcage refuse to start and name the setting. On Postgres there is no default:
+the server cannot see the size of the database server's disk, so the budget is
+off until you set `BIRDCAGE_ALERTS_MAX_BYTES`. At start-up birdcage logs the
+budget in force and whether it was set, measured or the 512 MB floor (used too
+when the disk cannot be measured, with a warning). When the budget is 0 the line
+says it is off and why (`set to 0`, or `no default on Postgres`). The disk size
+on Linux is the number of blocks times the fragment size the filesystem reports.
+
+What goes, in this order, oldest first within a step; a step is used up before
+the next starts, and the run stops as soon as the total is at 90% of the budget:
+
+| Step | What goes | What is still there afterwards |
+| --- | --- | --- |
+| 1 | Self-test traffic | the self-test record itself |
+| 2 | Rows of one-off outside addresses where nothing was tried (port scans, bare connects), except each address's first row of each UTC day and rows that carry a count | first sight of every address every day; every attempt; every count |
+| 3 | The same, where something was tried | who, when and how many, for every address |
+| 4 | What steps 2 and 3 left of one-off outside addresses | sweeps, repeats, inside addresses |
+| 5 | Rows of outside addresses that swept (two canaries within 15 minutes) or repeated (one canary on three UTC days), in the same three passes | inside addresses |
+| 6 | Every other unprotected row: inside addresses, anything earlier steps passed over | protected alerts |
+
+- Nothing received in the last 24 hours is touched, and protected alerts never
+  are, whatever the step says.
+- An address that only floods (one canary, one day) is a one-off visitor. An
+  address that earns the sweep or repeat mark keeps it, even after the rows that
+  earned it are removed.
+- From step 4 the keep period is no longer being held. If every step is used up
+  and the total is still over the budget, nothing more is removed, writing
+  continues, and the state reads `over budget`.
+- The check does nothing until this process has recounted the running total
+  once (the first hourly retention run, retried each hour with an ERROR line if
+  it fails). That first run comes about 5 minutes after start-up, so the budget
+  first acts at about 6 minutes, on the next minute's check.
+- A run removes in batches of 500 rows, each committed on its own, and stops
+  after 20 seconds of work (it always finishes the batch it has begun); the
+  next minute carries on from where it stopped. Every statement runs under a
+  5-second limit, so ingest is never held for long: a statement that passes it
+  is cancelled and the run fails with an ERROR naming the step. A run that
+  removed anything writes one `alerts.size_pruned` audit row (rows removed per
+  step, the size before and after, the budget, the last step it executed and
+  whether it got to 90%). The count of rows removed is kept in the database
+  with each batch until an audit row reports it, so a failure or a kill loses
+  no count: the row is then written by the closing attempt of the failed run, or
+  by the next minute's check, marked `"incomplete": true`. Going over budget with nothing left to remove
+  writes one `alerts.budget_exceeded` audit row and one WARN log line, repeated
+  once a day while it lasts.
+- Protected alerts are counted apart. When they reach 80% of
+  `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES`, and again at 100%, birdcage writes one
+  WARN log line and one `alerts.protected_store_warning` audit row, repeated once
+  a day while it holds. Nothing is removed.
+
+The budget counts data held, not the size of the database file. On SQLite the
+file settles at its peak: removing rows leaves free space inside the file, which
+later alerts reuse, but the file does not shrink on its own. On Postgres the
+space of removed rows is reused once (auto)vacuum has processed the table; the
+files do not shrink without `VACUUM FULL`. The clean-up also relies on a new
+index, `idx_alerts_source_day`, which adds about 40 bytes a row that the counted
+size does not include.
 
 ## Dashboard TLS
 
@@ -462,7 +541,7 @@ and revocation, and the like) are written to the audit log.
 | Setting | Needed | What it does |
 | --- | --- | --- |
 | `BIRDCAGE_AUTH_KEY_FILE` | **yes** | Path to a file of at least 32 bytes that every sign-in store is sealed under. Birdcage will not start without it. |
-| `BIRDCAGE_PUBLIC_URL` | no | The address people type to reach the dashboard, such as `https://birdcage.example.net`. Passkeys and SSO are built from it; without it both stay off. The admin actions on the canary page (run a self-test now, maintenance) also need it: they accept only requests from this address, and without it they are refused (birdcage logs a warning at start). |
+| `BIRDCAGE_PUBLIC_URL` | no | The address people type to reach the dashboard, such as `https://birdcage.example.net`. Passkeys and SSO are built from it; without it both stay off. The admin actions on the canary page (run a self-test now, maintenance, delete protected alerts) also need it: they accept only requests from this address, and without it they are refused (birdcage logs a warning at start). |
 | `BIRDCAGE_AUTH_ADMIN_PASSKEY` | no | `required` or `optional`; overrides the admin-passkey rule below. Matched without regard to case and ignoring spaces around it. Any other value is refused, and so is `required` where browsers cannot make a passkey (see below). |
 | `BIRDCAGE_GEOIP_IPINFO_TOKEN_FILE` | no | Path to a file holding your IPinfo access token. Turns on country lookup, using IPinfo's free Lite data. Not together with MaxMind: setting both is refused with "choose one country provider". |
 | `BIRDCAGE_GEOIP_MAXMIND_ACCOUNT_ID` and `BIRDCAGE_GEOIP_MAXMIND_LICENCE_KEY_FILE` | no | Your MaxMind account ID, and the path to a file holding its licence key. Turns on country lookup, using MaxMind's free GeoLite2 data. Both or neither, and not together with IPinfo: setting both providers is refused with "choose one country provider". |
