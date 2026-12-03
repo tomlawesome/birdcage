@@ -38,6 +38,8 @@ on their own listeners and never pass through the dashboard's sign-in.
    `Gate.ProtectBackground`, #190; go-jose v4.1.9). Its new module,
    `github.com/boombuler/barcode` v1.1.0 (MIT), is approved by reference
    to gauntlet's list (owner, 2026-11-17, gauntlet #120).
+   Update 2026-12-01: go.mod now requires gauntlet v0.4.8 (first-factor
+   enrolment window, #281); no new modules.
 2. **Storage (owner, 9a).** Each gauntlet store -- `accounts`, `tokens`,
    `signins` -- is one sealed document in a new table, `auth_documents`
    (migration 0029, SQLite and Postgres): `name` (primary key), `payload`
