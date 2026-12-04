@@ -11,7 +11,7 @@
 // fixture-mode query string (?scene=) untouched, which is what the
 // pixel gate drives the page with.
 
-export type Route = { name: 'cage' } | { name: 'canary'; id: string } | { name: 'visitors' }
+export type Route = { name: 'cage' } | { name: 'canary'; id: string } | { name: 'visitors' } | { name: 'settings' }
 
 const CANARY_PREFIX = '#/canaries/'
 
@@ -21,6 +21,8 @@ const CANARY_PREFIX = '#/canaries/'
 export function parseRoute(hash: string): Route {
   // #257 (ADR-0020): the visitors page, exactly; a deeper path is the cage.
   if (hash === visitorsHref) return { name: 'visitors' }
+  // #276 (ADR-0021): the settings page, exactly; admins only, which the page itself enforces.
+  if (hash === settingsHref) return { name: 'settings' }
   if (!hash.startsWith(CANARY_PREFIX)) return { name: 'cage' }
   const raw = hash.slice(CANARY_PREFIX.length)
   // Checked before decoding, not after: a canary id may legitimately
@@ -51,3 +53,6 @@ export const cageHref = '#/'
 
 /** #257: the visitors page's address, from the status strip and the rail. */
 export const visitorsHref = '#/visitors'
+
+/** #276: the settings page's address, last on the rail, for admins. */
+export const settingsHref = '#/settings'

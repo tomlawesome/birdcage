@@ -22,3 +22,9 @@ export const PASSKEYS_NOT_LOADED = 'Could not load the passkeys. Try again.'
 export const CONFLICT = 'That cannot be done right now. Check what is already set up.'
 export const PASSKEY_DROPPED = 'The passkey was dropped: its codes were not saved in time. Add it again.'
 export const STARTING = 'Starting…'
+
+// #276 slice 3: the settings page's people (round 26 and 28's words; these few are the page's own).
+export const ADMIN_NOTE = 'Admins can change settings, people and keys.'
+export const LETIN_NOTE = 'You get a one-time code to give them.'
+export const SETTINGS_REFUSED = 'Settings is for admins only.'
+export const ENTER_NAME = 'Enter a name.'

@@ -35,7 +35,7 @@
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
-  import { cageHref, canaryHref, parseRoute, visitorsHref, type Route } from './lib/route'
+  import { cageHref, canaryHref, parseRoute, settingsHref, visitorsHref, type Route } from './lib/route'
   import { visitorsFooter } from './lib/visitors'
   import { canaryFooter } from './lib/canary/sentence'
   import Band from './lib/band/Band.svelte'
@@ -45,6 +45,8 @@
   import EmptyInstall from './EmptyInstall.svelte'
   import CanaryPage from './CanaryPage.svelte'
   import VisitorsPage from './VisitorsPage.svelte'
+  import SettingsPage from './settings/SettingsPage.svelte'
+  import { SETTINGS_REFUSED } from './account/messages'
 
   const RANGES = ['15m', '1h', '24h', '14d', '90d'] as const
   type RangeKey = (typeof RANGES)[number]
@@ -564,6 +566,8 @@
     }
   }
 
+  // #276 (ADR-0021): SETTINGS is an admin's; for anyone else the page is refused, never drawn.
+  let isAdmin = $derived(session?.role === 'admin')
   let data = $derived(loaderState.data)
   let canaries = $derived(data?.canaries ?? [])
   let visitors = $derived(data?.visitors ?? [])
@@ -585,7 +589,9 @@
           : null
         : route.name === 'visitors'
           ? visitorsFooter(visitorsLoaded ?? visitors, activeRange)
-          : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
+          : route.name === 'settings'
+            ? null
+            : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
   )
 
   // The strip's mail item (issue #55). Measured against trace.now, the
@@ -724,14 +730,26 @@
       class:on={route.name === 'visitors'}
       aria-current={route.name === 'visitors' ? 'page' : undefined}>visitors</a
     >
+    {#if isAdmin}
+      <a href={settingsHref} class="pg set" class:on={route.name === 'settings'} aria-current={route.name === 'settings' ? 'page' : undefined}>settings</a>
+    {/if}
   </nav>
 
-  <main aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : 'the cage'} class:flow={route.name === 'visitors'}>
+  <main
+    aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : route.name === 'settings' ? (isAdmin ? 'settings' : 'admins only') : 'the cage'}
+    class:flow={route.name === 'visitors' || route.name === 'settings'}
+  >
     <!-- The sentence (#38), the band (#37), the tiles and the events
          (#38) -- but only once the first fetch has landed (issue #39):
          no data yet draws only this state line, in the concept's voice,
          at the hero sentence's position. -->
-    {#if route.name === 'visitors'}
+    {#if route.name === 'settings'}
+      {#if isAdmin && session?.username}
+        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} />
+      {:else}
+        <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
+      {/if}
+    {:else if route.name === 'visitors'}
       <!-- #257: the visitors page. Until the first read lands (or while it
            fails) only the neutral group line shows; the footer says why. -->
       {#if data && trace}
@@ -1100,6 +1118,9 @@
     color: var(--ink);
   }
   /* #257: VISITORS, set apart from the cage and its canaries. */
+  .deck a.pg.set {
+    margin-top: 0;
+  }
   .deck a.pg {
     margin-top: 14px;
     text-transform: uppercase;

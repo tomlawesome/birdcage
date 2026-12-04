@@ -60,6 +60,12 @@ export function onSignedOut(fn: () => void): () => void {
   }
 }
 
+/** For a caller that handles an /api/auth/ refusal itself (sendJSON leaves
+ * those to the door) and finds the session gone: the app's one handler. */
+export function notifySignedOut(): void {
+  signedOutHandler()
+}
+
 // gauntlet's CSRF guard: every POST, PUT, PATCH and DELETE must carry
 // this header with birdcage's configured value, or it is refused 403.
 const CSRF_HEADER = { 'X-Requested-With': 'birdcage' }
