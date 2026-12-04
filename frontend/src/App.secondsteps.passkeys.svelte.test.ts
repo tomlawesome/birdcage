@@ -199,3 +199,28 @@ describe('passkeys: remove', () => {
     expect(within(sheet).getByText('phone')).toBeTruthy()
   })
 })
+
+describe('passkeys the server cannot make here (#276: remove still works)', () => {
+  for (const status of ['ip', 'insecure']) {
+    it(`status ${status}, one passkey: the Passkeys item is shown, the sheet lists it, remove works, and there is no + add passkey`, async () => {
+      const { server, sheet } = await open({ hasTOTP: true, passkeys: { count: 1, status } }, {
+        'GET /api/auth/passkeys': [jsonReply([LAPTOP]), jsonReply([])],
+        'DELETE /api/auth/passkeys/pk1': jsonReply({ removed: true, signedOut: false }),
+      })
+      expect(await within(sheet).findByText('this laptop')).toBeTruthy()
+      expect(within(sheet).queryByRole('button', { name: /add passkey/i })).toBeNull()
+      await fireEvent.click(within(sheet).getByRole('button', { name: 'remove' }))
+      await type(input(sheet, 'Password'), 'pw-fake-1')
+      await fireEvent.click(button(sheet, 'Remove passkey'))
+      await waitFor(() => expect(server.to('DELETE', '/api/auth/passkeys/pk1')).toHaveLength(1))
+      expect(server.to('DELETE', '/api/auth/passkeys/pk1')[0].body).toEqual({ password: 'pw-fake-1' })
+    })
+  }
+
+  it('status ip, no passkeys: there is no Passkeys item', async () => {
+    const { chip } = await shell({ hasTOTP: true, passkeys: { count: 0, status: 'ip' } })
+    await fireEvent.click(chip)
+    await screen.findByRole('menu')
+    expect(screen.queryByRole('menuitem', { name: /passkeys/i })).toBeNull()
+  })
+})

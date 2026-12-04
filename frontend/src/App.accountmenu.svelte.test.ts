@@ -34,7 +34,7 @@ afterEach(() => {
 
 async function shell(over: Record<string, unknown> = {}) {
   const server = stubServer({
-    'GET /api/auth/session': jsonReply(session({ authenticated: true, username: 'wren', role: 'viewer', ...over })),
+    'GET /api/auth/session': jsonReply(session({ authenticated: true, username: 'wren', role: 'viewer', passkeys: undefined, ...over })),
     'POST /api/auth/logout': jsonReply({}),
     ...dashboard(),
   })
@@ -100,6 +100,12 @@ describe('the account menu (#276 M2)', () => {
 })
 
 describe('the account menu keyboard (#276 M3)', () => {
+  async function open0() {
+    const { chip } = await shell()
+    await open(chip)
+    return { chip }
+  }
+
   it('opening puts focus on the first item', async () => {
     const { chip } = await shell()
     await open(chip)
@@ -107,29 +113,26 @@ describe('the account menu keyboard (#276 M3)', () => {
   })
 
   it('ArrowDown moves to the next item and wraps to the first', async () => {
-    const { chip } = await shell()
-    await open(chip)
+    const { chip } = await open0()
     const all = screen.getAllByRole('menuitem')
-    const first = all[0]
-    const last = all[all.length - 1]
-    await waitFor(() => expect(document.activeElement).toBe(first))
-    await fireEvent.keyDown(first, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(all[1])
-    await fireEvent.keyDown(last, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(first)
+    await waitFor(() => expect(document.activeElement).toBe(all[0]))
+    for (let i = 1; i < all.length; i++) {
+      await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(all[i])
+    }
+    await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(all[0])
+    expect(chip).toBeTruthy()
   })
 
   it('ArrowUp moves to the previous item and wraps to the last', async () => {
-    const { chip } = await shell()
-    await open(chip)
+    await open0()
     const all = screen.getAllByRole('menuitem')
-    const first = all[0]
-    const last = all[all.length - 1]
-    await waitFor(() => expect(document.activeElement).toBe(first))
-    await fireEvent.keyDown(first, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(last)
-    await fireEvent.keyDown(last, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(first)
+    await waitFor(() => expect(document.activeElement).toBe(all[0]))
+    await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(all[all.length - 1])
+    await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(all[all.length - 2])
   })
 
   it('Home goes to the first item and End to the last', async () => {
