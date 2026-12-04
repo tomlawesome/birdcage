@@ -42,6 +42,7 @@ export function boot(over: Record<string, unknown> = {}, routes: Record<string, 
   const server = stubServer({
     'GET /api/auth/session': jsonReply(signedIn(over)),
     ...dashboard(),
+    'GET /api/tokens': () => jsonReply({ tokens: [] }),
     ...routes,
   })
   render(App)
@@ -82,4 +83,29 @@ export function stubClipboard() {
   const writeText = vi.fn(async (_: string) => {})
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
   return writeText
+}
+
+/** Keys in gauntlet v0.4.8's token shape (GET /api/tokens). Fake values only. */
+export const KEY_VALUE = 'bc_fake_key_0001'
+const keyBase = { kind: 'api', device: '', createdAt: '2026-09-09T12:00:00Z' }
+export const DEPLOY = { ...keyBase, id: 'k1', name: 'deploy', lastUsedAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(), expiresAt: '2026-09-09T12:00:00Z' }
+export const NIGHTLY = { ...keyBase, id: 'k2', name: 'nightly' }
+export const TWO_KEYS = [DEPLOY, NIGHTLY]
+export const NEW_KEY = { ...keyBase, id: 'k3', name: 'backup', expiresAt: '2027-12-04T12:00:00Z', value: KEY_VALUE }
+
+/** `GET /api/tokens` answering successive lists (the last repeats), a fresh Response per read. */
+export function tokenLists(...lists: unknown[][]) {
+  let reads = 0
+  return { 'GET /api/tokens': () => jsonReply({ tokens: lists[Math.min(reads++, lists.length - 1)] }) }
+}
+
+/** The keys region of the settings page. */
+export const keysRegion = (main: HTMLElement) => within(main).getByRole('region', { name: 'keys' })
+/** A key's row: the list item that names it. */
+export function keyRow(keys: HTMLElement, name: string): HTMLElement {
+  const hit = within(keys)
+    .getAllByRole('listitem')
+    .find((li) => within(li).queryByText(name, { exact: true }))
+  if (!hit) throw new Error('no row for ' + name)
+  return hit
 }

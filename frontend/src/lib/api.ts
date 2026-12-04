@@ -102,8 +102,9 @@ export async function sendJSON<T = any>(method: string, path: string, body?: unk
   const res = await fetch(path, init)
   if (!res.ok) {
     // The door handles its own /api/auth/ refusals.
-    if (!path.startsWith('/api/auth/') && (res.status === 401 || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
-    const { kind, detail } = await problemOf(res)
+    // The one route outside /api/auth/ that checks a typed password: its wrong-password 401 is a refusal, not an ended session.
+    const { kind, detail } = await problemOf(res.clone())
+    if (!path.startsWith('/api/auth/') && ((res.status === 401 && !(method === 'POST' && path === '/api/tokens' && kind === 'invalid-credentials')) || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
     throw new ApiError(`${method} ${path}: ${res.status}`, res.status, kind, detail)
   }
   const text = await res.text()

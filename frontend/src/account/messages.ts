@@ -28,3 +28,10 @@ export const ADMIN_NOTE = 'Admins can change settings, people and keys.'
 export const LETIN_NOTE = 'You get a one-time code to give them.'
 export const SETTINGS_REFUSED = 'Settings is for admins only.'
 export const ENTER_NAME = 'Enter a name.'
+
+// #276 slice 4: the settings page's keys. Decided without a drawing: the new-key form's words, the
+// shown-once sentence, the empty list.
+export const KEYS_NOT_LOADED = 'Could not load the keys. Try again.'
+export const NO_KEYS = 'No keys yet.'
+export const KEY_ONCE = 'This is the only time the key is shown.'
+export const KEY_REVOKE_NOTE = 'Anything using this key loses access. This cannot be undone.'

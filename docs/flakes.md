@@ -219,3 +219,17 @@ the whole account.
   pipeline 6410 (job 77242) · "RunDiskBudget: disk budget step 5: delete:
   context deadline exceeded". Passed on retry (job 77247) on the same code.
   First sighting; likely a slow shared runner, not diagnosed.
+
+## cmd/holder (test:go) -- the package's tests are stopped by "signal: interrupt" in under a second
+
+- 2026-12-04 · 8c41b68 (frontend-only change: #276 slice 3, !259) ·
+  `test:go` on pipeline 6427 (job 77451) · "signal: interrupt", then
+  `FAIL cmd/holder 0.751s`; every other package passed. The first retry
+  (job 77485) failed elsewhere (below); the second (job 77502) passed.
+
+## TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite (internal/store) -- the longest insert passes 1 s
+
+- 2026-12-04 · 8c41b68 (frontend-only change: #276 slice 3, !259) ·
+  `test:go` on pipeline 6427 (job 77485) · "the longest insert took
+  1.143404537s, want at most 1 s (349 inserts)". Passed on retry (job
+  77502) on the same code. A wall-clock bound on a shared runner.
