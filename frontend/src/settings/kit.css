@@ -223,7 +223,7 @@
   border-bottom-color: var(--accent);
   box-shadow: 0 1px 0 var(--accent);
 }
-.setkit .frm2 .fld:has(input:focus-visible .lb) {
+.setkit .frm2 .fld:has(input:focus-visible) .lb {
   color: var(--accent);
 }
 /* the role choice: a two-part switch */

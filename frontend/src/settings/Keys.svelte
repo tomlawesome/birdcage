@@ -49,8 +49,7 @@
     } catch (err) {
       if (!alive) return
       if (gone(err)) notifySignedOut()
-      // Only a refusal the server answered is said; a request that got no answer at all (status 0) is left to the page.
-      else if (mine === loadSeq && statusOf(err) !== 0) loadRefusal = statusOf(err) === 429 ? sentence(err) : KEYS_NOT_LOADED
+      else if (mine === loadSeq) loadRefusal = statusOf(err) === 429 ? sentence(err) : KEYS_NOT_LOADED
     }
   }
   void load()
@@ -169,10 +168,10 @@
 
 <div class="keys setkit" bind:this={rootEl}>
   {#if loadRefusal}<p class="refuse" role="alert">{loadRefusal}</p>{/if}
-  {#if keys !== null}
-    {#if keys.length === 0}<p class="none">{NO_KEYS}</p>{/if}
+  {#if keys !== null || loadRefusal}
+    {#if keys?.length === 0}<p class="none">{NO_KEYS}</p>{/if}
     <ul>
-      {#each keys as k (k.id)}
+      {#each keys ?? [] as k (k.id)}
         {@const revoking = panel?.kind === 'revoke' && panel.id === k.id}
         <li class:open={revoking}>
           <div class="pr">
