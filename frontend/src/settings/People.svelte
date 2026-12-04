@@ -6,7 +6,7 @@
   // `oneTime` until Done.
   import { onDestroy, tick } from 'svelte'
   import { notifySignedOut, sendJSON } from '../lib/api'
-  import { CeremonyError, getAssertion } from '../lib/webauthn'
+  import { getAssertion } from '../lib/webauthn'
   import { detailOf, ENTER_APP_CODE, ENTER_PASSWORD, kindOf, statusOf, TOO_MANY } from '../door/messages'
   import Field from '../account/Field.svelte'
   import { ADMIN_NOTE, ENTER_NAME, LETIN_NOTE, SECOND_FAILED } from '../account/messages'
@@ -22,6 +22,7 @@
     hasTOTP?: boolean
     passkeyCount?: number
     lastLogin?: string
+    hasLocalPassword?: boolean
   }
   type Verb = 'make admin' | 'revoke admin' | 'reset password' | 'clear second steps' | 'remove'
   type Panel = { kind: 'add' } | { kind: 'verb'; id: string; verb: Verb }
@@ -40,6 +41,10 @@
   // The one-time code just issued: shown once, in its sheet, then gone.
   let oneTime = $state<{ name: string; code: string } | null>(null)
   let copied = $state(false)
+  let copyFailed = $state(false)
+  // A let-in that made the account but could not finish: said above the list, not in a form.
+  let notice = $state('')
+  let loadSeq = 0
   let rootEl: HTMLElement | undefined = $state()
   let nameEl: HTMLInputElement | undefined = $state()
   let passwordEl: HTMLInputElement | undefined = $state()
@@ -48,6 +53,7 @@
   onDestroy(() => {
     alive = false
     password = ''
+    code = ''
     oneTime = null
   })
 
@@ -63,16 +69,22 @@
     return d ? reasonSentence(d) : SECOND_FAILED
   }
 
-  async function load() {
+  /** Reads the list; the latest read wins, so an older answer never overwrites a newer one. True when read. */
+  async function load(report = true): Promise<boolean> {
+    const mine = ++loadSeq
     try {
       const rows = await sendJSON<Person[] | null>('GET', '/api/auth/users')
-      if (!alive) return
-      people = rows ?? []
-      loadRefusal = ''
+      if (!alive) return false
+      if (mine === loadSeq) {
+        people = rows ?? []
+        loadRefusal = ''
+      }
+      return true
     } catch (err) {
-      if (!alive) return
+      if (!alive) return false
       if (gone(err)) notifySignedOut()
-      else loadRefusal = sentence(err)
+      else if (report && mine === loadSeq) loadRefusal = sentence(err)
+      return false
     }
   }
   void load()
@@ -86,9 +98,13 @@
   }
   async function openPanel(next: Panel) {
     panel = next
+    notice = ''
     reset()
     await tick()
-    // Focus goes to the form's first field; a panel with no field puts it on the button.
+    focusForm()
+  }
+  /** Focus goes to the open form's first field; a form with no field puts it on its button. */
+  function focusForm() {
     const open = rootEl?.querySelector<HTMLElement>('.open')
     const first = open?.querySelector<HTMLElement>('input[type="text"], input[type="password"]')
     ;(first ?? open?.querySelector<HTMLElement>('button.go'))?.focus({ preventScroll: true })
@@ -129,6 +145,11 @@
     } finally {
       busy = false
     }
+    // The button was disabled while the request ran, which drops focus: a refusal leaves it in the form.
+    if (refusal && alive) {
+      await tick()
+      if (!rootEl?.contains(document.activeElement)) focusForm()
+    }
   }
 
   /** Your second step, entered again: the typed code, or the passkey's answer. */
@@ -141,10 +162,12 @@
 
   /** POST reset-password with your password: the one-time code, shown in its sheet. */
   async function issueCode(id: string, who: string) {
-    const r = await sendJSON<{ username?: string; code: string }>('POST', `/api/auth/users/${encodeURIComponent(id)}/reset-password`, { password })
+    const r = await sendJSON<{ username?: string; code?: string } | null>('POST', `/api/auth/users/${encodeURIComponent(id)}/reset-password`, { password })
     password = ''
     if (!alive) return
+    if (!r?.code) throw new Error('no code')
     copied = false
+    copyFailed = false
     oneTime = { name: r?.username || who, code: r.code }
   }
 
@@ -156,6 +179,7 @@
     if (!who) return refuse(ENTER_NAME, nameEl)
     if (!password) return refuse(ENTER_PASSWORD, passwordEl)
     if (admin && missingSecond()) return refuse(ENTER_APP_CODE, codeEl)
+    const shown = panel
     await run(async () => {
       // The new account's password is made here and never seen: the person signs in with the one-time code.
       const body: Record<string, unknown> = { username: who, role, password: newPassword(who) }
@@ -165,13 +189,25 @@
         if ('code' in proof) body.adminCode = proof.code
         else body.adminAssertion = proof.assertion
       }
-      await sendJSON('POST', '/api/auth/users', body)
+      const created = await sendJSON<{ username?: string } | null>('POST', '/api/auth/users', body)
+      const made_name = created?.username || who
       // The create answers no id, and the code is issued by id: read the list again.
-      await load()
-      const made = people?.find((p) => p.username === who)
-      if (!made) throw new Error('not listed')
+      const read = await load(false)
+      const made = read ? people?.find((p) => p.username === made_name) : undefined
+      if (!made) {
+        // Made, but not found: say so and where to go; the form closes so it cannot create twice.
+        password = ''
+        code = ''
+        if (panel === shown) {
+          panel = null
+          reset()
+        }
+        notice = `${made_name} was made, but their one-time code could not be issued. Reset their password from their row.`
+        if (!read) void load()
+        return
+      }
       try {
-        await issueCode(made.id, who)
+        await issueCode(made.id, made_name)
       } catch (err) {
         if (gone(err)) throw err
         // They exist but have no code yet: their row opens on `reset password`, saying why.
@@ -179,8 +215,10 @@
         refusal = sentence(err)
         return
       }
-      panel = null
-      reset()
+      if (panel === shown) {
+        panel = null
+        reset()
+      }
     })
   }
 
@@ -191,6 +229,7 @@
     if (needsPassword && !password) return refuse(ENTER_PASSWORD, passwordEl)
     if (verb === 'make admin' && missingSecond()) return refuse(ENTER_APP_CODE, codeEl)
     const base = `/api/auth/users/${encodeURIComponent(p.id)}`
+    const shown = panel
     await run(async () => {
       if (verb === 'make admin') {
         const proof = await second()
@@ -201,16 +240,35 @@
         await issueCode(p.id, p.username)
       } else if (verb === 'clear second steps') {
         // The server has one call for each: the authenticator app, then the passkeys.
-        if (p.hasTOTP) await sendJSON('DELETE', `${base}/totp`, { password })
-        if ((p.passkeyCount ?? 0) > 0) await sendJSON('DELETE', `${base}/passkeys`, { password })
+        const hadApp = p.hasTOTP === true
+        if (hadApp) await sendJSON('DELETE', `${base}/totp`, { password })
+        if ((p.passkeyCount ?? 0) > 0) {
+          try {
+            await sendJSON('DELETE', `${base}/passkeys`, { password })
+          } catch (err) {
+            // The app was cleared and the passkeys were not: the row says what is left.
+            if (!hadApp) throw err
+            await load(false)
+            if (gone(err)) throw err
+            // The row is read again and shows what is left; the panel closes so its note does not say otherwise.
+            if (panel === shown) {
+              panel = null
+              reset()
+            }
+            notice = sentence(err)
+            return
+          }
+        }
       } else {
         await sendJSON('DELETE', base, { password })
       }
       password = ''
       code = ''
       if (!alive) return
-      panel = null
-      reset()
+      if (panel === shown) {
+        panel = null
+        reset()
+      }
       await load()
     })
   }
@@ -219,13 +277,16 @@
     try {
       await navigator.clipboard.writeText(oneTime?.code ?? '')
       copied = true
+      copyFailed = false
     } catch {
       copied = false
+      copyFailed = true
     }
   }
   async function done() {
     oneTime = null
     copied = false
+    copyFailed = false
     await tick()
     rootEl?.querySelector<HTMLElement>('button[data-add]')?.focus({ preventScroll: true })
   }
@@ -246,7 +307,8 @@
             : `Remove ${p.username}`
   const confirmLabel = (p: Person, verb: Verb) => (verb === 'remove' ? `remove ${p.username}` : verb)
   const hasStep = (p: Person) => p.hasTOTP === true || (p.passkeyCount ?? 0) > 0
-  const verbsOf = (p: Person): Verb[] => [p.role === 'admin' ? 'revoke admin' : 'make admin', 'reset password', ...(hasStep(p) ? (['clear second steps'] as Verb[]) : []), 'remove']
+  // An account with no local password signs in elsewhere: there is nothing to reset.
+  const verbsOf = (p: Person): Verb[] => [p.role === 'admin' ? 'revoke admin' : 'make admin', ...(p.hasLocalPassword === false ? [] : (['reset password'] as Verb[])), ...(hasStep(p) ? (['clear second steps'] as Verb[]) : []), 'remove']
   const facts = (p: Person, mine: boolean) => {
     const seen = p.lastLogin ? `signed in ${ago(p.lastLogin)}` : 'never signed in'
     return mine ? `you · ${seen}` : seen
@@ -284,14 +346,15 @@
 
 <div class="people" bind:this={rootEl}>
   {#if loadRefusal}<p class="refuse" role="alert">{loadRefusal}</p>{/if}
+  {#if notice}<p class="refuse" role="alert">{notice}</p>{/if}
   {#if people !== null}
     <ul>
       {#each people as p (p.id)}
         {@const verb = panel?.kind === 'verb' && panel.id === p.id ? panel.verb : null}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <li class:open={verb !== null} onkeydown={verb ? panelKey : undefined}>
+        <li class:open={verb !== null}>
           {@render row(p)}
           {#if verb}
+            <div class="keys" role="presentation" onkeydown={panelKey}>
             <form class="frm2" novalidate aria-busy={busy} onsubmit={(e) => submit(e, p, verb)}>
               <div>
                 <p class="lead">{lead(p, verb)}</p>
@@ -306,6 +369,7 @@
                 {@render confirm(confirmLabel(p, verb))}
               </div>
             </form>
+          </div>
           {/if}
         </li>
       {/each}
@@ -347,6 +411,7 @@
       <span class="onecode">{oneTime.code}</span>
       <button type="button" class="ghost" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
     </div>
+    {#if copyFailed}<p class="note">Not copied. Select the code and copy it by hand.</p>{/if}
     <p class="lead">{oneTime.name} signs in with it. Works once, within 24 hours.</p>
     <p class="note">Not shown again. If it is lost, reset their password.</p>
     <div class="do"><button type="button" class="go" bind:this={doneEl} onclick={done}>Done</button></div>
@@ -354,6 +419,9 @@
 {/if}
 
 <style>
+  .keys {
+    display: contents;
+  }
   ul {
     list-style: none;
     margin: 0;

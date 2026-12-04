@@ -746,7 +746,7 @@
     {#if route.name === 'settings'}
       {#if isAdmin && session?.username}
         <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} />
-      {:else}
+      {:else if session?.role !== undefined && !isAdmin}
         <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
       {/if}
     {:else if route.name === 'visitors'}
