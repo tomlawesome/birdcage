@@ -1,7 +1,7 @@
 <script lang="ts">
   // New recovery codes (#276 slice 2, round 28): the password, then the ten
   // new codes, shown once. The old set stops working at once.
-  import { onDestroy, onMount, tick } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { sendJSON } from '../lib/api'
   import { ENTER_PASSWORD, INCORRECT_PASSWORD, kindOf, statusOf, TOO_MANY } from '../door/messages'
   import Codes from './Codes.svelte'
@@ -16,7 +16,6 @@
   let busy = $state(false)
   let refusal = $state('')
   let passwordEl: HTMLInputElement | undefined = $state()
-  let submitEl: HTMLButtonElement | undefined = $state()
   let open = true
   onMount(() => passwordEl?.focus({ preventScroll: true }))
   onDestroy(() => (open = false))
@@ -57,7 +56,7 @@
       {#if refusal}<p class="refuse" role="alert">{refusal}</p>{/if}
       <div class="do">
         <button type="button" class="lk" onclick={onclose}>cancel</button>
-        <button type="submit" class="go" bind:this={submitEl} disabled={busy}>Generate new codes</button>
+        <button type="submit" class="go" disabled={busy}>Generate new codes</button>
       </div>
     </form>
   {/if}

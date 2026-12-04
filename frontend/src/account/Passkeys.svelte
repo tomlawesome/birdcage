@@ -11,7 +11,7 @@
   import Field from './Field.svelte'
   import Codes from './Codes.svelte'
   import { reasonSentence } from './reason'
-  import { CONFLICT, NO_PASSKEYS, PASSKEY_KEEPS_ADMIN_IN, PASSKEY_NOT_MADE, PASSKEYS_NOT_LOADED, REMOVE_LAST_LEAD, SECOND_FAILED } from './messages'
+  import { CONFLICT, PASSKEY_DROPPED, NO_PASSKEYS, PASSKEY_KEEPS_ADMIN_IN, PASSKEY_NOT_MADE, PASSKEYS_NOT_LOADED, REMOVE_LAST_LEAD, SECOND_FAILED } from './messages'
   import Sheet from './Sheet.svelte'
 
   interface Passkey {
@@ -201,10 +201,13 @@
         void load()
         onchanged()
       }}
-      onexpired={() => {
+      onexpired={async () => {
         codes = []
         void load()
         onchanged()
+        // The hold ran out and the passkey went with it: the add form opens again, saying so.
+        await openPanel({ kind: 'add' })
+        refusal = PASSKEY_DROPPED
       }}
     />
   {:else}

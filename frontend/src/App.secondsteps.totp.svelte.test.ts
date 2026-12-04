@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
 import { PASSKEY_BUSY } from './door/messages'
+import { CONFLICT } from './account/messages'
 import { jsonReply, problem, stubBrowser } from './door/testkit'
 import { CODES, FakeEventSource, SECRET, URI, alertText, button, choose, dialog, input, shell, stubClipboard, type } from './App.secondsteps.kit'
 
@@ -316,7 +317,7 @@ describe('review gaps (#276 slice 2)', () => {
     const pw = await dialog('Set up authenticator app')
     await type(input(pw, 'Password'), 'pw-fake-1')
     await fireEvent.click(button(pw, 'Continue'))
-    await alertText(pw)
+    expect(await alertText(pw)).toBe(CONFLICT)
     expect(document.body.textContent).not.toContain(PASSKEY_BUSY)
     expect(document.body.textContent).not.toMatch(/Another key is waiting/)
   })

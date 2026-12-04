@@ -2,8 +2,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
-import { deferred } from './door/testkit'
-import { jsonReply, problem, stubBrowser, stubCredentials } from './door/testkit'
+import { deferred, jsonReply, problem, stubBrowser, stubCredentials } from './door/testkit'
 import { CODES, FakeEventSource, alertText, button, choose, dialog, input, shell, type } from './App.secondsteps.kit'
 
 beforeEach(() => {
