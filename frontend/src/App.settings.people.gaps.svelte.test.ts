@@ -41,10 +41,7 @@ describe('let in: the create reply names the person', () => {
 describe('let in: the account is made but the code is not issued', () => {
   // A fresh reply per case: a Response's body can be read only once.
   const routes = { 'POST /api/auth/users': () => created('marit') }
-  const cases: [string, unknown[][] | (() => Response)][] = [
-    ['the list read fails', [THREE] as never],
-    ['the list does not have them', [THREE, THREE]],
-  ]
+  const cases: string[] = ['the list read fails', 'the list does not have them']
   it.each(cases)('%s: a reset sentence in role="alert", not the second-step one, password cleared, no second create', async (name) => {
     let reads = 0
     const lists = name === 'the list read fails' ? () => (reads++ === 0 ? jsonReply(THREE) : problem('server-error', 500, 'boom')) : () => jsonReply(THREE)

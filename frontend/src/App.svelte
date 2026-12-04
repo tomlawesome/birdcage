@@ -748,6 +748,9 @@
         <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} />
       {:else if session?.role !== undefined && !isAdmin}
         <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
+      {:else}
+        <!-- An incomplete session (an admin with no name yet, or no role): the waiting line the app draws elsewhere. -->
+        <div class="state-line">listening for the cage&hellip;</div>
       {/if}
     {:else if route.name === 'visitors'}
       <!-- #257: the visitors page. Until the first read lands (or while it

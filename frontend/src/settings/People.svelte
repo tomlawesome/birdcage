@@ -69,22 +69,22 @@
     return d ? reasonSentence(d) : SECOND_FAILED
   }
 
-  /** Reads the list; the latest read wins, so an older answer never overwrites a newer one. True when read. */
-  async function load(report = true): Promise<boolean> {
+  /** Reads the list; the latest read wins, so an older answer never overwrites a newer one. The rows this read returned, or null. */
+  async function load(report = true): Promise<Person[] | null> {
     const mine = ++loadSeq
     try {
       const rows = await sendJSON<Person[] | null>('GET', '/api/auth/users')
-      if (!alive) return false
+      if (!alive) return null
       if (mine === loadSeq) {
         people = rows ?? []
         loadRefusal = ''
       }
-      return true
+      return rows ?? []
     } catch (err) {
-      if (!alive) return false
+      if (!alive) return null
       if (gone(err)) notifySignedOut()
       else if (report && mine === loadSeq) loadRefusal = sentence(err)
-      return false
+      return null
     }
   }
   void load()
@@ -112,6 +112,7 @@
   async function closePanel() {
     const was = panel
     panel = null
+    notice = ''
     reset()
     await tick()
     if (!was) return
@@ -190,10 +191,15 @@
         else body.adminAssertion = proof.assertion
       }
       const created = await sendJSON<{ username?: string } | null>('POST', '/api/auth/users', body)
-      const made_name = created?.username || who
+      const madeName = created?.username || who
       // The create answers no id, and the code is issued by id: read the list again.
-      const read = await load(false)
-      const made = read ? people?.find((p) => p.username === made_name) : undefined
+      // The rows this read answered, not `people`: a newer read may have replaced it. Once more if they are not there.
+      let rows = await load(false)
+      let made = rows?.find((p) => p.username === madeName)
+      if (!made) {
+        rows = await load(false)
+        made = rows?.find((p) => p.username === madeName)
+      }
       if (!made) {
         // Made, but not found: say so and where to go; the form closes so it cannot create twice.
         password = ''
@@ -202,12 +208,12 @@
           panel = null
           reset()
         }
-        notice = `${made_name} was made, but their one-time code could not be issued. Reset their password from their row.`
-        if (!read) void load()
+        notice = `${madeName} was made, but their one-time code could not be issued. Reset their password from their row.`
         return
       }
       try {
-        await issueCode(made.id, made_name)
+        await issueCode(made.id, madeName)
+        notice = ''
       } catch (err) {
         if (gone(err)) throw err
         // They exist but have no code yet: their row opens on `reset password`, saying why.
@@ -265,6 +271,7 @@
       password = ''
       code = ''
       if (!alive) return
+      notice = ''
       if (panel === shown) {
         panel = null
         reset()
@@ -409,9 +416,9 @@
   <Sheet title={`One-time code for ${oneTime.name}`} onclose={done}>
     <div class="codebox">
       <span class="onecode">{oneTime.code}</span>
-      <button type="button" class="ghost" onclick={copy}>{copied ? 'Copied' : 'Copy'}</button>
+      <button type="button" class="ghost" onclick={copy}>Copy</button>
     </div>
-    {#if copyFailed}<p class="note">Not copied. Select the code and copy it by hand.</p>{/if}
+    <p class="note" role="status">{#if copied}Copied.{:else if copyFailed}Not copied. Select the code and copy it by hand.{/if}</p>
     <p class="lead">{oneTime.name} signs in with it. Works once, within 24 hours.</p>
     <p class="note">Not shown again. If it is lost, reset their password.</p>
     <div class="do"><button type="button" class="go" bind:this={doneEl} onclick={done}>Done</button></div>
