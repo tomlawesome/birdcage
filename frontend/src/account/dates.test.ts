@@ -11,6 +11,9 @@ describe('madeOn', () => {
     expect(madeOn('2026-12-04T11:59:00Z', now)).toMatch(/^\d{1,2} Dec$/)
     expect(madeOn('2026-09-09T12:00:00Z', now)).toMatch(/^\d{1,2} Sep$/)
   })
+  it('says the day for a date more than five minutes ahead', () => {
+    expect(madeOn('2027-12-04T12:00:00Z', now)).toMatch(/^\d{1,2} Dec$/)
+  })
   it('says nothing for a bad date', () => {
     expect(madeOn('nope', now)).toBe('')
   })

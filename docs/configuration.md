@@ -520,11 +520,14 @@ reach anything. A restart signs everyone out.
 
 Each person manages their own account from the name at the top right of
 the dashboard: change their password, set up or turn off an authenticator
-app, make new recovery codes, and add or remove passkeys. Passkeys are
-offered only when `BIRDCAGE_PUBLIC_URL` is set to an address browsers can
-make a passkey for (an `https://` address on a domain name, or
-`http://localhost`; see [Admin passkeys](#admin-passkeys)); otherwise the
-menu has no `Passkeys` item.
+app, make new recovery codes, and add or remove passkeys. A new passkey
+can be added only when `BIRDCAGE_PUBLIC_URL` is set to an address browsers
+can make a passkey for (an `https://` address on a domain name, or
+`http://localhost`; see [Admin passkeys](#admin-passkeys)). Otherwise the
+menu has no `Passkeys` item, unless the account already holds passkeys:
+then the item lists them and can remove them, but not add one. An account
+that signs in only through SSO has no local password, so its menu has
+only `Sign out`.
 
 Admins also get `SETTINGS`, the last entry in the dashboard's left rail.
 There they let people in, make or stop admins, reset a password (the

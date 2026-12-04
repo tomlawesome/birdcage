@@ -80,10 +80,12 @@ try {
   // mock-up and the build centre the sheet half a CSS pixel apart (one device
   // pixel), so each is cut at its own rounded box, not at a shared clip.
   const cut = async (page, loc) => {
+    // boundingBox() is relative to the window; the full-page shot starts at the page top, so add the scroll.
     const b = await loc.boundingBox()
+    const [sx, sy] = await page.evaluate(() => [window.scrollX, window.scrollY])
     const shot = PNG.sync.read(await page.screenshot({ fullPage: true }))
-    const x0 = Math.floor(b.x * SCALE)
-    const y0 = Math.floor(b.y * SCALE)
+    const x0 = Math.floor((b.x + sx) * SCALE)
+    const y0 = Math.floor((b.y + sy) * SCALE)
     const out = new PNG({ width: Math.round(b.width * SCALE), height: Math.round(b.height * SCALE) })
     PNG.bitblt(shot, out, x0, y0, out.width, out.height, 0, 0)
     return out

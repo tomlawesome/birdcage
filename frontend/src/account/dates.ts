@@ -22,7 +22,8 @@ export function ago(iso: string, now = Date.now()): string {
 /** "just now" for a moment under a minute old (or a clock a little ahead), else "9 Sep": when a key was created. */
 export function madeOn(iso: string, now = Date.now()): string {
   const t = new Date(iso).getTime()
-  if (!Number.isNaN(t) && now - t < 60000) return 'just now'
+  // A clock up to five minutes ahead still reads "just now"; a date further ahead is shown as it is.
+  if (!Number.isNaN(t) && now - t < 60000 && t - now <= 300000) return 'just now'
   return dayMonth(iso)
 }
 
