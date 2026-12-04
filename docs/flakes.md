@@ -212,3 +212,10 @@ the whole account.
   no RECORD is caught": exit 1 as wanted, and the printed output contains
   `(no RECORD file)`, yet the check reported the text missing. The same
   scripts passed on pipeline 6281; the retry (job 76435) passed.
+
+## TestB23_NoStatementReturnsMoreThanItsLimitAndJudgingIsPaged/sqlite (internal/store) -- a delete passes the 5 s statement deadline
+
+- 2026-12-04 · 63aae02 (frontend-only change: #276 slice 2) · `test:go` on
+  pipeline 6410 (job 77242) · "RunDiskBudget: disk budget step 5: delete:
+  context deadline exceeded". Passed on retry (job 77247) on the same code.
+  First sighting; likely a slow shared runner, not diagnosed.
