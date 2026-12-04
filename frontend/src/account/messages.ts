@@ -3,3 +3,19 @@
 export const CHANGE_FAILED = 'Could not change the password. Try again.'
 export const CURRENT_NOT_RIGHT = 'The current password is not right.'
 export const NO_PASSWORD_HERE = 'This account signs in through your identity provider and has no password here.'
+
+// #276 slice 2 (round 28, scenes 3 to 6): the second-step sheets.
+export const AUTH_OFF_LEAD = 'Sign-in will still ask for a passkey.'
+export const AUTH_OFF_LAST_LEAD =
+  "This removes the second step at sign-in. It is the only one this account has: turning it off signs you out now, and you'll set one up again the next time you sign in."
+export const CODES_NEW_LEAD = 'Your old codes stop working.'
+export const TOTP_LEAD = 'Scan this with your authenticator app, or type the secret in by hand.'
+export const TOTP_NOTE = "When the setup is finished, this account is signed out everywhere else. You'll stay signed in here."
+export const CODES_LEAD =
+  'Ten recovery codes. Each works once, in place of a code or a passkey, if you lose them. Save them somewhere safe now: this is the only time they are shown.'
+export const REMOVE_LAST_LEAD = 'This is your only second step. Removing it signs you out, and you add a new one at your next sign-in.'
+export const NO_PASSKEYS = 'No passkeys.'
+export const SECOND_FAILED = 'That did not work. Try again.'
+export const PASSKEY_NOT_MADE = 'No passkey was made. Try again.'
+export const PASSKEY_KEEPS_ADMIN_IN = 'This is the only passkey that can sign an admin in. Add another first.'
+export const PASSKEYS_NOT_LOADED = 'Could not load the passkeys. Try again.'

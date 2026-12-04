@@ -16,6 +16,8 @@ export interface SessionState {
   mustEnrolSecondFactor: boolean
   mustEnrolPasskey: boolean
   hasTOTP: boolean
+  /** Present while authenticated (gauntlet v0.4.8): true when the password was typed in the last five minutes, so a first-factor step need not ask again. */
+  passwordFresh?: boolean
   /** Present only while authenticated. */
   username?: string
   role?: string

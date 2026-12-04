@@ -25,7 +25,10 @@
   // session can be resumed, the full sign-in otherwise.
   import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
   import { onMount, tick } from 'svelte'
+  import AuthApp from './account/AuthApp.svelte'
   import ChangePassword from './account/ChangePassword.svelte'
+  import Passkeys from './account/Passkeys.svelte'
+  import RecoveryCodes from './account/RecoveryCodes.svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
   import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, Visitor } from './lib/types'
@@ -116,7 +119,7 @@
       // The about sheet is drawn above the door, and the shell can stay
       // behind it: left open it would cover the door's form.
       aboutOpen = false
-      passwordOpen = false
+      sheet = null
       // At once: no reply that left before the door came back is applied.
       epoch++
       // The door coming back is not the door leaving: the new instance
@@ -198,15 +201,17 @@
   }
 
   // The name chip's menu (owner 28a, docs/design/sign-in-screens.md,
-  // "Sign-out", #276): Change password (only with a local password), a
-  // separator, Sign out. A failed request keeps the menu open with its
+  // "Sign-out", #276): the account's own sheets (only with a local
+  // password: Change password, Authenticator app, Passkeys where the server
+  // offers them, New recovery codes), a separator, Sign out. A failed request keeps the menu open with its
   // alert; a click while one is in flight sends nothing.
   let menuOpen = $state(false)
   let signingOut = $state(false)
   let signOutFailed = $state(false)
   let chipEl: HTMLButtonElement | undefined = $state()
   let menuBox: HTMLElement | undefined = $state()
-  let passwordOpen = $state(false)
+  type Sheets = 'password' | 'totp' | 'passkeys' | 'codes'
+  let sheet = $state<Sheets | null>(null)
 
   async function openMenu() {
     menuOpen = true
@@ -234,14 +239,27 @@
     e.preventDefault()
     items[to]?.focus()
   }
-  function openPassword() {
+  function openSheet(which: Sheets) {
     menuOpen = false
     signOutFailed = false
-    passwordOpen = true
+    sheet = which
   }
-  function closePassword() {
-    passwordOpen = false
+  function closeSheet() {
+    sheet = null
     chipEl?.focus()
+  }
+  // Second steps changed (or the password was just used): the session says
+  // what the menu shows. A session that now owes a step goes to the door.
+  async function sessionChanged() {
+    try {
+      arrive(await readSession())
+    } catch {
+      // The next read says; the menu keeps what it had.
+    }
+  }
+  function sheetSignedOut() {
+    phase = 'checking'
+    void check()
   }
   const toggleMenu = () => (menuOpen ? closeMenu() : void openMenu())
 
@@ -674,7 +692,12 @@
         >
         {#if menuOpen}
           <div class="menu" role="menu" tabindex="-1" aria-label="account" onkeydown={menuKey}>
-            {#if session.hasLocalPassword}<button type="button" role="menuitem" onclick={openPassword}>Change password</button>
+            {#if session.hasLocalPassword}<button type="button" role="menuitem" onclick={() => openSheet('password')}>Change password</button>
+              <button type="button" role="menuitem" onclick={() => openSheet('totp')}>Authenticator app <span class="st">{session.hasTOTP ? 'on' : 'off'}</span></button>
+              {#if session.passkeys?.status === 'ready'}<button type="button" role="menuitem" onclick={() => openSheet('passkeys')}
+                  >Passkeys <span class="st">{session.passkeys.count ? session.passkeys.count : 'none'}</span></button
+                >{/if}
+              <button type="button" role="menuitem" onclick={() => openSheet('codes')}>New recovery codes…</button>
               <hr />{/if}
             <button type="button" role="menuitem" onclick={signOut}>Sign out</button>
             {#if signOutFailed}<p class="menu-error" role="alert">Could not sign out. Try again.</p>{/if}
@@ -818,13 +841,27 @@
     </div>
   {/if}
 
-  {#if passwordOpen}
-    <ChangePassword
-      onclose={closePassword}
-      onsignedout={() => {
-        phase = 'checking'
-        void check()
-      }}
+  {#if sheet === 'password'}
+    <ChangePassword onclose={closeSheet} onsignedout={sheetSignedOut} />
+  {:else if sheet === 'totp'}
+    <AuthApp
+      on={session?.hasTOTP === true}
+      fresh={session?.passwordFresh === true}
+      passkeys={session?.passkeys?.count ?? 0}
+      onclose={closeSheet}
+      onchanged={sessionChanged}
+      onsignedout={sheetSignedOut}
+    />
+  {:else if sheet === 'codes'}
+    <RecoveryCodes onclose={closeSheet} />
+  {:else if sheet === 'passkeys'}
+    <Passkeys
+      hasTOTP={session?.hasTOTP === true}
+      fresh={session?.passwordFresh === true}
+      onclose={closeSheet}
+      onchanged={sessionChanged}
+      onsignedout={sheetSignedOut}
+      oncodes={() => (sheet = 'codes')}
     />
   {/if}
 </div>
@@ -981,6 +1018,11 @@
     color: var(--ink);
     background: var(--hair-2);
     outline: none;
+  }
+  .status .menu .st {
+    margin-left: 14px;
+    color: var(--ink-3);
+    font-size: 0.92em;
   }
   .status .menu hr {
     border: 0;
