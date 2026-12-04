@@ -1,18 +1,17 @@
 #!/usr/bin/env node
-// #276 (ADR-0021): the pixel gate for the account sheets -- the built
-// change-password sheet against the round-25 mock-up
-// (docs/design/concepts/round-25/direction-ax-menu-and-sheets.html, scene
-// #ax-password: the sheet after a refused try). Like door-compare.mjs, both
-// sides are rendered here in the same browser, 1600x1000 @2x, reduced
-// motion, so no reference file is kept: the mock-up itself is the
-// reference. The build is a real Vite dev server in fixture mode
-// (?scene=ax-password, avery (admin) signed in); the sheet is opened by
-// the menu and refused by the server's own blocked-password answer, which
-// is intercepted here. Scene #ax-menu joins when the menu has all its items.
+// #276 (ADR-0021): the pixel gate for the account sheets. The built Passkeys
+// sheet (empty) and authenticator set-up sheet are compared with round 28's
+// mock-up (docs/design/concepts/round-28/index.html, scenes #passkey-none and
+// #auth-start); round 28 draws no change-password scene, so that sheet is
+// checked for place only: its top on the fixed line 208 px down (P4), plus
+// the 390x700 phone checks. Like door-compare.mjs, both sides are rendered
+// here in the same browser, 1600x1000 @2x, reduced motion, so no reference
+// file is kept: the mock-up itself is the reference. The build is a real Vite
+// dev server in fixture mode (?scene=ax-password, avery (admin) signed in);
+// each sheet is opened by the menu.
 //
-// Only the sheet is compared (its box): the dashboard
-// behind it is the mock-up's own drawing, which the built page is not
-// meant to equal, and the dim covers it.
+// Only the sheet is compared (its box): the dashboard behind it is the
+// mock-up's own drawing, which the built page is not meant to equal.
 //
 // Exits non-zero above 0.1% differing pixels, or on a page error.
 import { createServer } from 'vite'
@@ -25,14 +24,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
-const mock = pathToFileURL(join(root, '..', 'docs', 'design', 'concepts', 'round-25', 'direction-ax-menu-and-sheets.html')).href
+const mock = pathToFileURL(join(root, '..', 'docs', 'design', 'concepts', 'round-28', 'index.html')).href
 const outDir = join(root, '.account-compare')
 mkdirSync(outDir, { recursive: true })
 
 const VIEWPORT = { width: 1600, height: 1000 }
 const SCALE = 2
 const THRESHOLD_PCT = 0.1
-const BLOCKED = 'that password is on a list of common or breached passwords -- choose a different one'
 
 const server = await createServer({ root, server: { port: 0 } })
 await server.listen()
@@ -46,7 +44,7 @@ const newPage = async (viewport = VIEWPORT) => {
   return page
 }
 
-let pct = 100
+const pcts = {}
 const failures = []
 const check = (name, ok, detail) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${detail}`)
@@ -65,58 +63,71 @@ try {
     PNG.bitblt(shot, out, x0, y0, out.width, out.height, 0, 0)
     return out
   }
-  const drawn = await newPage()
-  await drawn.goto(`${mock}#ax-password`, { waitUntil: 'load' })
-  // The anchor scrolls the scene to a fractional offset; put its top on a whole
-  // pixel, as the build's window is, so both centre the sheet on the same pixel.
-  await drawn.evaluate(() => {
-    const y = document.querySelector('#ax-password').getBoundingClientRect().top
-    window.scrollBy(0, y - Math.round(y))
-  })
-  const reference = await cut(drawn, drawn.locator('#ax-password .sheet'))
-  // The scene is the window the sheet is centred in. The mock-up's sheet sits
-  // half a CSS pixel above the middle of its 1000 px scene, so the build's
-  // window is one pixel shorter: the same centre, to the device pixel.
-  const scene = await drawn.locator('#ax-password').boundingBox()
-  const built = await newPage()
-  await built.setViewportSize({ width: VIEWPORT.width, height: Math.round(scene.height) - 1 })
-  await built.route('**/api/auth/password', (route) =>
-    route.fulfill({
-      status: 400,
-      contentType: 'application/problem+json',
-      body: JSON.stringify({ type: 'https://example.invalid/problems#invalid-request', title: 'Bad request', status: 400, detail: BLOCKED }),
-    }),
-  )
-  await built.goto(`${baseUrl}/?scene=ax-password`, { waitUntil: 'networkidle' })
-  await built.getByRole('button', { name: 'avery (admin)' }).click()
-  await built.getByRole('menuitem', { name: 'Change password' }).click()
-  const sheet = built.getByRole('dialog', { name: 'Change your password' })
-  await sheet.getByLabel('Current password').fill('x'.repeat(12))
-  await sheet.getByLabel('New password', { exact: true }).fill('x'.repeat(9))
-  await sheet.getByLabel('New password again').fill('x'.repeat(9))
-  await sheet.getByRole('button', { name: 'Change password' }).click()
-  await sheet.getByRole('alert').waitFor()
-  await built.waitForTimeout(250)
-  const actual = await cut(built, sheet)
-
-  if (actual.width !== reference.width || actual.height !== reference.height) {
-    throw new Error(`ax-password: size mismatch -- built ${actual.width}x${actual.height}, mock-up ${reference.width}x${reference.height}`)
+  // Mock-up scenes: the shell lays the scene out at scale 1 when its window is
+  // wide enough for the 1600 px stage plus the side note.
+  const drawn = await newPage({ width: 2000, height: 1100 })
+  const compare = async (name, sceneId, fixture, openBuilt, builtSheet) => {
+    await drawn.goto(`${mock}#${sceneId}`, { waitUntil: 'load' })
+    // The shell's header leaves the scene at a fractional offset; shift the page so its top
+    // is on a whole pixel, as the build's window is, so text sits on the same
+    // device pixels on both sides.
+    await drawn.evaluate((id) => {
+      window.scrollTo(0, 0)
+      document.body.style.marginTop = '0px'
+      const y = document.querySelector(`#${id} .sheet`).getBoundingClientRect().top
+      document.body.style.marginTop = `${Math.round(y) - y}px`
+    }, sceneId)
+    await drawn.waitForTimeout(100)
+    const reference = await cut(drawn, drawn.locator(`#${sceneId} .sheet`))
+    const built = await newPage()
+    await built.route('**/api/auth/passkeys', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }))
+    await built.goto(`${baseUrl}/?scene=${fixture}`, { waitUntil: 'networkidle' })
+    await built.getByRole('button', { name: 'avery (admin)' }).click()
+    await openBuilt(built)
+    const sheet = builtSheet(built)
+    await sheet.waitFor()
+    await built.waitForTimeout(250)
+    const actual = await cut(built, sheet)
+    if (actual.width !== reference.width || actual.height !== reference.height) {
+      throw new Error(`${name}: size mismatch -- built ${actual.width}x${actual.height}, mock-up ${reference.width}x${reference.height}`)
+    }
+    const { width, height } = actual
+    const diff = new PNG({ width, height })
+    const diffPixels = pixelmatch(actual.data, reference.data, diff.data, width, height, { threshold: 0.1 })
+    const p = (diffPixels / (width * height)) * 100
+    writeFileSync(join(outDir, `${name}-built.png`), PNG.sync.write(actual))
+    writeFileSync(join(outDir, `${name}-mockup.png`), PNG.sync.write(reference))
+    writeFileSync(join(outDir, `${name}-diff.png`), PNG.sync.write(diff))
+    console.log(`${name}: ${p.toFixed(3)}% differing pixels (${diffPixels} / ${width * height})`)
+    pcts[name] = p
+    return built
   }
-  const { width, height } = actual
-  const diff = new PNG({ width, height })
-  const diffPixels = pixelmatch(actual.data, reference.data, diff.data, width, height, { threshold: 0.1 })
-  pct = (diffPixels / (width * height)) * 100
-  writeFileSync(join(outDir, 'ax-password-built.png'), PNG.sync.write(actual))
-  writeFileSync(join(outDir, 'ax-password-mockup.png'), PNG.sync.write(reference))
-  writeFileSync(join(outDir, 'ax-password-diff.png'), PNG.sync.write(diff))
-  console.log(`ax-password: ${pct.toFixed(3)}% differing pixels (${diffPixels} / ${width * height})`)
+  await compare(
+    'passkey-none',
+    'passkey-none',
+    'ax-password',
+    (pg) => pg.getByRole('menuitem', { name: /^Passkeys/ }).click(),
+    (pg) => pg.getByRole('dialog', { name: 'Passkeys' }),
+  )
+  await compare(
+    'auth-start',
+    'auth-start',
+    'ax-totp-off',
+    (pg) => pg.getByRole('menuitem', { name: /^Authenticator app/ }).click(),
+    (pg) => pg.getByRole('dialog', { name: 'Set up authenticator app' }),
+  )
 
-  // #276 S7, P4: place. At the wide window the sheet is centred in it.
-  const win = built.viewportSize()
-  const wb = await sheet.boundingBox()
-  const dx = wb.x + wb.width / 2 - win.width / 2
-  const dy = wb.y + wb.height / 2 - win.height / 2
-  check('ax-password centre at 1600 wide', Math.abs(dx) <= 1 && Math.abs(dy) <= 1, `sheet centre is ${dx.toFixed(2)} px across and ${dy.toFixed(2)} px down from the window centre (allowed 1 px)`)
+  // Place (round 28, "The sheet"): the change-password sheet hangs from a fixed
+  // line, 208 px down, wherever the window's middle is.
+  const wide = await newPage()
+  await wide.goto(`${baseUrl}/?scene=ax-password`, { waitUntil: 'networkidle' })
+  await wide.getByRole('button', { name: 'avery (admin)' }).click()
+  await wide.getByRole('menuitem', { name: 'Change password' }).click()
+  const wsheet = wide.getByRole('dialog', { name: 'Change your password' })
+  await wsheet.waitFor()
+  await wide.waitForTimeout(250)
+  const top = (await wsheet.boundingBox()).y
+  check('ax-password top on the fixed line at 1600x1000', Math.abs(top - 208) <= 1, `sheet top is ${top.toFixed(2)} px down (want 208, allowed 1 px)`)
 
   // On a phone-sized window the sheet fits, with a margin; what does not fit
   // scrolls inside the sheet.
@@ -170,7 +181,8 @@ if (failures.length > 0) {
   console.error(`\nPlace checks failed: ${failures.join(' | ')}`)
   process.exit(1)
 }
-if (pct > THRESHOLD_PCT) {
-  console.error(`\nAbove the ${THRESHOLD_PCT}% threshold: ax-password`)
+const over = Object.entries(pcts).filter(([, v]) => v > THRESHOLD_PCT).map(([k]) => k)
+if (over.length > 0) {
+  console.error(`\nAbove the ${THRESHOLD_PCT}% threshold: ${over.join(', ')}`)
   process.exit(1)
 }
