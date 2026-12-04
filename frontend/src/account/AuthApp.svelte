@@ -6,10 +6,10 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { sendJSON } from '../lib/api'
   import { drawQR } from '../door/qr'
-  import { ENTER_APP_CODE, ENTER_PASSWORD, INCORRECT_CODE, INCORRECT_PASSWORD, kindOf, PASSKEY_BUSY, SETUP_TIMED_OUT, statusOf, TOO_MANY } from '../door/messages'
+  import { ENTER_APP_CODE, ENTER_PASSWORD, INCORRECT_CODE, INCORRECT_PASSWORD, kindOf, SETUP_TIMED_OUT, statusOf, TOO_MANY } from '../door/messages'
   import Codes from './Codes.svelte'
   import Field from './Field.svelte'
-  import { AUTH_OFF_LAST_LEAD, AUTH_OFF_LEAD, SECOND_FAILED, TOTP_LEAD, TOTP_NOTE } from './messages'
+  import { AUTH_OFF_LAST_LEAD, AUTH_OFF_LEAD, CONFLICT, SECOND_FAILED, STARTING, TOTP_LEAD, TOTP_NOTE } from './messages'
   import Sheet from './Sheet.svelte'
 
   let {
@@ -47,6 +47,7 @@
   let passwordEl: HTMLInputElement | undefined = $state()
   let codeEl: HTMLInputElement | undefined = $state()
   let qrEl: HTMLCanvasElement | undefined = $state()
+  let submitEl: HTMLButtonElement | undefined = $state()
   let open = true
   onDestroy(() => (open = false))
 
@@ -67,7 +68,9 @@
 
   function refuseWith(text: string, at?: HTMLInputElement) {
     refusal = text
-    at?.focus({ preventScroll: true })
+    // With no field to go back to, focus stays on the button that was pressed.
+    if (at) at.focus({ preventScroll: true })
+    else void tick().then(() => submitEl?.focus({ preventScroll: true }))
   }
 
   /** The password step's refusals; true when handled. */
@@ -83,6 +86,7 @@
     if (!open) return
     enrolment = { uri: r.uri, secret: r.secret }
     held = pw ?? ''
+    password = ''
     code = ''
     refusal = ''
     await show('qr')
@@ -100,7 +104,7 @@
       if (statusOf(err) === 401 && kindOf(err) === 'password-required') await show('password')
       else {
         await show('password')
-        refusal = statusOf(err) === 409 ? PASSKEY_BUSY : statusOf(err) === 429 ? TOO_MANY : SECOND_FAILED
+        refusal = statusOf(err) === 409 ? CONFLICT : statusOf(err) === 429 ? TOO_MANY : SECOND_FAILED
       }
     }
   })
@@ -115,7 +119,7 @@
       await enrol(password)
     } catch (err) {
       if (!open) return
-      if (!passwordRefusal(err)) refuseWith(statusOf(err) === 409 ? PASSKEY_BUSY : SECOND_FAILED)
+      if (!passwordRefusal(err)) refuseWith(statusOf(err) === 409 ? CONFLICT : SECOND_FAILED)
     } finally {
       busy = false
     }
@@ -130,6 +134,7 @@
     try {
       const r = await sendJSON<{ recoveryCodes?: string[] | null; pendingConfirmation?: boolean }>('POST', '/api/auth/totp/confirm', { code: code.trim() })
       if (!open) return
+      held = ''
       if (Array.isArray(r?.recoveryCodes) && r.recoveryCodes.length) {
         codes = r.recoveryCodes
         pending = r.pendingConfirmation === true
@@ -149,10 +154,14 @@
         try {
           await enrol(held || undefined)
           refusal = SETUP_TIMED_OUT
-        } catch {
-          if (open) refuseWith(SECOND_FAILED)
+        } catch (again) {
+          if (!open) return
+          // The five minutes ran out too: the password is asked, as at the start.
+          if (statusOf(again) === 401 && kindOf(again) === 'password-required') await show('password')
+          else refuseWith(SECOND_FAILED)
         }
       } else if (statusOf(err) === 429) refuseWith(TOO_MANY, codeEl)
+      else if (statusOf(err) === 409) refuseWith(CONFLICT, codeEl)
       else refuseWith(SECOND_FAILED, codeEl)
     } finally {
       busy = false
@@ -167,6 +176,7 @@
     refusal = ''
     try {
       const r = await sendJSON<{ signedOut?: boolean }>('DELETE', '/api/auth/totp', { password })
+      password = ''
       if (!open) return
       if (r?.signedOut) return onsignedout()
       onchanged()
@@ -194,20 +204,23 @@
 </script>
 
 <Sheet {title} {onclose} closable={stage !== 'codes'}>
-  {#if stage === 'password'}
+  {#if stage === 'wait'}
+    <p class="lead" role="status">{STARTING}</p>
+  {:else if stage === 'password'}
     <form novalidate aria-busy={busy} onsubmit={submitPassword}>
       <Field label="Password" type="password" autocomplete="current-password" bind:el={passwordEl} bind:value={password} oninput={() => (refusal = '')} />
       {#if refusal}<p class="refuse" role="alert">{refusal}</p>{/if}
       <div class="do">
         <button type="button" class="lk" onclick={onclose}>cancel</button>
-        <button type="submit" class="go" disabled={busy}>Continue</button>
+        <button type="submit" class="go" bind:this={submitEl} disabled={busy}>Continue</button>
       </div>
     </form>
   {:else if stage === 'qr'}
     <form novalidate aria-busy={busy} onsubmit={confirm}>
       <p class="lead">{TOTP_LEAD}</p>
       <div class="qrw">
-        <canvas bind:this={qrEl} width="232" height="232" aria-label="QR code"></canvas>
+        <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
+        <canvas bind:this={qrEl} width="232" height="232" role="img" aria-label="QR code"></canvas>
         <div><span class="cap">Secret</span><span class="secret">{secretGroups}</span></div>
       </div>
       <Field label="Code from the app" mono autocomplete="one-time-code" inputmode="numeric" maxlength={6} bind:el={codeEl} bind:value={code} oninput={() => (refusal = '')} />
@@ -215,7 +228,7 @@
       <p class="note">{TOTP_NOTE}</p>
       <div class="do">
         <button type="button" class="lk" onclick={onclose}>cancel</button>
-        <button type="submit" class="go" disabled={busy}>Confirm</button>
+        <button type="submit" class="go" bind:this={submitEl} disabled={busy}>Confirm</button>
       </div>
     </form>
   {:else if stage === 'codes'}
@@ -227,7 +240,7 @@
       {#if refusal}<p class="refuse" role="alert">{refusal}</p>{/if}
       <div class="do">
         <button type="button" class="lk" onclick={onclose}>cancel</button>
-        <button type="submit" class="go" disabled={busy}>Turn off</button>
+        <button type="submit" class="go" bind:this={submitEl} disabled={busy}>Turn off</button>
       </div>
     </form>
   {/if}

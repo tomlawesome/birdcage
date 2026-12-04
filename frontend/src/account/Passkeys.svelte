@@ -6,10 +6,12 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { getJSON, sendJSON } from '../lib/api'
   import { CeremonyError, createCredential } from '../lib/webauthn'
-  import { ENTER_PASSWORD, INCORRECT_PASSWORD, kindOf, PASSKEY_BUSY, PASSKEY_REFUSED, statusOf, TOO_MANY } from '../door/messages'
+  import { detailOf, ENTER_PASSWORD, INCORRECT_PASSWORD, kindOf, PASSKEY_REFUSED, statusOf, TOO_MANY } from '../door/messages'
   import { ago, dayMonth } from './dates'
   import Field from './Field.svelte'
-  import { NO_PASSKEYS, PASSKEY_KEEPS_ADMIN_IN, PASSKEY_NOT_MADE, PASSKEYS_NOT_LOADED, REMOVE_LAST_LEAD, SECOND_FAILED } from './messages'
+  import Codes from './Codes.svelte'
+  import { reasonSentence } from './reason'
+  import { CONFLICT, NO_PASSKEYS, PASSKEY_KEEPS_ADMIN_IN, PASSKEY_NOT_MADE, PASSKEYS_NOT_LOADED, REMOVE_LAST_LEAD, SECOND_FAILED } from './messages'
   import Sheet from './Sheet.svelte'
 
   interface Passkey {
@@ -42,7 +44,11 @@
     oncodes: () => void
   } = $props()
 
+  // The ten codes of an account's first second step, on hold until saved.
+  let codes = $state<string[]>([])
+  let submitEl: HTMLButtonElement | undefined = $state()
   let list = $state<Passkey[] | null>(null)
+  let pending = $state(false)
   let loadFailed = $state(false)
   // What is open under the list: nothing, the add form, or one passkey's remove form.
   let panel = $state<{ kind: 'add' } | { kind: 'remove'; id: string } | null>(null)
@@ -87,7 +93,9 @@
 
   function refuse(text: string, at?: HTMLInputElement) {
     refusal = text
-    at?.focus({ preventScroll: true })
+    if (at) at.focus({ preventScroll: true })
+    // With no field to go back to, focus stays on the button that was pressed.
+    else void tick().then(() => submitEl?.focus({ preventScroll: true }))
   }
   /** The password's refusals, shared by both forms; true when handled. */
   function passwordRefusal(err: unknown): boolean {
@@ -107,10 +115,21 @@
     try {
       const options = await sendJSON('POST', '/api/auth/passkeys/register/begin', askPassword ? { password } : undefined)
       const credential = await createCredential(options)
+      // The sheet closed while the browser's prompt was up: nothing is sent.
+      if (!open) return
       finishing = true
-      await sendJSON('POST', '/api/auth/passkeys/register/finish', { credential, name: name.trim() })
+      const r = await sendJSON<{ recoveryCodes?: string[] | null; pendingConfirmation?: boolean }>('POST', '/api/auth/passkeys/register/finish', {
+        credential,
+        name: name.trim(),
+      })
+      password = ''
       if (!open) return
       closePanel()
+      if (Array.isArray(r?.recoveryCodes) && r.recoveryCodes.length) {
+        codes = r.recoveryCodes
+        pending = r.pendingConfirmation === true
+        return
+      }
       await load()
       onchanged()
     } catch (err) {
@@ -123,8 +142,13 @@
         passwordEl?.focus({ preventScroll: true })
       } else if (passwordRefusal(err)) {
         // handled
-      } else if (statusOf(err) === 409) refuse(PASSKEY_BUSY)
-      else if (finishing && statusOf(err) === 400) refuse(PASSKEY_REFUSED, nameEl)
+      } else if (statusOf(err) === 409) refuse(CONFLICT)
+      else if (finishing && statusOf(err) === 400) {
+        // A name the server will not keep says so; any other 400 is the browser's credential.
+        const why = detailOf(err)
+        if (/name/i.test(why)) refuse(reasonSentence(why), nameEl)
+        else refuse(PASSKEY_REFUSED, nameEl)
+      }
       else refuse(SECOND_FAILED)
     } finally {
       busy = false
@@ -139,6 +163,7 @@
     refusal = ''
     try {
       const r = await sendJSON<{ signedOut?: boolean }>('DELETE', `/api/auth/passkeys/${encodeURIComponent(id)}`, { password })
+      password = ''
       if (!open) return
       if (r?.signedOut) return onsignedout()
       closePanel()
@@ -166,7 +191,23 @@
   </div>
 {/snippet}
 
-<Sheet title="Passkeys" {onclose}>
+<Sheet title={codes.length ? 'Recovery codes' : 'Passkeys'} {onclose} closable={codes.length === 0}>
+  {#if codes.length}
+    <Codes
+      {codes}
+      {pending}
+      onsaved={() => {
+        codes = []
+        void load()
+        onchanged()
+      }}
+      onexpired={() => {
+        codes = []
+        void load()
+        onchanged()
+      }}
+    />
+  {:else}
   <div class="pkl">
     {#if list === null}
       {#if loadFailed}
@@ -183,7 +224,7 @@
               {#if refusal}<p class="refuse" role="alert">{refusal}</p>{/if}
               <div class="do">
                 <button type="button" class="lk" onclick={closePanel}>cancel</button>
-                <button type="submit" class="go" disabled={busy}>Remove passkey</button>
+                <button type="submit" class="go" bind:this={submitEl} disabled={busy}>Remove passkey</button>
               </div>
             </form>
           </div>
@@ -204,7 +245,7 @@
         {#if refusal}<p class="refuse" role="alert">{refusal}</p>{/if}
         <div class="do">
           <button type="button" class="lk" onclick={closePanel}>cancel</button>
-          <button type="submit" class="go" disabled={busy}>Add passkey</button>
+          <button type="submit" class="go" bind:this={submitEl} disabled={busy}>Add passkey</button>
         </div>
       </form>
     </div>
@@ -216,4 +257,5 @@
     <span>Authenticator app: <b>{hasTOTP ? 'on' : 'off'}</b></span>
     <button type="button" class="lk" onclick={oncodes}>new recovery codes…</button>
   </div>
+  {/if}
 </Sheet>

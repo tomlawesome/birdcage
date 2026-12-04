@@ -3,7 +3,7 @@
   // saved these`. When the codes are on hold (`pending`, a first second
   // step), saving them is what confirms them with gauntlet. They live in the
   // caller's memory only: never in storage, the address or the log.
-  import { onDestroy } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import { sendJSON } from '../lib/api'
   import { kindOf, statusOf } from '../door/messages'
   import { CODES_LEAD, SECOND_FAILED } from './messages'
@@ -14,6 +14,9 @@
   let copied = $state(false)
   let refusal = $state('')
   let open = true
+  let saveEl: HTMLButtonElement | undefined = $state()
+  // The codes are the whole point of this stage: focus goes to the button that ends it.
+  onMount(() => saveEl?.focus({ preventScroll: true }))
   onDestroy(() => (open = false))
 
   async function copyAll() {
@@ -53,5 +56,5 @@
     <button type="button" class="ghost" onclick={copyAll}>{copied ? 'Copied' : 'Copy all'}</button>
   </div>
   {#if refusal}<p class="refuse" role="alert">{refusal}</p>{/if}
-  <div class="do"><button type="submit" class="go" disabled={busy}>I have saved these</button></div>
+  <div class="do"><button type="submit" class="go" bind:this={saveEl} disabled={busy}>I have saved these</button></div>
 </form>
