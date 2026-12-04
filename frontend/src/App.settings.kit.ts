@@ -42,6 +42,7 @@ export function boot(over: Record<string, unknown> = {}, routes: Record<string, 
   const server = stubServer({
     'GET /api/auth/session': jsonReply(signedIn(over)),
     ...dashboard(),
+    'GET /api/tokens': () => jsonReply({ tokens: [] }),
     ...routes,
   })
   render(App)

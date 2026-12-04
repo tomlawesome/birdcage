@@ -42,7 +42,6 @@ const openRevoke = async (name: string, routes: Record<string, any> = {}, lists:
   await fireEvent.click(btn(r, 'revoke'))
   return { ...ctx, r }
 }
-const pwOf = (k: HTMLElement) => within(k).queryByLabelText('Your password', { selector: 'input' }) as HTMLInputElement | null
 
 describe('the list', () => {
   it('is a region named keys after people, read once from GET /api/tokens when the page opens', async () => {
@@ -108,7 +107,7 @@ describe('make a key: the form', () => {
     expect(Math.abs(Date.parse(body.expiresAt) - (before + 365 * DAY))).toBeLessThan(DAY)
   })
 
-  it('never sends expiresAt as the string "never"', async () => {
+  it('never sends expiresAt as the string "never" when `never` is chosen', async () => {
     const { server, k } = await openForm({ 'POST /api/tokens': () => jsonReply(NEW_KEY, 201) })
     await fireEvent.click(within(k).getByRole('radio', { name: 'never' }))
     await make(k)
@@ -179,14 +178,9 @@ describe('make a key: the sheet', () => {
     expect(server.to('GET', '/api/tokens').length).toBeGreaterThanOrEqual(2)
     expect(document.body.textContent).not.toContain(KEY_VALUE)
     expect(document.body.textContent).not.toContain(ADMIN_PW)
-    const pw = pwOf(k)
-    if (pw) expect(pw.value).toBe('')
-  })
-
-  it('the password field is already cleared while the sheet is up', async () => {
-    const { k } = await made()
-    const pw = pwOf(k)
-    if (pw) expect(pw.value).toBe('')
+    // The form is closed by now; reopening it shows an empty password (proves it was cleared, not merely hidden).
+    await fireEvent.click(btn(k, /^\+ new key/))
+    expect(field(k, 'Your password').value).toBe('')
   })
 })
 
