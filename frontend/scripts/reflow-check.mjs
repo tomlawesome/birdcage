@@ -524,15 +524,15 @@ try {
     }
   }
 
-  // 8: twelve canaries, every rail entry reachable.
+  // 8: twelve canaries, every rail entry reachable (the fixture signs an admin in, so SETTINGS ends the rail, #276).
   for (const vp of [{ width: 1600, height: 1000 }, { width: 1280, height: 800 }]) {
     const ctx = `12 canaries @${vp.width}x${vp.height}`
     const page = await browser.newPage({ viewport: vp })
     await openScene(page, vp, twelveData())
-    await ready(page, '.deck a:nth-child(14)')
+    await ready(page, '.deck a:nth-child(15)')
     const n = await page.locator('.deck a').count()
     await checkRailFirst(ctx, page)
-    if (n !== 14) fail(ctx, `rail has ${n} entries, want 14 (the cage, 12 canaries and VISITORS)`)
+    if (n !== 15) fail(ctx, `rail has ${n} entries, want 15 (the cage, 12 canaries, VISITORS and SETTINGS)`)
     for (let i = 0; i < n; i++) {
       const link = page.locator('.deck a').nth(i)
       await link.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }))

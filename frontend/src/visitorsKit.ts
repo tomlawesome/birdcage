@@ -20,14 +20,14 @@ export interface Mock {
 
 /** Stubs fetch. `visitors` answers /api/visitors (a function sees the URL, so
  * a test can serve pages or ranges); everything else is the night scene. */
-export function stubApi(visitors: VisitorsReply | ((u: URL) => VisitorsReply) = night.visitors as VisitorsReply, trace: unknown = night.trace): Mock {
+export function stubApi(visitors: VisitorsReply | ((u: URL) => VisitorsReply) = night.visitors as VisitorsReply, trace: unknown = night.trace, role = 'admin'): Mock {
   const calls: Mock['calls'] = []
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
       calls.push({ url, method: (init?.method ?? 'GET').toUpperCase() })
       const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })
-      if (url === '/api/auth/session') return reply(signedIn)
+      if (url === '/api/auth/session') return reply({ ...signedIn, role })
       if (url.startsWith('/api/visitors')) return reply(typeof visitors === 'function' ? visitors(new URL(url, 'http://x')) : visitors)
       if (url.startsWith('/api/canaries')) return reply(night.canaries)
       if (url.startsWith('/api/trace')) return reply(trace)

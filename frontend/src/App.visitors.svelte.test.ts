@@ -55,8 +55,8 @@ describe('route and ways in (section 2)', () => {
     expect(screen.getByText(/4 visitors/)).toBeTruthy()
   })
 
-  it('rail: VISITORS after the canaries, on at #/visitors; THE CAGE not on; no Audit or Settings', async () => {
-    stubApi()
+  it('rail for someone who can only look: VISITORS last, on at #/visitors; THE CAGE not on; no Audit or Settings', async () => {
+    stubApi(undefined, undefined, 'viewer')
     await openPage()
     const nav = screen.getByRole('navigation', { name: 'Pages' })
     const links = [...nav.querySelectorAll('a')]
@@ -66,6 +66,18 @@ describe('route and ways in (section 2)', () => {
     expect(v.classList.contains('on')).toBe(true)
     expect(links.find((a) => /^the cage$/i.test(squash(a.textContent)))!.classList.contains('on')).toBe(false)
     expect(nav.textContent).not.toMatch(/audit|settings/i)
+  })
+
+  it('rail for an admin: SETTINGS follows VISITORS, nothing after it, no Audit (#276)', async () => {
+    stubApi()
+    await openPage()
+    const nav = screen.getByRole('navigation', { name: 'Pages' })
+    await waitFor(() => expect([...nav.querySelectorAll('a')].at(-1)?.getAttribute('href')).toBe('#/settings'))
+    const links = [...nav.querySelectorAll('a')]
+    const v = links.findIndex((a) => /^visitors$/i.test(squash(a.textContent)))
+    expect(v).toBe(links.length - 2)
+    expect(/^settings$/i.test(squash(links[v + 1].textContent))).toBe(true)
+    expect(nav.textContent).not.toMatch(/audit/i)
   })
 
   it('both ways in keep the 90 d range', async () => {

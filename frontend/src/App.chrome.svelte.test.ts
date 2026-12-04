@@ -12,11 +12,11 @@ import outOfDate from './dev/fixtures/canary-agent-out-of-date.json'
 const signedIn = { setupRequired: false, ssoAvailable: false, authenticated: true, hasLocalPassword: true, ssoConnected: false, mustChangePassword: false, mustEnrolSecondFactor: false, mustEnrolPasskey: false, hasTOTP: true, username: 'avery', role: 'admin' }
 
 type Fx = typeof quiet
-function stubFetch(fixture: Fx = quiet) {
+function stubFetch(fixture: Fx = quiet, role = 'admin') {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => {
-      if (url === '/api/auth/session') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(signedIn) })
+      if (url === '/api/auth/session') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ...signedIn, role }) })
       const body = url.startsWith('/api/canaries')
         ? fixture.canaries
         : url.startsWith('/api/canary')
@@ -65,12 +65,21 @@ describe('no tab row, one rail (#168 S2)', () => {
     expect(container.querySelector('.tabs')).toBeNull()
   })
 
-  it('the rail lists "the cage" first, then one entry per canary in order', async () => {
-    stubFetch()
+  it('for someone who can only look the rail ends at VISITORS: the cage, one entry per canary, visitors, no settings (#276)', async () => {
+    stubFetch(quiet, 'viewer')
     const { container } = render(App)
     await ready(container)
-    const names = entriesOf(rail(container)).map((e) => e.textContent?.trim())
-    expect(names.map((n) => (n === 'VISITORS' ? 'visitors' : n))).toEqual(['the cage', ...ids(quiet), 'visitors'])
+    const names = entriesOf(rail(container)).map((e) => e.textContent?.trim().toLowerCase())
+    expect(names).toEqual(['the cage', ...ids(quiet), 'visitors'])
+  })
+
+  it('for an admin SETTINGS follows VISITORS at the end of the rail (#276)', async () => {
+    stubFetch(quiet, 'admin')
+    const { container } = render(App)
+    await ready(container)
+    await waitFor(() => expect(entriesOf(rail(container)).at(-1)?.textContent?.trim().toLowerCase()).toBe('settings'))
+    const names = entriesOf(rail(container)).map((e) => e.textContent?.trim().toLowerCase())
+    expect(names).toEqual(['the cage', ...ids(quiet), 'visitors', 'settings'])
   })
 
   it('clicking a canary entry opens that canary page', async () => {
@@ -95,8 +104,8 @@ describe('no tab row, one rail (#168 S2)', () => {
 })
 
 describe('names that are gone (#168 S2)', () => {
-  it('Audit log, Settings and THE TRACE are in no button, link or navigation; Visitors only as the rail entry (#257)', async () => {
-    stubFetch()
+  it('for someone who can only look, Audit log, Settings and THE TRACE are in no button, link or navigation; Visitors only as the rail entry (#257, #276)', async () => {
+    stubFetch(quiet, 'viewer')
     const { container } = render(App)
     await ready(container)
     for (const el of container.querySelectorAll('nav, nav *, button, a')) {
