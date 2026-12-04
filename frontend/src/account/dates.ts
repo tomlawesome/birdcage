@@ -18,3 +18,9 @@ export function ago(iso: string, now = Date.now()): string {
   const days = Math.floor(h / 24)
   return days === 1 ? '1 day ago' : `${days} days ago`
 }
+
+/** "9 Sep 2026": a day with its year, for a date that may be far off. */
+export function dayMonthYear(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '' : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
+}

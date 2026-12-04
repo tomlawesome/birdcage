@@ -7,13 +7,14 @@
   import { onDestroy, tick } from 'svelte'
   import { notifySignedOut, sendJSON } from '../lib/api'
   import { getAssertion } from '../lib/webauthn'
-  import { detailOf, ENTER_APP_CODE, ENTER_PASSWORD, kindOf, statusOf, TOO_MANY } from '../door/messages'
+  import { ENTER_APP_CODE, ENTER_PASSWORD } from '../door/messages'
   import Field from '../account/Field.svelte'
-  import { ADMIN_NOTE, ENTER_NAME, LETIN_NOTE, SECOND_FAILED } from '../account/messages'
+  import { ADMIN_NOTE, ENTER_NAME, LETIN_NOTE } from '../account/messages'
   import { ago } from '../account/dates'
-  import { reasonSentence } from '../account/reason'
-  import Sheet from '../account/Sheet.svelte'
+  import CodeSheet from './CodeSheet.svelte'
+  import { gone, sentence } from './refusal'
   import { newPassword } from './generate'
+  import './kit.css'
 
   interface Person {
     id: string
@@ -40,8 +41,6 @@
   let refusal = $state('')
   // The one-time code just issued: shown once, in its sheet, then gone.
   let oneTime = $state<{ name: string; code: string } | null>(null)
-  let copied = $state(false)
-  let copyFailed = $state(false)
   // A let-in that made the account but could not finish: said above the list, not in a form.
   let notice = $state('')
   let loadSeq = 0
@@ -60,14 +59,6 @@
   // A passkey is the proof only for an admin whose second step is a passkey alone.
   const byPasskey = $derived(!hasTOTP && passkeys > 0)
   const admins = $derived((people ?? []).filter((p) => p.role === 'admin').length)
-
-  const gone = (err: unknown) => statusOf(err) === 401 && kindOf(err) === 'sign-in-required'
-  /** The server's own reason, made a sentence; a refusal with none says it did not work. */
-  function sentence(err: unknown): string {
-    if (statusOf(err) === 429) return TOO_MANY
-    const d = detailOf(err)
-    return d ? reasonSentence(d) : SECOND_FAILED
-  }
 
   /** Reads the list; the latest read wins, so an older answer never overwrites a newer one. The rows this read returned, or null. */
   async function load(report = true): Promise<Person[] | null> {
@@ -167,8 +158,6 @@
     password = ''
     if (!alive) return
     if (!r?.code) throw new Error('no code')
-    copied = false
-    copyFailed = false
     oneTime = { name: r?.username || who, code: r.code }
   }
 
@@ -280,27 +269,11 @@
     })
   }
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(oneTime?.code ?? '')
-      copied = true
-      copyFailed = false
-    } catch {
-      copied = false
-      copyFailed = true
-    }
-  }
   async function done() {
     oneTime = null
-    copied = false
-    copyFailed = false
     await tick()
     rootEl?.querySelector<HTMLElement>('button[data-add]')?.focus({ preventScroll: true })
   }
-  let doneEl: HTMLButtonElement | undefined = $state()
-  $effect(() => {
-    if (doneEl) doneEl.focus({ preventScroll: true })
-  })
 
   const lead = (p: Person, verb: Verb) =>
     verb === 'make admin'
@@ -351,7 +324,7 @@
   {#if withCode && !byPasskey}<Field label="Authenticator code" mono autocomplete="one-time-code" bind:el={codeEl} bind:value={code} oninput={() => (refusal = '')} />{/if}
 {/snippet}
 
-<div class="people" bind:this={rootEl}>
+<div class="people setkit" bind:this={rootEl}>
   {#if loadRefusal}<p class="refuse" role="alert">{loadRefusal}</p>{/if}
   {#if notice}<p class="refuse" role="alert">{notice}</p>{/if}
   {#if people !== null}
@@ -413,306 +386,14 @@
 </div>
 
 {#if oneTime}
-  <Sheet title={`One-time code for ${oneTime.name}`} onclose={done}>
-    <div class="codebox">
-      <span class="onecode">{oneTime.code}</span>
-      <button type="button" class="ghost" onclick={copy}>Copy</button>
-    </div>
-    <p class="note" role="status">{#if copied}Copied.{:else if copyFailed}Not copied. Select the code and copy it by hand.{/if}</p>
+  <CodeSheet title={`One-time code for ${oneTime.name}`} value={oneTime.code} onclose={done}>
     <p class="lead">{oneTime.name} signs in with it. Works once, within 24 hours.</p>
     <p class="note">Not shown again. If it is lost, reset their password.</p>
-    <div class="do"><button type="button" class="go" bind:this={doneEl} onclick={done}>Done</button></div>
-  </Sheet>
+  </CodeSheet>
 {/if}
 
 <style>
   .keys {
     display: contents;
-  }
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-  li {
-    margin: 0;
-  }
-  /* One row shape: the name and what they are, the facts under it, the verbs at the right. */
-  .pr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 24px;
-    align-items: center;
-    padding: 13px 0;
-    border-bottom: 1px solid var(--hair);
-  }
-  .id {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-  .nm {
-    font: 500 13.5px var(--mono);
-    color: var(--ink);
-  }
-  .tg {
-    display: inline-block;
-    font: 10.5px/1.5 var(--mono);
-    color: var(--ink-2);
-    border: 1px solid var(--hair-2);
-    border-radius: 999px;
-    padding: 0 8px;
-    white-space: nowrap;
-  }
-  .id .tg + .tg {
-    margin-left: -6px;
-  }
-  .tg.a {
-    color: var(--ink);
-  }
-  .fx {
-    display: block;
-    margin-top: 4px;
-    font: 11px var(--mono);
-    color: var(--ink-2);
-  }
-  .vb {
-    display: flex;
-    align-items: baseline;
-    justify-content: flex-end;
-  }
-  .said {
-    font: italic 12.5px var(--sans);
-    color: var(--ink-2);
-  }
-  .dt {
-    color: var(--ink-3);
-    margin: 0 9px;
-  }
-  .lk {
-    background: none;
-    border: 0;
-    padding: 0;
-    font: 12.5px var(--sans);
-    color: var(--ink-2);
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-decoration-color: rgba(157, 184, 232, 0.32);
-    text-underline-offset: 4px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .lk:hover {
-    color: var(--ink);
-  }
-  .lk.add {
-    color: var(--accent);
-    text-decoration: none;
-  }
-  .addrow {
-    padding: 14px 0 0;
-  }
-  .go,
-  .ghost {
-    background: rgba(157, 184, 232, 0.08);
-    border: 1px solid rgba(157, 184, 232, 0.55);
-    color: var(--accent);
-    font: 600 13px var(--sans);
-    letter-spacing: 0.01em;
-    border-radius: 999px;
-    padding: 8px 22px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .ghost {
-    background: transparent;
-    border-color: var(--hair-2);
-    padding: 6px 14px;
-    font-size: 12px;
-  }
-  .go:hover,
-  .ghost:hover {
-    border-color: var(--accent);
-  }
-  .go:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
-  .lk:focus-visible,
-  .go:focus-visible,
-  .ghost:focus-visible {
-    outline: 1px solid var(--accent);
-    outline-offset: 3px;
-  }
-
-  /* The open row: the row and its form in one raised panel, the amber mark on its edge. */
-  .open {
-    position: relative;
-    margin: -1px -20px 0;
-    padding: 0 19px;
-    border: 1px solid var(--hair-2);
-    border-radius: 8px;
-    background: var(--raised);
-  }
-  .open::before {
-    content: '';
-    position: absolute;
-    left: -1px;
-    top: 12px;
-    bottom: 12px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--now);
-  }
-  .open.new {
-    margin-top: 14px;
-  }
-  .open > .pr {
-    border-bottom: 0;
-  }
-  /* What will happen at the left; you, and the button, at the right. */
-  .frm2 {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 280px;
-    column-gap: 56px;
-    padding: 6px 0 20px;
-  }
-  .open.new .frm2 {
-    padding-top: 18px;
-  }
-  .lead {
-    margin: 0;
-    font: 600 14px/1.4 var(--sans);
-    color: var(--ink);
-  }
-  .note {
-    margin: 6px 0 0;
-    max-width: 400px;
-    font: 12px/1.55 var(--sans);
-    color: var(--ink-2);
-  }
-  .note + .note {
-    margin-top: 2px;
-  }
-  .fields {
-    display: flex;
-    margin: 16px 0 16px;
-    gap: 36px;
-    align-items: flex-start;
-  }
-  .you {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
-  .frm2.tall .you {
-    padding-top: 36px;
-  }
-  .do {
-    display: flex;
-    gap: 20px;
-    align-items: center;
-    justify-content: flex-end;
-    margin-top: auto;
-    padding-top: 8px;
-  }
-  .refuse {
-    margin: 0;
-    font: 13px/1.5 var(--sans);
-    color: var(--ink);
-  }
-  .frm2 :global(.fld) {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    width: 100%;
-  }
-  .fields :global(.fld) {
-    width: 232px;
-  }
-  .frm2 :global(.fld .lb),
-  .seg .lb {
-    font: 12px var(--sans);
-    color: var(--ink-2);
-    padding: 0;
-  }
-  .frm2 :global(.fld input) {
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid var(--hair-2);
-    border-radius: 0;
-    color: var(--ink);
-    padding: 7px 0 8px;
-    font: 15px var(--sans);
-  }
-  .frm2 :global(.fld input.m) {
-    font: 15px var(--mono);
-  }
-  .frm2 :global(.fld input:focus-visible) {
-    outline: none;
-    border-bottom-color: var(--accent);
-    box-shadow: 0 1px 0 var(--accent);
-  }
-  .frm2 :global(.fld:has(input:focus-visible) .lb) {
-    color: var(--accent);
-  }
-  /* the role choice: a two-part switch */
-  .seg {
-    border: 0;
-    padding: 0;
-    margin: 0;
-    min-width: 0;
-    width: auto;
-  }
-  .seg .opts {
-    display: flex;
-    margin-top: 7px;
-    border: 1px solid var(--hair-2);
-    border-radius: 999px;
-    width: max-content;
-    font: 12px var(--mono);
-    color: var(--ink-2);
-    overflow: hidden;
-  }
-  .seg label {
-    cursor: pointer;
-    padding: 5px 14px;
-  }
-  .seg label.on {
-    color: var(--ink);
-    background: rgba(157, 184, 232, 0.16);
-  }
-  .seg label:focus-within {
-    outline: 1px solid var(--accent);
-    outline-offset: -2px;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  /* the one-time code: a dark well, Copy inside the same edge */
-  .codebox {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14px 14px 14px 18px;
-    border: 1px solid var(--hair-2);
-    border-radius: 8px;
-    background: rgba(6, 8, 14, 0.5);
-  }
-  .onecode {
-    font: 20px var(--mono);
-    letter-spacing: 0.08em;
-    color: var(--ink);
-  }
-  .codebox ~ .lead {
-    margin: 18px 0 0;
   }
 </style>

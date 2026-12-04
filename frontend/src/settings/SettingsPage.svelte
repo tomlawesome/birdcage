@@ -1,8 +1,9 @@
 <script lang="ts">
   // #276 slice 3 (ADR-0021, round 28): the admin-only settings page. Each section is named in the left
-  // margin and sets its rows in one 812 px column. People only for now; the keep-for and keys sections
-  // are later slices.
+  // margin and sets its rows in one 812 px column. People and keys so far; the keep-for section is a
+  // later slice.
   import People from './People.svelte'
+  import Keys from './Keys.svelte'
 
   let { me, hasTOTP, passkeys }: { me: string; hasTOTP: boolean; passkeys: number } = $props()
 </script>
@@ -13,6 +14,10 @@
   <section class="sec" aria-label="people">
     <div class="sec-h"><span class="lbl">people</span></div>
     <div class="sec-b"><People {me} {hasTOTP} {passkeys} /></div>
+  </section>
+  <section class="sec" aria-label="keys">
+    <div class="sec-h"><span class="lbl">keys</span></div>
+    <div class="sec-b"><Keys /></div>
   </section>
 </div>
 
