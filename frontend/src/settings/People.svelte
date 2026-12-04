@@ -712,7 +712,7 @@
     letter-spacing: 0.08em;
     color: var(--ink);
   }
-  .codebox + .lead {
+  .codebox ~ .lead {
     margin: 18px 0 0;
   }
 </style>
