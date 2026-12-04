@@ -39,7 +39,8 @@ describe('let in: the create reply names the person', () => {
 })
 
 describe('let in: the account is made but the code is not issued', () => {
-  const routes = { 'POST /api/auth/users': created('marit') }
+  // A fresh reply per case: a Response's body can be read only once.
+  const routes = { 'POST /api/auth/users': () => created('marit') }
   const cases: [string, unknown[][] | (() => Response)][] = [
     ['the list read fails', [THREE] as never],
     ['the list does not have them', [THREE, THREE]],
