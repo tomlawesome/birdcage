@@ -694,7 +694,7 @@
           <div class="menu" role="menu" tabindex="-1" aria-label="account" onkeydown={menuKey}>
             {#if session.hasLocalPassword}<button type="button" role="menuitem" onclick={() => openSheet('password')}>Change password</button>
               <button type="button" role="menuitem" onclick={() => openSheet('totp')}>Authenticator app <span class="st">{session.hasTOTP ? 'on' : 'off'}</span></button>
-              {#if session.passkeys?.status === 'ready'}<button type="button" role="menuitem" onclick={() => openSheet('passkeys')}
+              {#if session.passkeys && (session.passkeys.status === 'ready' || (session.passkeys.count ?? 0) > 0)}<button type="button" role="menuitem" onclick={() => openSheet('passkeys')}
                   >Passkeys <span class="st">{session.passkeys.count ? session.passkeys.count : 'none'}</span></button
                 >{/if}
               <button type="button" role="menuitem" onclick={() => openSheet('codes')}>New recovery codes…</button>
@@ -857,6 +857,7 @@
   {:else if sheet === 'passkeys'}
     <Passkeys
       hasTOTP={session?.hasTOTP === true}
+      canAdd={session?.passkeys?.status === 'ready'}
       fresh={session?.passwordFresh === true}
       onclose={closeSheet}
       onchanged={sessionChanged}

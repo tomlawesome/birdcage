@@ -21,6 +21,7 @@
 
   let {
     hasTOTP,
+    canAdd,
     fresh,
     onclose,
     onchanged,
@@ -28,6 +29,8 @@
     oncodes,
   }: {
     hasTOTP: boolean
+    /** The server can make passkeys here (status ready); otherwise the sheet only lists and removes. */
+    canAdd: boolean
     /** The password was typed in the last five minutes (session.passwordFresh). */
     fresh: boolean
     onclose: () => void
@@ -205,7 +208,7 @@
         </div>
       </form>
     </div>
-  {:else}
+  {:else if canAdd}
     <div class="addrow"><button type="button" class="lk" disabled={list === null} onclick={() => openPanel({ kind: 'add' })}>+ add passkey</button></div>
   {/if}
 
