@@ -262,7 +262,7 @@ STATES = [
         ('revoke', 'Revoke key', 'the note "Anything using this key loses access. This cannot be undone." and the "revoke key" button.'),
     ]),
 ]
-assert [i for _, g in STATES for i, _, _ in g] == [i for i, _, _ in SCENES26 + SCENES26B]
+assert [i for _, g in STATES for i, _, _ in g] == [i for i, _, _ in SCENES26 + SCENES26B]  # noqa: S101 -- a build-time self-check in a mock-up generator, never shipped
 
 SWITCH_CSS = """
   /* round 26 switcher (owner 124a): furniture around the live scenes, not part of the design */

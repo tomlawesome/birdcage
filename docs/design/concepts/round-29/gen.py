@@ -222,7 +222,7 @@ fromHash();
 """.replace('__DATA__', json.dumps(DATA, ensure_ascii=False, indent=1))
 
 html = page('Birdcage · design round 29 · alert storage, bolder and calmer', scenes).replace(f'<style>{CSS}</style>', f'<style>{CSS29}</style>')
-assert 'round 29: the gauge' in html
+assert 'round 29: the gauge' in html  # noqa: S101 -- a build-time self-check in a mock-up generator, never shipped
 html = html.replace('<body>\n', '<body>\n' + SWITCH, 1).replace('</body>', SCRIPT + '</body>', 1)
 open(os.path.join(HERE, 'index.html'), 'w').write(html)
 print('ok', len(html))

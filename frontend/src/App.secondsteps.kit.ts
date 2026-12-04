@@ -11,7 +11,7 @@ export class FakeEventSource {
   close() {}
 }
 
-export function dashboard() {
+function dashboard() {
   return {
     'GET /api/canaries': jsonReply(quiet.canaries),
     'GET /api/visitors': jsonReply(quiet.visitors),
@@ -26,7 +26,7 @@ export const URI = 'otpauth://totp/birdcage:wren?secret=' + SECRET
 export const CODES = ['q7m2-x9kd', 'b4n8-t2wz', 'z1c5-h6rj', 'a9p3-v7ls', 'm2d6-f8yg', 'k5t1-w3nb', 'x8h4-c2qe', 'f3v9-r5ju', 'c6s7-p1ma', 'd2g8-y4zk']
 
 /** A signed-in viewer called wren. `over` changes the session (hasTOTP, passkeys, passwordFresh ...). */
-export const signedIn = (over: Record<string, unknown> = {}) => session({ authenticated: true, username: 'wren', role: 'viewer', passkeys: { count: 0, status: 'ready' }, ...over })
+const signedIn = (over: Record<string, unknown> = {}) => session({ authenticated: true, username: 'wren', role: 'viewer', passkeys: { count: 0, status: 'ready' }, ...over })
 
 export async function shell(over: Record<string, unknown> = {}, routes: Record<string, any> = {}) {
   const server = stubServer({
