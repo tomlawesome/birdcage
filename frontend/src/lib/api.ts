@@ -170,6 +170,8 @@ type SceneName =
   // #276: the change-password sheet's pixel-gate scene (round 25, AX): the
   // sweep night behind it, avery (admin) signed in as every scene has it.
   | 'ax-password'
+  // The same, with the authenticator app off, for round 28's set-up sheet.
+  | 'ax-totp-off'
   // #49: a burst of 1,500 ssh knocks in a minute, folded to five lines and
   // a count, and an ordinary inside row beside it (round 25).
   | 'repeat-line'
@@ -193,6 +195,7 @@ const SCENES: SceneName[] = [
   'visitors-ninety',
   'visitors-quiet',
   'ax-password',
+  'ax-totp-off',
   'repeat-line',
 ]
 
@@ -218,6 +221,7 @@ async function loadFixture(scene: SceneName): Promise<Fixture> {
     case 'visitors-ninety':
       return (await import('../dev/fixtures/visitors-ninety.json')) as unknown as Fixture
     case 'ax-password':
+    case 'ax-totp-off':
       return (await import('../dev/fixtures/night.json')) as unknown as Fixture
     case 'visitors-quiet':
       return (await import('../dev/fixtures/quiet.json')) as unknown as Fixture
@@ -261,6 +265,11 @@ function fixtureScene(): SceneName | null {
  * which the pixel gates treat as a failure. */
 export function inFixtureMode(): boolean {
   return fixtureScene() !== null
+}
+
+/** True for the fixture scene whose signed-in account has no authenticator app. */
+export function fixtureTotpOff(): boolean {
+  return fixtureScene() === 'ax-totp-off'
 }
 
 /** The range a fixture scene is drawn at, when it is not the default 14 d:
