@@ -10,7 +10,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
-import { deferred, jsonReply, problem, stubBrowser } from './door/testkit'
+import { deferred, jsonReply, problem, session, stubBrowser } from './door/testkit'
 import { ADMIN_PW, BO, CODE, EXPIRES, FakeEventSource, INES, THREE, alertIn, btn, field, lastBtn, row, settings, squash, stubClipboard, type } from './App.settings.kit'
 
 beforeEach(() => {
@@ -203,14 +203,19 @@ describe('refusals from the server say why', () => {
     expect(text).not.toMatch(/TypeError|network/)
   })
 
-  it('401 sign-in-required: the app\'s usual signed-out handling, no sentence', async () => {
-    const out = vi.fn()
-    onSignedOut(out)
-    const { r } = await openVerb('ines', 'reset password', THREE, { ['POST ' + RESET]: problem('sign-in-required', 401, 'sign in first') })
+  it('401 sign-in-required: the app goes back to the sign-in door (the page is gone), no sentence', async () => {
+    let reads = 0
+    const { r } = await openVerb('ines', 'reset password', THREE, {
+      // The app re-asks the session after the 401: the first answer is the admin, every later one is signed out.
+      'GET /api/auth/session': () => jsonReply(reads++ === 0 ? session({ authenticated: true, username: 'avery', role: 'admin', hasTOTP: true }) : session({ authenticated: false })),
+      ['POST ' + RESET]: problem('sign-in-required', 401, 'sign in first'),
+    })
     await type(field(r, 'Your password'), ADMIN_PW)
     await fireEvent.click(lastBtn(r, 'reset password'))
-    await waitFor(() => expect(out).toHaveBeenCalled())
-    expect(within(r).queryByRole('alert')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('main', { name: 'settings' })).toBeNull())
+    expect(screen.queryByRole('region', { name: 'people' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'avery (admin)' })).toBeNull()
+    expect(document.body.textContent).not.toContain(CODE)
   })
 
   it('a new refusal replaces the old one, and editing a field clears it', async () => {
