@@ -42,13 +42,7 @@ const THRESHOLD_PCT = 0.1
 // Measured 2026-12-04 (#276 slice 6). The threshold is not raised for them.
 //  passkey-remove 871 vs 868 px tall, no %: the build has no `rename` link yet (rename is a later slice),
 //    so the rows and the sheet differ in height; the text sits ~2 px lower in the build.
-//  settings-people-rest 0.827%, settings-people-reset 0.545%: the same two things on every row: the verbs
-//    (make admin, reset password, ...) and tags sit a device pixel or two off the mock-up's baseline and
-//    underline, and "the only admin" sits off its place; the section label ("PEOPLE") is a pixel off.
-//  settings-keys-rest 0.337%, settings-keys-revoke 1.292%: the same offsets on the tags and the label,
-//    plus the-laptop's facts read "created <today's date>" where the mock-up says "created just now";
-//    in the armed scene the panel's frame ends one pixel off, which moves the row below it.
-const NON_BLOCKING = ['passkey-remove', 'settings-people-rest', 'settings-people-reset', 'settings-keys-rest', 'settings-keys-revoke']
+const NON_BLOCKING = ['passkey-remove']
 
 const server = await createServer({ root, server: { port: 0 } })
 await server.listen()
@@ -148,6 +142,14 @@ try {
     const box = builtLoc(built)
     await box.waitFor()
     await built.waitForTimeout(250)
+    // The same whole-pixel top for the build's box as for the mock-up's: a section below fractional
+    // line heights (the hero's 31.2 px) would otherwise sit a fraction off and its text rasterise differently.
+    await box.evaluate((el) => {
+      document.body.style.marginTop = '0px'
+      const y = el.getBoundingClientRect().top
+      document.body.style.marginTop = `${Math.round(y) - y}px`
+    })
+    await built.waitForTimeout(100)
     const actual = await cut(built, box)
     const { width, height } = actual
     if (width !== reference.width || height !== reference.height) {

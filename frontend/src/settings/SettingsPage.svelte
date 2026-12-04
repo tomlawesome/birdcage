@@ -45,6 +45,9 @@
     padding-bottom: 30px;
   }
   .sec-h {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
     border-top: 1px solid var(--hair-2);
     padding: 17px 0 0;
   }
