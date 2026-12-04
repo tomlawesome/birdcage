@@ -3,6 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
+import { PASSKEY_BUSY } from './door/messages'
 import { jsonReply, problem, stubBrowser } from './door/testkit'
 import { CODES, FakeEventSource, SECRET, URI, alertText, button, choose, dialog, input, shell, stubClipboard, type } from './App.secondsteps.kit'
 
@@ -250,5 +251,73 @@ describe('recovery codes', () => {
     await fireEvent.click(button(sheet, 'Generate new codes'))
     expect(await alertText(sheet)).toMatch(/password/i)
     expect(document.body.textContent).not.toContain(CODES[0])
+  })
+})
+
+describe('review gaps (#276 slice 2)', () => {
+  it('fresh path: confirm answers step-expired and re-enrol answers password-required: back to the Password stage, no error on the old QR', async () => {
+    const { server, chip } = await shell(
+      { hasTOTP: false, passwordFresh: true },
+      {
+        'POST /api/auth/totp/enrol': [enrol(), problem('password-required', 401, 'enter your password to continue')],
+        'POST /api/auth/totp/confirm': problem('step-expired', 401, 'this authenticator app setup has expired'),
+      },
+    )
+    await choose(chip, 'Authenticator app')
+    const qr = await dialog('Authenticator app')
+    await type(input(qr, 'Code from the app'), '123456')
+    await fireEvent.click(button(qr, 'Confirm'))
+    const pw = await dialog('Set up authenticator app')
+    expect(input(pw, 'Password')).toBeTruthy()
+    expect(server.to('POST', '/api/auth/totp/enrol')).toHaveLength(2)
+    expect(screen.queryByRole('dialog', { name: 'Authenticator app' })).toBeNull()
+  })
+
+  async function toCodesByConfirm() {
+    const ctx = await toQr({}, { 'POST /api/auth/totp/confirm': jsonReply({ enabled: true, recoveryCodes: CODES, pendingConfirmation: true }) })
+    await type(input(ctx.qr, 'Code from the app'), '123456')
+    await fireEvent.click(button(ctx.qr, 'Confirm'))
+    return dialog('Recovery codes')
+  }
+  async function toCodesByRegenerate() {
+    const { chip } = await shell({ hasTOTP: true }, { 'POST /api/auth/recovery-codes': jsonReply({ recoveryCodes: CODES }) })
+    await choose(chip, 'New recovery codes')
+    const sheet = await dialog('New recovery codes')
+    await type(input(sheet, 'Password'), 'pw-fake-1')
+    await fireEvent.click(button(sheet, 'Generate new codes'))
+    return dialog('Recovery codes')
+  }
+  const stages: [string, () => Promise<HTMLElement>][] = [
+    ['authenticator confirm to codes', toCodesByConfirm],
+    ['new recovery codes to codes', toCodesByRegenerate],
+  ]
+  for (const [name, make] of stages) {
+    it(`${name}: focus lands inside the codes stage, not on body`, async () => {
+      const codes = await make()
+      await waitFor(() => expect(codes.contains(document.activeElement)).toBe(true))
+      expect(document.activeElement).not.toBe(document.body)
+    })
+
+    it(`${name}: Escape and a click on the dim do not close the codes stage`, async () => {
+      const codes = await make()
+      await waitFor(() => expect(codes.contains(document.activeElement)).toBe(true))
+      await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+      const dim = document.querySelector('[role="presentation"]')
+      if (dim) await fireEvent.click(dim)
+      await new Promise((r) => setTimeout(r, 50))
+      expect(screen.getByRole('dialog', { name: 'Recovery codes' })).toBeTruthy()
+      expect(document.body.textContent).toContain(CODES[0])
+    })
+  }
+
+  it('a 409 from enrol that is not a held passkey (authenticator app already active) does not say another key is waiting', async () => {
+    const { chip } = await shell({ hasTOTP: false }, { 'POST /api/auth/totp/enrol': problem('conflict', 409, 'an authenticator app is already active') })
+    await choose(chip, 'Authenticator app')
+    const pw = await dialog('Set up authenticator app')
+    await type(input(pw, 'Password'), 'pw-fake-1')
+    await fireEvent.click(button(pw, 'Continue'))
+    await alertText(pw)
+    expect(document.body.textContent).not.toContain(PASSKEY_BUSY)
+    expect(document.body.textContent).not.toMatch(/Another key is waiting/)
   })
 })

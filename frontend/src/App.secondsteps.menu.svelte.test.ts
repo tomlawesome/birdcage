@@ -2,7 +2,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
-import { jsonReply, problem, stubBrowser } from './door/testkit'
+import { jsonReply, stubBrowser } from './door/testkit'
 import { FakeEventSource, SECRET, URI, choose, dialog, shell } from './App.secondsteps.kit'
 
 beforeEach(() => {
@@ -132,6 +132,6 @@ describe('the sheet is one component (#276 slice 2)', () => {
     await choose(chip, 'Change password')
     const sheet = await dialog('Change your password')
     expect(sheet.getAttribute('aria-modal')).toBe('true')
-    expect(problem('x', 400)).toBeTruthy()
+    expect(sheet.textContent).toContain('esc · close')
   })
 })

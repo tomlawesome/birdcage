@@ -113,7 +113,7 @@ describe('the account menu keyboard (#276 M3)', () => {
   })
 
   it('ArrowDown moves to the next item and wraps to the first', async () => {
-    const { chip } = await open0()
+    await open0()
     const all = screen.getAllByRole('menuitem')
     await waitFor(() => expect(document.activeElement).toBe(all[0]))
     for (let i = 1; i < all.length; i++) {
@@ -122,7 +122,6 @@ describe('the account menu keyboard (#276 M3)', () => {
     }
     await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
     expect(document.activeElement).toBe(all[0])
-    expect(chip).toBeTruthy()
   })
 
   it('ArrowUp moves to the previous item and wraps to the last', async () => {

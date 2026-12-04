@@ -2,8 +2,9 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
+import { deferred } from './door/testkit'
 import { jsonReply, problem, stubBrowser, stubCredentials } from './door/testkit'
-import { FakeEventSource, alertText, button, choose, dialog, input, shell, type } from './App.secondsteps.kit'
+import { CODES, FakeEventSource, alertText, button, choose, dialog, input, shell, type } from './App.secondsteps.kit'
 
 beforeEach(() => {
   stubBrowser()
@@ -222,5 +223,45 @@ describe('passkeys the server cannot make here (#276: remove still works)', () =
     await fireEvent.click(chip)
     await screen.findByRole('menu')
     expect(screen.queryByRole('menuitem', { name: /passkeys/i })).toBeNull()
+  })
+})
+
+describe('review gaps (#276 slice 2): passkeys', () => {
+  it('the first second step: finish answers ten codes on hold, they are shown, and I have saved these confirms', async () => {
+    stubCredentials()
+    const { server, sheet } = await open({ hasTOTP: false, passkeys: { count: 0, status: 'ready' }, passwordFresh: true }, {
+      ...list(),
+      'POST /api/auth/passkeys/register/begin': jsonReply(BEGIN),
+      'POST /api/auth/passkeys/register/finish': jsonReply({ passkey: WORK, recoveryCodes: CODES, pendingConfirmation: true }),
+      'POST /api/auth/recovery-codes/confirm': jsonReply({ confirmed: true, factor: 'passkey' }),
+    })
+    await fireEvent.click(await within(sheet).findByRole('button', { name: /^\+ add passkey/ }))
+    await type(input(sheet, 'Name'), 'work laptop')
+    await fireEvent.click(button(sheet, 'Add passkey'))
+    const codes = await dialog('Recovery codes')
+    for (const c of CODES) expect(codes.textContent).toContain(c)
+    await fireEvent.click(button(codes, 'I have saved these'))
+    await waitFor(() => expect(server.to('POST', '/api/auth/recovery-codes/confirm')).toHaveLength(1))
+  })
+
+  it('closing the sheet with Escape while the browser prompt is pending: finish is not sent', async () => {
+    const creds = stubCredentials()
+    const gate = deferred<unknown>()
+    creds.create.mockImplementation((() => gate.promise) as never)
+    const { server, sheet } = await open(two({ passwordFresh: true }), {
+      ...list(LAPTOP),
+      'POST /api/auth/passkeys/register/begin': jsonReply(BEGIN),
+      'POST /api/auth/passkeys/register/finish': jsonReply({ passkey: WORK }),
+    })
+    await fireEvent.click(await within(sheet).findByRole('button', { name: /^\+ add passkey/ }))
+    await type(input(sheet, 'Name'), 'work laptop')
+    await fireEvent.click(button(sheet, 'Add passkey'))
+    await waitFor(() => expect(creds.create).toHaveBeenCalledTimes(1))
+    await fireEvent.keyDown(document.activeElement ?? sheet, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const buf = new Uint8Array([1, 2, 3]).buffer
+    gate.resolve({ id: 'x', rawId: buf, type: 'public-key', response: { clientDataJSON: buf, attestationObject: buf, getTransports: () => [] }, getClientExtensionResults: () => ({}) })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(server.to('POST', '/api/auth/passkeys/register/finish')).toHaveLength(0)
   })
 })
