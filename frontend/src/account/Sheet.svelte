@@ -252,11 +252,12 @@
     border-top: 1px solid var(--hair);
   }
   :global(.sheet .pk) {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto;
     align-items: center;
-    justify-content: space-between;
     gap: 16px;
     padding: 13px 0;
+    border-bottom: 1px solid var(--hair);
   }
   :global(.sheet .pk .nm) {
     display: block;
@@ -322,5 +323,11 @@
     padding: 14px 32px 15px;
     border-top: 1px solid var(--hair);
     background: rgba(6, 8, 14, 0.38);
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+  }
+  :global(.sheet .sfoot b) {
+    color: var(--ink);
+    font-weight: 600;
   }
 </style>
