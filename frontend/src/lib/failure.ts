@@ -20,6 +20,13 @@ const VERSION = /^[\w.+-]{1,40}$/
 const V8_FRAME = /^\s*at (?:(.*?) \()?(.+?):(\d{1,9}):(\d{1,9})\)?\s*$/
 // Firefox / Safari-style frame: "fn@url:line:col".
 const AT_FRAME = /^(.*?)@(.+?):(\d{1,9}):(\d{1,9})\s*$/
+// Built-in code, which names no file: "    at JSON.parse (<anonymous>)",
+// "    at new RegExp (<anonymous>)", "    at Array.map (native)".
+const V8_BUILTIN = /^\s*at (?:[^()]*? \()?(?:<anonymous>|native)\)?\s*$/
+// The same in Firefox / Safari form: "fn@[native code]".
+const AT_NATIVE = /^[^@]*@\[native code\]\s*$/
+/** No pattern runs on a longer line of an error's text (#282 review, rule 2). */
+const MAX_LINE = 300
 
 function field(e: unknown, key: 'name' | 'message' | 'stack'): string {
   if (e === null || (typeof e !== 'object' && typeof e !== 'function')) return ''
@@ -48,20 +55,31 @@ export function kindOf(e: unknown): string {
 }
 
 /** "fn file:line:col" from the first stack frame, or null when the frame
- *  is missing or its name or file fails the pattern. */
+ *  is missing or its name or file fails the pattern (#282 review, rules 1
+ *  and 2). Frames are read only where message text cannot be: after a head
+ *  that is exactly `name: message` (the name alone when the message is
+ *  empty) and a line break, or from the first line when that line is itself
+ *  a Firefox / Safari frame. Built-in lines are passed over; the next line
+ *  decides, and nothing further down is read. */
 export function placeOf(e: unknown): string | null {
-  let stack = field(e, 'stack')
+  const stack = field(e, 'stack')
   if (!stack) return null
-  // V8 starts the stack with "name: message"; a message can hold newlines
-  // and so a made-up frame. Skip that head before looking for the first one.
   const name = field(e, 'name')
   const message = field(e, 'message')
   const head = message ? `${name}: ${message}` : name
-  if (head && stack.startsWith(head)) stack = stack.slice(head.length)
-  const lines = stack.split('\n')
+  let lines: string[]
+  if (head && stack.startsWith(`${head}\n`)) {
+    lines = stack.slice(head.length + 1).split('\n')
+  } else {
+    lines = stack.split('\n')
+    const first = lines[0]
+    if (first.length > MAX_LINE || !(AT_NATIVE.test(first) || AT_FRAME.test(first))) return null
+  }
   for (const line of lines) {
+    if (line.length > MAX_LINE) return null
+    if (V8_BUILTIN.test(line) || AT_NATIVE.test(line)) continue
     const m = V8_FRAME.exec(line) ?? (line.includes('@') ? AT_FRAME.exec(line) : null)
-    if (!m) continue
+    if (!m) return null
     // The first frame decides: it is shown whole or not at all.
     const fn = m[1] ?? ''
     const file = m[2].split(/[/\\]/).pop() ?? ''
@@ -85,12 +103,15 @@ export interface Failure {
   at: string
   /** The same, in the page's clock form ("22:04:31"). */
   since: string
+  /** Where it failed (placeOf), worked out once when first seen and kept
+   *  (#282 review, rule 3); absent reads as no place. */
+  place?: string | null
 }
 
 /** The detail line's words: part · kind · place · version · since. */
 export function detailWords(part: Part, f: Failure, version: string | null | undefined): string {
   const words: string[] = [part, kindOf(f.error)]
-  const place = placeOf(f.error)
+  const place = f.place
   if (place) words.push(place)
   const v = safeVersion(version)
   if (v) words.push(`birdcage ${v}`)
@@ -139,7 +160,7 @@ export class FailureLog {
     const known = this.#seen.get(what)
     if (known && known.message === message) return known
     const at = this.#clock().toISOString()
-    const f: Failure = { what, error, message, at, since: this.#format(at) }
+    const f: Failure = { what, error, message, at, since: this.#format(at), place: placeOf(error) }
     this.#seen.set(what, f)
     console.error(`birdcage: ${what} failed`, error)
     return f

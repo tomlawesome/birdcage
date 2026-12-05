@@ -675,7 +675,9 @@
   }
   /** The boundary's content drew to its end (lib/Drawn.svelte). */
   function pageDrawn() {
-    if (!pageFail) return
+    // Cleared even when a navigation already took the line away (retryPage
+    // with `fresh`): a later failure is then new, logged again with a new
+    // `since` (#282 review, rule 4).
     failures.cleared('the page')
     pageFail = null
   }
@@ -1629,6 +1631,14 @@
       top: 134px;
       width: 900px;
       max-width: none;
+      margin: 0;
+    }
+    /* #282: the summary's detail line, 6 px under the sub line (134 px and
+       one 20 px line), as round 30 draws it. */
+    .head .fd {
+      position: absolute;
+      left: 54px;
+      top: 160px;
       margin: 0;
     }
     /* The footer stays in the flow, after the events (it used to be
