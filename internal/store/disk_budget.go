@@ -626,7 +626,9 @@ func (r *budgetRun) walk(ctx context.Context) error {
 				return fmt.Errorf("disk budget step %d: %w", stg.step, err)
 			}
 			// B29: the limit is looked at between batches, and only once this
-			// run has committed a batch, so a run always makes progress.
+			// run has read a batch, so a run always makes progress. A batch
+			// that took nothing moved the cursor in memory only (#290), so
+			// the cursor is saved here before the run stops.
 			if r.batches > 0 && diskBudgetClock().Sub(r.start) >= diskBudgetWorkLimit {
 				if err := r.saveCursors(ctx); err != nil {
 					return fmt.Errorf("disk budget step %d: %w", stg.step, err)
