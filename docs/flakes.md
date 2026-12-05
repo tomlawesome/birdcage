@@ -227,7 +227,7 @@ the whole account.
   `FAIL cmd/holder 0.751s`; every other package passed. The first retry
   (job 77485) failed elsewhere (below); the second (job 77502) passed.
 
-## TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite (internal/store) -- the longest insert passes 1 s
+## TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime (internal/store, sqlite) -- the longest insert passes 1 s -- #290
 
 - 2026-12-04 · 8c41b68 (frontend-only change: #276 slice 3, !259) ·
   `test:go` on pipeline 6427 (job 77485) · "the longest insert took
@@ -239,17 +239,37 @@ the whole account.
   1.79706171s, want at most 1 s (240 inserts)"; the same job's B24 failed
   too (below). Both passed locally and on retry (job 77971) on the same
   code.
+- 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
+  on pipeline 6482 (job 78043) · "one run removed 0 rows in 20.04s" and
+  "the longest insert took 1.68s"; B24 failed beside it. Passed on retry
+  (job 78118). Third sighting: #290.
 
 ## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- the stream is refused with 401
 
 - 2026-12-04 · da9ac6f (docs and frontend only: #276 slice 6, !261) ·
   `test:go` on pipeline 6442 (job 77672) · "GET /api/stream: status 401,
   want 200" after 30.9 s. Passed on retry (job 77705) on the same code.
+- 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
+  on pipeline 6482 (job 78029) · "confirm recovery codes saved: status
+  401" (background_idle_test.go:124). Passed on retry (job 78043).
 
-## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite (internal/store) -- the runs stop before the passes finish
+## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow (internal/store, sqlite) -- the runs stop before the passes finish -- #290
 
 - 2026-12-05 · d0862c8 (store and dashboard change: #49 slice 3c-1,
   !262) · `test:go` on pipeline 6473 (job 77952) · "103017 rows left, want
   only the 31 day firsts" after 55 s, beside B23's failure above. Passed
   locally and on retry (job 77971) on the same code. A 45 s bound on a
   shared runner.
+- 2026-12-05 · f8cff18 (!263) · pipeline 6482 (job 78043) · "159509 rows
+  left, want only the 31 day firsts", beside B23. Passed on retry (job
+  78118). Third sighting: #290.
+
+- 2026-12-05 · ec2098b (!264, #282) · pipeline 6496 (job 78192) · "76521
+  rows left, want only the 31 day firsts" after 51 s, alone. Third
+  sighting: quarantined with B23 (#290).
+
+## TestB30_BlockedAuditInsertsLeaveTheLedgerAndTheNextCheckWritesTheRow/sqlite (internal/store) -- the ledger keeps the old step
+
+- 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
+  on pipeline 6482 (job 78029) · "ledger = map[1:500], want step 1 =
+  1000". Passed five times locally and on retry (job 78043).
