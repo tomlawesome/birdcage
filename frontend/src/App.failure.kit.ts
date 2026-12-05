@@ -7,7 +7,7 @@ import canaryQuiet from './dev/fixtures/canary-quiet.json'
 import { jsonReply } from './door/testkit'
 import { FakeEventSource, TODAY_NOW, boot, ready, squash } from './App.storage.kit'
 
-export { FakeEventSource, TODAY_NOW, ready, squash }
+export { FakeEventSource, squash }
 
 import { fails, resetFails, sentenceMock, canaryFooterMock, visitorsMock, componentMock } from './App.failure.mocks'
 export { fails, resetFails, sentenceMock, canaryFooterMock, visitorsMock, componentMock }
@@ -53,4 +53,4 @@ export const detailText = (el: Element) => squash(detail(el)?.textContent).repla
 
 /** console.error calls this feature made, as [what, error]. */
 export const logged = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((c) => typeof c[0] === 'string' && (c[0] as string).startsWith('birdcage:'))
-export { TODAY_NOW as NOW, canaryQuiet }
+export { TODAY_NOW as NOW }

@@ -11,7 +11,7 @@
 export type Part = 'summary' | 'count' | 'footer' | 'page'
 
 /** The error names the detail line may show; anything else reads `Error`. */
-export const KINDS = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError', 'AggregateError'] as const
+const KINDS = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError', 'AggregateError'] as const
 
 const FN = /^[\w$.<>]{1,60}$/
 const FILE = /^[\w.-]{1,80}$/

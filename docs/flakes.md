@@ -227,7 +227,7 @@ the whole account.
   `FAIL cmd/holder 0.751s`; every other package passed. The first retry
   (job 77485) failed elsewhere (below); the second (job 77502) passed.
 
-## TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite (internal/store) -- the longest insert passes 1 s
+## TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime (internal/store, sqlite) -- the longest insert passes 1 s -- #290
 
 - 2026-12-04 · 8c41b68 (frontend-only change: #276 slice 3, !259) ·
   `test:go` on pipeline 6427 (job 77485) · "the longest insert took
