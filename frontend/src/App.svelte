@@ -806,18 +806,22 @@
     {/if}
   </nav>
 
-  <!-- #49 slice 3c-1: the storage band, one line under the top bar on every page (C20). -->
-  {#if stg && bandShown}
-    {@const b = stg.band}
-    {@const key = stg.key}
-    <div class="ntc" class:r={b.red} role={b.red ? 'alert' : 'status'}>
+  <!-- #49 slice 3c-1: the storage band, one line under the top bar on every page (C20).
+       Amber sits in a status region that is always in the page, so screen
+       readers announce it when it fills; red is an alert, announced on insert. -->
+  {#snippet storageBand(b: NonNullable<typeof stg>['band'], key: string)}
+    <div class="ntc" class:r={b.red} role={b.red ? 'alert' : undefined}>
       <p class="t"><b>{b.bold}</b> {#each b.rest as part, i (i)}{#if part.nb}<span class="nb">{part.text}</span>{:else}{part.text}{/if}{/each}</p>
       <span class="a"
         >{#if b.visitors}<a class="lk" href={visitorsHref}>visitors</a>{/if}{#if b.hide}<button type="button" class="lk" onclick={() => hideBand(key)}>hide</button
           >{/if}</span
       >
     </div>
-  {/if}
+  {/snippet}
+  <div class="ntc-live" role="status">
+    {#if stg && bandShown && !stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
+  </div>
+  {#if stg && bandShown && stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
 
   <main
     aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : route.name === 'settings' ? (isAdmin ? 'settings' : 'admins only') : 'the cage'}
@@ -982,6 +986,9 @@
 <style>
   .scene {
     position: relative;
+    /* The storage band's top margin stays inside, so the top bar does not
+       move down with it (#49 3c-1). */
+    display: flow-root;
     min-height: 100vh;
   }
 
@@ -1176,6 +1183,10 @@
     max-height: calc(100vh - 140px);
     overflow-y: auto;
     scrollbar-width: none;
+  }
+  /* Clear of the storage band (#49 3c-1): its 43px, twice, keeps it centred. */
+  .scene:has(.ntc) .deck {
+    max-height: calc(100vh - 226px);
   }
   .deck a {
     flex: none;
@@ -1451,7 +1462,8 @@
   /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
   @media (min-width: 1600px) and (min-height: 1000px) {
     /* With the band, the canvas's coordinates start under it. */
-    .ntc + main {
+    .ntc + main,
+    .ntc-live:has(.ntc) + main {
       position: relative;
     }
     .top,

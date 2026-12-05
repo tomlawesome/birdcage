@@ -144,7 +144,8 @@ describe('TF5: the band is on every page, with its role', () => {
   it.each(pages)('amber on %s has role="status"', async (_n, hash, over) => {
     await shown(row('close').body, { hash, over })
     const b = await waitFor(() => band()!)
-    expect(b.getAttribute('role')).toBe('status')
+    // In a status region that was in the page before it filled (#49 3c-1 review).
+    expect(b.closest('[role="status"]')).not.toBeNull()
   })
   it.each(pages)('red on %s has role="alert"', async (_n, hash, over) => {
     await shown(row('over').body, { hash, over })

@@ -429,8 +429,15 @@ func RunDiskBudget(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now
 // same UPDATE (C4; its counts are left). It writes only when the state
 // changes, and only if no other process changed it first. On Postgres it
 // takes the budget lock, as every write of the episode does (C5).
+//
+// A run stopped between batches while the state read "ok" leaves an episode
+// open with the state unchanged; it is closed the same way once a day has
+// also passed since it opened (#49 3c-1 review).
 func settleToOK(ctx context.Context, database *db.DB, st budgetStored, now time.Time) error {
-	if st.state == BudgetStateOK || !budgetDue(st.lastRunAt, now) {
+	if !budgetDue(st.lastRunAt, now) {
+		return nil
+	}
+	if st.state == BudgetStateOK && (st.episode.startedAt == "" || !budgetDue(st.episode.startedAt, now)) {
 		return nil
 	}
 	tx, err := database.Begin(ctx)
