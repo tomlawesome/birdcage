@@ -377,6 +377,9 @@
   .status .sd { color: var(--ink-3); }
   .hero .w { color: var(--now); }
   .main.line { min-height: 880px; }
+  .fd { margin: 6px 0 0; font: 10.5px/1.5 var(--mono); color: var(--ink-3); white-space: nowrap; }
+  .fd .lk { font: 10.5px var(--mono); color: var(--ink-3); margin-left: 14px; }
+  .status .fd { position: absolute; right: 0; top: 100%; margin: 4px 0 0; }
 </style>
 </head>
 <body>
@@ -525,7 +528,7 @@
 const DATA = {
  "normal": {
   "check": "The cage page with nothing wrong, for comparison. Step right to see what replaces the red sentence when it cannot be worked out.",
-  "head": "<div class=\"grp\">the cage · fri 12 sep · <span class=\"r\">1 flagged</span> · 232 hits today</div><div><div class=\"hero\"><b class=\"r\">One address is walking the cage.</b></div><div class=\"sub\"><span class=\"ip\">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div></div>",
+  "head": "<div class=\"grp\">the cage · fri 12 sep · <span class=\"r\">1 flagged</span> · 232 hits today</div><div><div class=\"hero\"><b class=\"r\">One address is walking the cage.</b></div><div class=\"sub\"><span class=\"ip\">203.0.113.42</span> has reached <b>all four canaries in nine minutes</b> — ssh, then mysql, default passwords — and is still arriving. Three more visitors in the fortnight.</div><p class=\"fd\">summary · TypeError · computeSentence index-B3x9.js:1:20412 · birdcage 0.2.0 · since 22:04:31<button type=\"button\" class=\"lk\">copy details</button></p></div>",
   "line": false,
   "count": "<span><span class=\"dot\"></span>LIVE · 4 canaries</span><span class=\"flag\">⚑ <b>1</b></span><span class=\"vl\">4 visitors</span>",
   "stg": null,
@@ -533,7 +536,7 @@ const DATA = {
  },
  "summary": {
   "check": "The sentence gives way to an amber line and a plain one; the trace, the canaries and the top bar stay. Is it plain what happened and that the rest can be trusted?",
-  "head": "<div class=\"grp\">the cage · fri 12 sep · <span class=\"r\">1 flagged</span> · 232 hits today</div><div role=\"alert\"><div class=\"hero\"><span class=\"w\">The summary could not be worked out.</span></div><div class=\"sub\">Everything below is still live. The summary is tried again with each reading; if this stays, the cause is in the browser console.</div></div>",
+  "head": "<div class=\"grp\">the cage · fri 12 sep · <span class=\"r\">1 flagged</span> · 232 hits today</div><div role=\"alert\"><div class=\"hero\"><span class=\"w\">The summary could not be worked out.</span></div><div class=\"sub\">Everything below is still live. The summary is tried again with each reading.</div><p class=\"fd\">summary · TypeError · computeSentence index-B3x9.js:1:20412 · birdcage 0.2.0 · since 22:04:31<button type=\"button\" class=\"lk\">copy details</button></p></div>",
   "line": false,
   "count": "<span><span class=\"dot\"></span>LIVE · 4 canaries</span><span class=\"flag\">⚑ <b>1</b></span><span class=\"vl\">4 visitors</span>",
   "stg": null,
@@ -541,15 +544,15 @@ const DATA = {
  },
  "summary-count": {
   "check": "The same, when the top bar's count fails too: <q>status not worked out</q>, top right, in place of <q>LIVE · 4 canaries</q>.",
-  "head": "<div class=\"grp\">the cage · fri 12 sep · 22:04:31</div><div role=\"alert\"><div class=\"hero\"><span class=\"w\">The summary could not be worked out.</span></div><div class=\"sub\">Everything below is still live. The summary is tried again with each reading; if this stays, the cause is in the browser console.</div></div>",
+  "head": "<div class=\"grp\">the cage · fri 12 sep · 22:04:31</div><div role=\"alert\"><div class=\"hero\"><span class=\"w\">The summary could not be worked out.</span></div><div class=\"sub\">Everything below is still live. The summary is tried again with each reading.</div><p class=\"fd\">summary · TypeError · computeSentence index-B3x9.js:1:20412 · birdcage 0.2.0 · since 22:04:31<button type=\"button\" class=\"lk\">copy details</button></p></div>",
   "line": false,
-  "count": "<span class=\"sd\">status not worked out</span>",
+  "count": "<span class=\"sd\">status not worked out</span><p class=\"fd\">count · RangeError · computeStatus index-B3x9.js:1:18903 · birdcage 0.2.0 · since 22:04:31<button type=\"button\" class=\"lk\">copy details</button></p>",
   "stg": null,
   "ntc": ""
  },
  "page": {
   "check": "The last resort: one line where the sentence would be. The top bar, the rail and the storage line still work. Is the line enough?",
-  "head": "<p class=\"state-line\" role=\"alert\">the cage page could not be drawn · retrying in 30 s · the cause is in the browser console</p>",
+  "head": "<div role=\"alert\"><p class=\"state-line\">the cage page could not be drawn · retrying in 30 s</p><p class=\"fd\">page · TypeError · drawTiles index-B3x9.js:1:31877 · birdcage 0.2.0 · since 22:04:31<button type=\"button\" class=\"lk\">copy details</button></p></div>",
   "line": true,
   "count": "<span><span class=\"dot\"></span>LIVE · 4 canaries</span><span class=\"flag\">⚑ <b>1</b></span><span class=\"vl\">4 visitors</span>",
   "stg": [

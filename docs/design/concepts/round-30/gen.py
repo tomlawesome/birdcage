@@ -22,6 +22,9 @@ CSS30 = CSS29 + """
   .status .sd { color: var(--ink-3); }
   .hero .w { color: var(--now); }
   .main.line { min-height: 880px; }
+  .fd { margin: 6px 0 0; font: 10.5px/1.5 var(--mono); color: var(--ink-3); white-space: nowrap; }
+  .fd .lk { font: 10.5px var(--mono); color: var(--ink-3); margin-left: 14px; }
+  .status .fd { position: absolute; right: 0; top: 100%; margin: 4px 0 0; }
 """
 
 GRP = 'the cage · fri 12 sep · <span class="r">1 flagged</span> · 232 hits today'
@@ -32,10 +35,20 @@ STATUS = '<span><span class="dot"></span>LIVE · 4 canaries</span><span class="f
 
 # The words this round decides.
 F_HERO = '<span class="w">The summary could not be worked out.</span>'
-F_SUB = ('Everything below is still live. The summary is tried again with each reading; '
-         'if this stays, the cause is in the browser console.')
+F_SUB = ('Everything below is still live. The summary is tried again with each reading.')
 F_STATUS = '<span class="sd">status not worked out</span>'
-F_LINE = 'the cage page could not be drawn · retrying in 30 s · the cause is in the browser console'
+V = 'birdcage 0.2.0 · since 22:04:31'
+
+
+def fd(part, kind, where=''):
+    where = f' · {where}' if where else ''
+    return f'<p class="fd">{part} · {kind}{where} · {V}<button type="button" class="lk">copy details</button></p>'
+
+
+FD_SUMMARY = fd('summary', 'TypeError', 'computeSentence index-B3x9.js:1:20412')
+FD_COUNT = fd('count', 'RangeError', 'computeStatus index-B3x9.js:1:18903')
+FD_PAGE = fd('page', 'TypeError', 'drawTiles index-B3x9.js:1:31877')
+F_LINE = 'the cage page could not be drawn · retrying in 30 s'
 
 CLOSE = next(s for s in STATES if s[0] == 'close')  # round 29's "getting close" storage state, word for word
 
@@ -50,7 +63,7 @@ ST30 = [
      (GRP, F_HERO, F_SUB), STATUS, None),
     ('summary-count', 'Summary and count fail',
      'The same, when the top bar\'s count fails too: <q>status not worked out</q>, top right, in place of <q>LIVE · 4 canaries</q>.',
-     ('the cage · fri 12 sep · 22:04:31', F_HERO, F_SUB), F_STATUS, None),
+     ('the cage · fri 12 sep · 22:04:31', F_HERO, F_SUB), F_STATUS + FD_COUNT, None),
     ('page', 'Page cannot be drawn',
      'The last resort: one line where the sentence would be. The top bar, the rail and the storage line still work. Is the line enough?',
      None, STATUS, CLOSE),
@@ -59,10 +72,10 @@ ST30 = [
 
 def head_html(head):
     if head is None:
-        return f'<p class="state-line" role="alert">{F_LINE}</p>'
+        return f'<div role="alert"><p class="state-line">{F_LINE}</p>{FD_PAGE}</div>'
     grp, hero, sub = head
     alert = ' role="alert"' if hero == F_HERO else ''
-    return f'<div class="grp">{grp}</div><div{alert}><div class="hero">{hero}</div><div class="sub">{sub}</div></div>'
+    return f'<div class="grp">{grp}</div><div{alert}><div class="hero">{hero}</div><div class="sub">{sub}</div>{FD_SUMMARY}</div>'
 
 
 def slots30(html):

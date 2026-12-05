@@ -59,18 +59,17 @@ Level 1, in the sentence's place (`.hero`, then `.sub`):
 - `The summary could not be worked out.` in amber (`--now`), the hero's size
   and weight otherwise.
 - `Everything below is still live. The summary is tried again with each
-  reading; if this stays, the cause is in the browser console.`
+  reading.`
 
 Level 1, in the top bar, in place of the count, flag and visitors link, in
 the grey of `no data yet` (`.status .dim`): `status not worked out`.
 
 Level 2, the `state-line`, lower case like its siblings:
 
-- cage page: `the cage page could not be drawn · retrying in 30 s · the
-  cause is in the browser console`
+- cage page: `the cage page could not be drawn · retrying in 30 s`
 - any other page in `main` (a canary's, visitors, settings), decided here
   without a drawing, same place and style: `this page could not be drawn ·
-  retrying in 30 s · the cause is in the browser console`
+  retrying in 30 s`
 
 ## Build notes
 
@@ -91,8 +90,39 @@ Each figure fails alone:
   not the shell, so the top bar, rail, storage line and about sheet are
   outside it.
 
-Never shown: the error's own text. It can carry text a canary sent (S-F1's
-did), so it goes to the console only.
+**Detail line** (owner, 2026-12-05: "give as much info as possible,
+safely"). Under each failure line, one small line, mono, dim (`.fd`, 10.5 px,
+`--ink-3`), with `copy details` at its end as an underlined link-style button
+(the `.lk` of the storage band's `hide`):
+
+`summary · TypeError · computeSentence index-B3x9.js:1:20412 · birdcage 0.2.0 · since 22:04:31`  `copy details`
+
+- Part: `summary`, `count`, `footer` or `page` (fixed words).
+- Kind: the error's name if it is one of `Error`, `TypeError`, `RangeError`,
+  `SyntaxError`, `ReferenceError`, `URIError`, `EvalError`,
+  `AggregateError`; anything else reads `Error`.
+- Where: function name and file:line:column of the first stack frame, shown
+  only when the name matches `^[\w$.<>]{1,60}$` and the file's last path part
+  matches `^[\w.-]{1,80}$`; otherwise left out.
+- Version: the server's stamp the page already shows in "about", only when it
+  matches `^[\w.+-]{1,40}$`.
+- Since: when this failure was first seen, in the page's usual clock form.
+
+State 3 draws one detail line per failed part, where each sits: `summary`
+under the second line, `count` under the top bar's `status not worked out`.
+The example values are made up for the drawing.
+
+Never on the page: the error's message. It can quote the input that broke it,
+and that input can be text a canary sent (JSON, date, language and pattern
+errors all quote their input); shown in the dashboard's own voice, that is a
+way to put words in birdcage's mouth (S-F1's did).
+
+`copy details` puts the whole report on the clipboard: part, kind, full
+message, full stack, version and time, under a first line that reads
+`birdcage failure report (the message may contain text sent by a canary)`.
+If the clipboard is refused, the button reads `could not copy · see the
+browser console`. The same report still goes to the console once per distinct
+failure.
 
 Screen readers: the level-1 pair sits in one wrapper with `role="alert"`;
 the level-2 line has `role="alert"`, like `SETTINGS_REFUSED`. The node stays
@@ -147,7 +177,16 @@ tests on `App.svelte`, making the named function throw with `vi.mock`:
 8. The thrown message (`Error('<b>call 555 0100</b>')`) appears nowhere in
    the document, at either level.
 9. A canary page whose child throws shows the `this page…` line.
-10. The S-F1 test (`App.servicename`) and `reflow.css` still pass.
+10. The detail line shows part, kind, place, version and time for a thrown
+    `TypeError`.
+11. A thrown error whose message, name and stack carry a marker sentence: the
+    marker is nowhere in the document; the name reads `Error`; the place is
+    left out.
+12. `copy details` writes the report, marker included, under the warning line;
+    a refused clipboard shows the fallback words.
+13. The detail line's element stays the same across readings, and `since`
+    does not move.
+14. The S-F1 test (`App.servicename`) and `reflow.css` still pass.
 
 No pixel shot: after S-F1 no fixture data makes a figure throw, and data
 that did would be a defect to fix, not a scene to keep.
@@ -174,9 +213,8 @@ clear of the storage line.
 ## Still open for the owner
 
 1. Amber headline or plain. Drawn amber.
-2. Naming `the browser console` on the page.
-3. Whether a failure is also sent to the server's log (a new route).
-4. Keeping the rest of the page (level 1) or one line for every failure.
+2. Whether a failure is also sent to the server's log (a new route).
+3. Keeping the rest of the page (level 1) or one line for every failure.
 
 Recommendations and what was checked are in the note on #282.
 
