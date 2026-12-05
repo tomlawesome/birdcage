@@ -1,16 +1,21 @@
 <script lang="ts">
   // #276 slice 3 (ADR-0021, round 28): the admin-only settings page. Each section is named in the left
-  // margin and sets its rows in one 812 px column. People and keys so far; the keep-for section is a
-  // later slice.
+  // margin and sets its rows in one 812 px column: keep for (#49, round 31), then people and keys.
+  import KeepFor from './KeepFor.svelte'
   import People from './People.svelte'
   import Keys from './Keys.svelte'
+  import type { StorageStatus } from '../lib/types'
 
-  let { me, hasTOTP, passkeys }: { me: string; hasTOTP: boolean; passkeys: number } = $props()
+  let { me, hasTOTP, passkeys, storage, storageTried }: { me: string; hasTOTP: boolean; passkeys: number; storage: StorageStatus | null; storageTried: boolean } = $props()
 </script>
 
 <div class="grp">admins only</div>
 <div class="hero">Settings</div>
 <div class="set">
+  <section class="sec" aria-label="keep for">
+    <div class="sec-h"><span class="lbl">keep for</span></div>
+    <div class="sec-b"><KeepFor {hasTOTP} {passkeys} {storage} {storageTried} /></div>
+  </section>
   <section class="sec" aria-label="people">
     <div class="sec-h"><span class="lbl">people</span></div>
     <div class="sec-b"><People {me} {hasTOTP} {passkeys} /></div>

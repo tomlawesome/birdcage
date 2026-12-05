@@ -17,7 +17,7 @@ import { expect } from 'vitest'
 import { jsonReply } from './door/testkit'
 import { body, boot } from './App.storage.kit'
 
-export { FakeEventSource, TODAY_NOW, ROWS, row, body, boot, ready, bandLinks, item, band, squash, reads } from './App.storage.kit'
+export { FakeEventSource, TODAY_NOW, ROWS, row, body, boot, ready, bandLinks, item, band, reads } from './App.storage.kit'
 export { ADMIN_PW } from './App.settings.kit'
 import { squash } from './App.storage.kit'
 
@@ -92,7 +92,7 @@ export const startsOf = (region: HTMLElement) => keepRows(region).map((r) => Obj
 
 export const changeButton = (r: HTMLElement) => within(r).queryByRole('button', { name: 'change' })
 export const daysField = (r: HTMLElement) => within(r).queryByLabelText(/^(Alerts are kept for|Sent mail is kept for|History is kept for)$/) as HTMLInputElement | null
-export const pill = (r: HTMLElement) => within(r).getByRole('button', { name: /^save/ })
+const pill = (r: HTMLElement) => within(r).getByRole('button', { name: /^save/ })
 export const pillText = (r: HTMLElement) => squash(pill(r).textContent)
 export const goodBox = (r: HTMLElement) => within(r).getByRole('checkbox', { name: 'keep for good' }) as HTMLInputElement
 export const typeDays = (r: HTMLElement, v: string) => fireEvent.input(daysField(r)!, { target: { value: v } })

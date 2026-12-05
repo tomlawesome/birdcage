@@ -160,9 +160,10 @@ describe('TF5: the band is on every page, with its role', () => {
   })
 })
 
-describe('TF6: no settings link in 3c-1; visitors and hide', () => {
+// 3c-2 (TF11, App.keep.storage) gives an admin the settings link and the linked item; TF6's first case holds for everyone else.
+describe('TF6: no settings link for a viewer; visitors and hide', () => {
   it.each(ROWS.map((r) => [r.id]))('%s: no link or button named settings in the band, and the item is not a link', async (id) => {
-    await shown(row(id).body)
+    await shown(row(id).body, { over: { username: 'wren', role: 'viewer' } })
     const b = await waitFor(() => band()!)
     expect(Array.from(b.querySelectorAll('a, button, [role=link], [role=button]')).map((e) => squash(e.textContent))).not.toContain('settings')
     expect(b.querySelector('a[href="#/settings"]')).toBeNull()
