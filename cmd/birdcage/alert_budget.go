@@ -114,8 +114,11 @@ func loadAlertBudget(cfg *startupConfig, getenv func(string) string, configLog *
 			return err
 		}
 		cfg.alertsProtectedMaxBytes = n
-	} else {
+	} else if cfg.alertsMaxBytes > 0 {
 		cfg.alertsProtectedMaxBytes = max(cfg.alertsMaxBytes/10, alertsProtectedFloor)
+	} else {
+		// No budget, no protected warning unless one is set (owner 4a, #49 note 80582).
+		cfg.alertsProtectedMaxBytes = 0
 	}
 	configLog.Info(fmt.Sprintf("%s=%d", envAlertsProtectedMaxBytes, cfg.alertsProtectedMaxBytes))
 	return nil

@@ -409,7 +409,10 @@ func main() {
 	if cfg.internalRangesEnv != "" {
 		configLog.Info(fmt.Sprintf("%s=%s", envInternalRanges, cfg.internalRangesEnv))
 	}
-	apiHandler := api.NewHandlerWithHub(database, cfg.internalRanges, hub, mailEnabled, version, startupUpgradeConfig(cfg, birdcageCA, os.Getenv))
+	// Issue #49 slice 3c: GET /api/storage reports the budget settings and
+	// the alert keep period in force, as GET /api/mail reports mailEnabled.
+	apiHandler := api.NewHandlerWithStorage(database, cfg.internalRanges, hub, mailEnabled, version, startupUpgradeConfig(cfg, birdcageCA, os.Getenv),
+		api.StorageConfig{MaxBytes: cfg.alertsMaxBytes, ProtectedMaxBytes: cfg.alertsProtectedMaxBytes, AlertKeepDays: cfg.alertsKeepDays})
 
 	dashboardServer, unixPath, err := buildDashboardServer(cfg, birdcageCA, apiHandler, configLog, httpLog)
 	if err != nil {

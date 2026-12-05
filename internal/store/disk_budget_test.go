@@ -1317,13 +1317,19 @@ func TestB19_OneCallReturnsTheStateTheTotalsAndBothSettings(t *testing.T) {
 		seedProtectedUpTo(t, database, "p", 8000)
 		size := bCounted(t, database)
 		p := DiskBudgetPolicy{MaxBytes: size / 2, ProtectedMaxBytes: 10000}
-		bRun(t, database, p, now)
+		res := bRun(t, database, p, now)
 		st := bStatus(t, database, p)
 		tot, _ := AlertStorage(context.Background(), database)
 		want := AlertBudgetStatus{
 			Totals: tot, MaxBytes: size / 2, ProtectedMaxBytes: 10000,
 			State: BudgetStateTrimming, LastRunAt: now, LastStep: 1, ProtectedLevel: 80,
+			// C8: the episode this run opened.
+			EpisodeStartedAt: now, EpisodeRemoved: resRemoved(res), EpisodeMaxStep: res.LastStep,
 		}
+		if !st.EpisodeStartedAt.Equal(now) {
+			t.Errorf("EpisodeStartedAt = %v, want %v", st.EpisodeStartedAt, now)
+		}
+		st.EpisodeStartedAt, want.EpisodeStartedAt = time.Time{}, time.Time{}
 		if !st.LastRunAt.Equal(want.LastRunAt) {
 			t.Errorf("LastRunAt = %v, want %v", st.LastRunAt, want.LastRunAt)
 		}

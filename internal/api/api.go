@@ -57,6 +57,20 @@ type handler struct {
 	// stepUp re-checks the admin's password and a second step (#49). Only
 	// the admin handler uses it; nil elsewhere.
 	stepUp StepUpFunc
+	// storage is the alert disk budget's settings and the alert keep period
+	// in force (issue #49 slice 3c, C14), for GET /api/storage: like
+	// mailConfigured, facts the database does not hold.
+	storage StorageConfig
+}
+
+// StorageConfig is what GET /api/storage needs from cmd/birdcage's settings
+// (C14). MaxBytes is BIRDCAGE_ALERTS_MAX_BYTES in force, 0 = no limit;
+// ProtectedMaxBytes BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES, 0 = warnings off;
+// AlertKeepDays the alert keep period the age clean-up uses, 0 = for good.
+type StorageConfig struct {
+	MaxBytes          int64
+	ProtectedMaxBytes int64
+	AlertKeepDays     int
 }
 
 // NewHandler wires the dashboard API. It does no sign-in of its own:
@@ -83,7 +97,13 @@ func NewHandler(database *db.DB, internalRanges []*net.IPNet, birdcageVersion st
 // (issue #54) is handler.birdcageVersion, and upgrade (also #54) is what
 // GET /api/canary builds an out-of-date canary's upgrade command from.
 func NewHandlerWithHub(database *db.DB, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig) http.Handler {
-	return newHandlerWithHub(database, time.Now, internalRanges, hub, mailConfigured, birdcageVersion, upgrade)
+	return NewHandlerWithStorage(database, internalRanges, hub, mailConfigured, birdcageVersion, upgrade, StorageConfig{})
+}
+
+// NewHandlerWithStorage is NewHandlerWithHub with the settings GET
+// /api/storage reports (issue #49 slice 3c, C14); cmd/birdcage uses it.
+func NewHandlerWithStorage(database *db.DB, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig, storage StorageConfig) http.Handler {
+	return newHandlerWithHub(database, time.Now, internalRanges, hub, mailConfigured, birdcageVersion, upgrade, storage)
 }
 
 // newHandler is newHandlerWithHub with a hub of its own, mail off and no
@@ -92,30 +112,36 @@ func NewHandlerWithHub(database *db.DB, internalRanges []*net.IPNet, hub *stream
 // agent-out-of-date field, so they're untouched by issues #44, #55 and
 // #54.
 func newHandler(database *db.DB, now func() time.Time, internalRanges []*net.IPNet) http.Handler {
-	return newHandlerWithHub(database, now, internalRanges, stream.NewHub(), false, "", UpgradeConfig{})
+	return newHandlerWithHub(database, now, internalRanges, stream.NewHub(), false, "", UpgradeConfig{}, StorageConfig{})
 }
 
 // newHandlerWithMail is newHandler with issue #55's flag, for the tests
 // that exercise GET /api/mail in both of its states.
 func newHandlerWithMail(database *db.DB, now func() time.Time, mailConfigured bool) http.Handler {
-	return newHandlerWithHub(database, now, nil, stream.NewHub(), mailConfigured, "", UpgradeConfig{})
+	return newHandlerWithHub(database, now, nil, stream.NewHub(), mailConfigured, "", UpgradeConfig{}, StorageConfig{})
+}
+
+// newHandlerWithStorage is newHandler with issue #49 slice 3c's settings, for
+// the tests of GET /api/storage.
+func newHandlerWithStorage(database *db.DB, now func() time.Time, storage StorageConfig) http.Handler {
+	return newHandlerWithHub(database, now, nil, stream.NewHub(), false, "", UpgradeConfig{}, storage)
 }
 
 // newHandlerWithVersion is newHandler with issue #54's birdcageVersion
 // set, for the tests that exercise the birdcage_version field and the
 // agent_out_of_date state it drives.
 func newHandlerWithVersion(database *db.DB, now func() time.Time, birdcageVersion string) http.Handler {
-	return newHandlerWithHub(database, now, nil, stream.NewHub(), false, birdcageVersion, UpgradeConfig{})
+	return newHandlerWithHub(database, now, nil, stream.NewHub(), false, birdcageVersion, UpgradeConfig{}, StorageConfig{})
 }
 
 // newHandlerWithUpgrade is newHandlerWithVersion with issue #54's
 // upgrade-command facts set, for the tests of upgrade_available.
 func newHandlerWithUpgrade(database *db.DB, now func() time.Time, birdcageVersion string, upgrade UpgradeConfig) http.Handler {
-	return newHandlerWithHub(database, now, nil, stream.NewHub(), false, birdcageVersion, upgrade)
+	return newHandlerWithHub(database, now, nil, stream.NewHub(), false, birdcageVersion, upgrade, StorageConfig{})
 }
 
-func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig) http.Handler {
-	h := &handler{db: database, now: now, internalRanges: internalRanges, hub: hub, mailConfigured: mailConfigured, birdcageVersion: birdcageVersion, upgrade: upgrade}
+func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig, storage StorageConfig) http.Handler {
+	h := &handler{db: database, now: now, internalRanges: internalRanges, hub: hub, mailConfigured: mailConfigured, birdcageVersion: birdcageVersion, upgrade: upgrade, storage: storage}
 	protected := dashboardRoutes(h)
 
 	// Each known route is registered individually (rather than mounting
@@ -140,6 +166,7 @@ func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*
 	mux.Handle("/api/stream", protected)
 	mux.Handle("/api/history", protected)
 	mux.Handle("/api/mail", protected)
+	mux.Handle("/api/storage", protected)
 	mux.HandleFunc("/", notFoundJSON)
 	return mux
 }
@@ -156,11 +183,11 @@ type dashboardRouteSpec struct {
 	handler http.HandlerFunc
 }
 
-// dashboardRouteSpecs is birdcage's entire dashboard API -- thirteen GET
+// dashboardRouteSpecs is birdcage's entire dashboard API -- fourteen GET
 // routes (including /api/stream, issue #44, /api/history, issue #56,
 // /api/mail, issue #55, /api/scans, issue #108 slice 1, /api/canary,
-// issue #118, /api/canaries/{id}/runs, issue #116, and /api/findings,
-// issue #109) -- and nothing else.
+// issue #118, /api/canaries/{id}/runs, issue #116, /api/findings,
+// issue #109, and /api/storage, issue #49 slice 3c) -- and nothing else.
 //
 // Owner, 2026-09-26: the dashboard API stays read-only. Login exists now
 // (#8), but a read API token is answered by this very handler (see
@@ -189,6 +216,7 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodGet, "/api/stream", h.handleStream},
 		{http.MethodGet, "/api/history", h.handleHistory},
 		{http.MethodGet, "/api/mail", h.handleMail},
+		{http.MethodGet, "/api/storage", h.handleStorage},
 	}
 }
 

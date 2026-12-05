@@ -114,6 +114,13 @@ type AlertBudgetStatus struct {
 	LastRunAt         time.Time
 	LastStep          int
 	ProtectedLevel    int
+	// The clean-up episode (slice 3c, C1 to C8): when the stretch of size
+	// clean-ups now open began (the zero time when none is open), the rows
+	// removed since then and the highest step reached. The two counts are
+	// those of the last episode while none is open.
+	EpisodeStartedAt time.Time
+	EpisodeRemoved   int64
+	EpisodeMaxStep   int
 }
 
 // Seams. The run calls them as described; production leaves them nil or at
@@ -189,6 +196,26 @@ type budgetStored struct {
 	protectedLevel  int
 	lastProtectedAt string
 	ledger          budgetLedger
+	episode         budgetEpisode
+}
+
+// budgetEpisode is the stored episode (slice 3c, C1): startedAt is empty text
+// when none is open.
+type budgetEpisode struct {
+	startedAt string
+	removed   int64
+	maxStep   int
+}
+
+// advance is C2 and C3 for one state write: it opens an episode at now when
+// none is open (its counts from 0), then adds removed and raises the step.
+func (e budgetEpisode) advance(now time.Time, removed int64, step int) budgetEpisode {
+	if e.startedAt == "" {
+		e = budgetEpisode{startedAt: formatBudgetTime(now)}
+	}
+	e.removed += removed
+	e.maxStep = max(e.maxStep, step)
+	return e
 }
 
 // readBudget reads the running total and the state row in one statement.
@@ -201,12 +228,13 @@ func readBudget(ctx context.Context, q db.Conn) (budgetStored, error) {
 	err := q.QueryRowContext(sctx, `
 		SELECT s.rows, s.raw_bytes, s.protected_rows, s.protected_raw_bytes,
 		       p.state, p.last_run_at, p.last_step, p.last_exceeded_at, p.protected_level, p.last_protected_at,
-		       p.unreported_removed, p.unreported_before
+		       p.unreported_removed, p.unreported_before,
+		       p.episode_started_at, p.episode_removed, p.episode_max_step
 		FROM alert_storage s CROSS JOIN alert_prune_state p
 		WHERE s.id = 1 AND p.id = 1`,
 	).Scan(&s.totals.Rows, &s.totals.RawBytes, &s.totals.ProtectedRows, &s.totals.ProtectedRawBytes,
 		&s.state, &s.lastRunAt, &s.lastStep, &s.lastExceededAt, &s.protectedLevel, &s.lastProtectedAt,
-		&ledgerText, &ledgerBefore)
+		&ledgerText, &ledgerBefore, &s.episode.startedAt, &s.episode.removed, &s.episode.maxStep)
 	if err != nil {
 		return budgetStored{}, fmt.Errorf("read alert budget state: %w", err)
 	}
@@ -321,9 +349,11 @@ func GetAlertBudgetStatus(ctx context.Context, database *db.DB, p DiskBudgetPoli
 		return AlertBudgetStatus{}, err
 	}
 	at, _ := parseBudgetTime(s.lastRunAt)
+	started, _ := parseBudgetTime(s.episode.startedAt)
 	return AlertBudgetStatus{
 		Totals: s.totals, MaxBytes: p.MaxBytes, ProtectedMaxBytes: p.ProtectedMaxBytes,
 		State: s.state, LastRunAt: at, LastStep: s.lastStep, ProtectedLevel: s.protectedLevel,
+		EpisodeStartedAt: started, EpisodeRemoved: s.episode.removed, EpisodeMaxStep: s.episode.maxStep,
 	}, nil
 }
 
@@ -395,17 +425,36 @@ func RunDiskBudget(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now
 }
 
 // settleToOK writes "ok" at the first check that finds the size under the
-// budget with no run needed for 24 hours (B16). It writes only when the
-// state changes, and only if no other process changed it first.
+// budget with no run needed for 24 hours (B16), and closes the episode in the
+// same UPDATE (C4; its counts are left). It writes only when the state
+// changes, and only if no other process changed it first. On Postgres it
+// takes the budget lock, as every write of the episode does (C5).
+//
+// A run stopped between batches while the state read "ok" leaves an episode
+// open with the state unchanged; it is closed the same way once a day has
+// also passed since it opened (#49 3c-1 review).
 func settleToOK(ctx context.Context, database *db.DB, st budgetStored, now time.Time) error {
-	if st.state == BudgetStateOK || !budgetDue(st.lastRunAt, now) {
+	if !budgetDue(st.lastRunAt, now) {
 		return nil
 	}
-	_, err := execStmt(ctx, database,
-		`UPDATE alert_prune_state SET state = ? WHERE id = 1 AND state = ? AND last_run_at = ?`,
-		BudgetStateOK, st.state, st.lastRunAt)
+	if st.state == BudgetStateOK && (st.episode.startedAt == "" || !budgetDue(st.episode.startedAt, now)) {
+		return nil
+	}
+	tx, err := database.Begin(ctx)
 	if err != nil {
+		return fmt.Errorf("begin reset of alert budget state: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockBudget(ctx, database, tx); err != nil {
+		return err
+	}
+	if _, err := execStmt(ctx, tx,
+		`UPDATE alert_prune_state SET state = ?, episode_started_at = '' WHERE id = 1 AND state = ? AND last_run_at = ?`,
+		BudgetStateOK, st.state, st.lastRunAt); err != nil {
 		return fmt.Errorf("reset alert budget state: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit reset of alert budget state: %w", err)
 	}
 	return nil
 }
@@ -564,7 +613,12 @@ func (r *budgetRun) walk(ctx context.Context) error {
 
 // lock makes the batches of two processes on one Postgres take turns.
 func (r *budgetRun) lock(ctx context.Context, tx *db.Tx) error {
-	if r.database.Engine != db.Postgres {
+	return lockBudget(ctx, r.database, tx)
+}
+
+// lockBudget takes the budget's transaction lock on Postgres (B22, B30).
+func lockBudget(ctx context.Context, database *db.DB, tx *db.Tx) error {
+	if database.Engine != db.Postgres {
 		return nil
 	}
 	if _, err := execStmt(ctx, tx, `SELECT pg_advisory_xact_lock(?)`, budgetLockKey); err != nil {
@@ -852,6 +906,7 @@ type budgetPreRead struct {
 	cursorAt      string
 	cursorID      int64
 	cursorPresent bool
+	episode       budgetEpisode
 }
 
 // readInTx reads the running total, the state row's ledger and (when key is
@@ -865,12 +920,14 @@ func readInTx(ctx context.Context, tx *db.Tx, key string) (budgetPreRead, error)
 	if err := rowStmt(ctx, tx, `
 		SELECT s.rows, s.raw_bytes, s.protected_rows, s.protected_raw_bytes,
 		       p.state, p.last_exceeded_at, p.unreported_removed, p.unreported_before,
+		       p.episode_started_at, p.episode_removed, p.episode_max_step,
 		       c.last_received_at, c.last_id
 		FROM alert_storage s CROSS JOIN alert_prune_state p
 		LEFT JOIN alert_prune_cursors c ON c.step = ?
 		WHERE s.id = 1 AND p.id = 1`, []any{key},
 		&p.totals.Rows, &p.totals.RawBytes, &p.totals.ProtectedRows, &p.totals.ProtectedRawBytes,
-		&p.state, &p.lastExceeded, &text, &before, &cAt, &cID); err != nil {
+		&p.state, &p.lastExceeded, &text, &before,
+		&p.episode.startedAt, &p.episode.removed, &p.episode.maxStep, &cAt, &cID); err != nil {
 		return p, fmt.Errorf("read size, ledger and cursor: %w", err)
 	}
 	p.ledger = parseLedger(text, before)
@@ -987,13 +1044,17 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 	out.final = under || exhausted
 	var fin budgetFinish
 	if out.final {
-		fin, err = r.finish(ctx, tx, pre, led, after, stg.step, under, exhausted, false)
+		fin, err = r.finish(ctx, tx, pre, led, int64(len(out.deleted)), after, stg.step, under, exhausted, false)
 		if err != nil {
 			return out, false, err
 		}
 	} else if len(out.deleted) > 0 {
-		if err := writeLedger(ctx, tx, led); err != nil {
-			return out, false, err
+		// The ledger and the episode, in the deletes' transaction (B30, C3).
+		ep := pre.episode.advance(r.now, int64(len(out.deleted)), stg.step)
+		if _, err := execStmt(ctx, tx, `UPDATE alert_prune_state SET unreported_removed = ?, unreported_before = ?,
+			episode_started_at = ?, episode_removed = ?, episode_max_step = ? WHERE id = 1`,
+			led.text(), led.before, ep.startedAt, ep.removed, ep.maxStep); err != nil {
+			return out, false, fmt.Errorf("write ledger: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -1135,7 +1196,7 @@ func (r *budgetRun) closeTx(ctx context.Context, incomplete, onlyWithLedger bool
 			return err
 		}
 	} else {
-		fin, err = r.finish(ctx, tx, pre, pre.ledger, after, r.res.LastStep, under, false, incomplete)
+		fin, err = r.finish(ctx, tx, pre, pre.ledger, 0, after, r.res.LastStep, under, false, incomplete)
 		if err != nil {
 			return err
 		}
@@ -1232,8 +1293,10 @@ func (f budgetFinish) log() {
 // (B15 to B17, B30): the audit row for the whole ledger when it is not empty
 // (and the ledger emptied with the state write), the state row, and the
 // over-budget audit row when that state starts or a day has passed. step is
-// the step of the last batch executed (B32).
-func (r *budgetRun) finish(ctx context.Context, tx *db.Tx, pre budgetPreRead, led budgetLedger, after int64, step int, under, exhausted, incomplete bool) (budgetFinish, error) {
+// the step of the last batch executed (B32). deleted is what this
+// transaction's own batch removed: the episode, written with the state, opens
+// if none is open, counts it and is raised to step (C2, C3).
+func (r *budgetRun) finish(ctx context.Context, tx *db.Tx, pre budgetPreRead, led budgetLedger, deleted, after int64, step int, under, exhausted, incomplete bool) (budgetFinish, error) {
 	fin := budgetFinish{after: after, budget: r.p.MaxBytes}
 	if led.total() > 0 {
 		if err := appendSizePruned(ctx, tx, r.now, led, after, r.p.MaxBytes, step, under, incomplete); err != nil {
@@ -1260,10 +1323,12 @@ func (r *budgetRun) finish(ctx context.Context, tx *db.Tx, pre budgetPreRead, le
 			fin.warnOver = true
 		}
 	}
+	ep := pre.episode.advance(r.now, deleted, step)
 	if _, err := execStmt(ctx, tx,
 		`UPDATE alert_prune_state SET state = ?, last_run_at = ?, last_step = ?, last_exceeded_at = ?,
-		 unreported_removed = '', unreported_before = 0 WHERE id = 1`,
-		state, formatBudgetTime(r.now), step, exceeded); err != nil {
+		 unreported_removed = '', unreported_before = 0,
+		 episode_started_at = ?, episode_removed = ?, episode_max_step = ? WHERE id = 1`,
+		state, formatBudgetTime(r.now), step, exceeded, ep.startedAt, ep.removed, ep.maxStep); err != nil {
 		return fin, fmt.Errorf("write state: %w", err)
 	}
 	return fin, nil

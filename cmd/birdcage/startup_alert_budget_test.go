@@ -206,3 +206,33 @@ func TestB2_TheBudgetInForceIsLoggedWithItsSource(t *testing.T) {
 		})
 	}
 }
+
+// Owner decision 4a (#49 note 80582): with no budget (unset on Postgres, or
+// set to 0) the protected default is 0, unless the protected variable is set;
+// with a budget it is a tenth of it, at least 128 MB.
+func TestOwner4a_NoProtectedDefaultWithoutABudget(t *testing.T) {
+	cases := []struct {
+		name          string
+		env           map[string]string
+		wantBudget    int64
+		wantProtected int64
+	}{
+		{"postgres, no budget", map[string]string{envDatabaseURL: "postgres://u@h/d"}, 0, 0},
+		{"budget set to 0", map[string]string{envAlertsMaxBytes: "0"}, 0, 0},
+		{"budget 0, protected set", map[string]string{envAlertsMaxBytes: "0", envAlertsProtectedMaxBytes: "300MB"}, 0, 300 * mb},
+		{"20 GB budget", map[string]string{envAlertsMaxBytes: "20GB"}, 20 * gb, 2 * gb},
+		{"600 MB budget", map[string]string{envAlertsMaxBytes: "600MB"}, 600 * mb, 128 * mb},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := &startupConfig{dbPath: filepath.Join(t.TempDir(), "birdcage.db")}
+			getenv := func(k string) string { return c.env[k] }
+			if err := loadAlertBudget(cfg, getenv, discardLog()); err != nil {
+				t.Fatalf("loadAlertBudget: %v", err)
+			}
+			if cfg.alertsMaxBytes != c.wantBudget || cfg.alertsProtectedMaxBytes != c.wantProtected {
+				t.Errorf("budget %d protected %d, want %d %d", cfg.alertsMaxBytes, cfg.alertsProtectedMaxBytes, c.wantBudget, c.wantProtected)
+			}
+		})
+	}
+}
