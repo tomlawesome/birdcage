@@ -233,9 +233,23 @@ the whole account.
   `test:go` on pipeline 6427 (job 77485) · "the longest insert took
   1.143404537s, want at most 1 s (349 inserts)". Passed on retry (job
   77502) on the same code. A wall-clock bound on a shared runner.
+- 2026-12-05 · d0862c8 (store and dashboard change: #49 slice 3c-1,
+  !262) · `test:go` on pipeline 6473 (job 77952) · "one run removed 0 rows
+  in 21.165374665s, want at least 20000" and "the longest insert took
+  1.79706171s, want at most 1 s (240 inserts)"; the same job's B24 failed
+  too (below). Both passed locally and on retry (job 77971) on the same
+  code.
 
 ## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- the stream is refused with 401
 
 - 2026-12-04 · da9ac6f (docs and frontend only: #276 slice 6, !261) ·
   `test:go` on pipeline 6442 (job 77672) · "GET /api/stream: status 401,
   want 200" after 30.9 s. Passed on retry (job 77705) on the same code.
+
+## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite (internal/store) -- the runs stop before the passes finish
+
+- 2026-12-05 · d0862c8 (store and dashboard change: #49 slice 3c-1,
+  !262) · `test:go` on pipeline 6473 (job 77952) · "103017 rows left, want
+  only the 31 day firsts" after 55 s, beside B23's failure above. Passed
+  locally and on retry (job 77971) on the same code. A 45 s bound on a
+  shared runner.
