@@ -1181,7 +1181,7 @@ test:frontend:
     # #257 (ADR-0020): the visitors page's three round-20 scenes, against
     # references captured from the build.
     - npm run compare:visitors
-    # #276 (ADR-0021): the account sheets and the settings page sections against round 28's mock-up (some scenes non-blocking, listed in the script); the change-password sheet's place.
+    # #276 (ADR-0021): the account sheets and the settings page sections against round 28's mock-up (some scenes non-blocking, listed in the script); the change-password sheet against its owned reference (owner 3a), and its place.
     - npm run compare:account
     # #49: the repeat line's burst block and mark against round 25's mock-up.
     - npm run compare:repeat-line
