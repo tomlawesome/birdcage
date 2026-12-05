@@ -36,7 +36,7 @@ describe('percent and the limit mark', () => {
     expect(fillPercent(Math.ceil(17.2 * GIB), 20 * GIB)).toBe(86)
     expect(fillPercent(20 * GIB - 1, 20 * GIB)).toBe(99)
     expect(fillPercent(20 * GIB, 20 * GIB)).toBe(100)
-    expect(fillPercent(Math.round(20.6 * GIB), 20 * GIB)).toBe(103)
+    expect(fillPercent(Math.ceil(20.6 * GIB), 20 * GIB)).toBe(103)
   })
   it('the limit mark of a gauge over its limit is round(limit*100/used)', () => {
     expect(limitMark(Math.round(21.4 * GIB), 20 * GIB)).toBe(93)

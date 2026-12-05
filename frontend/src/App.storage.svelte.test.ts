@@ -127,7 +127,7 @@ describe('TF4: over the limit', () => {
     expect(mt.getAttribute('style')).toMatch(/--mark:\s*95%/)
   })
   it('a percentage over 100 within close (no run yet) shows its true figure and a full gauge', async () => {
-    await shown({ ...row('close').body, used_bytes: Math.round(20.6 * 2 ** 30) })
+    await shown({ ...row('close').body, used_bytes: Math.ceil(20.6 * 2 ** 30) })
     await waitFor(() => item()!)
     expect(bare(item()!.textContent)).toBe('storage103%')
   })

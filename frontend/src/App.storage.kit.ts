@@ -8,7 +8,7 @@ import App from './App.svelte'
 import canaryQuiet from './dev/fixtures/canary-quiet.json'
 import { jsonReply, session, stubServer } from './door/testkit'
 
-export const GIB = 2 ** 30
+const GIB = 2 ** 30
 export const KEY = 'birdcage.storageBandHidden'
 export const squash = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim()
 /** The item's text is compared without spaces: the gauge sits between the word and the figure. */
@@ -29,7 +29,7 @@ export class FakeEventSource {
 /** Every day-time here is the same UTC day as the fixture's `trace.now`, so "today" is unambiguous. */
 export const TODAY_NOW = canaryQuiet.trace.now // 2026-09-05T22:04:31Z
 export const SINCE_TODAY = '2026-09-05T14:02:00Z'
-export const SINCE_EARLIER = '2025-09-09T09:00:00Z'
+const SINCE_EARLIER = '2025-09-09T09:00:00Z'
 
 export const body = (over: Record<string, unknown> = {}) => ({
   show: null, storage: 'room', protected: 'ok',
@@ -81,7 +81,7 @@ export function boot(storage: unknown, { hash = '#/', over = {}, routes = {} }: 
   const f = canaryQuiet
   const handler = typeof storage === 'function' || Array.isArray(storage) ? storage : () => jsonReply(storage)
   const server = stubServer({
-    'GET /api/auth/session': jsonReply(signedIn(over)),
+    'GET /api/auth/session': () => jsonReply(signedIn(over)),
     'GET /api/canaries': () => jsonReply(f.canaries),
     'GET /api/canary': () => jsonReply((f.canary as Record<string, unknown>)['canary-iot']),
     'GET /api/canaries/canary-iot/runs': () => jsonReply({ runs: [] }),
@@ -103,5 +103,5 @@ export const reads = (server: ReturnType<typeof stubServer>) => server.to('GET',
 /** Waits until the storage route has been read once and the page has painted. */
 export async function ready(server: ReturnType<typeof stubServer>) {
   await vi.waitFor(() => expect(reads(server).length).toBeGreaterThan(0))
-  await screen.findByRole('button', { name: /^avery \(/ })
+  await screen.findByRole('button', { name: /^\w+ \((admin|viewer|user)\)$/ })
 }
