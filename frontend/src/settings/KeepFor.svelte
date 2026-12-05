@@ -49,6 +49,8 @@
   let password = $state('')
   let code = $state('')
   let refusal = $state('')
+  // The row a 409 closed into the host state, and the line it carries.
+  let hostNote = $state<KeepKind | null>(null)
   let busy = $state(false)
   // The row just saved and what it said (K25); it goes at the next reading of the dashboard.
   let saved = $state<{ kind: KeepKind; lowered: boolean; days: number } | null>(null)
@@ -109,6 +111,7 @@
   async function openRow(kind: KeepKind) {
     if (!keep) return
     open = kind
+    hostNote = null
     text = keep[kind].days > 0 ? String(keep[kind].days) : ''
     good = false
     reset()
@@ -147,7 +150,15 @@
     try {
       const body: Record<string, unknown> = { days }
       if (proving) {
-        const proof = await secondStep(byPasskey, code)
+        let proof
+        try {
+          proof = await secondStep(byPasskey, code)
+        } catch (err) {
+          // A prompt that gave no answer is not the cage failing to answer: nothing was sent, nothing is read again.
+          if (!alive) return
+          if (!gone(err)) return void (refusal = sentence(err))
+          throw err
+        }
         Object.assign(body, { password }, proof)
       }
       const answer = await sendJSON<unknown>('PUT', keepPutPath(kind), body)
@@ -162,8 +173,17 @@
       if (!alive) return
       if (gone(err)) return notifySignedOut()
       const status = statusOf(err)
-      if (status === 409) (refusal = NOW_ON_HOST), (reread = true)
-      else if (status === 403 || status === 429) refusal = sentence(err)
+      if (status === 409) {
+        // Now set on the host: read it again and close into the host state, which carries the line.
+        await load()
+        if (!alive) return
+        if (keep?.[kind].source === 'host') {
+          hostNote = kind
+          await close(kind)
+          return
+        }
+        refusal = NOW_ON_HOST
+      } else if (status === 403 || status === 429) refusal = sentence(err)
       else (refusal = NOT_ANSWERED), (reread = true)
     } finally {
       busy = false
@@ -216,7 +236,7 @@
       <span class="s">{w.lead.slice(0, p.days === 0 ? -4 : undefined)} <b>{p.days === 0 ? 'for good' : `${p.days} days`}</b>.</span>
       <span>{#if p.source !== 'host'}<button type="button" class="lk" data-keep={kind} onclick={() => openRow(kind)}>change</button>{/if}</span>
       <span class="sm"
-        >{#if p.source === 'host'}Set on the host by <code>{p.variable}</code>. Change it there.{' '}{/if}{restSmall(kind, p.days, limit)}{#if saved?.kind === kind}{' '}<b>Saved.</b>{saved.lowered ? ` ${savedLine(kind, saved.days)}` : ''}{/if}</span
+        >{#if p.source === 'host'}Set on the host by <code>{p.variable}</code>. Change it there.{' '}{/if}{restSmall(kind, p.days, limit)}{#if hostNote === kind}{' '}{NOW_ON_HOST}{/if}{#if saved?.kind === kind}{' '}<b>Saved.</b>{saved.lowered ? ` ${savedLine(kind, saved.days)}` : ''}{/if}</span
       >
     </div>
   {/if}
