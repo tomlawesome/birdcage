@@ -66,7 +66,7 @@ ST31 = [
     ('good-rest', 'Kept for good, saved', 'New. How the row reads afterwards.',
      block(rest(A, 'for good', 'Nothing is removed by age. When storage is full, old alerts go, one-touch visitors first.'))),
     ('refused', 'Not a number', 'New. A value the cage cannot use: one plain sentence, the field stays open with what was typed.',
-     block(armed('alerts', A, '0', PROT, 'save', refuse='Type a whole number of days, from 1 to 3650, or choose keep for good.'))),
+     block(armed('alerts', A, '0', PROT, 'save', refuse='Type a whole number of days, 1 or more, or choose keep for good.'))),
     ('history', 'History, lowering', 'New. The second editable row, same form, its own button words.',
      block(history=armed('history', H, 90, HIST, 'save — history older than 90 days goes within the hour'))),
     ('saved', 'Just saved', 'New. After <q>save</q>: the row closes with the new number and one line says what happens next. It goes at the next reading.',
