@@ -7,3 +7,4 @@ TestSourceLimitersAllowBoundary
 # #290: a wall-clock bound on the shared runner. Its real-disk run skips under
 # -race, so test:go:quarantine does not exercise it; #290 restores it.
 TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime
+TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow

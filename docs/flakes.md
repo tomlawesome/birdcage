@@ -253,7 +253,7 @@ the whole account.
   on pipeline 6482 (job 78029) · "confirm recovery codes saved: status
   401" (background_idle_test.go:124). Passed on retry (job 78043).
 
-## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite (internal/store) -- the runs stop before the passes finish
+## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow (internal/store, sqlite) -- the runs stop before the passes finish -- #290
 
 - 2026-12-05 · d0862c8 (store and dashboard change: #49 slice 3c-1,
   !262) · `test:go` on pipeline 6473 (job 77952) · "103017 rows left, want
@@ -263,6 +263,10 @@ the whole account.
 - 2026-12-05 · f8cff18 (!263) · pipeline 6482 (job 78043) · "159509 rows
   left, want only the 31 day firsts", beside B23. Passed on retry (job
   78118). Third sighting: #290.
+
+- 2026-12-05 · ec2098b (!264, #282) · pipeline 6496 (job 78192) · "76521
+  rows left, want only the 31 day firsts" after 51 s, alone. Third
+  sighting: quarantined with B23 (#290).
 
 ## TestB30_BlockedAuditInsertsLeaveTheLedgerAndTheNextCheckWritesTheRow/sqlite (internal/store) -- the ledger keeps the old step
 
