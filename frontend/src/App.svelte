@@ -24,7 +24,7 @@
   // read later brings the door back -- over the dimmed dashboard when the
   // session can be resumed, the full sign-in otherwise.
   import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import AuthApp from './account/AuthApp.svelte'
   import ChangePassword from './account/ChangePassword.svelte'
   import Passkeys from './account/Passkeys.svelte'
@@ -45,9 +45,11 @@
   import History from './History.svelte'
   import EmptyInstall from './EmptyInstall.svelte'
   import CanaryPage from './CanaryPage.svelte'
+  import Drawn from './lib/Drawn.svelte'
   import VisitorsPage from './VisitorsPage.svelte'
   import SettingsPage from './settings/SettingsPage.svelte'
   import { SETTINGS_REFUSED } from './account/messages'
+  import { FailureLog, detailWords, report, type Failure, type Part } from './lib/failure'
 
   const RANGES = ['15m', '1h', '24h', '14d', '90d'] as const
   type RangeKey = (typeof RANGES)[number]
@@ -534,6 +536,7 @@
         if (current()) {
           loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
           visitorsNext = v.next_before ?? null
+          retryPage(false)
         }
       } catch {
         if (current()) loaderState = onFetchError(loaderState)
@@ -631,25 +634,84 @@
   let trace = $derived(data?.trace ?? null)
   let aboutVersion = $derived(canaries.find((c) => c.birdcage_version)?.birdcage_version)
 
-  let status = $derived(data ? computeStatus(canaries, visitors, activeRange) : null)
-  let sentence = $derived(
-    data && trace ? computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit) : null,
+  // #282 (round 30): each figure is worked out behind a catch, so a throw
+  // takes only that figure's place (level 1) and is tried again with every
+  // reading. Logged once per distinct what-and-message (lib/failure.ts).
+  const failures = new FailureLog(formatClock)
+  let statusTry = $derived(data ? failures.attempt('the status', () => computeStatus(canaries, visitors, activeRange)) : null)
+  let status = $derived(statusTry?.ok ? statusTry.value : null)
+  let statusFail = $derived(statusTry && !statusTry.ok ? statusTry.fail : null)
+  let sentenceTry = $derived(
+    data && trace ? failures.attempt('the summary', () => computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit)) : null,
   )
+  let sentence = $derived(sentenceTry?.ok ? sentenceTry.value : null)
+  let sentenceFail = $derived(sentenceTry && !sentenceTry.ok ? sentenceTry.fail : null)
   // The footer speaks for whichever page is showing: the cage's summary,
   // or this canary's own closing line.
-  let footer = $derived(
+  let footerTry = $derived(
     !data || !trace
       ? null
       : route.name === 'canary'
         ? canaryPage
-          ? canaryFooter({ page: canaryPage, trace, visitors, history })
+          ? failures.attempt('the footer', () => canaryFooter({ page: canaryPage!, trace, visitors, history }))
           : null
         : route.name === 'visitors'
-          ? visitorsFooter(visitorsLoaded ?? visitors, activeRange)
+          ? failures.attempt('the footer', () => visitorsFooter(visitorsLoaded ?? visitors, activeRange))
           : route.name === 'settings'
             ? null
-            : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
+            : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit)),
   )
+  let footer = $derived(footerTry?.ok ? footerTry.value : null)
+  let footerFail = $derived(footerTry && !footerTry.ok ? footerTry.fail : null)
+
+  // Level 2: anything else in main throws while drawing. The boundary round
+  // main's content reports here; the line itself sits outside the boundary,
+  // so it stays the same node while retries keep failing.
+  let pageFail = $state<Failure | null>(null)
+  let pageReset: (() => void) | null = null
+  function pageFailed(error: unknown, reset: () => void) {
+    pageReset = reset
+    pageFail = failures.failed('the page', error)
+  }
+  /** The boundary's content drew to its end (lib/Drawn.svelte). */
+  function pageDrawn() {
+    if (!pageFail) return
+    failures.cleared('the page')
+    pageFail = null
+  }
+  /** Tries the drawing again: on a new reading, a range change (`fresh`
+   *  false: the line stays until the retry has worked) or a navigation
+   *  (`fresh` true: a different page, so the old line goes at once). */
+  function retryPage(fresh: boolean) {
+    const reset = pageReset
+    if (!reset) return
+    pageReset = null
+    if (fresh) pageFail = null
+    // A retry that fails again reports through pageFailed, and the line
+    // stays the same node; one that draws clears it through pageDrawn.
+    reset()
+  }
+  $effect(() => {
+    void route
+    untrack(() => retryPage(true))
+  })
+  $effect(() => {
+    void activeRange
+    untrack(() => retryPage(false))
+  })
+
+  // `copy details`: the full report to the clipboard, or the fallback words.
+  let copyRefused = $state<Record<string, boolean>>({})
+  async function copyDetails(part: Part, f: Failure) {
+    const key = `${part}|${f.at}`
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('no clipboard')
+      await navigator.clipboard.writeText(report(part, f, aboutVersion))
+      copyRefused[key] = false
+    } catch {
+      copyRefused[key] = true
+    }
+  }
 
   // The strip's mail item (issue #55). Measured against trace.now, the
   // same clock every other duration on this page uses, so a fixture
@@ -672,6 +734,11 @@
    * is a range total, not "today". */
   let grpLine = $derived.by(() => {
     if (!trace) return { lead: '', flagged: '', tail: '' }
+    const t = trace
+    const r = failures.attempt('the group line', () => groupLine(t))
+    return r.ok ? r.value : { lead: 'the cage', flagged: '', tail: '' }
+  })
+  function groupLine(trace: NonNullable<typeof data>['trace']) {
     const d = new Date(trace.now)
     const day = `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
     if (status?.kind === 'live') {
@@ -682,12 +749,20 @@
       return { lead: `the cage · ${day} · `, flagged: `${status.flagCount} flagged`, tail: ` · ${hitsToday} hits today` }
     }
     return { lead: `the cage · ${day} · ${formatClock(trace.now)}`, flagged: '', tail: '' }
-  })
+  }
 </script>
 
 <!-- #257 (ADR-0020): the status strip's count is one of the visitors page's
      two ways in -- a link on every other page, the chip the range chips use
      on the page itself. -->
+<!-- #282 (round 30): the detail line under a failure line. Never the
+     error's message: lib/failure.ts passes each part through its pattern. -->
+{#snippet failDetail(part: Part, f: Failure)}
+  <p class="fd">{detailWords(part, f, aboutVersion)}<button type="button" class="lk" onclick={() => copyDetails(part, f)}
+      >{copyRefused[`${part}|${f.at}`] ? 'could not copy · see the browser console' : 'copy details'}</button
+    ></p>
+{/snippet}
+
 {#snippet visitorsSlot(n: number)}
   {#if route.name === 'visitors'}<span class="vl on">{n} visitors</span>{:else}<a class="vl" href={visitorsHref}>{n} visitors</a>{/if}
 {/snippet}
@@ -709,7 +784,10 @@
         </button>
       {/each}
     </div>
-    {#if status === null}
+    {#if statusFail}
+      <span class="dim">status not worked out</span>
+      {@render failDetail('count', statusFail)}
+    {:else if status === null}
       <span class="dim">no data yet</span>
     {:else if canaries.length === 0}
       <span><span class="dot off" aria-hidden="true"></span>NOTHING ENROLLED</span>
@@ -831,6 +909,15 @@
          (#38) -- but only once the first fetch has landed (issue #39):
          no data yet draws only this state line, in the concept's voice,
          at the hero sentence's position. -->
+    <!-- #282 level 2: the safety net round what fills main (not the shell);
+         its line is drawn outside the boundary, below. -->
+    {#if pageFail}
+      <div class="state-line" role="alert">
+        {route.name === 'cage' ? 'the cage page could not be drawn' : 'this page could not be drawn'} &middot; retrying in 30 s
+        {@render failDetail('page', pageFail)}
+      </div>
+    {/if}
+    <svelte:boundary onerror={pageFailed}>
     {#if route.name === 'settings'}
       {#if isAdmin && session?.username}
         <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} />
@@ -861,10 +948,18 @@
             for {route.id}&hellip;{/if}
         </div>
       {/if}
-    {:else if sentence && trace}
+    {:else if (sentence || sentenceFail) && trace}
       <div class="top">
         <div class="head">
           <div class="grp">{grpLine.lead}{#if grpLine.flagged}<span class="r">{grpLine.flagged}</span>{grpLine.tail}{/if}</div>
+          {#if sentenceFail}
+            <!-- #282 level 1: the sentence's own two lines, one alert. -->
+            <div role="alert">
+              <div class="hero"><span class="w">The summary could not be worked out.</span></div>
+              <div class="sub">Everything below is still live. The summary is tried again with each reading.</div>
+              {@render failDetail('summary', sentenceFail)}
+            </div>
+          {:else if sentence}
           <div class="hero">
             {#each sentence.hero as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
               >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
@@ -873,6 +968,7 @@
             {#each sentence.sub as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
               >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
           </div>
+          {/if}
           {#if canaries.length === 0}
             <!-- The empty install's intro takes the sub's place, under the headline (round-19 ap-empty). -->
             <div class="sub lede">
@@ -891,6 +987,8 @@
       {/if}
       <Events {canaries} {visitors} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
     {/if}
+    <Drawn onshown={pageDrawn} />
+    </svelte:boundary>
   </main>
 
   <footer class="foot" aria-label="Summary">
@@ -900,7 +998,7 @@
       <span>the cage is not answering</span>
     {:else if data && route.name === 'cage' && canaries.length === 0}
       <span><b>nothing enrolled</b> · nothing watched yet — the cage is empty, not quiet</span>
-    {:else if footer}
+    {:else if footer && !(route.name === 'cage' && sentenceFail)}
       <!-- One span, like gen.py: .foot is a flex row, and flex items drop
            the spaces between the segments. -->
       <span
@@ -909,6 +1007,8 @@
       >
     {/if}
   </footer>
+  <!-- #282: a failed footer leaves the footer empty; its detail line sits just below. -->
+  {#if footerFail}{@render failDetail('footer', footerFail)}{/if}
 
   <button type="button" class="ibtn" aria-label="About birdcage" aria-haspopup="dialog" bind:this={ibtnEl} onclick={openAbout}>i</button>
 
@@ -1327,6 +1427,47 @@
   }
   .state-line a {
     color: var(--accent);
+  }
+
+  /* #282 (round 30): a figure that could not be worked out, and the detail
+     line under each failure line. */
+  .hero .w {
+    color: var(--now);
+  }
+  .fd {
+    margin: 6px 0 0;
+    font: 10.5px/1.5 var(--mono);
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+  .fd .lk {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: 10.5px var(--mono);
+    color: var(--ink-3);
+    margin-left: 14px;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .fd .lk:hover {
+    color: var(--ink);
+  }
+  .fd .lk:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .status .fd {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    margin: 4px 0 0;
+  }
+  .foot + .fd {
+    margin: -8px 40px 0 0;
+    text-align: center;
   }
 
   .foot {

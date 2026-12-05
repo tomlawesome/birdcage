@@ -53,7 +53,7 @@ describe('F6: a child (Tiles) throws while drawing', () => {
 
     location.hash = '#/visitors'
     const v = await screen.findByRole('main', { name: 'visitors' })
-    await waitFor(() => expect(squash(v.textContent)).toContain('203.0.113'))
+    await waitFor(() => expect(squash(v.textContent)).toMatch(/\d+ addresses?/))
     expect(squash(v.textContent)).not.toContain('could not be drawn')
     location.hash = '#/settings'
     const s = await screen.findByRole('main', { name: 'settings' })
