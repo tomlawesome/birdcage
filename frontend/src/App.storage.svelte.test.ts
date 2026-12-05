@@ -221,3 +221,20 @@ describe('TF9: nothing behind the sign-in door', () => {
     expect(get.mock.calls.filter((c) => c[0] === KEY)).toEqual([])
   })
 })
+
+describe('the amber band is a live region in the page before its text arrives', () => {
+  it('an empty role="status" region is there before the storage answer, and the band text appears in that same node', async () => {
+    let answer!: (r: Response) => void
+    const pending = new Promise<Response>((res) => (answer = res))
+    const server = boot(() => pending)
+    await ready(server)
+    // The storage answer has not arrived: the page is painted, the read is in flight.
+    const empties = Array.from(document.querySelectorAll('[role="status"]')).filter((e) => squash(e.textContent) === '')
+    expect(empties.length, 'an empty role="status" region for the storage notice before the storage answer').toBeGreaterThan(0)
+    answer(jsonReply(row('close').body))
+    await waitFor(() => expect(bandText()).toBe(`${row('close').bold} ${row('close').rest}`))
+    const live = band()!.querySelector('.t')!.closest('[role="status"]')
+    expect(live, 'the band text sits inside a role="status" region').not.toBeNull()
+    expect(empties.includes(live!), 'the band text appears inside the same role="status" node that was in the page, empty, before the answer').toBe(true)
+  })
+})

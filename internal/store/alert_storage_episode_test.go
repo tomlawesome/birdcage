@@ -348,3 +348,45 @@ func TestTS6_TheStorageStateIsDerivedFromTheStoredFacts(t *testing.T) {
 		}
 	}
 }
+
+// A run killed after a non-final batch leaves an episode open while the state
+// is still 'ok'. A later check under the budget, with no run needed for 24
+// hours, must close it (C4) although the state needs no change; the counts
+// are left.
+func TestTS5_ACheckUnderBudgetClosesAnEpisodeLeftOpenWhileTheStateIsOK(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		lastRun func(now time.Time) string
+	}{
+		{"last run a day ago", func(now time.Time) string { return formatBudgetTime(now.Add(-24*time.Hour - time.Minute)) }},
+		{"no run recorded", func(time.Time) string { return "" }},
+	} {
+		c := c
+		t.Run(c.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, database *db.DB) {
+				now := keepClock(t)
+				started := now.Add(-48 * time.Hour)
+				if _, err := database.ExecContext(context.Background(),
+					`UPDATE alert_prune_state SET state = ?, last_run_at = ?, episode_started_at = ?, episode_removed = ?, episode_max_step = ? WHERE id = 1`,
+					BudgetStateOK, c.lastRun(now), formatBudgetTime(started), int64(500), 3); err != nil {
+					t.Fatalf("set up the state row: %v", err)
+				}
+				roomy := DiskBudgetPolicy{MaxBytes: 1 << 40}
+				if st := bStatus(t, database, roomy); st.EpisodeStartedAt.IsZero() || st.State != BudgetStateOK {
+					t.Fatalf("set-up: state %q, episode started at %v, want ok with an open episode", st.State, st.EpisodeStartedAt)
+				}
+				bRun(t, database, roomy, now)
+				st := bStatus(t, database, roomy)
+				if !st.EpisodeStartedAt.IsZero() {
+					t.Errorf("episode started at %v after a check under the budget with no run for 24 hours and state already ok, want closed", st.EpisodeStartedAt)
+				}
+				if st.State != BudgetStateOK {
+					t.Errorf("state = %q, want %q", st.State, BudgetStateOK)
+				}
+				if st.EpisodeRemoved != 500 || st.EpisodeMaxStep != 3 {
+					t.Errorf("episode counts = (%d, step %d), want left at (500, step 3)", st.EpisodeRemoved, st.EpisodeMaxStep)
+				}
+			})
+		})
+	}
+}
