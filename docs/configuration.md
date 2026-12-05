@@ -518,6 +518,24 @@ Accounts that use a password must also
 add a second factor (an authenticator app or a passkey) before they can
 reach anything. A restart signs everyone out.
 
+Each person manages their own account from the name at the top right of
+the dashboard: change their password, set up or turn off an authenticator
+app, make new recovery codes, and add or remove passkeys. A new passkey
+can be added only when `BIRDCAGE_PUBLIC_URL` is set to an address browsers
+can make a passkey for (an `https://` address on a domain name, or
+`http://localhost`; see [Admin passkeys](#admin-passkeys)). Otherwise the
+menu has no `Passkeys` item, unless the account already holds passkeys:
+then the item lists them and can remove them, but not add one. An account
+that signs in only through SSO has no local password, so its menu has
+only `Sign out`.
+
+Admins also get `SETTINGS`, the last entry in the dashboard's left rail.
+There they let people in, make or stop admins, reset a password (the
+one-time code is shown once, to hand to the person), clear someone's
+second steps, and remove people; and make and revoke read-only API keys,
+each lasting a year or never expiring, and shown once when made. Anyone
+else has no `SETTINGS` and is refused the page.
+
 After 5 failed sign-ins within a minute, from one client address or
 against one account, further tries are answered with `429` for a while.
 Repeated lockouts grow longer, up to an hour.

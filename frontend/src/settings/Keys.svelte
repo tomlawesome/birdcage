@@ -9,7 +9,7 @@
   import { ENTER_PASSWORD, statusOf } from '../door/messages'
   import Field from '../account/Field.svelte'
   import { ENTER_NAME, KEY_ONCE, KEY_REVOKE_NOTE, KEYS_NOT_LOADED, NO_KEYS } from '../account/messages'
-  import { ago, dayMonth, dayMonthYear } from '../account/dates'
+  import { ago, dayMonthYear, madeOn } from '../account/dates'
   import CodeSheet from './CodeSheet.svelte'
   import { gone, sentence } from './refusal'
   import './kit.css'
@@ -163,7 +163,7 @@
   }
 
   const facts = (k: Token) =>
-    `created ${dayMonth(k.createdAt)} · ${k.lastUsedAt ? `last used ${ago(k.lastUsedAt)}` : 'never used'} · ${k.expiresAt ? `expires ${dayMonthYear(k.expiresAt)}` : 'never expires'}`
+    `created ${madeOn(k.createdAt)} · ${k.lastUsedAt ? `last used ${ago(k.lastUsedAt)}` : 'never used'} · ${k.expiresAt ? `expires ${dayMonthYear(k.expiresAt)}` : 'never expires'}`
 </script>
 
 <div class="keys setkit" bind:this={rootEl}>

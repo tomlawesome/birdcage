@@ -179,6 +179,8 @@ type SceneName =
   | 'ax-password'
   // The same, with the authenticator app off, for round 28's set-up sheet.
   | 'ax-totp-off'
+  // The same, with two passkeys and the app on, for round 28's passkey-remove and auth-off-kept.
+  | 'ax-passkeys'
   // #49: a burst of 1,500 ssh knocks in a minute, folded to five lines and
   // a count, and an ordinary inside row beside it (round 25).
   | 'repeat-line'
@@ -203,6 +205,7 @@ const SCENES: SceneName[] = [
   'visitors-quiet',
   'ax-password',
   'ax-totp-off',
+  'ax-passkeys',
   'repeat-line',
 ]
 
@@ -229,6 +232,7 @@ async function loadFixture(scene: SceneName): Promise<Fixture> {
       return (await import('../dev/fixtures/visitors-ninety.json')) as unknown as Fixture
     case 'ax-password':
     case 'ax-totp-off':
+    case 'ax-passkeys':
       return (await import('../dev/fixtures/night.json')) as unknown as Fixture
     case 'visitors-quiet':
       return (await import('../dev/fixtures/quiet.json')) as unknown as Fixture
@@ -277,6 +281,11 @@ export function inFixtureMode(): boolean {
 /** True for the fixture scene whose signed-in account has no authenticator app. */
 export function fixtureTotpOff(): boolean {
   return fixtureScene() === 'ax-totp-off'
+}
+
+/** How many passkeys the fixture scene's signed-in account holds. */
+export function fixturePasskeys(): number {
+  return fixtureScene() === 'ax-passkeys' ? 2 : 0
 }
 
 /** The range a fixture scene is drawn at, when it is not the default 14 d:

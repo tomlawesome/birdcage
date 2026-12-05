@@ -19,6 +19,14 @@ export function ago(iso: string, now = Date.now()): string {
   return days === 1 ? '1 day ago' : `${days} days ago`
 }
 
+/** "just now" for a moment under a minute old (or a clock a little ahead), else "9 Sep": when a key was created. */
+export function madeOn(iso: string, now = Date.now()): string {
+  const t = new Date(iso).getTime()
+  // A clock up to five minutes ahead still reads "just now"; a date further ahead is shown as it is.
+  if (!Number.isNaN(t) && now - t < 60000 && t - now <= 300000) return 'just now'
+  return dayMonth(iso)
+}
+
 /** "9 Sep 2026": a day with its year, for a date that may be far off. */
 export function dayMonthYear(iso: string): string {
   const d = new Date(iso)
