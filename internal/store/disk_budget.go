@@ -400,6 +400,7 @@ func RunDiskBudget(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now
 		r := &budgetRun{
 			database: database, p: p, now: now, target: budgetTarget(p.MaxBytes),
 			res: &res, judged: map[string]bool{}, cursors: map[string]budgetCursor{},
+			saved: map[string]budgetCursor{},
 			cutoff: now.Add(-budgetMinAge).Truncate(time.Second).Format("2006-01-02T15:04:05"),
 		}
 		res.Ran = true
@@ -541,9 +542,14 @@ type budgetRun struct {
 	batches int
 	// judged remembers, for this run, which addresses are marked.
 	judged map[string]bool
-	// cursors holds the cursor each stage was last known to have: read once,
-	// then the value this run wrote. Part two checks it against the stored one.
+	// cursors holds each stage's position in this run: read once, then moved
+	// by every page. A page that takes nothing moves it here only (#290).
 	cursors map[string]budgetCursor
+	// saved holds the cursor each stage was last known to have stored: read
+	// once, then the value this run wrote. Part two checks it against the
+	// stored one. It lags cursors only over pages that took nothing, so a
+	// crash between saves re-reads those pages and nothing else.
+	saved map[string]budgetCursor
 }
 
 type budgetCursor struct {
@@ -575,10 +581,41 @@ func (r *budgetRun) run(ctx context.Context) error {
 	if err == nil {
 		return nil
 	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetCloseLimit)
+	serr := r.saveCursors(sctx)
+	cancel()
+	if serr != nil {
+		err = errors.Join(err, fmt.Errorf("disk budget: save cursors: %w", serr))
+	}
 	if cerr := r.closeIncomplete(ctx); cerr != nil {
 		return errors.Join(err, fmt.Errorf("disk budget: closing attempt: %w", cerr))
 	}
 	return err
+}
+
+// saveCursors stores every stage's cursor this run moved past what it last
+// stored (periodic checkpointing of a keyset cursor, #290): at the end of a
+// stage, at the time limit and after an error. Each save only moves a cursor
+// that still is what this run stored; one another process moved is dropped
+// from memory and read again.
+func (r *budgetRun) saveCursors(ctx context.Context) error {
+	for key, cur := range r.cursors {
+		was := r.saved[key]
+		if cur == was {
+			continue
+		}
+		moved, err := r.moveCursorIf(ctx, key, was.at, was.id, budgetRow{receivedAt: cur.at, id: cur.id})
+		if err != nil {
+			return err
+		}
+		if moved {
+			r.saved[key] = cur
+		} else {
+			delete(r.cursors, key)
+			delete(r.saved, key)
+		}
+	}
+	return nil
 }
 
 func (r *budgetRun) walk(ctx context.Context) error {
@@ -591,6 +628,9 @@ func (r *budgetRun) walk(ctx context.Context) error {
 			// B29: the limit is looked at between batches, and only once this
 			// run has committed a batch, so a run always makes progress.
 			if r.batches > 0 && diskBudgetClock().Sub(r.start) >= diskBudgetWorkLimit {
+				if err := r.saveCursors(ctx); err != nil {
+					return fmt.Errorf("disk budget step %d: %w", stg.step, err)
+				}
 				if err := r.closeTimedOut(ctx); err != nil {
 					return fmt.Errorf("disk budget step %d: %w", r.res.LastStep, err)
 				}
@@ -604,6 +644,9 @@ func (r *budgetRun) walk(ctx context.Context) error {
 				return nil
 			}
 			if out.read < retentionBatch {
+				if err := r.saveCursors(ctx); err != nil {
+					return fmt.Errorf("disk budget step %d: %w", stg.step, err)
+				}
 				break
 			}
 		}
@@ -959,7 +1002,9 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 			return out, false, err
 		}
 		cur = budgetCursor{at, id}
+		r.cursors[stg.key], r.saved[stg.key] = cur, cur
 	}
+	was := r.saved[stg.key]
 	curAt, curID := cur.at, cur.id
 	rows, err := r.readRows(ctx, stg, curAt, curID)
 	if err != nil {
@@ -975,18 +1020,11 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 	}
 
 	// A page that takes nothing and is not the run's last needs no transaction
-	// on SQLite (one process, one connection): one compare-and-set statement
-	// moves the cursor. Postgres takes the lock as every other batch does.
+	// on SQLite (one process, one connection): it moves the cursor in memory
+	// only, and saveCursors or the next page that takes rows stores it (#290).
+	// Postgres takes the lock as every other batch does.
 	if len(ids) == 0 && len(rows) > 0 && r.database.Engine == db.SQLite && (!lastStage || len(rows) >= retentionBatch) {
 		last := rows[len(rows)-1]
-		moved, err := r.moveCursorIf(ctx, stg.key, curAt, curID, last)
-		if err != nil {
-			return out, false, err
-		}
-		if !moved {
-			delete(r.cursors, stg.key)
-			return budgetOutcome{}, true, nil
-		}
 		r.cursors[stg.key] = budgetCursor{last.receivedAt, last.id}
 		r.batches++
 		r.res.LastStep = stg.step
@@ -1005,8 +1043,9 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 	if err != nil {
 		return out, false, err
 	}
-	if pre.cursorAt != curAt || pre.cursorID != curID {
+	if pre.cursorAt != was.at || pre.cursorID != was.id {
 		delete(r.cursors, stg.key)
+		delete(r.saved, stg.key)
 		return budgetOutcome{}, true, nil // another process moved the cursor first
 	}
 	totals := pre.totals
@@ -1028,12 +1067,16 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 			}
 		}
 	}
+	next := cur
 	if len(rows) > 0 {
 		last := rows[len(rows)-1]
+		next = budgetCursor{last.receivedAt, last.id}
+	}
+	if next != was {
 		if _, err := execStmt(ctx, tx, `
 			INSERT INTO alert_prune_cursors (step, last_received_at, last_id) VALUES (?, ?, ?)
 			ON CONFLICT (step) DO UPDATE SET last_received_at = EXCLUDED.last_received_at, last_id = EXCLUDED.last_id`,
-			stg.key, last.receivedAt, last.id); err != nil {
+			stg.key, next.at, next.id); err != nil {
 			return out, false, fmt.Errorf("move cursor: %w", err)
 		}
 	}
@@ -1060,10 +1103,7 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 	if err := tx.Commit(); err != nil {
 		return out, false, fmt.Errorf("commit: %w", err)
 	}
-	if len(rows) > 0 {
-		last := rows[len(rows)-1]
-		r.cursors[stg.key] = budgetCursor{last.receivedAt, last.id}
-	}
+	r.cursors[stg.key], r.saved[stg.key] = next, next
 
 	r.batches++
 	r.res.Removed[stg.step] += int64(len(out.deleted))
