@@ -2,11 +2,17 @@
 // #276 (ADR-0021): the pixel gate for the account sheets. The built Passkeys
 // sheet (empty) and authenticator set-up sheet are compared with round 28's
 // mock-up (docs/design/concepts/round-28/index.html, scenes #passkey-none and
-// #auth-start); round 28 draws no change-password scene, so that sheet is
-// checked for place only: its top on the fixed line 208 px down (P4), plus
-// the 390x700 phone checks. Like door-compare.mjs, both sides are rendered
-// here in the same browser, 1600x1000 @2x, reduced motion, so no reference
-// file is kept: the mock-up itself is the reference. The build is a real Vite
+// #auth-start). Round 28 draws no change-password scene, so that sheet has no
+// mock-up to be held to: the owner approved it as built (decision 3a,
+// 2026-12-05, Refs #276), and it is an owned scene, 'password-sheet', compared
+// with a stored reference captured from this build
+// (docs/design/concepts/round-28/shots/o-build-password-sheet.png, as
+// canary-compare.mjs keeps o-build-*.png). `--update`, or a missing
+// reference, rewrites it instead of comparing; recapture only after looking
+// at the result. Its place (top on the fixed line 208 px down, P4) and the
+// 390x700 phone checks stay. Like door-compare.mjs, the mock-up scenes are
+// rendered here in the same browser, 1600x1000 @2x, reduced motion, so no
+// reference file is kept for them: the mock-up itself is the reference. The build is a real Vite
 // dev server in fixture mode (?scene=ax-password, avery (admin) signed in);
 // each sheet is opened by the menu.
 //
@@ -24,7 +30,7 @@ import { createServer } from 'vite'
 import { chromium } from 'playwright'
 import { PNG } from 'pngjs'
 import pixelmatch from 'pixelmatch'
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -38,6 +44,8 @@ mkdirSync(outDir, { recursive: true })
 const VIEWPORT = { width: 1600, height: 1000 }
 const SCALE = 2
 const THRESHOLD_PCT = 0.1
+const update = process.argv.includes('--update')
+const passwordRef = join(root, '..', 'docs', 'design', 'concepts', 'round-28', 'shots', 'o-build-password-sheet.png')
 // Scenes measured over the threshold: printed, not failing. Each names its measured % and why.
 // Measured 2026-12-04 (#276 slice 6). The threshold is not raised for them.
 //  passkey-remove 871 vs 868 px tall, no %: the build has no `rename` link yet (rename is a later slice),
@@ -241,6 +249,27 @@ try {
   await wide.waitForTimeout(250)
   const top = (await wsheet.boundingBox()).y
   check('ax-password top on the fixed line at 1600x1000', Math.abs(top - 208) <= 1, `sheet top is ${top.toFixed(2)} px down (want 208, allowed 1 px)`)
+
+  // Owned scene (owner decision 3a, 2026-12-05): the sheet's box against its stored reference.
+  const actualSheet = await cut(wide, wsheet)
+  if (update || !existsSync(passwordRef)) {
+    writeFileSync(passwordRef, PNG.sync.write(actualSheet))
+    console.log(`password-sheet: reference written to ${passwordRef} (${actualSheet.width}x${actualSheet.height})`)
+  } else {
+    const ref = PNG.sync.read(readFileSync(passwordRef))
+    writeFileSync(join(outDir, 'password-sheet-built.png'), PNG.sync.write(actualSheet))
+    if (ref.width !== actualSheet.width || ref.height !== actualSheet.height) {
+      console.log(`password-sheet: size mismatch -- built ${actualSheet.width}x${actualSheet.height}, reference ${ref.width}x${ref.height}`)
+      pcts['password-sheet'] = Infinity
+    } else {
+      const diff = new PNG({ width: ref.width, height: ref.height })
+      const n = pixelmatch(actualSheet.data, ref.data, diff.data, ref.width, ref.height, { threshold: 0.1 })
+      const p = (n / (ref.width * ref.height)) * 100
+      writeFileSync(join(outDir, 'password-sheet-diff.png'), PNG.sync.write(diff))
+      console.log(`password-sheet: ${p.toFixed(3)}% differing pixels (${n} / ${ref.width * ref.height})`)
+      pcts['password-sheet'] = p
+    }
+  }
 
   // On a phone-sized window the sheet fits, with a margin; what does not fit
   // scrolls inside the sheet.
