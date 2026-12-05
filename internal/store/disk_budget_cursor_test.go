@@ -126,7 +126,7 @@ func floodRemaining(t *testing.T, database *db.DB, cut bool) (map[int64]bool, in
 // uninterrupted series of runs removes.
 func TestB290_ACutRunKeepsItsPlaceInTheFlood(t *testing.T) {
 	var ref, got map[int64]bool
-	var cursorID, stoppedAfter int64
+	var cursorID, stoppedAfter, firstID int64
 	for _, tgt := range dbtest.Targets(t) {
 		if tgt.DB.Engine != db.SQLite {
 			t.Skip("the flood fixture is SQLite's")
@@ -134,7 +134,13 @@ func TestB290_ACutRunKeepsItsPlaceInTheFlood(t *testing.T) {
 		t.Run(tgt.Name+"/uninterrupted", func(t *testing.T) { ref, _, _ = floodRemaining(t, tgt.DB, false) })
 	}
 	for _, tgt := range dbtest.Targets(t) {
-		t.Run(tgt.Name+"/cut", func(t *testing.T) { got, cursorID, stoppedAfter = floodRemaining(t, tgt.DB, true) })
+		t.Run(tgt.Name+"/cut", func(t *testing.T) {
+			got, cursorID, stoppedAfter = floodRemaining(t, tgt.DB, true)
+			_ = tgt.DB.QueryRow(`SELECT MIN(id) FROM alerts WHERE source_ip = ?`, floodIP).Scan(&firstID)
+		})
+	}
+	if cursorID <= firstID {
+		t.Errorf("the cut run left its step 2 cursor at id %d, not moved past where it started (id %d): its pages would be read again", cursorID, firstID)
 	}
 	if cursorID > stoppedAfter {
 		t.Errorf("the cut run left its step 2 cursor at id %d, past the last row it read (id %d): rows would be skipped", cursorID, stoppedAfter)
@@ -154,4 +160,96 @@ func TestB290_ACutRunKeepsItsPlaceInTheFlood(t *testing.T) {
 			break
 		}
 	}
+}
+
+// floodRow is the received_at and id of the flood row at offset n of the
+// stage order (received_at, id).
+func floodRow(t *testing.T, database *db.DB, n int) (string, int64) {
+	t.Helper()
+	var at string
+	var id int64
+	if err := database.QueryRow(`SELECT received_at, id FROM alerts WHERE source_ip = ? ORDER BY received_at, id LIMIT 1 OFFSET ?`,
+		floodIP, n).Scan(&at, &id); err != nil {
+		t.Fatalf("flood row %d: %v", n, err)
+	}
+	return at, id
+}
+
+// T4: a run that stops on an error or a cancelled context in the middle of the
+// flood stores the place it reached: past the pages it already read, never
+// past the page it failed on.
+func TestB290_ARunStoppedByAnErrorSavesItsPlace(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		if database.Engine != db.SQLite {
+			t.Skip("the flood fixture is SQLite's")
+		}
+		cursorFlood(t, database)
+		_, firstID := floodRow(t, database, 0)
+		_, doneID := floodRow(t, database, 9*retentionBatch-1) // pages 1 to 9 read in full
+		_, failID := floodRow(t, database, 10*retentionBatch-1)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		recordBudget(t)
+		n := 0
+		diskBudgetBatchRead = func(step, rows int) {
+			if step == 2 {
+				if n++; n == 10 {
+					cancel() // the run stops on this page or just before the next
+				}
+			}
+		}
+		if _, err := RunDiskBudget(ctx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t)); err == nil {
+			t.Fatal("RunDiskBudget returned no error after its context was cancelled")
+		}
+		_, id, ok := cursorOf(t, database, "2")
+		if !ok || id <= firstID {
+			t.Fatalf("after the error the step 2 cursor is at id %d (stored: %v), want it moved past where the run started (id %d)", id, ok, firstID)
+		}
+		if id < doneID {
+			t.Errorf("after the error the step 2 cursor is at id %d, before the pages already read (up to id %d): they would be read again", id, doneID)
+		}
+		if id > failID {
+			t.Errorf("after the error the step 2 cursor is at id %d, past the page it failed on (up to id %d): rows would be skipped", id, failID)
+		}
+	})
+}
+
+// T5: when another run moved the stored cursor during this run, this run does
+// not overwrite it with its own place, so no row is skipped.
+func TestB290_ARunDoesNotOverwriteACursorAnotherRunMoved(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		if database.Engine != db.SQLite {
+			t.Skip("the flood fixture is SQLite's")
+		}
+		cursorFlood(t, database)
+		otherAt, otherID := floodRow(t, database, 20*retentionBatch-1)
+		start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+		var elapsed time.Duration
+		oldClock := diskBudgetClock
+		diskBudgetClock = func() time.Time { return start.Add(elapsed) }
+		t.Cleanup(func() { diskBudgetClock = oldClock })
+		recordBudget(t)
+		n := 0
+		diskBudgetBatchRead = func(step, rows int) {
+			if step != 2 {
+				return
+			}
+			if n++; n == 10 {
+				// Another run stores a place well ahead, then this run's time is up.
+				if _, err := database.Exec(`INSERT INTO alert_prune_cursors (step, last_received_at, last_id) VALUES ('2', ?, ?)
+					ON CONFLICT (step) DO UPDATE SET last_received_at = excluded.last_received_at, last_id = excluded.last_id`, otherAt, otherID); err != nil {
+					t.Errorf("store the other run's cursor: %v", err)
+				}
+				elapsed = diskBudgetWorkLimit
+			}
+		}
+		res := bRun(t, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t))
+		if !res.TimedOut {
+			t.Fatal("the run did not stop at its time limit")
+		}
+		at, id, ok := cursorOf(t, database, "2")
+		if !ok || id != otherID || at != otherAt {
+			t.Errorf("step 2 cursor is (%q, %d) (stored: %v), want the other run's (%q, %d) left as it was", at, id, ok, otherAt, otherID)
+		}
+	})
 }
