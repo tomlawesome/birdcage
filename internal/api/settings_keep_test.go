@@ -67,7 +67,7 @@ func newKeepFixture(t *testing.T, database *db.DB, pol store.RetentionPolicy) *k
 	step := &fakeStepUp{}
 	return &keepFixture{
 		database: database, step: step, now: now,
-		admin: NewAdminHandlerWithKeep(database, fixedNow(now), nil, step.fn, pol),
+		admin: NewAdminHandlerWithKeep(database, fixedNow(now), nil, step.fn, StorageConfig{MaxBytes: 1 << 30, Retention: pol}),
 		dash:  newHandlerWithStorage(database, fixedNow(now), StorageConfig{MaxBytes: 1 << 30, Retention: pol}),
 	}
 }

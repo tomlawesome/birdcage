@@ -124,9 +124,9 @@ func (f *adminFixture) auditRows(t *testing.T, action string) (n int, target, by
 
 // TestAdminRoutesAllUnsafeAndOwnTable: the admin routes have their own
 // table, adminRouteSpecs, apart from the read-only dashboard one. It holds
-// exactly POST self-test, PUT maintenance, DELETE maintenance and DELETE
-// protected alerts (#49), all under /api/admin/, and every unsafe method it
-// registers is one of these four.
+// exactly POST self-test, PUT maintenance, DELETE maintenance, DELETE
+// protected alerts (#49) and PUT keep period (#49), all under /api/admin/,
+// and every unsafe method it registers is one of these five.
 // The dashboard table stays GET-only and holds nothing under /api/admin/.
 func TestAdminRoutesAllUnsafeAndOwnTable(t *testing.T) {
 	got := map[string]bool{}
@@ -146,13 +146,14 @@ func TestAdminRoutesAllUnsafeAndOwnTable(t *testing.T) {
 		"PUT /api/admin/canaries/{id}/maintenance",
 		"DELETE /api/admin/canaries/{id}/maintenance",
 		"DELETE /api/admin/alerts/protected",
+		"PUT /api/admin/settings/keep/{kind}",
 	} {
 		if !got[want] {
 			t.Errorf("adminRouteSpecs has no %s", want)
 		}
 	}
-	if len(got) != 4 {
-		t.Errorf("adminRouteSpecs registers %d routes, want exactly 4: %v", len(got), got)
+	if len(got) != 5 {
+		t.Errorf("adminRouteSpecs registers %d routes, want exactly 5: %v", len(got), got)
 	}
 	for _, spec := range dashboardRouteSpecs(&handler{}) {
 		if strings.HasPrefix(spec.path, "/api/admin/") {

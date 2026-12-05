@@ -372,10 +372,14 @@ func main() {
 	// Issue #49: keep periods, enforced in-process -- once shortly after
 	// start, then hourly.
 	retentionLog := logging.New("retention")
-	retentionScheduler := retentionsched.New(database, store.RetentionPolicy{
+	// A period the host did not set may be saved from the settings screen; the
+	// scheduler reads the saved value on every run (store.ResolveKeep).
+	retentionPolicy := store.RetentionPolicy{
 		AlertsDays: cfg.alertsKeepDays, MailDays: cfg.mailKeepDays, HistoryDays: cfg.historyKeepDays,
+		AlertsFromHost: cfg.alertsKeepFromHost, MailFromHost: cfg.mailKeepFromHost, HistoryFromHost: cfg.historyKeepFromHost,
 		InternalRanges: cfg.internalRanges,
-	}, time.Now, retentionLog)
+	}
+	retentionScheduler := retentionsched.New(database, retentionPolicy, time.Now, retentionLog)
 	go retentionScheduler.Run(ctx, retentionsched.StartupDelay, retentionsched.Interval)
 
 	// Issue #49 slice 3b: the alert disk budget, checked once a minute. It does
@@ -410,9 +414,12 @@ func main() {
 		configLog.Info(fmt.Sprintf("%s=%s", envInternalRanges, cfg.internalRangesEnv))
 	}
 	// Issue #49 slice 3c: GET /api/storage reports the budget settings and
-	// the alert keep period in force, as GET /api/mail reports mailEnabled.
+	// the alert keep period in force, as GET /api/mail reports mailEnabled;
+	// GET /api/settings/keep (admin only) and the admin save route read the
+	// same settings.
+	storageConfig := api.StorageConfig{MaxBytes: cfg.alertsMaxBytes, ProtectedMaxBytes: cfg.alertsProtectedMaxBytes, Retention: retentionPolicy}
 	apiHandler := api.NewHandlerWithStorage(database, cfg.internalRanges, hub, mailEnabled, version, startupUpgradeConfig(cfg, birdcageCA, os.Getenv),
-		api.StorageConfig{MaxBytes: cfg.alertsMaxBytes, ProtectedMaxBytes: cfg.alertsProtectedMaxBytes, AlertKeepDays: cfg.alertsKeepDays})
+		storageConfig)
 
 	dashboardServer, unixPath, err := buildDashboardServer(cfg, birdcageCA, apiHandler, configLog, httpLog)
 	if err != nil {
@@ -425,9 +432,10 @@ func main() {
 	// sign-in screen can. The canary listeners below never pass through
 	// it. Wrapped here, after buildDashboardServer has built the mux, and
 	// before anything serves. The admin write routes (#227: run a
-	// self-test now, set and clear maintenance) are mounted beside it, on
-	// the session side only, with the real scheduler as their runner.
-	adminHandler := api.NewAdminHandlerWithStepUp(database, time.Now, selfTestScheduler, authService.StepUp)
+	// self-test now, set and clear maintenance, delete protected alerts,
+	// save a keep period) are mounted beside it, on the session side only,
+	// with the real scheduler as their runner.
+	adminHandler := api.NewAdminHandlerWithKeep(database, time.Now, selfTestScheduler, authService.StepUp, storageConfig)
 	dashboardServer.Handler = authService.WrapWithAdmin(dashboardServer.Handler, adminHandler)
 
 	ingestServer, enrolServer, err := buildIngestServers(cfg, database, birdcageCA, hub, selfTestIndex, selfTestScheduler, configLog, ingestLog, enrolLog)

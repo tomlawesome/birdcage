@@ -40,7 +40,7 @@ func startKeepSystem(t *testing.T, database dbHandle) *system {
 	mux.Handle("/api/", api.NewHandler(database, nil, "test"))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { _, _ = io.WriteString(w, "<!doctype html>") })
 	admin := api.NewAdminHandlerWithKeep(database, nil, &recordingRunner{}, svc.StepUp,
-		store.RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365})
+		api.StorageConfig{Retention: store.RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365}})
 	server.Config.Handler = svc.WrapWithAdmin(mux, admin)
 	server.Start()
 	t.Cleanup(server.Close)
