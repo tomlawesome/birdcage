@@ -17,6 +17,7 @@ import type {
   CanaryPageResponse,
   HistoryResponse,
   MailStatus,
+  StorageStatus,
   Range,
   RunsResponse,
   TraceResponse,
@@ -134,6 +135,8 @@ interface Fixture {
    * without the block reads as mail being off, the same as an instance
    * that never configured it. */
   mail?: MailStatus
+  /** #49 slice 3c-1: a scene without the block reads as plenty of room. */
+  storage?: StorageStatus
 }
 
 type SceneName =
@@ -385,6 +388,31 @@ export async function fetchMail(background = false): Promise<MailStatus> {
     )
   }
   return getJSON<MailStatus>('/api/mail', background)
+}
+
+/** GET /api/storage (#49 slice 3c-1): the alert storage item and band.
+ * Range-free, as mail is. A scene fixture without a storage block answers
+ * as an instance with plenty of room, which draws nothing. */
+export async function fetchStorage(background = false): Promise<StorageStatus> {
+  const scene = fixtureScene()
+  if (scene) {
+    const fixture = await loadFixture(scene)
+    return (
+      fixture.storage ?? {
+        show: null,
+        storage: 'room',
+        protected: 'ok',
+        used_bytes: 0,
+        limit_bytes: 0,
+        protected_used_bytes: 0,
+        protected_limit_bytes: 0,
+        keep_days: 0,
+        removed: null,
+        removed_since: null,
+      }
+    )
+  }
+  return getJSON<StorageStatus>('/api/storage', background)
 }
 
 /** GET /api/canary (issue #118): one canary's own page -- the canary as

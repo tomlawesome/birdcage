@@ -23,7 +23,7 @@
   // the door shows and no dashboard route is requested. A 401 from any
   // read later brings the door back -- over the dimmed dashboard when the
   // session can be resumed, the full sign-in otherwise.
-  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
+  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
   import { onMount, tick } from 'svelte'
   import AuthApp from './account/AuthApp.svelte'
   import ChangePassword from './account/ChangePassword.svelte'
@@ -31,7 +31,8 @@
   import RecoveryCodes from './account/RecoveryCodes.svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
-  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, Visitor } from './lib/types'
+  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, StorageStatus, Visitor } from './lib/types'
+  import { storageView } from './lib/storage'
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
@@ -158,6 +159,7 @@
     history = null
     historyFailed = false
     mail = null
+    storage = null
     canaryPage = null
     canaryFailed = false
     canaryRuns = null
@@ -313,7 +315,12 @@
   let route: Route = $state(typeof location === 'undefined' ? { name: 'cage' } : parseRoute(location.hash))
   $effect(() => {
     if (typeof window === 'undefined') return
-    const onHashChange = () => (route = parseRoute(location.hash))
+    // A hashchange to the page already showing changes nothing: assigning
+    // an equal route would re-run the poll effect and read everything again.
+    const onHashChange = () => {
+      const next = parseRoute(location.hash)
+      if (JSON.stringify(next) !== JSON.stringify(route)) route = next
+    }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   })
@@ -358,6 +365,47 @@
   // simply has one fewer item rather than claiming a state it does not
   // know yet.
   let mail: MailStatus | null = $state(null)
+
+  // #49 slice 3c-1: the alert storage item and band, read beside mail on
+  // the same refresh (C15). A failed read leaves the last answer in place;
+  // a first read that fails draws nothing (C17).
+  let storage: StorageStatus | null = $state(null)
+  // C22: the band an operator hid in this browser, keyed by its cause (the
+  // `show` id, plus the episode's start for removed and keep-broken). A read
+  // with a different key brings the band back and deletes the stored key.
+  // Read from localStorage at the first answer after sign-in, never before
+  // (C23); without storage, hide lasts until reload.
+  const HIDDEN_KEY = 'birdcage.storageBandHidden'
+  let bandHiddenKey: string | null = $state(null)
+  let bandHiddenRead = false
+  function storageArrived(s: StorageStatus) {
+    if (!bandHiddenRead) {
+      bandHiddenRead = true
+      try {
+        bandHiddenKey = localStorage.getItem(HIDDEN_KEY)
+      } catch {
+        bandHiddenKey = null
+      }
+    }
+    storage = s
+    const key = storageView(s, new Date().toISOString())?.key ?? null
+    if (bandHiddenKey !== null && bandHiddenKey !== key) {
+      bandHiddenKey = null
+      try {
+        localStorage.removeItem(HIDDEN_KEY)
+      } catch {
+        // Nothing stored to delete.
+      }
+    }
+  }
+  function hideBand(key: string) {
+    bandHiddenKey = key
+    try {
+      localStorage.setItem(HIDDEN_KEY, key)
+    } catch {
+      // No storage: hidden until reload.
+    }
+  }
 
   // triggerRefresh always points at the current effect run's `load`
   // below, so issue #44's stream subscription can ask for an immediate
@@ -473,6 +521,14 @@
           // not evidence about the mailer, and the strip going blank
           // every time a poll blips would be noise.
         })
+      // #49 slice 3c-1 (C15): the alert storage item and band, as mail.
+      const storageLoad = fetchStorage(background)
+        .then((s) => {
+          if (current()) storageArrived(s)
+        })
+        .catch(() => {
+          // Leave the last known answer in place (C17).
+        })
       try {
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
         if (current()) {
@@ -486,6 +542,7 @@
         if (gen === epoch) firstSettled?.()
         await historyLoad
         await mailLoad
+        await storageLoad
         await canaryLoad
         await runsLoad
         inFlight = false
@@ -600,6 +657,11 @@
   // landed -- there is no useful "mail ok · last ? ago".
   let mailStatus = $derived(trace ? mailLine(mail, trace.now) : null)
 
+  // #49 slice 3c-1: what the storage item and band draw, nothing behind the
+  // door (C23). The since clock is the page's: trace.now, else the browser's.
+  let stg = $derived(phase === 'in' ? storageView(storage, trace?.now ?? new Date().toISOString()) : null)
+  let bandShown = $derived(stg !== null && !(stg.band.hide && bandHiddenKey === stg.key))
+
   const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 
@@ -683,6 +745,15 @@
          class only when mail has actually stopped working, since
          nothing else on this page would go red about that. -->
     {#if mailStatus}<span class={mailStatus.cls} title={mailStatus.detail}>{mailStatus.text}</span>{/if}
+    <!-- #49 slice 3c-1: the alert storage item, plain text until 3c-2 links it to Settings. -->
+    {#if stg}<span class="stg {stg.item.cls}"
+        >{stg.item.word}<span
+          class="mt"
+          class:ov={stg.item.mark !== null}
+          style="--f:{stg.item.fill}%{stg.item.mark !== null ? `; --mark:${stg.item.mark}%` : ''}"
+          aria-hidden="true"><i></i></span
+        ><b>{stg.item.tail}</b></span
+      >{/if}
     <!-- The signed-in account, and under it the sign-out menu: only while
          signed in (behind the expired door there is no role to show). -->
     {#if session?.authenticated && session.username}
@@ -734,6 +805,19 @@
       <a href={settingsHref} class="pg set" class:on={route.name === 'settings'} aria-current={route.name === 'settings' ? 'page' : undefined}>settings</a>
     {/if}
   </nav>
+
+  <!-- #49 slice 3c-1: the storage band, one line under the top bar on every page (C20). -->
+  {#if stg && bandShown}
+    {@const b = stg.band}
+    {@const key = stg.key}
+    <div class="ntc" class:r={b.red} role={b.red ? 'alert' : 'status'}>
+      <p class="t"><b>{b.bold}</b> {#each b.rest as part, i (i)}{#if part.nb}<span class="nb">{part.text}</span>{:else}{part.text}{/if}{/each}</p>
+      <span class="a"
+        >{#if b.visitors}<a class="lk" href={visitorsHref}>visitors</a>{/if}{#if b.hide}<button type="button" class="lk" onclick={() => hideBand(key)}>hide</button
+          >{/if}</span
+      >
+    </div>
+  {/if}
 
   <main
     aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : route.name === 'settings' ? (isAdmin ? 'settings' : 'admins only') : 'the cage'}
@@ -1262,8 +1346,114 @@
     padding: 0;
   }
 
+  /* #49 slice 3c-1: the storage item's gauge and the band, round 29's
+     .mt, .stg and .ntc with the app's own tokens. */
+  .status .stg {
+    white-space: nowrap;
+  }
+  .status .stg b {
+    font-weight: 700;
+  }
+  .status .stg.w {
+    color: var(--now);
+  }
+  .status .stg.r {
+    color: var(--alarm);
+  }
+  .mt {
+    display: inline-block;
+    position: relative;
+    width: 44px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--hair-2);
+    vertical-align: 2px;
+    margin: 0 7px;
+  }
+  .mt i {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--f);
+    min-width: 2px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  .mt.ov::after {
+    content: '';
+    position: absolute;
+    left: var(--mark);
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    background: var(--void);
+    box-shadow: 1px 0 0 var(--ink);
+  }
+  /* Edge to edge under the top bar; main's own top padding follows it. */
+  .ntc {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 40px;
+    align-items: baseline;
+    margin: 46px 0 -26px;
+    padding: 10px 40px 11px 54px;
+    background: color-mix(in srgb, var(--now) 7%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--now) 22%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--now) 22%, transparent);
+  }
+  .ntc::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: -1px;
+    bottom: -1px;
+    width: 3px;
+    background: var(--now);
+  }
+  .ntc.r {
+    background: color-mix(in srgb, var(--alarm) 9%, transparent);
+    border-color: color-mix(in srgb, var(--alarm) 30%, transparent);
+  }
+  .ntc.r::before {
+    background: var(--alarm);
+  }
+  .ntc .t {
+    margin: 0;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .ntc .t b {
+    color: var(--ink);
+    font-weight: 600;
+    margin-right: 4px;
+  }
+  .ntc .nb,
+  .ntc .a {
+    white-space: nowrap;
+  }
+  .ntc .lk {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .ntc .lk:hover {
+    color: var(--ink);
+  }
+
   /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
   @media (min-width: 1600px) and (min-height: 1000px) {
+    /* With the band, the canvas's coordinates start under it. */
+    .ntc + main {
+      position: relative;
+    }
     .top,
     .head {
       display: contents;
