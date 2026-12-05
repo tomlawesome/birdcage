@@ -3,7 +3,7 @@ import { cleanup, fireEvent, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
 import { jsonReply, stubBrowser, stubCredentials } from './door/testkit'
-import { FakeEventSource, HIST, KEEP_ROUTE, NOT_ANSWERED, NOW_ON_HOST, TODAY_NOW, VAR, changeButton, daysField, keepBody, keepRoutes, keepScreen, openRow, putPath, refusalIn, rowOf, smallOf, typeDays } from './App.keep.kit'
+import { FakeEventSource, HIST, giveProof, goodBox, KEEP_ROUTE, NOT_ANSWERED, NOW_ON_HOST, TODAY_NOW, VAR, changeButton, daysField, keepBody, keepRoutes, keepScreen, openRow, putPath, refusalIn, rowOf, smallOf, typeDays } from './App.keep.kit'
 
 beforeEach(() => {
   stubBrowser()
@@ -69,5 +69,60 @@ describe('a 409 whose re-read shows the host state', () => {
     expect(within(r).queryByRole('button', { name: /^save/ })).toBeNull()
     expect(smallOf(r)).toContain(`Set on the host by ${VAR.history}. Change it there. ${HIST}`)
     expect((r.textContent ?? '').replace(/\s+/g, ' ')).toContain(NOW_ON_HOST)
+  })
+})
+
+describe('TFK10: a save says which value it was made against (K14)', () => {
+  const save = (region: HTMLElement, kind: 'alerts' | 'mail' | 'history') => fireEvent.click(within(rowOf(region, kind)).getByRole('button', { name: /^save/ }))
+
+  it('the PUT carries `from`: the days shown when the row was opened, whatever was typed since', async () => {
+    const { region, server } = await keepScreen(keepBody())
+    await openRow(region, 'alerts')
+    typeDays(rowOf(region, 'alerts'), '90')
+    typeDays(rowOf(region, 'alerts'), '365')
+    save(region, 'alerts')
+    await vi.waitFor(() => expect(server.to('PUT', putPath('alerts'))).toHaveLength(1))
+    expect(server.to('PUT', putPath('alerts'))[0].body).toEqual({ days: 365, from: 180 })
+  })
+
+  it('from is 0 when the row was kept for good', async () => {
+    const { region, server } = await keepScreen(keepBody({ mail: { days: 0, source: 'saved' } }))
+    await openRow(region, 'mail')
+    typeDays(rowOf(region, 'mail'), '30')
+    giveProof(rowOf(region, 'mail'))
+    save(region, 'mail')
+    await vi.waitFor(() => expect(server.to('PUT', putPath('mail'))).toHaveLength(1))
+    expect(server.to('PUT', putPath('mail'))[0].body).toMatchObject({ days: 30, from: 0 })
+  })
+
+  it('keep for good sends days 0 with the opened value as from', async () => {
+    const { region, server } = await keepScreen(keepBody())
+    await openRow(region, 'history')
+    fireEvent.click(goodBox(rowOf(region, 'history')))
+    save(region, 'history')
+    await vi.waitFor(() => expect(server.to('PUT', putPath('history'))).toHaveLength(1))
+    expect(server.to('PUT', putPath('history'))[0].body).toEqual({ days: 0, from: 365 })
+  })
+
+  it.each([
+    ['90', { days: 90, source: 'saved' as const }, 'Not saved: this was changed meanwhile. It now reads 90 days.'],
+    ['kept for good', { days: 0, source: 'saved' as const }, 'Not saved: this was changed meanwhile. It is now kept for good.'],
+  ])('a 409 `changed` (now %s): the section is read again, the row stays open as typed, the line says what it reads', async (_n, now, line) => {
+    const k = keepRoutes(keepBody())
+    k.routes['PUT ' + putPath('alerts')] = () => {
+      k.cur.body = keepBody({ alerts: now })
+      return jsonReply({ error: 'changed' }, 409)
+    }
+    const { region, server } = await keepScreen(k)
+    await openRow(region, 'alerts')
+    typeDays(rowOf(region, 'alerts'), '365')
+    const before = server.to('GET', KEEP_ROUTE).length
+    save(region, 'alerts')
+    await vi.waitFor(() => expect(server.to('GET', KEEP_ROUTE).length).toBeGreaterThan(before))
+    await vi.waitFor(() => expect(refusalIn(rowOf(region, 'alerts'))).toBe(line))
+    const r = rowOf(region, 'alerts')
+    expect(r.classList.contains('arm')).toBe(true)
+    expect(daysField(r)!.value).toBe('365')
+    expect(server.to('PUT', putPath('alerts'))).toHaveLength(1)
   })
 })

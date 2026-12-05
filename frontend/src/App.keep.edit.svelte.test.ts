@@ -170,7 +170,7 @@ describe('TFK4: a number the cage cannot use is refused where it is typed', () =
     typeDays(rowOf(region, 'alerts'), '366000')
     fireEvent.click(within(rowOf(region, 'alerts')).getByRole('button', { name: /^save/ }))
     await vi.waitFor(() => expect(server.to('PUT', putPath('alerts'))).toHaveLength(1))
-    expect(server.to('PUT', putPath('alerts'))[0].body).toEqual({ days: 366000 })
+    expect(server.to('PUT', putPath('alerts'))[0].body).toEqual({ days: 366000, from: 180 })
   })
 
   it('the refusal clears when the text changes, and the row works again', async () => {
@@ -182,7 +182,7 @@ describe('TFK4: a number the cage cannot use is refused where it is typed', () =
     typeDays(rowOf(region, 'history'), '400')
     fireEvent.click(within(rowOf(region, 'history')).getByRole('button', { name: /^save/ }))
     await vi.waitFor(() => expect(server.to('PUT', putPath('history'))).toHaveLength(1))
-    expect(server.to('PUT', putPath('history'))[0].body).toEqual({ days: 400 })
+    expect(server.to('PUT', putPath('history'))[0].body).toEqual({ days: 400, from: 365 })
   })
 })
 
@@ -240,7 +240,7 @@ describe('TFK5 step-up: lowering asks for your password and second step', () => 
     fireEvent.click(within(rowOf(region, 'alerts')).getByRole('button', { name: /^save/ }))
     await vi.waitFor(() => expect(server.to('PUT', putPath('alerts'))).toHaveLength(1))
     const put = server.to('PUT', putPath('alerts'))[0]
-    expect(put.body).toEqual({ days: 30, password: ADMIN_PW, code: '123456' })
+    expect(put.body).toEqual({ days: 30, from: 180, password: ADMIN_PW, code: '123456' })
     expect(put.headers['x-requested-with']).toBe('birdcage')
   })
 
@@ -250,7 +250,7 @@ describe('TFK5 step-up: lowering asks for your password and second step', () => 
     typeDays(rowOf(region, 'alerts'), '365')
     fireEvent.click(within(rowOf(region, 'alerts')).getByRole('button', { name: /^save/ }))
     await vi.waitFor(() => expect(server.to('PUT', putPath('alerts'))).toHaveLength(1))
-    expect(server.to('PUT', putPath('alerts'))[0].body).toEqual({ days: 365 })
+    expect(server.to('PUT', putPath('alerts'))[0].body).toEqual({ days: 365, from: 180 })
   })
 
   it('a wrong password or code keeps the row open with the number typed and says the server\'s line', async () => {
