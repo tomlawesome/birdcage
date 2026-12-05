@@ -233,3 +233,9 @@ the whole account.
   `test:go` on pipeline 6427 (job 77485) · "the longest insert took
   1.143404537s, want at most 1 s (349 inserts)". Passed on retry (job
   77502) on the same code. A wall-clock bound on a shared runner.
+
+## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- the stream is refused with 401
+
+- 2026-12-04 · da9ac6f (docs and frontend only: #276 slice 6, !261) ·
+  `test:go` on pipeline 6442 (job 77672) · "GET /api/stream: status 401,
+  want 200" after 30.9 s. Passed on retry (job 77705) on the same code.
