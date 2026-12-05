@@ -49,6 +49,8 @@
   let password = $state('')
   let code = $state('')
   let refusal = $state('')
+  // K14: the days the row showed when it was opened (0 is for good); every save says what it was made from.
+  let from = 0
   // The row a 409 closed into the host state, and the line it carries.
   let hostNote = $state<KeepKind | null>(null)
   let busy = $state(false)
@@ -111,6 +113,7 @@
   async function openRow(kind: KeepKind) {
     if (!keep) return
     open = kind
+    from = keep[kind].days
     hostNote = null
     text = keep[kind].days > 0 ? String(keep[kind].days) : ''
     good = false
@@ -148,7 +151,7 @@
     refusal = ''
     let reread = false
     try {
-      const body: Record<string, unknown> = { days }
+      const body: Record<string, unknown> = { days, from }
       if (proving) {
         let proof
         try {
@@ -174,15 +177,21 @@
       if (gone(err)) return notifySignedOut()
       const status = statusOf(err)
       if (status === 409) {
-        // Now set on the host: read it again and close into the host state, which carries the line.
+        // Two reasons share the status and the plain {"error"} body carries no kind, so the re-read tells them apart:
+        // now set on the host closes into the host state; a value that moved (K14) stays open and says what it reads.
         await load()
         if (!alive) return
+        const now = keep?.[kind].days
         if (keep?.[kind].source === 'host') {
           hostNote = kind
           await close(kind)
           return
         }
-        refusal = NOW_ON_HOST
+        if (now === undefined || now === from) refusal = NOW_ON_HOST
+        else {
+          refusal = now === 0 ? 'Not saved: this was changed meanwhile. It is now kept for good.' : `Not saved: this was changed meanwhile. It now reads ${now} days.`
+          from = now
+        }
       } else if (status === 403 || status === 429) refusal = sentence(err)
       else (refusal = NOT_ANSWERED), (reread = true)
     } finally {
