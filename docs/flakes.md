@@ -264,3 +264,23 @@ the whole account.
 - 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
   on pipeline 6482 (job 78029) · "ledger = map[1:500], want step 1 =
   1000". Passed five times locally and on retry (job 78043).
+
+## TestRunCommandPollLoopClaimsScanAndIgnoresSelftest (cmd/nightjar) -- no order within 2 s
+
+- 2026-12-06 · 0f708e6 (store test change: #290, !265) · `test:go` on
+  pipeline 6541 (job 78666) · "no order delivered within 2s"
+  (command_test.go:85). Passed on retry (job 78731) on the same code.
+
+## TestTS2_AFailedSecondBatchAndAKillLeaveTheFirstBatchCounted/failure_in_the_second_batch/sqlite (internal/store) -- the first batch's delete passes its time limit
+
+- 2026-12-06 · 0f708e6 (#290, !265) · `test:go` retry on pipeline 6541
+  (job 78731), host load about 14 · "RunDiskBudget: disk budget step 1:
+  delete: context deadline exceeded" (alert_storage_episode_test.go:188).
+  Passed on the first run of the same code (job 78666).
+
+## TestConcurrencyCapHeldConnectionsStayUntilTimeoutAndFreedSlotRedirects (internal/tlssniff) -- the dial times out
+
+- 2026-12-06 · 0f708e6 (#290, !265) · `test:go` retry on pipeline 6541
+  (job 78731), host load about 14 · "dial tcp 127.0.0.1:…: i/o timeout"
+  (tlssniff_test.go:325). Passed on the first run of the same code (job
+  78666).
