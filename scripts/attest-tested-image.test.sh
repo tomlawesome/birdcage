@@ -10,6 +10,11 @@ set -euo pipefail
 # The policy reads $CI_REGISTRY, so pin a test registry here rather than
 # inherit the job's.
 export CI_REGISTRY=registry.example.test
+# main() fetches cosign through ensure-cosign.sh unless BIRDCAGE_COSIGN
+# names one. run_cosign_attest is replaced below, so cosign never runs; name
+# a stand-in so the tests do not download the real binary (#295: that
+# download took four minutes of a five-minute job).
+export BIRDCAGE_COSIGN=/nonexistent/cosign-not-run-in-tests
 
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/attest-tested-image.sh"

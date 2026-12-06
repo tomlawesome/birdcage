@@ -262,11 +262,15 @@ the whole account.
   (tlssniff_test.go:325). Passed on the first run of the same code (job
   78666).
 
-## test:release-scripts -- the job passes its 5-minute limit
+## test:release-scripts -- the job passes its 5-minute limit -- #295
 
 - 2026-12-06 · bf046f1 (audit fixes, !269) · pipeline 6598, job 79277 ·
   every script test listed passed; the job was stopped by the 5-minute
-  timeout while attest-tested-image.test.sh was running. Busy runner.
+  timeout while attest-tested-image.test.sh was running.
+- 2026-12-06 · b82a5f6 (!266) and f0b01a5 (!269) · pipelines 6600, 6604,
+  6609, 6610 · the same timeout. Cause found (#295):
+  attest-tested-image.test.sh downloaded cosign on every run because it
+  did not set BIRDCAGE_COSIGN; fixed in the commit that adds this line.
 
 ## lint:static-scan -- the zizmor download fails
 
