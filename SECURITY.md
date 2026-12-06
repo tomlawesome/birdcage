@@ -383,8 +383,9 @@ only at the point that text is displayed, per surface:
   is the lesser version of the same exposure: receipts and counts, not
   finding bodies, for every scan birdcage has recorded.
   `/api/settings/keep` (issue #49) is the one dashboard read refused to a
-  read API token (404) and to any account below admin (403): it names the
-  keep periods in force and where each was set.
+  read API token (404) and to any account below admin (403), both RFC 9457
+  problem+json: it names the keep periods in force and where each was set.
+  A failed read is a 500 `{"error": "internal error"}`.
   `internal/api/api.go`'s `dashboardRouteSpecs` is the list this table
   mirrors, and `TestSecurityDocListsEveryDashboardRoute` fails when a
   route is registered there without a row here.
@@ -430,14 +431,23 @@ only at the point that text is displayed, per surface:
   browser goes away.
 
   `PUT /api/admin/settings/keep/{kind}` (`alerts`, `mail` or `history`)
-  saves a keep period, `{"days": N}` from 0 (for good) to 366000. A save
-  that removes anything the period in force keeps (a shorter period, or a
-  number after "for good") also needs the admin's password and a second
-  step, checked as for the protected delete; raising, "for good" and the
-  same value do not. A period set on the host by its variable cannot be
-  saved (409). Each change writes one `settings.keep_changed` row naming
-  the admin, the kind, the old and new periods and the variable; this
-  route's errors are `{"error": ...}` JSON like the dashboard's.
+  saves a keep period, `{"days": N, "from": D}`, each from 0 (for good) to
+  366000; `from` is the period the screen showed. The save is a
+  compare-and-set: inside its transaction the row is written only if `from`
+  is still the period in force, so a save that lands meanwhile cannot be
+  overwritten unseen. A save that removes anything `from` keeps (a shorter
+  period, or a number after "for good") also needs the admin's password
+  and a second step, checked as for the protected delete; raising, "for
+  good" and the same value do not. A period set on the host by its
+  variable cannot be saved. Each change writes one `settings.keep_changed`
+  row naming the admin, the kind, the old and new periods and the variable.
+  Its answers: the guard's refusals (403), an unknown kind (404), another
+  method (405), no signed-in account (401) and no step-up on this server
+  (503) are RFC 9457 problem+json, as on the other admin routes; a refused
+  step-up is the sign-in library's own refusal; and the route's own errors
+  are `{"error": ...}` JSON: 400 `invalid days` (a bad `days` or `from`, or
+  any other field), 409 `set on the host`, 409 `changed` (`from` is no
+  longer in force; nothing stored), 500 `internal error`.
 
   `/api/stream` (issue #44) is a server-sent-events connection birdcage
   holds open rather than answering once, so it caps

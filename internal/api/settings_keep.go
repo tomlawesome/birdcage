@@ -5,12 +5,14 @@ package api
 // before a sensitive action (OWASP Authentication Cheat Sheet), using the
 // step-up the protected-alert delete already takes, for a save that removes
 // something the old period keeps. Order: the kind, the body's shape, the
-// host, the value in force, the step-up, then one transaction for the row
-// and its audit row.
+// host, from against the value in force (K14, compare-and-set), the
+// step-up, then one transaction that writes the row only if from is still in
+// force, with its audit row.
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -85,37 +87,44 @@ func (h *handler) handleSettingsKeep(w http.ResponseWriter, r *http.Request) {
 	h.writeKeep(w, r)
 }
 
-// parseKeepPut reads PUT keep's body: an object with days, a JSON integer 0
-// to store.MaxKeepDays, and optionally the step-up proof; nothing else.
-func parseKeepPut(raw []byte) (int, StepUpProof, bool) {
+// parseKeepPut reads PUT keep's body: an object with days and from, each a
+// JSON integer 0 to store.MaxKeepDays, and optionally the step-up proof;
+// nothing else.
+func parseKeepPut(raw []byte) (days, from int, proof StepUpProof, ok bool) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return 0, StepUpProof{}, false
+		return 0, 0, StepUpProof{}, false
 	}
 	for name := range fields {
 		switch name {
-		case "days", "password", "code", "assertion":
+		case "days", "from", "password", "code", "assertion":
 		default:
-			return 0, StepUpProof{}, false
+			return 0, 0, StepUpProof{}, false
 		}
 	}
-	d, ok := fields["days"]
-	if !ok {
-		return 0, StepUpProof{}, false
+	if days, ok = keepInt(fields["days"]); !ok {
+		return 0, 0, StepUpProof{}, false
 	}
-	s := string(bytes.TrimSpace(d))
-	if s == "" || len(s) > 6 || (len(s) > 1 && s[0] == '0') || strings.Trim(s, "0123456789") != "" {
-		return 0, StepUpProof{}, false
+	if from, ok = keepInt(fields["from"]); !ok {
+		return 0, 0, StepUpProof{}, false
 	}
-	days, err := strconv.Atoi(s)
-	if err != nil || days > store.MaxKeepDays {
-		return 0, StepUpProof{}, false
-	}
-	var proof StepUpProof
 	if err := json.Unmarshal(raw, &proof); err != nil {
-		return 0, StepUpProof{}, false
+		return 0, 0, StepUpProof{}, false
 	}
-	return days, proof, true
+	return days, from, proof, true
+}
+
+// keepInt reads one JSON integer 0 to store.MaxKeepDays, digits only.
+func keepInt(v json.RawMessage) (int, bool) {
+	s := string(bytes.TrimSpace(v))
+	if s == "" || len(s) > 6 || (len(s) > 1 && s[0] == '0') || strings.Trim(s, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n > store.MaxKeepDays {
+		return 0, false
+	}
+	return n, true
 }
 
 // keepDaysText is a period for the audit row: decimal days, or "for good".
@@ -134,7 +143,8 @@ func (h *handler) handleAdminSettingsKeep(w http.ResponseWriter, r *http.Request
 	}
 	kind, known := store.KeepKindByName(r.PathValue("kind"))
 	if !known {
-		writeError(w, http.StatusNotFound, "not found")
+		// The same problem+json 404 as a path the admin table does not list.
+		WriteProblem(w, http.StatusNotFound, "")
 		return
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxKeepBody))
@@ -142,7 +152,7 @@ func (h *handler) handleAdminSettingsKeep(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid days")
 		return
 	}
-	days, proof, valid := parseKeepPut(raw)
+	days, from, proof, valid := parseKeepPut(raw)
 	if !valid {
 		writeError(w, http.StatusBadRequest, "invalid days")
 		return
@@ -154,17 +164,26 @@ func (h *handler) handleAdminSettingsKeep(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	old := keep.Period(kind.Kind)
-	if old.Source == store.KeepSourceHost {
+	if keep.Period(kind.Kind).Source == store.KeepSourceHost {
 		writeError(w, http.StatusConflict, "set on the host")
 		return
 	}
-	if days == old.Days {
+	// K14: the save is made from what the screen showed. Every decision
+	// below uses from; the transaction then writes only if from is still
+	// the period in force, so a step-up decided against from cannot be
+	// skipped by a save that lands meanwhile.
+	if keep.Period(kind.Kind).Days != from {
+		writeError(w, http.StatusConflict, "changed")
+		return
+	}
+	if days == from {
 		writeJSON(w, http.StatusOK, h.keepBody(keep))
 		return
 	}
-	// Lowering removes something the old period keeps (K10).
-	if days > 0 && (old.Days == 0 || days < old.Days) {
+	// Lowering removes something the period in force keeps (K10). The
+	// step-up runs before the transaction: it reads the sign-in tables,
+	// which an open write transaction would block on SQLite.
+	if days > 0 && (from == 0 || days < from) {
 		if h.stepUp == nil {
 			WriteProblem(w, http.StatusServiceUnavailable, "lowering a keep period is not available on this server")
 			return
@@ -175,7 +194,7 @@ func (h *handler) handleAdminSettingsKeep(w http.ResponseWriter, r *http.Request
 	}
 
 	reason, err := json.Marshal(map[string]string{
-		"kind": kind.Kind, "old": keepDaysText(old.Days), "new": keepDaysText(days), "variable": kind.Variable,
+		"kind": kind.Kind, "old": keepDaysText(from), "new": keepDaysText(days), "variable": kind.Variable,
 	})
 	if err != nil {
 		log.Printf("api: encode keep audit reason: %v", err)
@@ -190,7 +209,15 @@ func (h *handler) handleAdminSettingsKeep(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := store.SetSetting(r.Context(), tx, kind.Key, strconv.Itoa(days), now); err != nil {
+	_, err = store.SaveKeepDays(r.Context(), tx, h.storage.Retention, kind, from, days, now)
+	switch {
+	case errors.Is(err, store.ErrKeepChanged):
+		writeError(w, http.StatusConflict, "changed")
+		return
+	case errors.Is(err, store.ErrKeepSetOnHost):
+		writeError(w, http.StatusConflict, "set on the host")
+		return
+	case err != nil:
 		log.Printf("api: save keep period %s: %v", kind.Key, err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return

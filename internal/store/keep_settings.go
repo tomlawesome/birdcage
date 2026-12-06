@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
 )
@@ -155,4 +156,68 @@ func parseSavedKeepDays(v string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// ErrKeepChanged is SaveKeepDays' refusal when the period in force is no
+// longer the one the save was made from (#49 K14).
+var ErrKeepChanged = errors.New("store: the keep period in force has changed")
+
+// ErrKeepSetOnHost is SaveKeepDays' refusal for a period the host sets (K9).
+var ErrKeepSetOnHost = errors.New("store: the keep period is set on the host")
+
+// SaveKeepDays saves days for kind if, and only if, the period in force is
+// still from (K14: optimistic concurrency, compare-and-set). The read and the
+// write are one conditional statement on the row as read -- UPDATE ... WHERE
+// value = <as read>, or INSERT ... ON CONFLICT DO NOTHING when there was no
+// row -- so a save that lands between them affects no row and is refused
+// with ErrKeepChanged on either engine. Run it in the transaction that also
+// writes the audit row. It returns the period that was in force (= from).
+func SaveKeepDays(ctx context.Context, conn db.Conn, p RetentionPolicy, kind KeepKind, from, days int, now time.Time) (KeepPeriod, error) {
+	if err := validateSettingKeepDays(strconv.Itoa(days)); err != nil {
+		return KeepPeriod{}, fmt.Errorf("%w: %s: %s", ErrSettingInvalidValue, kind.Key, err)
+	}
+	raw, host := p.fromPolicy(kind.Kind)
+	if host {
+		return KeepPeriod{}, ErrKeepSetOnHost
+	}
+	def, err := effectiveKeepDays(raw)
+	if err != nil {
+		return KeepPeriod{}, fmt.Errorf("%s: %w", kind.Kind, err)
+	}
+	var stored string
+	exists := true
+	err = conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, string(kind.Key)).Scan(&stored)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		exists = false
+	case err != nil:
+		return KeepPeriod{}, fmt.Errorf("read setting %s: %w", kind.Key, err)
+	}
+	old := KeepPeriod{Days: def, Source: KeepSourceDefault}
+	if n, ok := parseSavedKeepDays(stored); exists && ok {
+		old = KeepPeriod{Days: n, Source: KeepSourceSaved}
+	}
+	if old.Days != from {
+		return old, ErrKeepChanged
+	}
+	at := now.UTC().Format(receivedAtLayout)
+	var res sql.Result
+	if exists {
+		res, err = conn.ExecContext(ctx, `UPDATE settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?`,
+			strconv.Itoa(days), at, string(kind.Key), stored)
+	} else {
+		res, err = conn.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
+			string(kind.Key), strconv.Itoa(days), at)
+	}
+	if err != nil {
+		return old, fmt.Errorf("save setting %s: %w", kind.Key, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return old, fmt.Errorf("count saved setting %s: %w", kind.Key, err)
+	}
+	if n != 1 {
+		return old, ErrKeepChanged
+	}
+	return old, nil
 }
