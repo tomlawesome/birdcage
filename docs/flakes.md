@@ -227,7 +227,7 @@ the whole account.
   `FAIL cmd/holder 0.751s`; every other package passed. The first retry
   (job 77485) failed elsewhere (below); the second (job 77502) passed.
 
-## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- the stream is refused with 401
+## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- a 401 during sign-in set-up -- #291
 
 - 2026-12-04 · da9ac6f (docs and frontend only: #276 slice 6, !261) ·
   `test:go` on pipeline 6442 (job 77672) · "GET /api/stream: status 401,
@@ -235,6 +235,15 @@ the whole account.
 - 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
   on pipeline 6482 (job 78029) · "confirm recovery codes saved: status
   401" (background_idle_test.go:124). Passed on retry (job 78043).
+
+## TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit (internal/auth) -- a 401 during sign-in set-up -- #291
+
+- 2026-12-06 · e642453 (test-only change: #290, !267) · `test:go` on
+  pipeline 6549 (job 78791), host load about 13 · "confirm recovery codes
+  saved: status 401, want 200" (background_idle_test.go:87). Passed on
+  retry (job 78829). The same symptom as TestStreamReconnects above, in a
+  sibling test with the same 15 s idle limit; counted together that is the
+  third sighting, so #291 covers both and both are quarantined.
 
 ## TestB30_BlockedAuditInsertsLeaveTheLedgerAndTheNextCheckWritesTheRow/sqlite (internal/store) -- the ledger keeps the old step
 
@@ -261,3 +270,11 @@ the whole account.
   (job 78731), host load about 14 · "dial tcp 127.0.0.1:…: i/o timeout"
   (tlssniff_test.go:325). Passed on the first run of the same code (job
   78666).
+
+## internal/store package -- `go test -race` passes its 20-minute limit
+
+- 2026-12-06 · e642453 (test-only change: #290, !267) · `test:go` on
+  pipeline 6549 (job 78791), host load about 13 · "panic: test timed out
+  after 20m0s" while TestAcceptance12 was starting. The package normally
+  takes 830-960 s under -race; the same tests passed in 833 s on pipeline
+  6548 (job 78771). Passed on retry (job 78829).
