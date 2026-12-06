@@ -261,3 +261,15 @@ the whole account.
   (job 78731), host load about 14 · "dial tcp 127.0.0.1:…: i/o timeout"
   (tlssniff_test.go:325). Passed on the first run of the same code (job
   78666).
+
+## test:release-scripts -- the job passes its 5-minute limit
+
+- 2026-12-06 · bf046f1 (audit fixes, !269) · pipeline 6598, job 79277 ·
+  every script test listed passed; the job was stopped by the 5-minute
+  timeout while attest-tested-image.test.sh was running. Busy runner.
+
+## lint:static-scan -- the zizmor download fails
+
+- 2026-12-06 · bf046f1 (audit fixes, !269) · pipeline 6598, job 79282 ·
+  "ensure-zizmor: download failed" for the v1.33.1 release from GitHub. A
+  network failure, not a finding.
