@@ -68,6 +68,9 @@ advance:
 - **`alert_storage`**: one row, the running count of what `alerts` takes
   (rows and raw bytes, unprotected and protected apart), kept by triggers
   (#49).
+- **`alert_source_marks`**, **`alert_prune_cursors`**, **`alert_prune_state`**:
+  what the alert disk budget keeps between runs: addresses marked sweep or
+  repeat, each step's cursor, and the one-row state (#49, ADR-0022).
 - **`audit_log`**: `action`, `target`, `reason`, `triggered_by`,
   `created_at`. One row per automated action birdcage takes. Append-only by
   convention and by a database trigger -- the application layer must never

@@ -17,6 +17,7 @@ import type {
   CanaryPageResponse,
   HistoryResponse,
   MailStatus,
+  StorageStatus,
   Range,
   RunsResponse,
   TraceResponse,
@@ -60,6 +61,12 @@ export function onSignedOut(fn: () => void): () => void {
   }
 }
 
+/** For a caller that handles an /api/auth/ refusal itself (sendJSON leaves
+ * those to the door) and finds the session gone: the app's one handler. */
+export function notifySignedOut(): void {
+  signedOutHandler()
+}
+
 // gauntlet's CSRF guard: every POST, PUT, PATCH and DELETE must carry
 // this header with birdcage's configured value, or it is refused 403.
 const CSRF_HEADER = { 'X-Requested-With': 'birdcage' }
@@ -96,8 +103,9 @@ export async function sendJSON<T = any>(method: string, path: string, body?: unk
   const res = await fetch(path, init)
   if (!res.ok) {
     // The door handles its own /api/auth/ refusals.
-    if (!path.startsWith('/api/auth/') && (res.status === 401 || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
-    const { kind, detail } = await problemOf(res)
+    // The one route outside /api/auth/ that checks a typed password: its wrong-password 401 is a refusal, not an ended session.
+    const { kind, detail } = await problemOf(res.clone())
+    if (!path.startsWith('/api/auth/') && ((res.status === 401 && !(method === 'POST' && path === '/api/tokens' && kind === 'invalid-credentials')) || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
     throw new ApiError(`${method} ${path}: ${res.status}`, res.status, kind, detail)
   }
   const text = await res.text()
@@ -127,6 +135,8 @@ interface Fixture {
    * without the block reads as mail being off, the same as an instance
    * that never configured it. */
   mail?: MailStatus
+  /** #49 slice 3c-1: a scene without the block reads as plenty of room. */
+  storage?: StorageStatus
 }
 
 type SceneName =
@@ -170,6 +180,10 @@ type SceneName =
   // #276: the change-password sheet's pixel-gate scene (round 25, AX): the
   // sweep night behind it, avery (admin) signed in as every scene has it.
   | 'ax-password'
+  // The same, with the authenticator app off, for round 28's set-up sheet.
+  | 'ax-totp-off'
+  // The same, with two passkeys and the app on, for round 28's passkey-remove and auth-off-kept.
+  | 'ax-passkeys'
   // #49: a burst of 1,500 ssh knocks in a minute, folded to five lines and
   // a count, and an ordinary inside row beside it (round 25).
   | 'repeat-line'
@@ -193,6 +207,8 @@ const SCENES: SceneName[] = [
   'visitors-ninety',
   'visitors-quiet',
   'ax-password',
+  'ax-totp-off',
+  'ax-passkeys',
   'repeat-line',
 ]
 
@@ -218,6 +234,8 @@ async function loadFixture(scene: SceneName): Promise<Fixture> {
     case 'visitors-ninety':
       return (await import('../dev/fixtures/visitors-ninety.json')) as unknown as Fixture
     case 'ax-password':
+    case 'ax-totp-off':
+    case 'ax-passkeys':
       return (await import('../dev/fixtures/night.json')) as unknown as Fixture
     case 'visitors-quiet':
       return (await import('../dev/fixtures/quiet.json')) as unknown as Fixture
@@ -261,6 +279,16 @@ function fixtureScene(): SceneName | null {
  * which the pixel gates treat as a failure. */
 export function inFixtureMode(): boolean {
   return fixtureScene() !== null
+}
+
+/** True for the fixture scene whose signed-in account has no authenticator app. */
+export function fixtureTotpOff(): boolean {
+  return fixtureScene() === 'ax-totp-off'
+}
+
+/** How many passkeys the fixture scene's signed-in account holds. */
+export function fixturePasskeys(): number {
+  return fixtureScene() === 'ax-passkeys' ? 2 : 0
 }
 
 /** The range a fixture scene is drawn at, when it is not the default 14 d:
@@ -360,6 +388,31 @@ export async function fetchMail(background = false): Promise<MailStatus> {
     )
   }
   return getJSON<MailStatus>('/api/mail', background)
+}
+
+/** GET /api/storage (#49 slice 3c-1): the alert storage item and band.
+ * Range-free, as mail is. A scene fixture without a storage block answers
+ * as an instance with plenty of room, which draws nothing. */
+export async function fetchStorage(background = false): Promise<StorageStatus> {
+  const scene = fixtureScene()
+  if (scene) {
+    const fixture = await loadFixture(scene)
+    return (
+      fixture.storage ?? {
+        show: null,
+        storage: 'room',
+        protected: 'ok',
+        used_bytes: 0,
+        limit_bytes: 0,
+        protected_used_bytes: 0,
+        protected_limit_bytes: 0,
+        keep_days: 0,
+        removed: null,
+        removed_since: null,
+      }
+    )
+  }
+  return getJSON<StorageStatus>('/api/storage', background)
 }
 
 /** GET /api/canary (issue #118): one canary's own page -- the canary as

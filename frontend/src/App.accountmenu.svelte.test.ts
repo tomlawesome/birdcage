@@ -34,7 +34,7 @@ afterEach(() => {
 
 async function shell(over: Record<string, unknown> = {}) {
   const server = stubServer({
-    'GET /api/auth/session': jsonReply(session({ authenticated: true, username: 'wren', role: 'viewer', ...over })),
+    'GET /api/auth/session': jsonReply(session({ authenticated: true, username: 'wren', role: 'viewer', passkeys: undefined, ...over })),
     'POST /api/auth/logout': jsonReply({}),
     ...dashboard(),
   })
@@ -51,12 +51,19 @@ async function open(chip: HTMLElement) {
 const names = () => screen.getAllByRole('menuitem').map((e) => e.textContent?.trim())
 
 describe('the account menu (#276 M1)', () => {
-  it('lists Change password, a separator, Sign out, in that order, and nothing else', async () => {
+  it('lists Change password, the second-step items, a separator, Sign out last (no Passkeys: the server offers none here)', async () => {
     const { chip } = await shell()
     const menu = await open(chip)
-    expect(names()).toEqual(['Change password', 'Sign out'])
+    const n = names()
+    expect(n).toHaveLength(4)
+    expect(n[0]).toBe('Change password')
+    expect(n[1]).toMatch(/^Authenticator app/)
+    expect(n[2]).toMatch(/^New recovery codes/)
+    expect(n[3]).toBe('Sign out')
     const sep = within(menu).getByRole('separator')
-    const [first, last] = screen.getAllByRole('menuitem')
+    const all = screen.getAllByRole('menuitem')
+    const first = all[0]
+    const last = all[all.length - 1]
     expect(first.compareDocumentPosition(sep) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(sep.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
@@ -64,16 +71,16 @@ describe('the account menu (#276 M1)', () => {
   it('the separator is not a menu item', async () => {
     const { chip } = await shell()
     await open(chip)
-    expect(screen.getAllByRole('menuitem')).toHaveLength(2)
+    expect(screen.getAllByRole('menuitem')).toHaveLength(4)
     expect(screen.getAllByRole('separator')).toHaveLength(1)
   })
 
-  it('does not list the items that arrive in slice 2', async () => {
+  it('lists no Passkeys item when the session has no passkeys key, and lists the other second-step items', async () => {
     const { chip } = await shell()
     await open(chip)
-    expect(screen.queryByRole('menuitem', { name: /authenticator/i })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: /^Authenticator app/ })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: /passkeys/i })).toBeNull()
-    expect(screen.queryByRole('menuitem', { name: /recovery codes/i })).toBeNull()
+    expect(screen.getByRole('menuitem', { name: /^New recovery codes/ })).toBeTruthy()
   })
 })
 
@@ -93,6 +100,12 @@ describe('the account menu (#276 M2)', () => {
 })
 
 describe('the account menu keyboard (#276 M3)', () => {
+  async function open0() {
+    const { chip } = await shell()
+    await open(chip)
+    return { chip }
+  }
+
   it('opening puts focus on the first item', async () => {
     const { chip } = await shell()
     await open(chip)
@@ -100,31 +113,33 @@ describe('the account menu keyboard (#276 M3)', () => {
   })
 
   it('ArrowDown moves to the next item and wraps to the first', async () => {
-    const { chip } = await shell()
-    await open(chip)
-    const [first, last] = screen.getAllByRole('menuitem')
-    await waitFor(() => expect(document.activeElement).toBe(first))
-    await fireEvent.keyDown(first, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(last)
-    await fireEvent.keyDown(last, { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(first)
+    await open0()
+    const all = screen.getAllByRole('menuitem')
+    await waitFor(() => expect(document.activeElement).toBe(all[0]))
+    for (let i = 1; i < all.length; i++) {
+      await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
+      expect(document.activeElement).toBe(all[i])
+    }
+    await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(all[0])
   })
 
   it('ArrowUp moves to the previous item and wraps to the last', async () => {
-    const { chip } = await shell()
-    await open(chip)
-    const [first, last] = screen.getAllByRole('menuitem')
-    await waitFor(() => expect(document.activeElement).toBe(first))
-    await fireEvent.keyDown(first, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(last)
-    await fireEvent.keyDown(last, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(first)
+    await open0()
+    const all = screen.getAllByRole('menuitem')
+    await waitFor(() => expect(document.activeElement).toBe(all[0]))
+    await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(all[all.length - 1])
+    await fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(all[all.length - 2])
   })
 
   it('Home goes to the first item and End to the last', async () => {
     const { chip } = await shell()
     await open(chip)
-    const [first, last] = screen.getAllByRole('menuitem')
+    const all = screen.getAllByRole('menuitem')
+    const first = all[0]
+    const last = all[all.length - 1]
     await waitFor(() => expect(document.activeElement).toBe(first))
     await fireEvent.keyDown(first, { key: 'End' })
     expect(document.activeElement).toBe(last)

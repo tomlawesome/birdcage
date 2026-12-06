@@ -157,7 +157,7 @@ chmod 0644 /var/lib/birdcage/ca/ca.pem
 
 ### Rolling back after an upgrade
 
-Birdcage's sign-in library (gauntlet, v0.4.7 in this release) rewrites the accounts document
+Birdcage's sign-in library (gauntlet, v0.4.8 in this release) rewrites the accounts document
 from version 10 to version 11 on the first save after the upgrade (any
 sign-in). Older builds refuse version 11. **After this upgrade, going back
 to an earlier birdcage image locks every account out unless the accounts
@@ -307,6 +307,80 @@ start and name the setting. Unset them unless you need a different period.
   and one INFO log line. A kind that fails logs an ERROR naming it and does not
   stop the others.
 
+## Keeping the alerts under a disk budget
+
+Besides the keep periods above, birdcage keeps the unprotected alerts under a
+size budget, so a flood cannot fill the disk. Once a minute it reads the
+running total of what unprotected alerts take (400 bytes a row plus the length
+of the detail line). If that is over the budget it removes alerts, least
+valuable first, until the total is at 90% of the budget. Two settings:
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `BIRDCAGE_ALERTS_MAX_BYTES` | the budget for unprotected alerts | SQLite: a quarter of the disk the database file is on, measured at start-up, at least 512 MB. Postgres: none; the budget is off until you set it. |
+| `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB |
+
+A value is whole bytes in digits, or digits followed by `MB` or `GB` with no
+space (1,024-based): `536870912`, `512MB`, `10GB`. `0` turns that budget (or
+those warnings) off. Unset or empty gives the default. Anything else makes
+birdcage refuse to start and name the setting. On Postgres there is no default:
+the server cannot see the size of the database server's disk, so the budget is
+off until you set `BIRDCAGE_ALERTS_MAX_BYTES`. At start-up birdcage logs the
+budget in force and whether it was set, measured or the 512 MB floor (used too
+when the disk cannot be measured, with a warning). When the budget is 0 the line
+says it is off and why (`set to 0`, or `no default on Postgres`). The disk size
+on Linux is the number of blocks times the fragment size the filesystem reports.
+
+What goes, in this order, oldest first within a step; a step is used up before
+the next starts, and the run stops as soon as the total is at 90% of the budget:
+
+| Step | What goes | What is still there afterwards |
+| --- | --- | --- |
+| 1 | Self-test traffic | the self-test record itself |
+| 2 | Rows of one-off outside addresses where nothing was tried (port scans, bare connects), except each address's first row of each UTC day and rows that carry a count | first sight of every address every day; every attempt; every count |
+| 3 | The same, where something was tried | who, when and how many, for every address |
+| 4 | What steps 2 and 3 left of one-off outside addresses | sweeps, repeats, inside addresses |
+| 5 | Rows of outside addresses that swept (two canaries within 15 minutes) or repeated (one canary on three UTC days), in the same three passes | inside addresses |
+| 6 | Every other unprotected row: inside addresses, anything earlier steps passed over | protected alerts |
+
+- Nothing received in the last 24 hours is touched, and protected alerts never
+  are, whatever the step says.
+- An address that only floods (one canary, one day) is a one-off visitor. An
+  address that earns the sweep or repeat mark keeps it, even after the rows that
+  earned it are removed.
+- From step 4 the keep period is no longer being held. If every step is used up
+  and the total is still over the budget, nothing more is removed, writing
+  continues, and the state reads `over budget`.
+- The check does nothing until this process has recounted the running total
+  once (the first hourly retention run, retried each hour with an ERROR line if
+  it fails). That first run comes about 5 minutes after start-up, so the budget
+  first acts at about 6 minutes, on the next minute's check.
+- A run removes in batches of 500 rows, each committed on its own, and stops
+  after 20 seconds of work (it always finishes the batch it has begun); the
+  next minute carries on from where it stopped. Every statement runs under a
+  5-second limit, so ingest is never held for long: a statement that passes it
+  is cancelled and the run fails with an ERROR naming the step. A run that
+  removed anything writes one `alerts.size_pruned` audit row (rows removed per
+  step, the size before and after, the budget, the last step it executed and
+  whether it got to 90%). The count of rows removed is kept in the database
+  with each batch until an audit row reports it, so a failure or a kill loses
+  no count: the row is then written by the closing attempt of the failed run, or
+  by the next minute's check, marked `"incomplete": true`. Going over budget with nothing left to remove
+  writes one `alerts.budget_exceeded` audit row and one WARN log line, repeated
+  once a day while it lasts.
+- Protected alerts are counted apart. When they reach 80% of
+  `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES`, and again at 100%, birdcage writes one
+  WARN log line and one `alerts.protected_store_warning` audit row, repeated once
+  a day while it holds. Nothing is removed.
+
+The budget counts data held, not the size of the database file. On SQLite the
+file settles at its peak: removing rows leaves free space inside the file, which
+later alerts reuse, but the file does not shrink on its own. On Postgres the
+space of removed rows is reused once (auto)vacuum has processed the table; the
+files do not shrink without `VACUUM FULL`. The clean-up also relies on a new
+index, `idx_alerts_source_day`, which adds about 40 bytes a row that the counted
+size does not include.
+
 ## Dashboard TLS
 
 Issue #63, owner decision: "we must never allow the GUI to run without
@@ -443,6 +517,24 @@ refuses to start in that case when it can tell an account existed.
 Accounts that use a password must also
 add a second factor (an authenticator app or a passkey) before they can
 reach anything. A restart signs everyone out.
+
+Each person manages their own account from the name at the top right of
+the dashboard: change their password, set up or turn off an authenticator
+app, make new recovery codes, and add or remove passkeys. A new passkey
+can be added only when `BIRDCAGE_PUBLIC_URL` is set to an address browsers
+can make a passkey for (an `https://` address on a domain name, or
+`http://localhost`; see [Admin passkeys](#admin-passkeys)). Otherwise the
+menu has no `Passkeys` item, unless the account already holds passkeys:
+then the item lists them and can remove them, but not add one. An account
+that signs in only through SSO has no local password, so its menu has
+only `Sign out`.
+
+Admins also get `SETTINGS`, the last entry in the dashboard's left rail.
+There they let people in, make or stop admins, reset a password (the
+one-time code is shown once, to hand to the person), clear someone's
+second steps, and remove people; and make and revoke read-only API keys,
+each lasting a year or never expiring, and shown once when made. Anyone
+else has no `SETTINGS` and is refused the page.
 
 After 5 failed sign-ins within a minute, from one client address or
 against one account, further tries are answered with `429` for a while.

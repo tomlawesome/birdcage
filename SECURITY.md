@@ -369,6 +369,7 @@ only at the point that text is displayed, per surface:
   | `/api/stream`              | GET    | session or read API token     |
   | `/api/history`             | GET    | session or read API token     |
   | `/api/mail`                | GET    | session or read API token     |
+  | `/api/storage`             | GET    | session or read API token     |
 
   `/api/findings` is the one to weigh first when deciding who may be
   given an account or a token: it returns every agent's standing findings store (issue

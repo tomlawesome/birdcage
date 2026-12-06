@@ -23,16 +23,20 @@
   // the door shows and no dashboard route is requested. A 401 from any
   // read later brings the door back -- over the dimmed dashboard when the
   // session can be resumed, the full sign-in otherwise.
-  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
-  import { onMount, tick } from 'svelte'
+  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
+  import { onMount, tick, untrack } from 'svelte'
+  import AuthApp from './account/AuthApp.svelte'
   import ChangePassword from './account/ChangePassword.svelte'
+  import Passkeys from './account/Passkeys.svelte'
+  import RecoveryCodes from './account/RecoveryCodes.svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
-  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, Visitor } from './lib/types'
+  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, StorageStatus, Visitor } from './lib/types'
+  import { storageView } from './lib/storage'
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
-  import { cageHref, canaryHref, parseRoute, visitorsHref, type Route } from './lib/route'
+  import { cageHref, canaryHref, parseRoute, settingsHref, visitorsHref, type Route } from './lib/route'
   import { visitorsFooter } from './lib/visitors'
   import { canaryFooter } from './lib/canary/sentence'
   import Band from './lib/band/Band.svelte'
@@ -41,7 +45,11 @@
   import History from './History.svelte'
   import EmptyInstall from './EmptyInstall.svelte'
   import CanaryPage from './CanaryPage.svelte'
+  import Drawn from './lib/Drawn.svelte'
   import VisitorsPage from './VisitorsPage.svelte'
+  import SettingsPage from './settings/SettingsPage.svelte'
+  import { SETTINGS_REFUSED } from './account/messages'
+  import { FailureLog, detailWords, report, type Failure, type Part } from './lib/failure'
 
   const RANGES = ['15m', '1h', '24h', '14d', '90d'] as const
   type RangeKey = (typeof RANGES)[number]
@@ -116,7 +124,7 @@
       // The about sheet is drawn above the door, and the shell can stay
       // behind it: left open it would cover the door's form.
       aboutOpen = false
-      passwordOpen = false
+      sheet = null
       // At once: no reply that left before the door came back is applied.
       epoch++
       // The door coming back is not the door leaving: the new instance
@@ -153,6 +161,7 @@
     history = null
     historyFailed = false
     mail = null
+    storage = null
     canaryPage = null
     canaryFailed = false
     canaryRuns = null
@@ -198,15 +207,17 @@
   }
 
   // The name chip's menu (owner 28a, docs/design/sign-in-screens.md,
-  // "Sign-out", #276): Change password (only with a local password), a
-  // separator, Sign out. A failed request keeps the menu open with its
+  // "Sign-out", #276): the account's own sheets (only with a local
+  // password: Change password, Authenticator app, Passkeys where the server
+  // offers them, New recovery codes), a separator, Sign out. A failed request keeps the menu open with its
   // alert; a click while one is in flight sends nothing.
   let menuOpen = $state(false)
   let signingOut = $state(false)
   let signOutFailed = $state(false)
   let chipEl: HTMLButtonElement | undefined = $state()
   let menuBox: HTMLElement | undefined = $state()
-  let passwordOpen = $state(false)
+  type Sheets = 'password' | 'totp' | 'passkeys' | 'codes'
+  let sheet = $state<Sheets | null>(null)
 
   async function openMenu() {
     menuOpen = true
@@ -234,14 +245,27 @@
     e.preventDefault()
     items[to]?.focus()
   }
-  function openPassword() {
+  function openSheet(which: Sheets) {
     menuOpen = false
     signOutFailed = false
-    passwordOpen = true
+    sheet = which
   }
-  function closePassword() {
-    passwordOpen = false
+  function closeSheet() {
+    sheet = null
     chipEl?.focus()
+  }
+  // Second steps changed (or the password was just used): the session says
+  // what the menu shows. A session that now owes a step goes to the door.
+  async function sessionChanged() {
+    try {
+      arrive(await readSession())
+    } catch {
+      // The next read says; the menu keeps what it had.
+    }
+  }
+  function sheetSignedOut() {
+    phase = 'checking'
+    void check()
   }
   const toggleMenu = () => (menuOpen ? closeMenu() : void openMenu())
 
@@ -293,7 +317,12 @@
   let route: Route = $state(typeof location === 'undefined' ? { name: 'cage' } : parseRoute(location.hash))
   $effect(() => {
     if (typeof window === 'undefined') return
-    const onHashChange = () => (route = parseRoute(location.hash))
+    // A hashchange to the page already showing changes nothing: assigning
+    // an equal route would re-run the poll effect and read everything again.
+    const onHashChange = () => {
+      const next = parseRoute(location.hash)
+      if (JSON.stringify(next) !== JSON.stringify(route)) route = next
+    }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   })
@@ -338,6 +367,47 @@
   // simply has one fewer item rather than claiming a state it does not
   // know yet.
   let mail: MailStatus | null = $state(null)
+
+  // #49 slice 3c-1: the alert storage item and band, read beside mail on
+  // the same refresh (C15). A failed read leaves the last answer in place;
+  // a first read that fails draws nothing (C17).
+  let storage: StorageStatus | null = $state(null)
+  // C22: the band an operator hid in this browser, keyed by its cause (the
+  // `show` id, plus the episode's start for removed and keep-broken). A read
+  // with a different key brings the band back and deletes the stored key.
+  // Read from localStorage at the first answer after sign-in, never before
+  // (C23); without storage, hide lasts until reload.
+  const HIDDEN_KEY = 'birdcage.storageBandHidden'
+  let bandHiddenKey: string | null = $state(null)
+  let bandHiddenRead = false
+  function storageArrived(s: StorageStatus) {
+    if (!bandHiddenRead) {
+      bandHiddenRead = true
+      try {
+        bandHiddenKey = localStorage.getItem(HIDDEN_KEY)
+      } catch {
+        bandHiddenKey = null
+      }
+    }
+    storage = s
+    const key = storageView(s, new Date().toISOString())?.key ?? null
+    if (bandHiddenKey !== null && bandHiddenKey !== key) {
+      bandHiddenKey = null
+      try {
+        localStorage.removeItem(HIDDEN_KEY)
+      } catch {
+        // Nothing stored to delete.
+      }
+    }
+  }
+  function hideBand(key: string) {
+    bandHiddenKey = key
+    try {
+      localStorage.setItem(HIDDEN_KEY, key)
+    } catch {
+      // No storage: hidden until reload.
+    }
+  }
 
   // triggerRefresh always points at the current effect run's `load`
   // below, so issue #44's stream subscription can ask for an immediate
@@ -453,11 +523,20 @@
           // not evidence about the mailer, and the strip going blank
           // every time a poll blips would be noise.
         })
+      // #49 slice 3c-1 (C15): the alert storage item and band, as mail.
+      const storageLoad = fetchStorage(background)
+        .then((s) => {
+          if (current()) storageArrived(s)
+        })
+        .catch(() => {
+          // Leave the last known answer in place (C17).
+        })
       try {
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
         if (current()) {
           loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
           visitorsNext = v.next_before ?? null
+          retryPage(false)
         }
       } catch {
         if (current()) loaderState = onFetchError(loaderState)
@@ -466,6 +545,7 @@
         if (gen === epoch) firstSettled?.()
         await historyLoad
         await mailLoad
+        await storageLoad
         await canaryLoad
         await runsLoad
         inFlight = false
@@ -546,35 +626,105 @@
     }
   }
 
+  // #276 (ADR-0021): SETTINGS is an admin's; for anyone else the page is refused, never drawn.
+  let isAdmin = $derived(session?.role === 'admin')
   let data = $derived(loaderState.data)
   let canaries = $derived(data?.canaries ?? [])
   let visitors = $derived(data?.visitors ?? [])
   let trace = $derived(data?.trace ?? null)
   let aboutVersion = $derived(canaries.find((c) => c.birdcage_version)?.birdcage_version)
 
-  let status = $derived(data ? computeStatus(canaries, visitors, activeRange) : null)
-  let sentence = $derived(
-    data && trace ? computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit) : null,
+  // #282 (round 30): each figure is worked out behind a catch, so a throw
+  // takes only that figure's place (level 1) and is tried again with every
+  // reading. Logged once per distinct what-and-message (lib/failure.ts).
+  const failures = new FailureLog(formatClock)
+  let statusTry = $derived(data ? failures.attempt('the status', () => computeStatus(canaries, visitors, activeRange)) : null)
+  let status = $derived(statusTry?.ok ? statusTry.value : null)
+  let statusFail = $derived(statusTry && !statusTry.ok ? statusTry.fail : null)
+  let sentenceTry = $derived(
+    data && trace ? failures.attempt('the summary', () => computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit)) : null,
   )
+  let sentence = $derived(sentenceTry?.ok ? sentenceTry.value : null)
+  let sentenceFail = $derived(sentenceTry && !sentenceTry.ok ? sentenceTry.fail : null)
   // The footer speaks for whichever page is showing: the cage's summary,
   // or this canary's own closing line.
-  let footer = $derived(
+  let footerTry = $derived(
     !data || !trace
       ? null
       : route.name === 'canary'
         ? canaryPage
-          ? canaryFooter({ page: canaryPage, trace, visitors, history })
+          ? failures.attempt('the footer', () => canaryFooter({ page: canaryPage!, trace, visitors, history }))
           : null
         : route.name === 'visitors'
-          ? visitorsFooter(visitorsLoaded ?? visitors, activeRange)
-          : computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit),
+          ? failures.attempt('the footer', () => visitorsFooter(visitorsLoaded ?? visitors, activeRange))
+          : route.name === 'settings'
+            ? null
+            : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit)),
   )
+  let footer = $derived(footerTry?.ok ? footerTry.value : null)
+  let footerFail = $derived(footerTry && !footerTry.ok ? footerTry.fail : null)
+
+  // Level 2: anything else in main throws while drawing. The boundary round
+  // main's content reports here; the line itself sits outside the boundary,
+  // so it stays the same node while retries keep failing.
+  let pageFail = $state<Failure | null>(null)
+  let pageReset: (() => void) | null = null
+  function pageFailed(error: unknown, reset: () => void) {
+    pageReset = reset
+    pageFail = failures.failed('the page', error)
+  }
+  /** The boundary's content drew to its end (lib/Drawn.svelte). */
+  function pageDrawn() {
+    // Cleared even when a navigation already took the line away (retryPage
+    // with `fresh`): a later failure is then new, logged again with a new
+    // `since` (#282 review, rule 4).
+    failures.cleared('the page')
+    pageFail = null
+  }
+  /** Tries the drawing again: on a new reading, a range change (`fresh`
+   *  false: the line stays until the retry has worked) or a navigation
+   *  (`fresh` true: a different page, so the old line goes at once). */
+  function retryPage(fresh: boolean) {
+    const reset = pageReset
+    if (!reset) return
+    pageReset = null
+    if (fresh) pageFail = null
+    // A retry that fails again reports through pageFailed, and the line
+    // stays the same node; one that draws clears it through pageDrawn.
+    reset()
+  }
+  $effect(() => {
+    void route
+    untrack(() => retryPage(true))
+  })
+  $effect(() => {
+    void activeRange
+    untrack(() => retryPage(false))
+  })
+
+  // `copy details`: the full report to the clipboard, or the fallback words.
+  let copyRefused = $state<Record<string, boolean>>({})
+  async function copyDetails(part: Part, f: Failure) {
+    const key = `${part}|${f.at}`
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('no clipboard')
+      await navigator.clipboard.writeText(report(part, f, aboutVersion))
+      copyRefused[key] = false
+    } catch {
+      copyRefused[key] = true
+    }
+  }
 
   // The strip's mail item (issue #55). Measured against trace.now, the
   // same clock every other duration on this page uses, so a fixture
   // scene reads the same as a live fleet. Null until both reads have
   // landed -- there is no useful "mail ok · last ? ago".
   let mailStatus = $derived(trace ? mailLine(mail, trace.now) : null)
+
+  // #49 slice 3c-1: what the storage item and band draw, nothing behind the
+  // door (C23). The since clock is the page's: trace.now, else the browser's.
+  let stg = $derived(phase === 'in' ? storageView(storage, trace?.now ?? new Date().toISOString()) : null)
+  let bandShown = $derived(stg !== null && !(stg.band.hide && bandHiddenKey === stg.key))
 
   const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
@@ -586,6 +736,11 @@
    * is a range total, not "today". */
   let grpLine = $derived.by(() => {
     if (!trace) return { lead: '', flagged: '', tail: '' }
+    const t = trace
+    const r = failures.attempt('the group line', () => groupLine(t))
+    return r.ok ? r.value : { lead: 'the cage', flagged: '', tail: '' }
+  })
+  function groupLine(trace: NonNullable<typeof data>['trace']) {
     const d = new Date(trace.now)
     const day = `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
     if (status?.kind === 'live') {
@@ -596,12 +751,20 @@
       return { lead: `the cage · ${day} · `, flagged: `${status.flagCount} flagged`, tail: ` · ${hitsToday} hits today` }
     }
     return { lead: `the cage · ${day} · ${formatClock(trace.now)}`, flagged: '', tail: '' }
-  })
+  }
 </script>
 
 <!-- #257 (ADR-0020): the status strip's count is one of the visitors page's
      two ways in -- a link on every other page, the chip the range chips use
      on the page itself. -->
+<!-- #282 (round 30): the detail line under a failure line. Never the
+     error's message: lib/failure.ts passes each part through its pattern. -->
+{#snippet failDetail(part: Part, f: Failure)}
+  <p class="fd">{detailWords(part, f, aboutVersion)}<button type="button" class="lk" onclick={() => copyDetails(part, f)}
+      >{copyRefused[`${part}|${f.at}`] ? 'could not copy · see the browser console' : 'copy details'}</button
+    ></p>
+{/snippet}
+
 {#snippet visitorsSlot(n: number)}
   {#if route.name === 'visitors'}<span class="vl on">{n} visitors</span>{:else}<a class="vl" href={visitorsHref}>{n} visitors</a>{/if}
 {/snippet}
@@ -623,7 +786,10 @@
         </button>
       {/each}
     </div>
-    {#if status === null}
+    {#if statusFail}
+      <span class="dim">status not worked out</span>
+      {@render failDetail('count', statusFail)}
+    {:else if status === null}
       <span class="dim">no data yet</span>
     {:else if canaries.length === 0}
       <span><span class="dot off" aria-hidden="true"></span>NOTHING ENROLLED</span>
@@ -659,6 +825,15 @@
          class only when mail has actually stopped working, since
          nothing else on this page would go red about that. -->
     {#if mailStatus}<span class={mailStatus.cls} title={mailStatus.detail}>{mailStatus.text}</span>{/if}
+    <!-- #49 slice 3c-1: the alert storage item, plain text until 3c-2 links it to Settings. -->
+    {#if stg}<span class="stg {stg.item.cls}"
+        >{stg.item.word}<span
+          class="mt"
+          class:ov={stg.item.mark !== null}
+          style="--f:{stg.item.fill}%{stg.item.mark !== null ? `; --mark:${stg.item.mark}%` : ''}"
+          aria-hidden="true"><i></i></span
+        ><b>{stg.item.tail}</b></span
+      >{/if}
     <!-- The signed-in account, and under it the sign-out menu: only while
          signed in (behind the expired door there is no role to show). -->
     {#if session?.authenticated && session.username}
@@ -674,7 +849,12 @@
         >
         {#if menuOpen}
           <div class="menu" role="menu" tabindex="-1" aria-label="account" onkeydown={menuKey}>
-            {#if session.hasLocalPassword}<button type="button" role="menuitem" onclick={openPassword}>Change password</button>
+            {#if session.hasLocalPassword}<button type="button" role="menuitem" onclick={() => openSheet('password')}>Change password</button>
+              <button type="button" role="menuitem" onclick={() => openSheet('totp')}>Authenticator app <span class="st">{session.hasTOTP ? 'on' : 'off'}</span></button>
+              {#if session.passkeys && (session.passkeys.status === 'ready' || (session.passkeys.count ?? 0) > 0)}<button type="button" role="menuitem" onclick={() => openSheet('passkeys')}
+                  >Passkeys <span class="st">{session.passkeys.count ? session.passkeys.count : 'none'}</span></button
+                >{/if}
+              <button type="button" role="menuitem" onclick={() => openSheet('codes')}>New recovery codes…</button>
               <hr />{/if}
             <button type="button" role="menuitem" onclick={signOut}>Sign out</button>
             {#if signOutFailed}<p class="menu-error" role="alert">Could not sign out. Try again.</p>{/if}
@@ -701,14 +881,55 @@
       class:on={route.name === 'visitors'}
       aria-current={route.name === 'visitors' ? 'page' : undefined}>visitors</a
     >
+    {#if isAdmin}
+      <a href={settingsHref} class="pg set" class:on={route.name === 'settings'} aria-current={route.name === 'settings' ? 'page' : undefined}>settings</a>
+    {/if}
   </nav>
 
-  <main aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : 'the cage'} class:flow={route.name === 'visitors'}>
+  <!-- #49 slice 3c-1: the storage band, one line under the top bar on every page (C20).
+       Amber sits in a status region that is always in the page, so screen
+       readers announce it when it fills; red is an alert, announced on insert. -->
+  {#snippet storageBand(b: NonNullable<typeof stg>['band'], key: string)}
+    <div class="ntc" class:r={b.red} role={b.red ? 'alert' : undefined}>
+      <p class="t"><b>{b.bold}</b> {#each b.rest as part, i (i)}{#if part.nb}<span class="nb">{part.text}</span>{:else}{part.text}{/if}{/each}</p>
+      <span class="a"
+        >{#if b.visitors}<a class="lk" href={visitorsHref}>visitors</a>{/if}{#if b.hide}<button type="button" class="lk" onclick={() => hideBand(key)}>hide</button
+          >{/if}</span
+      >
+    </div>
+  {/snippet}
+  <div class="ntc-live" role="status">
+    {#if stg && bandShown && !stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
+  </div>
+  {#if stg && bandShown && stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
+
+  <main
+    aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : route.name === 'settings' ? (isAdmin ? 'settings' : 'admins only') : 'the cage'}
+    class:flow={route.name === 'visitors' || route.name === 'settings'}
+  >
     <!-- The sentence (#38), the band (#37), the tiles and the events
          (#38) -- but only once the first fetch has landed (issue #39):
          no data yet draws only this state line, in the concept's voice,
          at the hero sentence's position. -->
-    {#if route.name === 'visitors'}
+    <!-- #282 level 2: the safety net round what fills main (not the shell);
+         its line is drawn outside the boundary, below. -->
+    {#if pageFail}
+      <div class="state-line" role="alert">
+        {route.name === 'cage' ? 'the cage page could not be drawn' : 'this page could not be drawn'} &middot; retrying in 30 s
+        {@render failDetail('page', pageFail)}
+      </div>
+    {/if}
+    <svelte:boundary onerror={pageFailed}>
+    {#if route.name === 'settings'}
+      {#if isAdmin && session?.username}
+        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} />
+      {:else if session?.role !== undefined && !isAdmin}
+        <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
+      {:else}
+        <!-- An incomplete session (an admin with no name yet, or no role): the waiting line the app draws elsewhere. -->
+        <div class="state-line">listening for the cage&hellip;</div>
+      {/if}
+    {:else if route.name === 'visitors'}
       <!-- #257: the visitors page. Until the first read lands (or while it
            fails) only the neutral group line shows; the footer says why. -->
       {#if data && trace}
@@ -729,10 +950,18 @@
             for {route.id}&hellip;{/if}
         </div>
       {/if}
-    {:else if sentence && trace}
+    {:else if (sentence || sentenceFail) && trace}
       <div class="top">
         <div class="head">
           <div class="grp">{grpLine.lead}{#if grpLine.flagged}<span class="r">{grpLine.flagged}</span>{grpLine.tail}{/if}</div>
+          {#if sentenceFail}
+            <!-- #282 level 1: the sentence's own two lines, one alert. -->
+            <div role="alert">
+              <div class="hero"><span class="w">The summary could not be worked out.</span></div>
+              <div class="sub">Everything below is still live. The summary is tried again with each reading.</div>
+              {@render failDetail('summary', sentenceFail)}
+            </div>
+          {:else if sentence}
           <div class="hero">
             {#each sentence.hero as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
               >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
@@ -741,6 +970,7 @@
             {#each sentence.sub as seg, i (i)}{#if seg.bold}<b class={seg.cls}>{seg.text}</b
               >{:else}<span class={seg.cls}>{seg.text}</span>{/if}{/each}
           </div>
+          {/if}
           {#if canaries.length === 0}
             <!-- The empty install's intro takes the sub's place, under the headline (round-19 ap-empty). -->
             <div class="sub lede">
@@ -759,6 +989,8 @@
       {/if}
       <Events {canaries} {visitors} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
     {/if}
+    <Drawn onshown={pageDrawn} />
+    </svelte:boundary>
   </main>
 
   <footer class="foot" aria-label="Summary">
@@ -768,7 +1000,7 @@
       <span>the cage is not answering</span>
     {:else if data && route.name === 'cage' && canaries.length === 0}
       <span><b>nothing enrolled</b> · nothing watched yet — the cage is empty, not quiet</span>
-    {:else if footer}
+    {:else if footer && !(route.name === 'cage' && sentenceFail)}
       <!-- One span, like gen.py: .foot is a flex row, and flex items drop
            the spaces between the segments. -->
       <span
@@ -777,6 +1009,8 @@
       >
     {/if}
   </footer>
+  <!-- #282: a failed footer leaves the footer empty; its detail line sits just below. -->
+  {#if footerFail}{@render failDetail('footer', footerFail)}{/if}
 
   <button type="button" class="ibtn" aria-label="About birdcage" aria-haspopup="dialog" bind:this={ibtnEl} onclick={openAbout}>i</button>
 
@@ -818,13 +1052,28 @@
     </div>
   {/if}
 
-  {#if passwordOpen}
-    <ChangePassword
-      onclose={closePassword}
-      onsignedout={() => {
-        phase = 'checking'
-        void check()
-      }}
+  {#if sheet === 'password'}
+    <ChangePassword onclose={closeSheet} onsignedout={sheetSignedOut} />
+  {:else if sheet === 'totp'}
+    <AuthApp
+      on={session?.hasTOTP === true}
+      fresh={session?.passwordFresh === true}
+      passkeys={session?.passkeys?.count ?? 0}
+      onclose={closeSheet}
+      onchanged={sessionChanged}
+      onsignedout={sheetSignedOut}
+    />
+  {:else if sheet === 'codes'}
+    <RecoveryCodes onclose={closeSheet} />
+  {:else if sheet === 'passkeys'}
+    <Passkeys
+      hasTOTP={session?.hasTOTP === true}
+      canAdd={session?.passkeys?.status === 'ready'}
+      fresh={session?.passwordFresh === true}
+      onclose={closeSheet}
+      onchanged={sessionChanged}
+      onsignedout={sheetSignedOut}
+      oncodes={() => (sheet = 'codes')}
     />
   {/if}
 </div>
@@ -839,6 +1088,9 @@
 <style>
   .scene {
     position: relative;
+    /* The storage band's top margin stays inside, so the top bar does not
+       move down with it (#49 3c-1). */
+    display: flow-root;
     min-height: 100vh;
   }
 
@@ -982,6 +1234,11 @@
     background: var(--hair-2);
     outline: none;
   }
+  .status .menu .st {
+    margin-left: 14px;
+    color: var(--ink-3);
+    font-size: 0.92em;
+  }
   .status .menu hr {
     border: 0;
     border-top: 1px solid var(--hair-2);
@@ -1029,6 +1286,10 @@
     overflow-y: auto;
     scrollbar-width: none;
   }
+  /* Clear of the storage band (#49 3c-1): its 43px, twice, keeps it centred. */
+  .scene:has(.ntc) .deck {
+    max-height: calc(100vh - 226px);
+  }
   .deck a {
     flex: none;
     writing-mode: sideways-lr;
@@ -1057,6 +1318,9 @@
     color: var(--ink);
   }
   /* #257: VISITORS, set apart from the cage and its canaries. */
+  .deck a.pg.set {
+    margin-top: 0;
+  }
   .deck a.pg {
     margin-top: 14px;
     text-transform: uppercase;
@@ -1167,6 +1431,47 @@
     color: var(--accent);
   }
 
+  /* #282 (round 30): a figure that could not be worked out, and the detail
+     line under each failure line. */
+  .hero .w {
+    color: var(--now);
+  }
+  .fd {
+    margin: 6px 0 0;
+    font: 10.5px/1.5 var(--mono);
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+  .fd .lk {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: 10.5px var(--mono);
+    color: var(--ink-3);
+    margin-left: 14px;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .fd .lk:hover {
+    color: var(--ink);
+  }
+  .fd .lk:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .status .fd {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    margin: 4px 0 0;
+  }
+  .foot + .fd {
+    margin: -8px 40px 0 0;
+    text-align: center;
+  }
+
   .foot {
     display: flex;
     padding: 22px 40px 14px 0;
@@ -1195,8 +1500,115 @@
     padding: 0;
   }
 
+  /* #49 slice 3c-1: the storage item's gauge and the band, round 29's
+     .mt, .stg and .ntc with the app's own tokens. */
+  .status .stg {
+    white-space: nowrap;
+  }
+  .status .stg b {
+    font-weight: 700;
+  }
+  .status .stg.w {
+    color: var(--now);
+  }
+  .status .stg.r {
+    color: var(--alarm);
+  }
+  .mt {
+    display: inline-block;
+    position: relative;
+    width: 44px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--hair-2);
+    vertical-align: 2px;
+    margin: 0 7px;
+  }
+  .mt i {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--f);
+    min-width: 2px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  .mt.ov::after {
+    content: '';
+    position: absolute;
+    left: var(--mark);
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    background: var(--void);
+    box-shadow: 1px 0 0 var(--ink);
+  }
+  /* Edge to edge under the top bar; main's own top padding follows it. */
+  .ntc {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 40px;
+    align-items: baseline;
+    margin: 46px 0 -26px;
+    padding: 10px 40px 11px 54px;
+    background: color-mix(in srgb, var(--now) 7%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--now) 22%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--now) 22%, transparent);
+  }
+  .ntc::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: -1px;
+    bottom: -1px;
+    width: 3px;
+    background: var(--now);
+  }
+  .ntc.r {
+    background: color-mix(in srgb, var(--alarm) 9%, transparent);
+    border-color: color-mix(in srgb, var(--alarm) 30%, transparent);
+  }
+  .ntc.r::before {
+    background: var(--alarm);
+  }
+  .ntc .t {
+    margin: 0;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .ntc .t b {
+    color: var(--ink);
+    font-weight: 600;
+    margin-right: 4px;
+  }
+  .ntc .nb,
+  .ntc .a {
+    white-space: nowrap;
+  }
+  .ntc .lk {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .ntc .lk:hover {
+    color: var(--ink);
+  }
+
   /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
   @media (min-width: 1600px) and (min-height: 1000px) {
+    /* With the band, the canvas's coordinates start under it. */
+    .ntc + main,
+    .ntc-live:has(.ntc) + main {
+      position: relative;
+    }
     .top,
     .head {
       display: contents;
@@ -1219,6 +1631,14 @@
       top: 134px;
       width: 900px;
       max-width: none;
+      margin: 0;
+    }
+    /* #282: the summary's detail line, 6 px under the sub line (134 px and
+       one 20 px line), as round 30 draws it. */
+    .head .fd {
+      position: absolute;
+      left: 54px;
+      top: 160px;
       margin: 0;
     }
     /* The footer stays in the flow, after the events (it used to be

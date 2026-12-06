@@ -57,6 +57,16 @@ describe('sendJSON and the signed-out handler', () => {
     expect(handler).not.toHaveBeenCalled()
   })
 
+  it('a 401 problem of type #invalid-credentials (a wrong password) does not call the handler and keeps its kind', async () => {
+    const handler = vi.fn()
+    onSignedOut(handler)
+    stubServer({ 'POST /api/tokens': problem('invalid-credentials', 401, 'incorrect password') })
+    const err = await sendJSON('POST', '/api/tokens', {}).catch((e: ApiError) => e)
+    expect(err.status).toBe(401)
+    expect(err.kind).toBe('invalid-credentials')
+    expect(handler).not.toHaveBeenCalled()
+  })
+
   it('a 401 with no handler registered still throws ApiError', async () => {
     stubServer({ 'POST /api/canaries/x': new Response('', { status: 401 }) })
     await expect(sendJSON('POST', '/api/canaries/x', {})).rejects.toBeInstanceOf(ApiError)

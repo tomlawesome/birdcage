@@ -58,6 +58,7 @@ var dashboardPaths = []string{
 	"/api/stream",
 	"/api/history",
 	"/api/mail",
+	"/api/storage",
 }
 
 // openDatabase opens and migrates a fresh SQLite database.
