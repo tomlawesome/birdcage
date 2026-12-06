@@ -225,7 +225,7 @@ the whole account.
 - 2026-12-04 · 8c41b68 (frontend-only change: #276 slice 3, !259) ·
   `test:go` on pipeline 6427 (job 77451) · "signal: interrupt", then
   `FAIL cmd/holder 0.751s`; every other package passed. The first retry
-  (job 77485) failed elsewhere (below); the second (job 77502) passed.
+  (job 77485) failed elsewhere (a flood-test flake since fixed, #290); the second (job 77502) passed.
 
 ## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- the stream is refused with 401
 
