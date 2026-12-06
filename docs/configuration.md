@@ -318,7 +318,7 @@ valuable first, until the total is at 90% of the budget. Two settings:
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `BIRDCAGE_ALERTS_MAX_BYTES` | the budget for unprotected alerts | SQLite: a quarter of the disk the database file is on, measured at start-up, at least 512 MB. Postgres: none; the budget is off until you set it. |
-| `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB |
+| `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB. With no budget (`BIRDCAGE_ALERTS_MAX_BYTES` is 0, the Postgres default), 0: no protected-store warnings and no band, unless you set it. |
 
 A value is whole bytes in digits, or digits followed by `MB` or `GB` with no
 space (1,024-based): `536870912`, `512MB`, `10GB`. `0` turns that budget (or
