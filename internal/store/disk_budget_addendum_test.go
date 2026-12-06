@@ -334,54 +334,152 @@ func TestB23_AStatementPastTheLimitFailsTheBatchAndRemovesNothing(t *testing.T) 
 	})
 }
 
-// B23, B24, B29: while runs go with a budget of 1 byte, ingest is never held
-// for long, one run returns in time having removed a lot, and the day firsts
-// are kept until the passes that may take them.
+// B23, B24, B29, #49 criterion 11: while a run goes with a budget of 1 byte,
+// an alert inserted meanwhile is stored and kept, and waits behind at most
+// one clean-up batch; one run returns in time having removed a lot.
+//
+// The wait is checked as a count of batches, not as seconds (#290): a
+// wall-clock bound on an insert failed on the busy shared runner while no
+// insert waited behind more than one batch. Each check is a probe:
+//
+//  1. Inside a batch's transaction (diskBudgetBeforeDelete, before the
+//     DELETE), the test hands one insert to the ingest goroutine and waits
+//     until database/sql counts that insert as waiting for the connection
+//     (DBStats.WaitCount goes up). So the probe is known to be blocked behind
+//     this batch; a goroutine merely descheduled before it reached the
+//     database is never counted as blocked, because the probe is not started
+//     until it is waiting.
+//  2. Inside the next batch's transaction (the same hook), the test reads the
+//     probe's row through that transaction. Present means the insert was
+//     admitted before the next batch: it waited behind one batch. Absent means
+//     a second batch got the database first. The verdict is the database's
+//     own order, so a goroutine descheduled after its insert committed cannot
+//     fail it either.
+//
+// SQLite only. The flood fixture is SQLite's (floodRowsAt skips Postgres),
+// and the probe's "now waiting" signal needs SQLite's single pooled
+// connection (db.Open sets SetMaxOpenConns(1)): there an insert waits for
+// the connection, which WaitCount sees. On Postgres the pool has spare
+// connections, an insert is not serialised behind a batch the same way (it
+// can wait only on a row lock inside the server, e.g. the alert_storage
+// running total), and WaitCount sees none of that; a Postgres version would
+// need the server's own wait state (pg_stat_activity), not this signal.
 func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 	if raceEnabled {
 		t.Skip("slow real-disk test; run without -race by the test:go CI job (#49, owner 126a)")
 	}
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		if database.Engine != db.SQLite {
+			t.Skip("the probe's waiting signal is SQLite's single connection; see the comment above")
+		}
 		floodFixture(t, database)
 		scale := time.Duration(bRaceScale)
+		const ingestInstance = "ingest"
+		insert := func(eventID string) (bool, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second*scale)
+			defer cancel()
+			return InsertAlertIfNew(ctx, database, AlertInsert{
+				InstanceID: ingestInstance, SourceIP: "198.51.100.200", DestPort: 22, Service: "ssh", Raw: rawCreds,
+				ReceivedAt: keepClock(t), EventID: eventID,
+			})
+		}
+
+		// The ingest goroutine: an insert every 200 ms at whatever point of the
+		// run it lands, and a probe insert whenever the hook hands it one.
+		var mu sync.Mutex
+		var stored []string
+		var insertErr error
+		record := func(id string, ok bool, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil && insertErr == nil {
+				insertErr = fmt.Errorf("insert %s: %w", id, err)
+			}
+			if ok {
+				stored = append(stored, id)
+			}
+		}
+		probes := make(chan string) // unbuffered: a send succeeds only while the goroutine is idle
 		stop := make(chan struct{})
 		var wg sync.WaitGroup
-		var longest time.Duration
-		var inserts int
-		var insertErr error
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			tick := time.NewTicker(50 * time.Millisecond)
+			tick := time.NewTicker(200 * time.Millisecond)
 			defer tick.Stop()
 			for i := 0; ; i++ {
+				var id string
 				select {
 				case <-stop:
 					return
+				case id = <-probes:
 				case <-tick.C:
+					id = fmt.Sprintf("during-%d", i)
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				t0 := time.Now()
-				_, err := InsertAlertIfNew(ctx, database, AlertInsert{
-					InstanceID: "ingest", SourceIP: "198.51.100.200", DestPort: 22, Service: "ssh", Raw: rawCreds,
-					ReceivedAt: keepClock(t), EventID: fmt.Sprintf("during-%d", i),
-				})
-				d := time.Since(t0)
-				cancel()
-				if err != nil && insertErr == nil {
-					insertErr = err
-				}
-				if d > longest {
-					longest = d
-				}
-				inserts++
+				ok, err := insert(id)
+				record(id, ok, err)
 			}
 		}()
+
+		// The probes, run by the budget run's own goroutine inside each batch's
+		// transaction.
+		var (
+			pending   string // the probe started in the previous batch, not yet judged
+			pendingAt int    // the batch it was started in
+			batch     int
+			next      int
+			judged    int
+			skipped   int
+			overtaken []string
+		)
+		diskBudgetBeforeDelete = func(tx db.Conn, step int, ids []int64) {
+			batch++
+			if pending != "" {
+				var n int
+				if err := tx.QueryRowContext(context.Background(),
+					`SELECT COUNT(*) FROM alerts WHERE instance_id = ? AND event_id = ?`,
+					ingestInstance, pending).Scan(&n); err != nil {
+					overtaken = append(overtaken, fmt.Sprintf("%s: read in batch %d: %v", pending, batch, err))
+				} else if n == 0 {
+					overtaken = append(overtaken, fmt.Sprintf(
+						"%s was waiting while batch %d held the database and is not stored when batch %d runs (step %d)",
+						pending, pendingAt, batch, step))
+				}
+				judged++
+				pending = ""
+			}
+			// Hand over a probe only if the ingest goroutine is idle: if it is
+			// in an insert, that insert is already waiting on this batch and
+			// WaitCount could not tell the two apart.
+			w0 := database.Stats().WaitCount
+			id := fmt.Sprintf("probe-%d", next)
+			select {
+			case probes <- id:
+			default:
+				skipped++
+				return
+			}
+			next++
+			deadline := time.Now().Add(5 * time.Second * scale)
+			for database.Stats().WaitCount == w0 {
+				if time.Now().After(deadline) {
+					// Never reached the database while this batch held it:
+					// not blocked by it, so not judged.
+					skipped++
+					return
+				}
+				time.Sleep(100 * time.Microsecond)
+			}
+			pending, pendingAt = id, batch
+		}
+		t.Cleanup(func() { diskBudgetBeforeDelete = nil })
+
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second*scale)
 		defer cancel()
 		t0 := time.Now()
 		res, err := RunDiskBudget(ctx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t))
 		elapsed := time.Since(t0)
+		diskBudgetBeforeDelete = nil
 		close(stop)
 		wg.Wait()
 		if err != nil {
@@ -400,8 +498,21 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 		if insertErr != nil {
 			t.Errorf("an insert during the run failed: %v", insertErr)
 		}
-		if longest > time.Second*scale {
-			t.Errorf("the longest insert took %s, want at most 1 s (%d inserts)", longest, inserts)
+		for _, o := range overtaken {
+			t.Errorf("an insert waited behind more than one batch: %s", o)
+		}
+		// Fewer verdicts than this and the check above proved nothing. A run that
+		// removes 20000 rows executes at least 40 deleting batches.
+		if judged < 10 {
+			t.Errorf("only %d probes were judged (%d skipped, %d batches); want at least 10", judged, skipped, batch)
+		}
+		t.Logf("%d batches, %d probes judged, %d skipped, %d inserts stored", batch, judged, skipped, len(stored))
+
+		// Stored and kept: every insert that reported a stored row still has it.
+		for _, id := range stored {
+			if n := count(t, database, `SELECT COUNT(*) FROM alerts WHERE instance_id = ? AND event_id = ?`, ingestInstance, id); n != 1 {
+				t.Errorf("alert %s was stored during the run, but %d rows of it are left after the run, want 1", id, n)
+			}
 		}
 	})
 }
