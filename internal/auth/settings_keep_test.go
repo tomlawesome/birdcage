@@ -87,7 +87,7 @@ func TestTK9_PutKeepIsGuardedLikeEveryAdminRoute(t *testing.T) {
 	token := sys.mintReadToken(t, admin)
 	plain := sys.signInPlainUser(t, admin)
 	url := sys.server.URL + keepPut
-	body := map[string]any{"days": 365}
+	body := map[string]any{"days": 365, "from": 180}
 
 	check := func(name string, c *http.Client, header map[string]string, want int) {
 		t.Helper()

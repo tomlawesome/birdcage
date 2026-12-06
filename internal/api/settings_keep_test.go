@@ -165,7 +165,7 @@ func TestTK2_StorageKeepDaysFollowsASave(t *testing.T) {
 		if got := getStorage(t, f.dash, "")["keep_days"]; got != 180.0 {
 			t.Fatalf("keep_days before a save = %v, want 180", got)
 		}
-		if rec := f.put(t, "alerts", `{"days":181}`); rec.Code != http.StatusOK {
+		if rec := f.put(t, "alerts", `{"days":181,"from":180}`); rec.Code != http.StatusOK {
 			t.Fatalf("PUT = %d: %s", rec.Code, rec.Body.String())
 		}
 		if got := getStorage(t, f.dash, "")["keep_days"]; got != 181.0 {
@@ -253,8 +253,8 @@ func TestTK5_InvalidSavesAreRefusedAndStoreNothing(t *testing.T) {
 	forEachKeepEngine(t, func(t *testing.T, database *db.DB) {
 		f := newKeepFixture(t, database, defaultKeepPolicy())
 		bad := []string{
-			`{"days":"30"}`, `{"days":1.5}`, `{"days":-1}`, `{"days":366001}`, `{}`,
-			`{"days":null}`, `{"days":30,"extra":1}`, `{"days":30,"unit":"d"}`, `[30]`, `30`, ``, `{"days":`,
+			`{"days":"30","from":180}`, `{"days":1.5,"from":180}`, `{"days":-1,"from":180}`, `{"days":366001,"from":180}`, `{}`,
+			`{"days":null,"from":180}`, `{"days":30,"from":180,"extra":1}`, `{"days":30,"from":180,"unit":"d"}`, `[30]`, `30`, ``, `{"days":`,
 		}
 		for _, body := range bad {
 			rec := f.put(t, "alerts", body)
@@ -279,7 +279,7 @@ func TestTK5_InvalidSavesAreRefusedAndStoreNothing(t *testing.T) {
 		}
 
 		for _, days := range []int{0, 366000} {
-			body, _ := json.Marshal(map[string]int{"days": days})
+			body, _ := json.Marshal(map[string]int{"days": days, "from": 30})
 			rec := f.put(t, "mail", string(body))
 			if rec.Code != http.StatusOK {
 				t.Errorf("days %d: status = %d, want 200: %s", days, rec.Code, rec.Body.String())
@@ -300,7 +300,7 @@ func TestTK5_UnknownKindIsA404(t *testing.T) {
 func TestTK5_SaveAnswersWithTheReadBody(t *testing.T) {
 	forEachKeepEngine(t, func(t *testing.T, database *db.DB) {
 		f := newKeepFixture(t, database, defaultKeepPolicy())
-		rec := f.put(t, "history", `{"days":400}`)
+		rec := f.put(t, "history", `{"days":400,"from":365}`)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("PUT = %d: %s", rec.Code, rec.Body.String())
 		}
@@ -326,15 +326,15 @@ func TestTK6_HostSetPeriodIsA409AndStoresNothing(t *testing.T) {
 		pol := defaultKeepPolicy()
 		pol.AlertsDays, pol.AlertsFromHost = 90, true
 		f := newKeepFixture(t, database, pol)
-		wantError(t, f.put(t, "alerts", `{"days":400}`), http.StatusConflict, "set on the host")
-		wantError(t, f.put(t, "alerts", `{"days":30,"password":"pw","code":"123456"}`), http.StatusConflict, "set on the host")
+		wantError(t, f.put(t, "alerts", `{"days":400,"from":90}`), http.StatusConflict, "set on the host")
+		wantError(t, f.put(t, "alerts", `{"days":30,"from":90,"password":"pw","code":"123456"}`), http.StatusConflict, "set on the host")
 		if v, ok := f.saved(t, "alerts"); ok {
 			t.Errorf("a refused save stored %q", v)
 		}
 		if n := f.auditCount(t); n != 0 {
 			t.Errorf("audit rows = %d, want 0", n)
 		}
-		if rec := f.put(t, "mail", `{"days":60}`); rec.Code != http.StatusOK {
+		if rec := f.put(t, "mail", `{"days":60,"from":30}`); rec.Code != http.StatusOK {
 			t.Errorf("a period the host did not set: status = %d, want 200", rec.Code)
 		}
 	})
@@ -349,7 +349,7 @@ func TestTK7_StepUpOnLowering(t *testing.T) {
 
 		// 180 -> 30, refused by the step-up: nothing stored, no audit row.
 		f.step.refuse = true
-		for _, body := range []string{`{"days":30}`, `{"days":30,"password":"wrong","code":"000000"}`} {
+		for _, body := range []string{`{"days":30,"from":180,"from":180}`, `{"days":30,"from":180,"password":"wrong","code":"000000"}`} {
 			rec := f.put(t, "alerts", body)
 			if rec.Code != http.StatusUnauthorized {
 				t.Errorf("lowering %s refused: status = %d, want the step-up's 401: %s", body, rec.Code, rec.Body.String())
@@ -371,7 +371,7 @@ func TestTK7_StepUpOnLowering(t *testing.T) {
 		// 180 -> 30 with a valid proof: 200.
 		f.step.refuse = false
 		f.step.calls = nil
-		if rec := f.put(t, "alerts", `{"days":30`+proof+`}`); rec.Code != http.StatusOK {
+		if rec := f.put(t, "alerts", `{"days":30,"from":180`+proof+`}`); rec.Code != http.StatusOK {
 			t.Fatalf("lowering with a valid proof = %d: %s", rec.Code, rec.Body.String())
 		}
 		if len(f.step.calls) != 1 || f.step.calls[0].Password != "pw" || f.step.calls[0].Code != "123456" {
@@ -385,7 +385,7 @@ func TestTK7_StepUpOnLowering(t *testing.T) {
 		f.step.refuse = true
 		f.step.calls = nil
 		for _, c := range []struct{ body, want string }{
-			{`{"days":180}`, "180"}, {`{"days":0}`, "0"}, {`{"days":0}`, "0"},
+			{`{"days":180,"from":30}`, "180"}, {`{"days":0,"from":180}`, "0"}, {`{"days":0,"from":0}`, "0"},
 		} {
 			if rec := f.put(t, "alerts", c.body); rec.Code != http.StatusOK {
 				t.Errorf("%s: status = %d, want 200 with no step-up: %s", c.body, rec.Code, rec.Body.String())
@@ -399,7 +399,7 @@ func TestTK7_StepUpOnLowering(t *testing.T) {
 		}
 
 		// 0 -> 30: from for good to a number is lowering.
-		rec := f.put(t, "alerts", `{"days":30}`)
+		rec := f.put(t, "alerts", `{"days":30,"from":0}`)
 		if rec.Code != http.StatusUnauthorized || len(f.step.calls) != 1 {
 			t.Errorf("0 -> 30 without a proof: status = %d, step-up calls = %d, want 401 and 1", rec.Code, len(f.step.calls))
 		}
@@ -437,7 +437,7 @@ func TestTK8_ASaveWritesOneAuditRowAndTheSameValueNone(t *testing.T) {
 		f := newKeepFixture(t, database, defaultKeepPolicy())
 
 		// Raising 30 -> 60 on mail (no step-up needed): one row.
-		if rec := f.put(t, "mail", `{"days":60}`); rec.Code != http.StatusOK {
+		if rec := f.put(t, "mail", `{"days":60,"from":30}`); rec.Code != http.StatusOK {
 			t.Fatalf("PUT = %d: %s", rec.Code, rec.Body.String())
 		}
 		rows := f.auditRows(t)
@@ -459,7 +459,7 @@ func TestTK8_ASaveWritesOneAuditRowAndTheSameValueNone(t *testing.T) {
 		}
 
 		// For good is written as "for good", as the new value and as the old one.
-		if rec := f.put(t, "mail", `{"days":0}`); rec.Code != http.StatusOK {
+		if rec := f.put(t, "mail", `{"days":0,"from":60}`); rec.Code != http.StatusOK {
 			t.Fatalf("PUT 0 = %d: %s", rec.Code, rec.Body.String())
 		}
 		rows = f.auditRows(t)
@@ -472,7 +472,7 @@ func TestTK8_ASaveWritesOneAuditRowAndTheSameValueNone(t *testing.T) {
 		}
 
 		// The same value as in force: 200, nothing written, no new row (also for the default).
-		for _, c := range []struct{ kind, body string }{{"mail", `{"days":0}`}, {"history", `{"days":365}`}} {
+		for _, c := range []struct{ kind, body string }{{"mail", `{"days":0,"from":0}`}, {"history", `{"days":365,"from":365}`}} {
 			rec := f.put(t, c.kind, c.body)
 			if rec.Code != http.StatusOK {
 				t.Errorf("same value %s %s: status = %d, want 200", c.kind, c.body, rec.Code)
@@ -492,11 +492,88 @@ func TestTK8_ASaveDoesNotRemoveAnything(t *testing.T) {
 	database := openTempDB(t)
 	f := newKeepFixture(t, database, defaultKeepPolicy())
 	insertAlert(t, database, "node-1", "203.0.113.9", 22, "ssh", f.now.AddDate(0, 0, -100).Format(time.RFC3339Nano))
-	if rec := f.put(t, "alerts", `{"days":365}`); rec.Code != http.StatusOK {
+	if rec := f.put(t, "alerts", `{"days":365,"from":180}`); rec.Code != http.StatusOK {
 		t.Fatalf("PUT = %d", rec.Code)
 	}
 	var n int
 	if err := database.QueryRow(`SELECT COUNT(*) FROM alerts`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("alerts = %d (%v), want 1", n, err)
 	}
+}
+
+// TK10 (K14, note 80922): a save carries "from", the days the screen showed.
+// It is compared with the period in force inside the save; a mismatch is 409
+// {"error":"changed"} with nothing stored and no audit row.
+func TestTK10_SaveWhoseFromIsStaleIsRefused(t *testing.T) {
+	forEachKeepEngine(t, func(t *testing.T, database *db.DB) {
+		f := newKeepFixture(t, database, defaultKeepPolicy())
+		f.save(t, "mail", "45") // changed after the screen read 30
+		wantError(t, f.put(t, "mail", `{"days":60,"from":30}`), http.StatusConflict, "changed")
+		if v, _ := f.saved(t, "mail"); v != "45" {
+			t.Errorf("stored = %q after a stale save, want 45 untouched", v)
+		}
+		if n := f.auditCount(t); n != 0 {
+			t.Errorf("audit rows = %d, want 0", n)
+		}
+		// Against the default (no row): a stale from is refused too.
+		wantError(t, f.put(t, "history", `{"days":400,"from":364}`), http.StatusConflict, "changed")
+		if _, ok := f.saved(t, "history"); ok {
+			t.Error("a stale save wrote a row")
+		}
+	})
+}
+
+// The reviewer's case: in force 30, another admin saves 365, then a "raise"
+// 30 -> 60 would lower 365 with no step-up.
+func TestTK10_InterleavedRaiseCannotLowerWithoutTheStepUp(t *testing.T) {
+	forEachKeepEngine(t, func(t *testing.T, database *db.DB) {
+		f := newKeepFixture(t, database, defaultKeepPolicy())
+		f.save(t, "alerts", "30")
+		f.save(t, "alerts", "365") // the other admin's save lands
+		f.step.refuse = true
+		wantError(t, f.put(t, "alerts", `{"days":60,"from":30}`), http.StatusConflict, "changed")
+		if v, _ := f.saved(t, "alerts"); v != "365" {
+			t.Errorf("stored = %q, want 365", v)
+		}
+		if n := f.auditCount(t); n != 0 {
+			t.Errorf("audit rows = %d, want 0", n)
+		}
+	})
+}
+
+// A lowering whose from matches still needs the step-up (drop with TK7 if K10 is dropped).
+func TestTK10_StepUpOnLoweringWithAMatchingFrom(t *testing.T) {
+	forEachKeepEngine(t, func(t *testing.T, database *db.DB) {
+		f := newKeepFixture(t, database, defaultKeepPolicy())
+		f.step.refuse = true
+		if rec := f.put(t, "alerts", `{"days":60,"from":180}`); rec.Code != http.StatusUnauthorized {
+			t.Errorf("lowering with a matching from, no proof: status = %d, want the step-up's 401", rec.Code)
+		}
+		if _, ok := f.saved(t, "alerts"); ok {
+			t.Error("a refused lowering stored a row")
+		}
+		f.step.refuse = false
+		if rec := f.put(t, "alerts", `{"days":60,"from":180,"password":"pw","code":"123456"}`); rec.Code != http.StatusOK {
+			t.Errorf("lowering with a matching from and a valid proof = %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+}
+
+// A missing or non-integer from is 400 invalid days; nothing stored.
+func TestTK10_MissingOrBadFromIsInvalidDays(t *testing.T) {
+	forEachKeepEngine(t, func(t *testing.T, database *db.DB) {
+		f := newKeepFixture(t, database, defaultKeepPolicy())
+		for _, body := range []string{
+			`{"days":200}`, `{"days":200,"from":null}`, `{"days":200,"from":"180"}`,
+			`{"days":200,"from":180.5}`, `{"days":200,"from":-1}`,
+		} {
+			wantError(t, f.put(t, "alerts", body), http.StatusBadRequest, "invalid days")
+		}
+		if _, ok := f.saved(t, "alerts"); ok {
+			t.Error("a refused save stored a row")
+		}
+		if n := f.auditCount(t); n != 0 {
+			t.Errorf("audit rows = %d, want 0", n)
+		}
+	})
 }
