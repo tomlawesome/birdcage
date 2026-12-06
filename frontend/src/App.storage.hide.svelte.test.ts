@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.svelte'
 import { onSignedOut } from './lib/api'
 import { jsonReply, stubBrowser } from './door/testkit'
-import { FakeEventSource, KEY, SINCE_TODAY, TODAY_NOW, band, bandLinks, body, boot, item, reads, row } from './App.storage.kit'
+import { FakeEventSource, KEY, SINCE_TODAY, TODAY_NOW, band, bandLinks, bandText, body, boot, item, reads, row } from './App.storage.kit'
 
 const POLL_MS = 30_000
 const MARK = 'x-birdcage-background'
@@ -100,7 +100,30 @@ describe('TF7: hide (amber bands only), keyed by cause', () => {
     const kb = row('keep-broken').body
     await mount(kb)
     await hide()
-    expect(localStorage.getItem(KEY)).toBe(`keep-broken@${kb.removed_since}`)
+    expect(localStorage.getItem(KEY)).toBe(`keep-broken@${kb.removed_since}@4`)
+  })
+
+  it('F11: a band hidden at step 4 comes back at step 5 with its words, and the key is deleted', async () => {
+    const kb = row('keep-broken').body
+    const { current } = await mount(kb)
+    await hide()
+    expect(band()).toBeNull()
+    expect(localStorage.getItem(KEY)).toBe(`keep-broken@${kb.removed_since}@4`)
+    current.body = { ...kb, removed_step: 5 }
+    await push()
+    expect(band()).not.toBeNull()
+    expect(bandText()).toContain('312,000 removed since Tue 9 Sep; inside addresses are kept. Raise the limit to keep more.')
+    expect(localStorage.getItem(KEY)).toBeNull()
+  })
+
+  it('F12: hidden at step 5, the same step with more removed stays hidden', async () => {
+    const kb = { ...row('keep-broken').body, removed_step: 5 }
+    const { current } = await mount(kb)
+    await hide()
+    expect(band()).toBeNull()
+    current.body = { ...kb, removed: 400000 }
+    await push()
+    expect(band()).toBeNull()
   })
 
   it('a new episode (new removed_since) brings a hidden removed band back', async () => {
