@@ -278,3 +278,14 @@ the whole account.
   after 20m0s" while TestAcceptance12 was starting. The package normally
   takes 830-960 s under -race; the same tests passed in 833 s on pipeline
   6548 (job 78771). Passed on retry (job 78829).
+- 2026-12-06 · 7ad7e8f (test-only change: keep-save handler tests, !266) ·
+  `test:go` on pipeline 6577 (job 79170) · "panic: test timed out after
+  20m0s" while TestAcceptance11_PruneOf10000Rows...ConcurrentIngestIsKept
+  was running (8 s in). Second sighting.
+
+## lint:trivy-fs, lint:trivy-config -- trivy's database download is cut off
+
+- 2026-12-06 · 7ad7e8f (test-only change, !266) · pipeline 6577, jobs
+  79168 and 79167 · "curl: (56) OpenSSL SSL_read: ... unexpected eof while
+  reading", then "No files to upload". A network cut during the download,
+  not a finding.
