@@ -504,7 +504,7 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 		// Fewer verdicts than this and the check above proved nothing. A run that
 		// removes 20000 rows executes at least 40 deleting batches.
 		if judged < 10 {
-			t.Errorf("only %d probes were judged (%d skipped, %d batches); want at least 10", judged, skipped, batch)
+			t.Errorf("only %d probes were judged (%d skipped, %d batches); want at least 10; a skipped probe was busy or never seen waiting on the database", judged, skipped, batch)
 		}
 		t.Logf("%d batches, %d probes judged, %d skipped, %d inserts stored", batch, judged, skipped, len(stored))
 
