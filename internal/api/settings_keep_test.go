@@ -577,3 +577,96 @@ func TestTK10_MissingOrBadFromIsInvalidDays(t *testing.T) {
 		}
 	})
 }
+
+// problemBody decodes an application/problem+json answer.
+func problemBody(t *testing.T, rec *httptest.ResponseRecorder, status int, title, detail string) {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, status, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body %s: %v", rec.Body.String(), err)
+	}
+	if body["title"] != title || body["detail"] != detail || int(body["status"].(float64)) != status {
+		t.Errorf("problem = %v, want title %q detail %q status %d", body, title, detail, status)
+	}
+}
+
+func TestTK11_PutWithNoActorIsA401(t *testing.T) {
+	f := newKeepFixture(t, openTempDB(t), defaultKeepPolicy())
+	req := httptest.NewRequest(http.MethodPut, "/api/admin/settings/keep/alerts", strings.NewReader(`{"days":180,"from":180}`))
+	rec := httptest.NewRecorder()
+	f.admin.ServeHTTP(rec, req)
+	problemBody(t, rec, http.StatusUnauthorized, "Unauthorized", "no signed-in account")
+	if n := f.auditCount(t); n != 0 {
+		t.Errorf("audit rows = %d, want 0", n)
+	}
+}
+
+func TestTK11_OversizeBodyIsInvalidDays(t *testing.T) {
+	f := newKeepFixture(t, openTempDB(t), defaultKeepPolicy())
+	body := `{"days":30,"from":180,"password":"` + strings.Repeat("x", maxKeepBody) + `"}`
+	wantError(t, f.put(t, "alerts", body), http.StatusBadRequest, "invalid days")
+	if _, ok := f.saved(t, "alerts"); ok {
+		t.Error("an oversize body stored a period")
+	}
+}
+
+func TestTK11_ProofOfTheWrongTypeIsInvalidDays(t *testing.T) {
+	f := newKeepFixture(t, openTempDB(t), defaultKeepPolicy())
+	wantError(t, f.put(t, "alerts", `{"days":30,"from":180,"password":5}`), http.StatusBadRequest, "invalid days")
+	if len(f.step.calls) != 0 {
+		t.Errorf("step-up asked %d times, want 0", len(f.step.calls))
+	}
+}
+
+func TestTK11_PeriodInForceUnreadableIsAGenericFiveHundred(t *testing.T) {
+	database := openTempDB(t)
+	f := newKeepFixture(t, database, defaultKeepPolicy())
+	if err := database.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	wantError(t, f.put(t, "alerts", `{"days":30,"from":180}`), http.StatusInternalServerError, "internal error")
+}
+
+func TestTK11_LoweringWithNoStepUpIsA503(t *testing.T) {
+	database := openTempDB(t)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	h := NewAdminHandlerWithKeep(database, fixedNow(now), nil, nil, StorageConfig{MaxBytes: 1 << 30, Retention: defaultKeepPolicy()})
+	req := httptest.NewRequest(http.MethodPut, "/api/admin/settings/keep/alerts", strings.NewReader(`{"days":30,"from":180}`))
+	req = req.WithContext(WithActor(req.Context(), adminActor))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	problemBody(t, rec, http.StatusServiceUnavailable, "Service Unavailable", "lowering a keep period is not available on this server")
+	var n int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM settings WHERE key = ?`, keepKeys["alerts"]).Scan(&n); err != nil || n != 0 {
+		t.Errorf("settings rows = %d (%v), want 0", n, err)
+	}
+}
+
+func TestTK11_AuditFailureIsAGenericFiveHundredAndStoresNothing(t *testing.T) {
+	database := openTempDB(t)
+	f := newKeepFixture(t, database, defaultKeepPolicy())
+	if _, err := database.Exec(`DROP TABLE audit_log`); err != nil {
+		t.Skipf("cannot break the audit table: %v", err)
+	}
+	// Raising 180 -> 365 needs no step-up, so the handler reaches the audit append.
+	wantError(t, f.put(t, "alerts", `{"days":365,"from":180}`), http.StatusInternalServerError, "internal error")
+	if v, ok := f.saved(t, "alerts"); ok {
+		t.Errorf("a failed audit append left %q stored", v)
+	}
+}
+
+func TestTK11_AdminOnlyRead(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/api/settings":      true,
+		"/api/settings/keep": true,
+		"/api/settingsx":     false,
+		"/api/storage":       false,
+	} {
+		if got := AdminOnlyRead(path); got != want {
+			t.Errorf("AdminOnlyRead(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
