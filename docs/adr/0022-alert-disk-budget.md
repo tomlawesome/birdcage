@@ -102,6 +102,15 @@ reason to keep a row; the "moved in the last hour" rule.
   budget is off.
 - The route (`GET /api/storage`) and the dashboard storage item and band exist
   (slice 3c); the work also shows in the audit log and the server log.
+- The route also sends `removed_step`: the highest clean-up step reached in
+  the open episode, null when none is open, as `removed` and `removed_since`
+  are. The keep-broken band words what is still kept at that step (4: sweeps,
+  repeats and inside addresses; 5: inside addresses; 6, or anything else:
+  only protected alerts and the last 24 hours), and its hide key carries the
+  step, so a hidden band comes back when a later step is reached (audit #292,
+  P-F4, owner 14a).
+- The budget, and so the `over` state, counts unprotected alerts only;
+  protected alerts have their own limit. The over band says so (P-F5).
 
 ## Addendum: the review of the first build (rules B23 to B38, 2026-12-01)
 

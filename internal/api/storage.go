@@ -11,7 +11,10 @@ import (
 // storageResponse is GET /api/storage's body (issue #49 slice 3c, C11): the
 // one state the top-bar item and band draw, the two it is chosen from, and
 // the figures their words need. Every field is always present. No setting
-// source, path, host or log text is returned.
+// source, path, host or log text is returned. RemovedStep is the highest
+// clean-up step reached in the open episode (store EpisodeMaxStep, 1 to 6);
+// like Removed and RemovedSince it is null exactly when no episode is open
+// (P-F4, #292).
 type storageResponse struct {
 	Show                *string `json:"show"`
 	Storage             string  `json:"storage"`
@@ -23,6 +26,7 @@ type storageResponse struct {
 	KeepDays            int     `json:"keep_days"`
 	Removed             *int64  `json:"removed"`
 	RemovedSince        *string `json:"removed_since"`
+	RemovedStep         *int    `json:"removed_step"`
 }
 
 // handleStorage serves GET /api/storage: a read model polled by the client,
@@ -54,7 +58,8 @@ func (h *handler) handleStorage(w http.ResponseWriter, r *http.Request) {
 	if !st.EpisodeStartedAt.IsZero() {
 		removed := st.EpisodeRemoved
 		since := st.EpisodeStartedAt.UTC().Format(time.RFC3339)
-		body.Removed, body.RemovedSince = &removed, &since
+		step := st.EpisodeMaxStep
+		body.Removed, body.RemovedSince, body.RemovedStep = &removed, &since, &step
 	}
 	writeJSON(w, http.StatusOK, body)
 }

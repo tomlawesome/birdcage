@@ -411,6 +411,7 @@ export async function fetchStorage(background = false): Promise<StorageStatus> {
         keep_days: 0,
         removed: null,
         removed_since: null,
+        removed_step: null,
       }
     )
   }

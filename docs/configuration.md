@@ -343,6 +343,9 @@ the next starts, and the run stops as soon as the total is at 90% of the budget:
 | 5 | Rows of outside addresses that swept (two canaries within 15 minutes) or repeated (one canary on three UTC days), in the same three passes | inside addresses |
 | 6 | Every other unprotected row: inside addresses, anything earlier steps passed over | protected alerts |
 
+The dashboard's storage band names what is still kept at the step clean-up has
+reached, and a band hidden at one step comes back when a later step is reached.
+
 - Nothing received in the last 24 hours is touched, and protected alerts never
   are, whatever the step says.
 - An address that only floods (one canary, one day) is a one-off visitor. An
