@@ -400,7 +400,7 @@ func RunDiskBudget(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now
 		r := &budgetRun{
 			database: database, p: p, now: now, target: budgetTarget(p.MaxBytes),
 			res: &res, judged: map[string]bool{}, cursors: map[string]budgetCursor{},
-			saved: map[string]budgetCursor{},
+			saved:  map[string]budgetCursor{},
 			cutoff: now.Add(-budgetMinAge).Truncate(time.Second).Format("2006-01-02T15:04:05"),
 		}
 		res.Ran = true
