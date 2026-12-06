@@ -4,6 +4,3 @@
 # --quarantined, so the two cannot drift. Each name must also appear in its
 # docs/flakes.md heading.
 TestSourceLimitersAllowBoundary
-# #290: the insert-latency half is a wall-clock bound on the shared runner;
-# the clean-up half is fixed. Back in the gate once #290 counts batches.
-TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime
