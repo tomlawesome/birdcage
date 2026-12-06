@@ -659,12 +659,16 @@ lint:scripts:
         if bash "$suite"; then :; else failed="$failed $suite"; fi
       done
       [ "$found" -gt 0 ] || { echo "no scripts/*.test.sh found at all"; exit 1; }
-      # One scripts/e2e suite runs here too: the authenticator-code maths
+      # Two scripts/e2e suites run here too. The authenticator-code maths
       # every journey's sign-in rests on (#8), which needs no docker. The
       # rest of scripts/e2e/*.test.sh drive a real stack.
       found=$((found + 1))
       echo "--- scripts/e2e/totp.test.sh"
       if sh scripts/e2e/totp.test.sh; then :; else failed="$failed scripts/e2e/totp.test.sh"; fi
+      # #274: the fixture pull's own docker config, with a fake docker; no stack.
+      found=$((found + 1))
+      echo "--- scripts/e2e/fixture-pull.test.sh"
+      if bash scripts/e2e/fixture-pull.test.sh; then :; else failed="$failed scripts/e2e/fixture-pull.test.sh"; fi
       if [ -n "$failed" ]; then
         echo "failed suites:$failed"
         exit 1

@@ -243,6 +243,12 @@ the whole account.
   on pipeline 6482 (job 78043) · "one run removed 0 rows in 20.04s" and
   "the longest insert took 1.68s"; B24 failed beside it. Passed on retry
   (job 78118). Third sighting: #290.
+- 2026-12-06 · 78ca07a (the #290 clean-up fix, !265) · `test:go` on
+  pipeline 6510 (job 78361) · "the longest insert took 1.712543806s, want
+  at most 1 s (317 inserts)". The clean-up half now passes on the real
+  disk; the insert half is a wall-clock bound on a busy shared runner.
+  Back in quarantine until #290 rewrites it as a count of batches waited
+  for, not seconds.
 
 ## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- the stream is refused with 401
 
@@ -253,23 +259,28 @@ the whole account.
   on pipeline 6482 (job 78029) · "confirm recovery codes saved: status
   401" (background_idle_test.go:124). Passed on retry (job 78043).
 
-## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow (internal/store, sqlite) -- the runs stop before the passes finish -- #290
-
-- 2026-12-05 · d0862c8 (store and dashboard change: #49 slice 3c-1,
-  !262) · `test:go` on pipeline 6473 (job 77952) · "103017 rows left, want
-  only the 31 day firsts" after 55 s, beside B23's failure above. Passed
-  locally and on retry (job 77971) on the same code. A 45 s bound on a
-  shared runner.
-- 2026-12-05 · f8cff18 (!263) · pipeline 6482 (job 78043) · "159509 rows
-  left, want only the 31 day firsts", beside B23. Passed on retry (job
-  78118). Third sighting: #290.
-
-- 2026-12-05 · ec2098b (!264, #282) · pipeline 6496 (job 78192) · "76521
-  rows left, want only the 31 day firsts" after 51 s, alone. Third
-  sighting: quarantined with B23 (#290).
-
 ## TestB30_BlockedAuditInsertsLeaveTheLedgerAndTheNextCheckWritesTheRow/sqlite (internal/store) -- the ledger keeps the old step
 
 - 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
   on pipeline 6482 (job 78029) · "ledger = map[1:500], want step 1 =
   1000". Passed five times locally and on retry (job 78043).
+
+## TestRunCommandPollLoopClaimsScanAndIgnoresSelftest (cmd/nightjar) -- no order within 2 s
+
+- 2026-12-06 · 0f708e6 (store test change: #290, !265) · `test:go` on
+  pipeline 6541 (job 78666) · "no order delivered within 2s"
+  (command_test.go:85). Passed on retry (job 78731) on the same code.
+
+## TestTS2_AFailedSecondBatchAndAKillLeaveTheFirstBatchCounted/failure_in_the_second_batch/sqlite (internal/store) -- the first batch's delete passes its time limit
+
+- 2026-12-06 · 0f708e6 (#290, !265) · `test:go` retry on pipeline 6541
+  (job 78731), host load about 14 · "RunDiskBudget: disk budget step 1:
+  delete: context deadline exceeded" (alert_storage_episode_test.go:188).
+  Passed on the first run of the same code (job 78666).
+
+## TestConcurrencyCapHeldConnectionsStayUntilTimeoutAndFreedSlotRedirects (internal/tlssniff) -- the dial times out
+
+- 2026-12-06 · 0f708e6 (#290, !265) · `test:go` retry on pipeline 6541
+  (job 78731), host load about 14 · "dial tcp 127.0.0.1:…: i/o timeout"
+  (tlssniff_test.go:325). Passed on the first run of the same code (job
+  78666).
