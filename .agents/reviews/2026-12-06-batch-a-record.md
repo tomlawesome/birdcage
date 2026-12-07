@@ -8,4 +8,6 @@
 - Also in !269: the attest-tested-image tests stopped downloading cosign on every run (#295), which had timed out test:release-scripts.
 - batch-a already contains dev's tip; no catch-up needed.
 
-Audited-through: 2d72d71c6797664dbb375880d6c8c5c84eec8813
+- Moved past 9cbef67 (!270): it adds only first-sighting lines to docs/flakes.md, a working-file log, checked by scripts/ci/flake-check.sh (exit 0) and read against the pipeline 6662 logs it cites.
+
+Audited-through: 9cbef67547d1671f2c15f5fe211fe1403c3c6000
