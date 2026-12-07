@@ -1303,9 +1303,9 @@ test:go:
       install -d -o tester -g tester /tmp/gotest
       # tester has to read the certificate the URL below names.
       chmod 0644 /tmp/postgres-ca.pem
-    # -timeout=20m: room above internal/store's ~100s post-#138 runtime
-    # (was ~500-550s, hitting go test's 10m per-package default under a
-    # busy runner) plus every other package, so a genuinely hung test
+    # -timeout=20m: go test applies it to each package's run. internal/store
+    # is the slowest (about 640 s under -race on a quiet host after #296,
+    # 830-960 s before it on the shared runner), so a genuinely hung test
     # still fails the job instead of running forever.
     # Tests listed in scripts/quarantine.txt (#196) are skipped here and run
     # by test:go:quarantine, which does not block. The pattern comes from
@@ -1321,7 +1321,8 @@ test:go:
       BIRDCAGE_TEST_DATABASE_URL='$BIRDCAGE_TEST_DATABASE_URL'
       go test ./... -race -skip '$QUARANTINE_SKIP' -timeout=20m -coverprofile=/tmp/gotest/coverage.out"
     # #49 (owner 126a): the real-disk budget tests skip under -race (they time
-    # out) and run here without it, same engines, same Postgres.
+    # out) and run here without it, same engines, same Postgres. B27 builds
+    # the same 216,000-row flood fixture and joined them (#296).
     - >-
       su tester -c "cd '$CI_PROJECT_DIR' &&
       HOME=/home/tester
@@ -1330,7 +1331,7 @@ test:go:
       GOFLAGS='$GOFLAGS'
       GOPRIVATE='$GOPRIVATE'
       BIRDCAGE_TEST_DATABASE_URL='$BIRDCAGE_TEST_DATABASE_URL'
-      go test ./internal/store -run '^(TestB23|TestB24|TestRealSpace)' -skip '$QUARANTINE_SKIP' -count=1 -timeout=20m"
+      go test ./internal/store -run '^(TestB23|TestB24|TestB27|TestRealSpace)' -skip '$QUARANTINE_SKIP' -count=1 -timeout=20m"
     # Read back as root: the profile is tester-owned but world-readable,
     # and nothing below writes to it.
     - go tool cover -func=/tmp/gotest/coverage.out | tail -1

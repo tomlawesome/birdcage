@@ -244,12 +244,20 @@ the whole account.
   retry (job 78829). The same symptom as TestStreamReconnects above, in a
   sibling test with the same 15 s idle limit; counted together that is the
   third sighting, so #291 covers both and both are quarantined.
+- 2026-12-07 · 099f5ba (batch-a into dev, !271; batch-a has no
+  quarantine yet) · `test:go` on pipeline 6695 (job 80285) · "first
+  refusal at 13.63s, before the 15s idle limit"
+  (background_idle_test.go:110). A different symptom from the 401s above:
+  the refusal came early, not the set-up late. Noted on #291.
 
 ## TestB30_BlockedAuditInsertsLeaveTheLedgerAndTheNextCheckWritesTheRow/sqlite (internal/store) -- the ledger keeps the old step
 
 - 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
   on pipeline 6482 (job 78029) · "ledger = map[1:500], want step 1 =
   1000". Passed five times locally and on retry (job 78043).
+- 2026-12-07 · 9cbef67 (record and flake log only, !270) · `test:go` on
+  pipeline 6689 (job 80212) · "ledger = map[], want step 1 = 1000", with
+  no audit row after the next check. Second sighting.
 
 ## TestRunCommandPollLoopClaimsScanAndIgnoresSelftest (cmd/nightjar) -- no order within 2 s
 
@@ -270,18 +278,6 @@ the whole account.
   (job 78731), host load about 14 · "dial tcp 127.0.0.1:…: i/o timeout"
   (tlssniff_test.go:325). Passed on the first run of the same code (job
   78666).
-
-## internal/store package -- `go test -race` passes its 20-minute limit
-
-- 2026-12-06 · e642453 (test-only change: #290, !267) · `test:go` on
-  pipeline 6549 (job 78791), host load about 13 · "panic: test timed out
-  after 20m0s" while TestAcceptance12 was starting. The package normally
-  takes 830-960 s under -race; the same tests passed in 833 s on pipeline
-  6548 (job 78771). Passed on retry (job 78829).
-- 2026-12-06 · 7ad7e8f (test-only change: keep-save handler tests, !266) ·
-  `test:go` on pipeline 6577 (job 79170) · "panic: test timed out after
-  20m0s" while TestAcceptance11_PruneOf10000Rows...ConcurrentIngestIsKept
-  was running (8 s in). Second sighting.
 
 ## lint:trivy-fs, lint:trivy-config -- trivy's database download is cut off
 
