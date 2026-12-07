@@ -1,7 +1,8 @@
 // #49 slice 3c-1: the alert storage item in the top bar and the band under
 // it (round 29, direction BA "gauge and band"). The server decides which
 // state shows (GET /api/storage, `show`); this file only words and draws it,
-// with gen.py's STATES as the words. Every clock here is UTC, as the rest of
+// with gen.py's STATES as the words, plus the round's 2026-12-06 addendum
+// (README) for the keep-broken step 5 and 6 words and the over rest. Every clock here is UTC, as the rest of
 // the dashboard's (sentence/time.ts).
 import { formatClockShort, isSameUTCDate } from './sentence/time'
 import type { StorageStatus } from './types'
@@ -81,6 +82,19 @@ function gauge(used: number, limit: number): { fill: number; mark: number | null
 
 const NB = { text: 'one-touch', nb: true }
 
+/** What is still kept once clean-up has reached each step from 4 (P-F4, #292).
+ * Anything else falls back to the step 6 words, which are true at every step. */
+const KEPT: Record<number, string> = {
+  4: 'sweeps, repeats and inside addresses are kept',
+  5: 'inside addresses are kept',
+  6: 'only protected alerts and the last 24 hours are kept',
+}
+
+/** The wording step for keep-broken: 4, 5 or 6, falling back to 6. */
+function keptStep(step: unknown): number {
+  return typeof step === 'number' && step in KEPT ? step : 6
+}
+
 /** The item, band and hide key for a read, or null when nothing is drawn. `now` is the page's clock. */
 export function storageView(s: StorageStatus | null, now: string): StorageView | null {
   if (!s || !s.show) return null
@@ -91,10 +105,16 @@ export function storageView(s: StorageStatus | null, now: string): StorageView |
   const n = s.keep_days
   const count = s.removed ?? 0
   const since = s.removed_since ? formatSince(s.removed_since, now) : ''
+  const step = keptStep(s.removed_step)
   const amber = (item: StorageItem, bold: string, rest: StorageBand['rest']): StorageView => ({
     item,
     band: { red: false, bold, rest, visitors: false, hide: true },
-    key: s.show === 'removed' || s.show === 'keep-broken' ? `${s.show}@${s.removed_since ?? ''}` : (s.show ?? ''),
+    key:
+      s.show === 'keep-broken'
+        ? `keep-broken@${s.removed_since ?? ''}@${step}`
+        : s.show === 'removed'
+          ? `removed@${s.removed_since ?? ''}`
+          : (s.show ?? ''),
   })
   switch (s.show) {
     case 'close': {
@@ -117,7 +137,7 @@ export function storageView(s: StorageStatus | null, now: string): StorageView |
       return amber(
         { cls: 'w', word: 'storage', fill: 100, mark: null, tail: n > 0 ? `full · ${n} days not kept` : 'full · not kept for good' },
         n > 0 ? `Storage is full, and alerts are no longer kept for ${n} days.` : 'Storage is full, and alerts are no longer kept for good.',
-        [{ text: `${formatCount(count)} removed since ${since}; sweeps, repeats and inside addresses are kept. Raise the limit to keep more.` }],
+        [{ text: `${formatCount(count)} removed since ${since}; ${KEPT[step]}. Raise the limit to keep more.` }],
       )
     case 'over':
       return {
@@ -125,7 +145,7 @@ export function storageView(s: StorageStatus | null, now: string): StorageView |
         band: {
           red: true,
           bold: `Alert storage is over its ${limit} limit and growing: ${used}.`,
-          rest: [{ text: 'Alerts from the last 24 hours are never removed, and they alone are over the limit. Raise the limit, or see who is sending them.' }],
+          rest: [{ text: 'Protected alerts are not counted in this limit. Alerts from the last 24 hours are never removed, and they alone are over it. Raise the limit, or see who is sending them.' }],
           visitors: true,
           hide: false,
         },

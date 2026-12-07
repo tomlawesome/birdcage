@@ -34,7 +34,7 @@ const SINCE_EARLIER = '2025-09-09T09:00:00Z'
 export const body = (over: Record<string, unknown> = {}) => ({
   show: null, storage: 'room', protected: 'ok',
   used_bytes: Math.round(1.2 * GIB), limit_bytes: 20 * GIB, protected_used_bytes: Math.round(1.2 * GIB), protected_limit_bytes: 2 * GIB,
-  keep_days: 180, removed: null, removed_since: null, ...over,
+  keep_days: 180, removed: null, removed_since: null, removed_step: null, ...over,
 })
 
 export interface Row {
@@ -55,12 +55,12 @@ const removedAt = { removed_since: SINCE_TODAY }
 export const ROWS: Row[] = [
   { id: 'close', body: body({ show: 'close', storage: 'close', used_bytes: Math.ceil(17.2 * GIB) }), item: 'storage86%', cls: 'w', full: false, fill: 86,
     bold: 'Alert storage is 86% full: 17.2 GB of 20 GB.', rest: `When it is full, old alerts are removed before their 180 days, ${NB} visitors first.`, links: ['settings', 'hide'] },
-  { id: 'removed', body: body({ show: 'removed', storage: 'removed', used_bytes: 18 * GIB, removed: 41200, ...removedAt }), item: 'storagefull', cls: 'w', full: true, fill: 100,
+  { id: 'removed', body: body({ show: 'removed', storage: 'removed', used_bytes: 18 * GIB, removed: 41200, removed_step: 2, ...removedAt }), item: 'storagefull', cls: 'w', full: true, fill: 100,
     bold: 'Storage is full, so 41,200 old alerts have been removed since 14:02.', rest: `They were self-tests, and port scans and login attempts from ${NB} visitors. Each address's first alert of every day is kept.`, links: ['settings', 'hide'] },
-  { id: 'keep-broken', body: body({ show: 'keep-broken', storage: 'keep-broken', used_bytes: 18 * GIB, removed: 312000, removed_since: SINCE_EARLIER }), item: 'storagefull·180daysnotkept', cls: 'w', full: true, fill: 100,
+  { id: 'keep-broken', body: body({ show: 'keep-broken', storage: 'keep-broken', used_bytes: 18 * GIB, removed: 312000, removed_since: SINCE_EARLIER, removed_step: 4 }), item: 'storagefull·180daysnotkept', cls: 'w', full: true, fill: 100,
     bold: 'Storage is full, and alerts are no longer kept for 180 days.', rest: '312,000 removed since Tue 9 Sep; sweeps, repeats and inside addresses are kept. Raise the limit to keep more.', links: ['settings', 'hide'] },
   { id: 'over', body: body({ show: 'over', storage: 'over', used_bytes: Math.round(21.4 * GIB) }), item: 'storageoverlimit', cls: 'r', full: true, mark: 93,
-    bold: 'Alert storage is over its 20 GB limit and growing: 21.4 GB.', rest: 'Alerts from the last 24 hours are never removed, and they alone are over the limit. Raise the limit, or see who is sending them.', links: ['visitors', 'settings'] },
+    bold: 'Alert storage is over its 20 GB limit and growing: 21.4 GB.', rest: 'Protected alerts are not counted in this limit. Alerts from the last 24 hours are never removed, and they alone are over it. Raise the limit, or see who is sending them.', links: ['visitors', 'settings'] },
   { id: 'protected', body: body({ show: 'protected', protected: 'protected', protected_used_bytes: Math.round(1.69 * GIB) }), item: 'protected84%', cls: 'w', full: false, fill: 84,
     bold: 'Protected alerts use 1.7 GB of 2 GB.', rest: 'They are never removed automatically. Make sure the disk has room for them.', links: ['settings', 'hide'] },
   { id: 'protected-full', body: body({ show: 'protected-full', protected: 'protected-full', protected_used_bytes: Math.round(2.1 * GIB) }), item: 'protectedover2GB', cls: 'w', full: true, mark: 95,

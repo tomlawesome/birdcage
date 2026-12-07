@@ -373,8 +373,9 @@
   // a first read that fails draws nothing (C17).
   let storage: StorageStatus | null = $state(null)
   // C22: the band an operator hid in this browser, keyed by its cause (the
-  // `show` id, plus the episode's start for removed and keep-broken). A read
-  // with a different key brings the band back and deletes the stored key.
+  // `show` id, plus the episode's start for removed and keep-broken, and for
+  // keep-broken also the clean-up step). A read with a different key brings
+  // the band back and deletes the stored key.
   // Read from localStorage at the first answer after sign-in, never before
   // (C23); without storage, hide lasts until reload.
   const HIDDEN_KEY = 'birdcage.storageBandHidden'
