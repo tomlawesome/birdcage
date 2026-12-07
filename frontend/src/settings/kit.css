@@ -191,22 +191,26 @@
   font: 13px/1.5 var(--sans);
   color: var(--ink);
 }
-.setkit .frm2 .fld {
+.setkit .frm2 .fld,
+.setkit .kl .fld {
   display: flex;
   flex-direction: column;
   gap: 2px;
   width: 100%;
 }
-.setkit .fields .fld {
+.setkit .fields .fld,
+.setkit .kl .fields .fld {
   width: 232px;
 }
 .setkit .frm2 .fld .lb,
+.setkit .kl .fld .lb,
 .setkit .seg .lb {
   font: 12px var(--sans);
   color: var(--ink-2);
   padding: 0;
 }
-.setkit .frm2 .fld input {
+.setkit .frm2 .fld input,
+.setkit .kl .fld input {
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--hair-2);
@@ -215,15 +219,18 @@
   padding: 7px 0 8px;
   font: 15px var(--sans);
 }
-.setkit .frm2 .fld input.m {
+.setkit .frm2 .fld input.m,
+.setkit .kl .fld input.m {
   font: 15px var(--mono);
 }
-.setkit .frm2 .fld input:focus-visible {
+.setkit .frm2 .fld input:focus-visible,
+.setkit .kl .fld input:focus-visible {
   outline: none;
   border-bottom-color: var(--accent);
   box-shadow: 0 1px 0 var(--accent);
 }
-.setkit .frm2 .fld:has(input:focus-visible) .lb {
+.setkit .frm2 .fld:has(input:focus-visible) .lb,
+.setkit .kl .fld:has(input:focus-visible) .lb {
   color: var(--accent);
 }
 /* the role choice: a two-part switch */

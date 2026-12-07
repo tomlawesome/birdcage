@@ -65,24 +65,22 @@ const markerAlertsProtectedBackfilled = "alerts_protected_backfilled"
 // counts as 0 (keep for good).
 const MaxKeepDays = maxRetentionDays
 
-// RetentionPolicy is the three keep periods (whole days; 0 keeps for
-// good, over 366000 counts as 0) plus the parsed BIRDCAGE_INTERNAL_RANGES
-// the one-off protected-mark backfill needs.
+// RetentionPolicy is the three keep periods as start-up read them (whole
+// days; 0 keeps for good, over 366000 counts as 0) plus the parsed
+// BIRDCAGE_INTERNAL_RANGES the one-off protected-mark backfill needs.
+// *FromHost is true when the host's variable set that period (issue #49 K2);
+// the days are then the host's value, else the built-in default, which a
+// saved settings row overrides. ResolveKeep is the one place the period in
+// force is worked out; RunRetention calls it on every run.
 type RetentionPolicy struct {
-	AlertsDays     int
-	MailDays       int
-	HistoryDays    int
-	InternalRanges []*net.IPNet
+	AlertsDays      int
+	MailDays        int
+	HistoryDays     int
+	AlertsFromHost  bool
+	MailFromHost    bool
+	HistoryFromHost bool
+	InternalRanges  []*net.IPNet
 }
-
-// Each keep period is read through its own function, so a stored override
-// (a settings row, once the settings screen exists) can replace the source
-// of one period without the prune changing. They return the days to prune
-// at, 0 meaning keep for good.
-
-func (p RetentionPolicy) alertsKeepDays() (int, error)  { return effectiveKeepDays(p.AlertsDays) }
-func (p RetentionPolicy) mailKeepDays() (int, error)    { return effectiveKeepDays(p.MailDays) }
-func (p RetentionPolicy) historyKeepDays() (int, error) { return effectiveKeepDays(p.HistoryDays) }
 
 // effectiveKeepDays: negative is refused; 0 and anything over
 // maxRetentionDays (a window no stored row can be that old for, and one
@@ -253,32 +251,39 @@ func RunRetention(ctx context.Context, database *db.DB, p RetentionPolicy, now t
 	var errs []error
 	fail := func(kind string, err error) { errs = append(errs, &RetentionError{Kind: kind, Err: err}) }
 
+	// The periods in force, read now so a save applies from this run (K3).
+	keep, err := ResolveKeep(ctx, database, p)
+	if err != nil {
+		for _, kind := range []string{RetentionKindAlerts, RetentionKindMail, RetentionKindHistory} {
+			fail(kind, fmt.Errorf("read the keep period in force: %w", err))
+		}
+		return res, errors.Join(errs...)
+	}
+	for _, key := range keep.bad {
+		slog.Error("store: a saved keep period does not parse; the default applies until it is saved again",
+			"key", string(key))
+	}
+
 	if err := ensureProtectedBackfill(ctx, database, p.InternalRanges, now); err != nil {
 		fail(RetentionKindAlerts, fmt.Errorf("mark protected alerts: %w", err))
-	} else if days, err := p.alertsKeepDays(); err != nil {
-		fail(RetentionKindAlerts, err)
-	} else if days > 0 {
-		counts, err := pruneKind(ctx, database, RetentionKindAlerts, AuditActionAlertsPruned, settingAlertsKeepDays, days, now, alertSpecs())
+	} else if days := keep.Alerts.Days; days > 0 {
+		counts, err := pruneKind(ctx, database, RetentionKindAlerts, AuditActionAlertsPruned, keepSetting(RetentionKindAlerts, keep.Alerts), days, now, alertSpecs())
 		res.Alerts = counts["alerts"]
 		if err != nil {
 			fail(RetentionKindAlerts, err)
 		}
 	}
 
-	if days, err := p.mailKeepDays(); err != nil {
-		fail(RetentionKindMail, err)
-	} else if days > 0 {
-		counts, err := pruneKind(ctx, database, RetentionKindMail, AuditActionMailPruned, settingMailKeepDays, days, now, mailSpecs())
+	if days := keep.Mail.Days; days > 0 {
+		counts, err := pruneKind(ctx, database, RetentionKindMail, AuditActionMailPruned, keepSetting(RetentionKindMail, keep.Mail), days, now, mailSpecs())
 		res.Mail = counts["mail_outbox"]
 		if err != nil {
 			fail(RetentionKindMail, err)
 		}
 	}
 
-	if days, err := p.historyKeepDays(); err != nil {
-		fail(RetentionKindHistory, err)
-	} else if days > 0 {
-		counts, err := pruneKind(ctx, database, RetentionKindHistory, AuditActionHistoryPruned, settingHistoryKeepDays, days, now, historySpecs())
+	if days := keep.History.Days; days > 0 {
+		counts, err := pruneKind(ctx, database, RetentionKindHistory, AuditActionHistoryPruned, keepSetting(RetentionKindHistory, keep.History), days, now, historySpecs())
 		for t, n := range counts {
 			if n > 0 {
 				res.History[t] = n
@@ -289,6 +294,16 @@ func RunRetention(ctx context.Context, database *db.DB, p RetentionPolicy, now t
 		}
 	}
 	return res, errors.Join(errs...)
+}
+
+// keepSetting names where a period in force came from, for the prune's
+// audit row: the host variable, or the saved settings row.
+func keepSetting(kind string, p KeepPeriod) string {
+	k, _ := KeepKindByName(kind)
+	if p.Source == KeepSourceSaved {
+		return "saved setting " + string(k.Key)
+	}
+	return k.Variable
 }
 
 // timestampPattern is the shape every stored timestamp has (RFC3339Nano

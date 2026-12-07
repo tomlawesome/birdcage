@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
 )
 
@@ -63,14 +64,16 @@ type handler struct {
 	storage StorageConfig
 }
 
-// StorageConfig is what GET /api/storage needs from cmd/birdcage's settings
-// (C14). MaxBytes is BIRDCAGE_ALERTS_MAX_BYTES in force, 0 = no limit;
-// ProtectedMaxBytes BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES, 0 = warnings off;
-// AlertKeepDays the alert keep period the age clean-up uses, 0 = for good.
+// StorageConfig is what GET /api/storage and the keep-for routes need from
+// cmd/birdcage's settings (C14, #49 K6). MaxBytes is BIRDCAGE_ALERTS_MAX_BYTES
+// in force, 0 = no limit; ProtectedMaxBytes BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES,
+// 0 = warnings off; Retention the keep periods as start-up read them, with
+// whether the host set each. The period in force is store.ResolveKeep over
+// Retention, read on each request, so a save shows at once.
 type StorageConfig struct {
 	MaxBytes          int64
 	ProtectedMaxBytes int64
-	AlertKeepDays     int
+	Retention         store.RetentionPolicy
 }
 
 // NewHandler wires the dashboard API. It does no sign-in of its own:
@@ -167,6 +170,7 @@ func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*
 	mux.Handle("/api/history", protected)
 	mux.Handle("/api/mail", protected)
 	mux.Handle("/api/storage", protected)
+	mux.Handle(SettingsKeepPath, protected)
 	mux.HandleFunc("/", notFoundJSON)
 	return mux
 }
@@ -183,11 +187,13 @@ type dashboardRouteSpec struct {
 	handler http.HandlerFunc
 }
 
-// dashboardRouteSpecs is birdcage's entire dashboard API -- fourteen GET
+// dashboardRouteSpecs is birdcage's entire dashboard API -- fifteen GET
 // routes (including /api/stream, issue #44, /api/history, issue #56,
 // /api/mail, issue #55, /api/scans, issue #108 slice 1, /api/canary,
 // issue #118, /api/canaries/{id}/runs, issue #116, /api/findings,
-// issue #109, and /api/storage, issue #49 slice 3c) -- and nothing else.
+// issue #109, /api/storage, issue #49 slice 3c, and /api/settings/keep,
+// issue #49, which internal/auth lets only an admin session read; see
+// AdminOnlyRead) -- and nothing else.
 //
 // Owner, 2026-09-26: the dashboard API stays read-only. Login exists now
 // (#8), but a read API token is answered by this very handler (see
@@ -217,6 +223,7 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodGet, "/api/history", h.handleHistory},
 		{http.MethodGet, "/api/mail", h.handleMail},
 		{http.MethodGet, "/api/storage", h.handleStorage},
+		{http.MethodGet, SettingsKeepPath, h.handleSettingsKeep},
 	}
 }
 

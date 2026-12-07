@@ -6,7 +6,6 @@
   // `oneTime` until Done.
   import { onDestroy, tick } from 'svelte'
   import { notifySignedOut, sendJSON } from '../lib/api'
-  import { getAssertion } from '../lib/webauthn'
   import { ENTER_APP_CODE, ENTER_PASSWORD } from '../door/messages'
   import Field from '../account/Field.svelte'
   import { ADMIN_NOTE, ENTER_NAME, LETIN_NOTE } from '../account/messages'
@@ -14,6 +13,7 @@
   import CodeSheet from './CodeSheet.svelte'
   import { gone, sentence } from './refusal'
   import { newPassword } from './generate'
+  import { passkeyOnly, secondStep } from './stepup'
   import './kit.css'
 
   interface Person {
@@ -56,8 +56,7 @@
     oneTime = null
   })
 
-  // A passkey is the proof only for an admin whose second step is a passkey alone.
-  const byPasskey = $derived(!hasTOTP && passkeys > 0)
+  const byPasskey = $derived(passkeyOnly(hasTOTP, passkeys))
   const admins = $derived((people ?? []).filter((p) => p.role === 'admin').length)
 
   /** Reads the list; the latest read wins, so an older answer never overwrites a newer one. The rows this read returned, or null. */
@@ -145,11 +144,7 @@
   }
 
   /** Your second step, entered again: the typed code, or the passkey's answer. */
-  async function second(): Promise<{ code: string } | { assertion: unknown }> {
-    if (!byPasskey) return { code: code.trim() }
-    const options = await sendJSON('POST', '/api/auth/step-up/passkey/begin')
-    return { assertion: await getAssertion(options) }
-  }
+  const second = () => secondStep(byPasskey, code)
   const missingSecond = () => !byPasskey && !code.trim()
 
   /** POST reset-password with your password: the one-time code, shown in its sheet. */

@@ -91,6 +91,14 @@ const (
 	// validated, closed key set -- a second table for one row would be
 	// a second convention. Empty by default: never ticked.
 	SettingHistoryLastTick SettingKey = "history_last_tick"
+	// The three keep periods saved from the settings screen (issue #49),
+	// decimal days, "0" = kept for good. A period whose host variable
+	// (BIRDCAGE_ALERTS_KEEP_DAYS etc.) is set ignores its row; with neither,
+	// the built-in default applies. ResolveKeep (keep_settings.go) is the one
+	// reader. GetSetting answers the built-in default for a key never written.
+	SettingAlertsKeepDays  SettingKey = "alerts_keep_days"
+	SettingMailKeepDays    SettingKey = "mail_keep_days"
+	SettingHistoryKeepDays SettingKey = "history_keep_days"
 )
 
 // orderedSettingKeys is settingDefs' key order for anything that lists
@@ -105,6 +113,9 @@ var orderedSettingKeys = []SettingKey{
 	SettingAdminApprovalSigningDomain,
 	SettingReleaseAddress,
 	SettingHistoryLastTick,
+	SettingAlertsKeepDays,
+	SettingMailKeepDays,
+	SettingHistoryKeepDays,
 }
 
 // SettingKeys returns every known setting key, in a stable order. The
@@ -144,6 +155,9 @@ var settingDefs = map[SettingKey]settingDef{
 	SettingAdminApprovalSigningDomain:  {validate: validateSettingSigningDomain, defaultValue: ""},
 	SettingReleaseAddress:              {validate: validateSettingAddress, defaultValue: ""},
 	SettingHistoryLastTick:             {validate: validateSettingTimestamp, defaultValue: ""},
+	SettingAlertsKeepDays:              {validate: validateSettingKeepDays, defaultValue: "180"},
+	SettingMailKeepDays:                {validate: validateSettingKeepDays, defaultValue: "30"},
+	SettingHistoryKeepDays:             {validate: validateSettingKeepDays, defaultValue: "365"},
 }
 
 // scheduleTimePattern matches a strict, zero-padded 24-hour "HH:MM", e.g.
@@ -223,6 +237,15 @@ func validateSettingSigningDomain(value string) error {
 func validateSettingTimestamp(value string) error {
 	if _, err := time.Parse(receivedAtLayout, value); err != nil {
 		return fmt.Errorf("must be an RFC3339 timestamp (e.g. %q), got %q", "2026-01-02T15:04:05Z", value)
+	}
+	return nil
+}
+
+// validateSettingKeepDays accepts a keep period as saved from the settings
+// screen: decimal digits with no sign or leading zero, 0 to MaxKeepDays.
+func validateSettingKeepDays(value string) error {
+	if _, ok := parseSavedKeepDays(value); !ok {
+		return fmt.Errorf("must be a whole number of days from 0 (kept for good) to %d, got %q", MaxKeepDays, value)
 	}
 	return nil
 }

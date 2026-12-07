@@ -162,6 +162,7 @@
     historyFailed = false
     mail = null
     storage = null
+    storageTried = false
     canaryPage = null
     canaryFailed = false
     canaryRuns = null
@@ -372,6 +373,8 @@
   // the same refresh (C15). A failed read leaves the last answer in place;
   // a first read that fails draws nothing (C17).
   let storage: StorageStatus | null = $state(null)
+  // #49: the first read has settled, answered or not: the keep-for section waits for it, so its storage rows are never late.
+  let storageTried = $state(false)
   // C22: the band an operator hid in this browser, keyed by its cause (the
   // `show` id, plus the episode's start for removed and keep-broken). A read
   // with a different key brings the band back and deletes the stored key.
@@ -399,6 +402,12 @@
         // Nothing stored to delete.
       }
     }
+  }
+  /** C27: the storage item and the band's `settings` go to Settings in the same tick (the address changes at once); a modified click keeps the browser's own. */
+  function goSettings(e: MouseEvent) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault()
+    location.hash = settingsHref
   }
   function hideBand(key: string) {
     bandHiddenKey = key
@@ -526,10 +535,14 @@
       // #49 slice 3c-1 (C15): the alert storage item and band, as mail.
       const storageLoad = fetchStorage(background)
         .then((s) => {
-          if (current()) storageArrived(s)
+          if (current()) {
+            storageArrived(s)
+            storageTried = true
+          }
         })
         .catch(() => {
           // Leave the last known answer in place (C17).
+          if (current()) storageTried = true
         })
       try {
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
@@ -825,15 +838,14 @@
          class only when mail has actually stopped working, since
          nothing else on this page would go red about that. -->
     {#if mailStatus}<span class={mailStatus.cls} title={mailStatus.detail}>{mailStatus.text}</span>{/if}
-    <!-- #49 slice 3c-1: the alert storage item, plain text until 3c-2 links it to Settings. -->
-    {#if stg}<span class="stg {stg.item.cls}"
-        >{stg.item.word}<span
-          class="mt"
-          class:ov={stg.item.mark !== null}
-          style="--f:{stg.item.fill}%{stg.item.mark !== null ? `; --mark:${stg.item.mark}%` : ''}"
-          aria-hidden="true"><i></i></span
-        ><b>{stg.item.tail}</b></span
-      >{/if}
+    <!-- #49 slice 3c: the alert storage item; for an admin it is the link to Settings (C27), for anyone else plain text. -->
+    {#snippet stgInner(i: NonNullable<typeof stg>['item'])}{i.word}<span
+        class="mt"
+        class:ov={i.mark !== null}
+        style="--f:{i.fill}%{i.mark !== null ? `; --mark:${i.mark}%` : ''}"
+        aria-hidden="true"><i></i></span
+      ><b>{i.tail}</b>{/snippet}
+    {#if stg}{#if isAdmin}<a class="stg {stg.item.cls}" href={settingsHref} onclick={goSettings}>{@render stgInner(stg.item)}</a>{:else}<span class="stg {stg.item.cls}">{@render stgInner(stg.item)}</span>{/if}{/if}
     <!-- The signed-in account, and under it the sign-out menu: only while
          signed in (behind the expired door there is no role to show). -->
     {#if session?.authenticated && session.username}
@@ -893,7 +905,7 @@
     <div class="ntc" class:r={b.red} role={b.red ? 'alert' : undefined}>
       <p class="t"><b>{b.bold}</b> {#each b.rest as part, i (i)}{#if part.nb}<span class="nb">{part.text}</span>{:else}{part.text}{/if}{/each}</p>
       <span class="a"
-        >{#if b.visitors}<a class="lk" href={visitorsHref}>visitors</a>{/if}{#if b.hide}<button type="button" class="lk" onclick={() => hideBand(key)}>hide</button
+        >{#if b.visitors}<a class="lk" href={visitorsHref}>visitors</a>{/if}{#if isAdmin && route.name !== 'settings'}{#if b.visitors}<span class="dt">&middot;</span>{/if}<a class="lk" href={settingsHref} onclick={goSettings}>settings</a>{/if}{#if b.hide}{#if b.visitors || (isAdmin && route.name !== 'settings')}<span class="dt">&middot;</span>{/if}<button type="button" class="lk" onclick={() => hideBand(key)}>hide</button
           >{/if}</span
       >
     </div>
@@ -922,7 +934,7 @@
     <svelte:boundary onerror={pageFailed}>
     {#if route.name === 'settings'}
       {#if isAdmin && session?.username}
-        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} />
+        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} />
       {:else if session?.role !== undefined && !isAdmin}
         <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
       {:else}
@@ -1514,6 +1526,9 @@
   .status .stg.r {
     color: var(--alarm);
   }
+  .status a.stg {
+    text-decoration: none;
+  }
   .mt {
     display: inline-block;
     position: relative;
@@ -1600,6 +1615,10 @@
   }
   .ntc .lk:hover {
     color: var(--ink);
+  }
+  .ntc .dt {
+    color: var(--ink-3);
+    margin: 0 7px;
   }
 
   /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */

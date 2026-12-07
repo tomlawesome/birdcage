@@ -247,6 +247,14 @@ counts as `0`, however many digits it has (the findings setting refuses to
 start on a number too long to fit). Anything else makes birdcage refuse to
 start and name the setting. Unset them unless you need a different period.
 
+An admin can also change each period on the dashboard's Settings page. A
+saved period is stored in the database and used from the next hourly run,
+with no restart. A setting above, when present and not empty, wins over the
+saved value: the page then shows the period as set on the host, and it
+cannot be changed there. Remove the setting and restart to bring the saved
+value back. Shortening a period, or giving a number after "for good", asks
+for the admin's password and second step again.
+
 - Age is counted from `received_at` (alerts), `sent_at` (mail), `ended_at`
   (state periods), `completed_at` or else `deadline_at` (self-test runs; each
   agent's newest run and its latest completed run are kept), `revoked_at` (tokens), `burned_at` or else the

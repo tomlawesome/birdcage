@@ -11,6 +11,7 @@ import (
 
 	"github.com/tomlawesome/birdcage/internal/db"
 	"github.com/tomlawesome/birdcage/internal/db/dbtest"
+	"github.com/tomlawesome/birdcage/internal/store"
 )
 
 // Issue #49 slice 3c-1, GET /api/storage, written from the slice 3c
@@ -21,7 +22,7 @@ import (
 //	type StorageConfig struct {
 //		MaxBytes          int64 // BIRDCAGE_ALERTS_MAX_BYTES in force; 0 = no limit
 //		ProtectedMaxBytes int64 // BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES; 0 = warnings off
-//		AlertKeepDays     int   // the alert keep period the age clean-up uses; 0 = for good
+//		Retention         store.RetentionPolicy // keep_days is store.ResolveKeep(...).Alerts.Days (issue 49 K3)
 //	}
 //	handler.storage StorageConfig, set from cmd/birdcage at construction (C14)
 //	newHandlerWithStorage(database, now, StorageConfig) http.Handler  // like newHandlerWithMail
@@ -72,7 +73,7 @@ func TestTS7_StorageRouteAnswersEveryFieldToAnyReader(t *testing.T) {
 	database := openTempDB(t)
 	seedStorage(t, database)
 	h := newHandlerWithStorage(database, fixedNow(time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)),
-		StorageConfig{MaxBytes: 500, ProtectedMaxBytes: 450, AlertKeepDays: 180})
+		StorageConfig{MaxBytes: 500, ProtectedMaxBytes: 450, Retention: store.RetentionPolicy{AlertsDays: 180}})
 
 	for _, actor := range []string{"", "erebus-admin", "a-viewer"} {
 		body := getStorage(t, h, actor)
@@ -103,7 +104,7 @@ func TestTS7_StorageRouteShowsAnOpenEpisode(t *testing.T) {
 		t.Fatalf("set the episode: %v", err)
 	}
 	h := newHandlerWithStorage(database, fixedNow(time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)),
-		StorageConfig{MaxBytes: 500, ProtectedMaxBytes: 0, AlertKeepDays: 180})
+		StorageConfig{MaxBytes: 500, ProtectedMaxBytes: 0, Retention: store.RetentionPolicy{AlertsDays: 180}})
 	body := getStorage(t, h, "")
 	if body["show"] != "removed" || body["storage"] != "removed" || body["protected"] != "ok" {
 		t.Errorf("state = (%v, %v, %v), want (removed, removed, ok)", body["show"], body["storage"], body["protected"])
@@ -157,7 +158,7 @@ func TestTS7_StorageRouteAnswersOnlyGet(t *testing.T) {
 func TestTS8_StorageBodyHasNoKeyOutsideTheSpecification(t *testing.T) {
 	database := openTempDB(t)
 	seedStorage(t, database)
-	h := newHandlerWithStorage(database, time.Now, StorageConfig{MaxBytes: 500, ProtectedMaxBytes: 450, AlertKeepDays: 180})
+	h := newHandlerWithStorage(database, time.Now, StorageConfig{MaxBytes: 500, ProtectedMaxBytes: 450, Retention: store.RetentionPolicy{AlertsDays: 180}})
 	body := getStorage(t, h, "")
 	var got []string
 	for k := range body {
@@ -195,7 +196,7 @@ func TestTS9_NoBudgetMeansLimitZeroAndNoLimit(t *testing.T) {
 		tgt := tgt
 		t.Run(tgt.Name, func(t *testing.T) {
 			seedStorage(t, tgt.DB)
-			h := newHandlerWithStorage(tgt.DB, time.Now, StorageConfig{MaxBytes: 0, ProtectedMaxBytes: 0, AlertKeepDays: 180})
+			h := newHandlerWithStorage(tgt.DB, time.Now, StorageConfig{MaxBytes: 0, ProtectedMaxBytes: 0, Retention: store.RetentionPolicy{AlertsDays: 180}})
 			body := getStorage(t, h, "")
 			if body["limit_bytes"] != 0.0 || body["storage"] != "no-limit" {
 				t.Errorf("limit_bytes, storage = %v, %v, want 0, no-limit", body["limit_bytes"], body["storage"])
