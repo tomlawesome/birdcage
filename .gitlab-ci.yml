@@ -853,6 +853,8 @@ lint:static-scan:
         - scripts/ensure-ruff.sh
         - scripts/ensure-shellcheck.sh
     paths: [.ci-tools/]
+    # Saved even when the scan fails, so the tools a run did fetch are kept.
+    when: always
   before_script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # $GOLANG_IMAGE has no xz, which the shellcheck .tar.xz needs: the
