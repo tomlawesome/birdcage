@@ -839,16 +839,31 @@ lint:static-scan:
   image: $GOLANG_IMAGE
   <<: [*static_gate, *git_safe]
   timeout: 5m
+  # #295: the four scan tools are kept in the runner cache, so the job does
+  # not download them from GitHub on every run (it ran out its 5 minutes
+  # there). The key is the four ensure scripts, so a new pin starts a fresh
+  # cache. Each ensure script uses a cached binary only if it matches the
+  # pinned SHA-256 and downloads and verifies one otherwise, so a stale or
+  # tampered cache is replaced, never trusted.
+  cache:
+    key:
+      files:
+        - scripts/ensure-actionlint.sh
+        - scripts/ensure-zizmor.sh
+        - scripts/ensure-ruff.sh
+        - scripts/ensure-shellcheck.sh
+    paths: [.ci-tools/]
   before_script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # $GOLANG_IMAGE has no xz, which the shellcheck .tar.xz needs: the
     # OS package from the image's own Debian repositories, nothing else.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends xz-utils
-    - scripts/ensure-actionlint.sh /usr/local/bin
-    - scripts/ensure-zizmor.sh /usr/local/bin
-    - scripts/ensure-ruff.sh /usr/local/bin
-    - scripts/ensure-shellcheck.sh /usr/local/bin
+    - scripts/ensure-actionlint.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-zizmor.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-ruff.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-shellcheck.sh "$CI_PROJECT_DIR/.ci-tools"
   script:
+    - export PATH="$CI_PROJECT_DIR/.ci-tools:$PATH"
     - scripts/static-scan.sh
   artifacts:
     paths: [static-scan-reports/]
