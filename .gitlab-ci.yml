@@ -839,16 +839,29 @@ lint:static-scan:
   image: $GOLANG_IMAGE
   <<: [*static_gate, *git_safe]
   timeout: 5m
+  # #295: the four scan tools are kept in the runner cache, so the job does
+  # not download them from GitHub on every run (it ran out its 5 minutes
+  # there). The key is a fixed name (GitLab allows at most two files in a
+  # key, and four scripts hold the pins). Each ensure script uses a cached
+  # binary only if it matches the pinned SHA-256 and downloads and verifies
+  # one otherwise, so a stale or tampered cache is replaced, never trusted,
+  # and a new pin replaces the old binary on its first run.
+  cache:
+    key: static-scan-tools
+    paths: [.ci-tools/]
+    # Saved even when the scan fails, so the tools a run did fetch are kept.
+    when: always
   before_script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # $GOLANG_IMAGE has no xz, which the shellcheck .tar.xz needs: the
     # OS package from the image's own Debian repositories, nothing else.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends xz-utils
-    - scripts/ensure-actionlint.sh /usr/local/bin
-    - scripts/ensure-zizmor.sh /usr/local/bin
-    - scripts/ensure-ruff.sh /usr/local/bin
-    - scripts/ensure-shellcheck.sh /usr/local/bin
+    - scripts/ensure-actionlint.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-zizmor.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-ruff.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-shellcheck.sh "$CI_PROJECT_DIR/.ci-tools"
   script:
+    - export PATH="$CI_PROJECT_DIR/.ci-tools:$PATH"
     - scripts/static-scan.sh
   artifacts:
     paths: [static-scan-reports/]
@@ -1303,10 +1316,10 @@ test:go:
       install -d -o tester -g tester /tmp/gotest
       # tester has to read the certificate the URL below names.
       chmod 0644 /tmp/postgres-ca.pem
-    # -timeout=20m: room above internal/store's ~100s post-#138 runtime
-    # (was ~500-550s, hitting go test's 10m per-package default under a
-    # busy runner) plus every other package, so a genuinely hung test
-    # still fails the job instead of running forever.
+    # -timeout=20m: go test applies it to each run. internal/store alone no
+    # longer fits one run under -race on the shared runner (#296), so
+    # scripts/go-test-shards.sh splits it in two, each run with its own
+    # 20 minutes, and merges the coverage into one profile.
     # Tests listed in scripts/quarantine.txt (#196) are skipped here and run
     # by test:go:quarantine, which does not block. The pattern comes from
     # that same file, so the skip list and the flake check's list cannot drift.
@@ -1319,9 +1332,10 @@ test:go:
       GOFLAGS='$GOFLAGS'
       GOPRIVATE='$GOPRIVATE'
       BIRDCAGE_TEST_DATABASE_URL='$BIRDCAGE_TEST_DATABASE_URL'
-      go test ./... -race -skip '$QUARANTINE_SKIP' -timeout=20m -coverprofile=/tmp/gotest/coverage.out"
+      sh scripts/go-test-shards.sh /tmp/gotest/coverage.out"
     # #49 (owner 126a): the real-disk budget tests skip under -race (they time
-    # out) and run here without it, same engines, same Postgres.
+    # out) and run here without it, same engines, same Postgres. B27 builds
+    # the same 216,000-row flood fixture and joined them (#296).
     - >-
       su tester -c "cd '$CI_PROJECT_DIR' &&
       HOME=/home/tester
@@ -1330,7 +1344,7 @@ test:go:
       GOFLAGS='$GOFLAGS'
       GOPRIVATE='$GOPRIVATE'
       BIRDCAGE_TEST_DATABASE_URL='$BIRDCAGE_TEST_DATABASE_URL'
-      go test ./internal/store -run '^(TestB23|TestB24|TestRealSpace)' -skip '$QUARANTINE_SKIP' -count=1 -timeout=20m"
+      go test ./internal/store -run '^(TestB23|TestB24|TestB27|TestRealSpace)' -skip '$QUARANTINE_SKIP' -count=1 -timeout=20m"
     # Read back as root: the profile is tester-owned but world-readable,
     # and nothing below writes to it.
     - go tool cover -func=/tmp/gotest/coverage.out | tail -1

@@ -1486,5 +1486,71 @@ check "#199: the trivy image command limits the scan to OS packages (--pkg-types
 check "#199: the trivy image command keeps --severity HIGH,CRITICAL" \
   "$(grep -qE -- '--severity[ =]HIGH,CRITICAL( |$)' <<< "$img199"; echo $?)" "$img199"
 
+# 11. (#295) lint:static-scan keeps its four scanner binaries in a cached
+#     .ci-tools directory instead of downloading them into /usr/local/bin on
+#     every run (the ruff download from GitHub timed out three times on !273).
+#     Each scripts/ensure-{actionlint,zizmor,ruff,shellcheck}.sh call installs
+#     into $CI_PROJECT_DIR/.ci-tools (or .ci-tools); the job caches .ci-tools/
+#     with the fixed key `static-scan-tools` (spec change: GitLab caps
+#     cache:key:files at two; the ensure scripts re-verify the SHA-256 pin, so
+#     a stale cached binary is replaced, never trusted); .ci-tools is on PATH before scripts/static-scan.sh runs;
+#     and .gitignore ignores .ci-tools/.
+b295="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda l, s, n: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+job = doc["lint:static-scan"]
+
+def lines_of(key):
+    out = []
+    for x in job.get(key) or []:
+        if isinstance(x, str):
+            out.extend(x.splitlines())
+    return out
+
+seq = lines_of("before_script") + lines_of("script")
+ok_target = re.compile(r"""^["']?(\$\{?CI_PROJECT_DIR\}?/)?\.ci-tools/?["']?$""")
+tools = ("actionlint", "zizmor", "ruff", "shellcheck")
+for t in tools:
+    calls = [l.split() for l in seq if re.search(r"scripts/ensure-%s\.sh\b" % t, l)]
+    good = bool(calls) and all(
+        len(c) >= 2 and ok_target.match(c[c.index(next(w for w in c if "ensure-%s.sh" % t in w)) + 1] if c.index(next(w for w in c if "ensure-%s.sh" % t in w)) + 1 < len(c) else "")
+        for c in calls)
+    print("install-%s=%s" % (t, "ok" if good else "bad: %s" % ["".join(" ".join(c)) for c in calls]))
+
+cache = job.get("cache")
+caches = cache if isinstance(cache, list) else ([cache] if isinstance(cache, dict) else [])
+paths = [p for c in caches for p in (c.get("paths") or [])]
+print("cache-path=%s" % ("ok" if ".ci-tools/" in paths else "bad: %r" % (paths,)))
+keys = [c.get("key") for c in caches]
+print("cache-key=%s" % ("ok" if keys == ["static-scan-tools"] else "bad: %r" % (keys,)))
+
+scan = next((i for i, l in enumerate(seq) if re.search(r"scripts/static-scan\.sh\b", l)), None)
+pathre = re.compile(r"PATH=[^\n]*\.ci-tools")
+onpath = False
+if scan is not None:
+    if any(pathre.search(l) for l in seq[:scan + 1]):
+        onpath = True
+vp = (job.get("variables") or {}).get("PATH")
+if isinstance(vp, str) and ".ci-tools" in vp:
+    onpath = True
+print("path=%s" % ("ok" if onpath else "bad"))
+PY
+)"
+b295v() { grep "^$1=" <<< "$b295" | head -1 | cut -d= -f2-; }
+for t in actionlint zizmor ruff shellcheck; do
+  check "#295: lint:static-scan installs $t into .ci-tools, not /usr/local/bin" \
+    "$(tf [ "$(b295v "install-$t")" = ok ])" "$(b295v "install-$t")"
+done
+check "#295: lint:static-scan caches .ci-tools/" "$(tf [ "$(b295v cache-path)" = ok ])" "$(b295v cache-path)"
+check "#295: the cache key is the fixed name static-scan-tools (GitLab allows at most two cache:key:files)" \
+  "$(tf [ "$(b295v cache-key)" = ok ])" "$(b295v cache-key)"
+check "#295: .ci-tools is on PATH before scripts/static-scan.sh runs" "$(tf [ "$(b295v path)" = ok ])" "$(b295v path)"
+check "#295: .gitignore ignores .ci-tools/" \
+  "$(tf bash -c 'grep -qE "^/?\.ci-tools/?$" "$1"' _ "$repo_root/.gitignore")" "no .ci-tools/ line in .gitignore"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
