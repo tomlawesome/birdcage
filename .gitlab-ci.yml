@@ -1303,10 +1303,10 @@ test:go:
       install -d -o tester -g tester /tmp/gotest
       # tester has to read the certificate the URL below names.
       chmod 0644 /tmp/postgres-ca.pem
-    # -timeout=20m: go test applies it to each package's run. internal/store
-    # is the slowest (about 640 s under -race on a quiet host after #296,
-    # 830-960 s before it on the shared runner), so a genuinely hung test
-    # still fails the job instead of running forever.
+    # -timeout=20m: go test applies it to each run. internal/store alone no
+    # longer fits one run under -race on the shared runner (#296), so
+    # scripts/go-test-shards.sh splits it in two, each run with its own
+    # 20 minutes, and merges the coverage into one profile.
     # Tests listed in scripts/quarantine.txt (#196) are skipped here and run
     # by test:go:quarantine, which does not block. The pattern comes from
     # that same file, so the skip list and the flake check's list cannot drift.
@@ -1319,7 +1319,7 @@ test:go:
       GOFLAGS='$GOFLAGS'
       GOPRIVATE='$GOPRIVATE'
       BIRDCAGE_TEST_DATABASE_URL='$BIRDCAGE_TEST_DATABASE_URL'
-      go test ./... -race -skip '$QUARANTINE_SKIP' -timeout=20m -coverprofile=/tmp/gotest/coverage.out"
+      sh scripts/go-test-shards.sh /tmp/gotest/coverage.out"
     # #49 (owner 126a): the real-disk budget tests skip under -race (they time
     # out) and run here without it, same engines, same Postgres. B27 builds
     # the same 216,000-row flood fixture and joined them (#296).
