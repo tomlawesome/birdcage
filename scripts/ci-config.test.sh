@@ -9,6 +9,15 @@
 # 2. The policy file list names the quarantine and flake gates and the
 #    release-candidate script, so editing any of them moves the policy digest.
 #
+# 3. (#283) release:gitlab runs on an image pinned by tag and digest and
+#    installs nothing.
+# 4. (#284) sync:mirror-to-github runs on a digest-pinned image and installs
+#    nothing at job time (a binary fetched at a fixed version and checked
+#    against a committed sha256 is fine).
+# 5. (#285) release:attest installs nothing (including through
+#    .registry_login's before_script) and runs on a digest-pinned image.
+# 6. (#286) scan:trivy-images can fail the pipeline.
+#
 # Runs in lint:scripts (every scripts/*.test.sh); needs python3 with PyYAML.
 set -euo pipefail
 
@@ -1551,6 +1560,67 @@ check "#295: the cache key is the fixed name static-scan-tools (GitLab allows at
 check "#295: .ci-tools is on PATH before scripts/static-scan.sh runs" "$(tf [ "$(b295v path)" = ok ])" "$(b295v path)"
 check "#295: .gitignore ignores .ci-tools/" \
   "$(tf bash -c 'grep -qE "^/?\.ci-tools/?$" "$1"' _ "$repo_root/.gitignore")" "no .ci-tools/ line in .gitignore"
+
+# Release-job pinning (#283, #284, #285, #286). PyYAML resolves `<<:` anchors,
+# so before_script pulled in through .registry_login is part of the job.
+pin="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+gvars = {k: str(v) for k, v in (doc.get("variables") or {}).items()}
+
+def expand(s):
+    for _ in range(5):
+        s = re.sub(r"\$\{?(\w+)\}?", lambda m: gvars.get(m.group(1), m.group(0)), s)
+    return s
+
+# Job-time installs; comment lines are skipped before matching.
+install = re.compile(r"\b(apk\s+(\S+\s+)*add|apt(-get)?\s+(\S+\s+)*install|pip3?\s+(\S+\s+)*install|npm\s+(install|i|ci)|yarn\s+add)\b")
+for name, key in (("release:gitlab", "gitlab"), ("sync:mirror-to-github", "mirror"), ("release:attest", "attest")):
+    job = doc.get(name)
+    job = job if isinstance(job, dict) else {}
+    img = job.get("image")
+    if isinstance(img, dict):
+        img = img.get("name")
+    img = expand(img) if isinstance(img, str) else ""
+    print("%s-image=%s" % (key, img))
+    for sect in ("before_script", "script", "after_script"):
+        for entry in job.get(sect) or []:
+            if not isinstance(entry, str):
+                continue
+            for l in entry.splitlines():
+                l = l.strip()
+                if l and not l.startswith("#") and install.search(l):
+                    print("%s-install=%s: %s" % (key, sect, l))
+print("trivy-allow-failure=%r" % ((doc.get("scan:trivy-images") or {}).get("allow_failure"),))
+PY
+)"
+pinv() { grep "^$1=" <<< "$pin" | head -1 | cut -d= -f2-; }
+tagdigest='^[^@[:space:]]+:[^@:[:space:]/]+@sha256:[0-9a-f]{64}$'
+digestonly='@sha256:[0-9a-f]{64}$'
+noinstall() { ! grep -q "^$1-install=" <<< "$pin"; }
+instdetail() { grep "^$1-install=" <<< "$pin" | head -2 | tr '\n' ';'; }
+
+check "#283: release:gitlab image is pinned by tag and digest (name:tag@sha256:<64 hex>)" \
+  "$(grep -qE "$tagdigest" <<< "$(pinv gitlab-image)"; echo $?)" "image is '$(pinv gitlab-image)'"
+check "#283: release:gitlab installs nothing at job time" "$(tf noinstall gitlab)" "$(instdetail gitlab)"
+
+check "#284: sync:mirror-to-github image is pinned by digest" \
+  "$(grep -qE "$digestonly" <<< "$(pinv mirror-image)"; echo $?)" "image is '$(pinv mirror-image)'"
+check "#284: sync:mirror-to-github has no job-time package install" "$(tf noinstall mirror)" "$(instdetail mirror)"
+
+check "#285: release:attest runs no package install (including via .registry_login)" "$(tf noinstall attest)" "$(instdetail attest)"
+check "#285: release:attest image is pinned by digest" \
+  "$(grep -qE "$digestonly" <<< "$(pinv attest-image)"; echo $?)" "image is '$(pinv attest-image)'"
+
+# #286: simple form -- the job does not set allow_failure true. The builder may
+# instead keep allow_failure and make its result feed a blocking check
+# (e.g. verify-validation-evidence.sh); if so, they adjust this one test and say so.
+check "#286: scan:trivy-images does not set allow_failure: true" \
+  "$(tf [ "$(pinv trivy-allow-failure)" != True ])" "allow_failure is $(pinv trivy-allow-failure)"
+
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
