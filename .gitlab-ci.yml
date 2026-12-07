@@ -3856,7 +3856,15 @@ release:mirror-release:
 # worse than none.
 release:gitlab:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  # Pinned by tag and digest, not :latest, because this job creates the
+  # protected tag (#283): whoever controls a floating tag runs code beside
+  # that right. v0.24.0 is release-cli's newest release (checked
+  # 2026-12-07); the digest is that tag's, read with `docker buildx
+  # imagetools inspect`. Bump tag and digest together, on purpose. It is not
+  # a Docker Hub image like the ones above, so the runner's Docker Hub
+  # mirror does not apply: release-cli is published only on GitLab's own
+  # registry.
+  image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
   interruptible: false
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
