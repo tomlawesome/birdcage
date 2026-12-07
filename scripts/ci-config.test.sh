@@ -1491,8 +1491,9 @@ check "#199: the trivy image command keeps --severity HIGH,CRITICAL" \
 #     every run (the ruff download from GitHub timed out three times on !273).
 #     Each scripts/ensure-{actionlint,zizmor,ruff,shellcheck}.sh call installs
 #     into $CI_PROJECT_DIR/.ci-tools (or .ci-tools); the job caches .ci-tools/
-#     with a key built from exactly those four scripts, so a changed pin starts
-#     a fresh cache; .ci-tools is on PATH before scripts/static-scan.sh runs;
+#     with the fixed key `static-scan-tools` (spec change: GitLab caps
+#     cache:key:files at two; the ensure scripts re-verify the SHA-256 pin, so
+#     a stale cached binary is replaced, never trusted); .ci-tools is on PATH before scripts/static-scan.sh runs;
 #     and .gitignore ignores .ci-tools/.
 b295="$(python3 -I - "$ci" <<'PY'
 import re, sys, yaml
@@ -1524,13 +1525,8 @@ cache = job.get("cache")
 caches = cache if isinstance(cache, list) else ([cache] if isinstance(cache, dict) else [])
 paths = [p for c in caches for p in (c.get("paths") or [])]
 print("cache-path=%s" % ("ok" if ".ci-tools/" in paths else "bad: %r" % (paths,)))
-want = sorted("scripts/ensure-%s.sh" % t for t in tools)
-files = []
-for c in caches:
-    k = c.get("key")
-    if isinstance(k, dict):
-        files.extend(k.get("files") or [])
-print("cache-key=%s" % ("ok" if sorted(files) == want else "bad: %r" % (files,)))
+keys = [c.get("key") for c in caches]
+print("cache-key=%s" % ("ok" if keys == ["static-scan-tools"] else "bad: %r" % (keys,)))
 
 scan = next((i for i, l in enumerate(seq) if re.search(r"scripts/static-scan\.sh\b", l)), None)
 pathre = re.compile(r"PATH=[^\n]*\.ci-tools")
@@ -1550,7 +1546,7 @@ for t in actionlint zizmor ruff shellcheck; do
     "$(tf [ "$(b295v "install-$t")" = ok ])" "$(b295v "install-$t")"
 done
 check "#295: lint:static-scan caches .ci-tools/" "$(tf [ "$(b295v cache-path)" = ok ])" "$(b295v cache-path)"
-check "#295: the cache key is built from exactly the four ensure scripts (cache:key:files)" \
+check "#295: the cache key is the fixed name static-scan-tools (GitLab allows at most two cache:key:files)" \
   "$(tf [ "$(b295v cache-key)" = ok ])" "$(b295v cache-key)"
 check "#295: .ci-tools is on PATH before scripts/static-scan.sh runs" "$(tf [ "$(b295v path)" = ok ])" "$(b295v path)"
 check "#295: .gitignore ignores .ci-tools/" \
