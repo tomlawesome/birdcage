@@ -277,3 +277,16 @@ the whole account.
 - 2026-12-06 · bf046f1 (audit fixes, !269) · pipeline 6598, job 79282 ·
   "ensure-zizmor: download failed" for the v1.33.1 release from GitHub. A
   network failure, not a finding.
+
+## TestProtectedDeleteIsGuardedLikeEveryAdminRoute, TestAdminRoutesRefuseANonAdminWith403, TestAdminRefusalsAreProblemJSON (internal/auth) -- a 500 when a test person confirms the authenticator app
+
+- 2026-12-07 · 051f5fd (record-only change, !270) · `test:go` on pipeline
+  6662 (job 79978) · each "confirm authenticator app: status 500" during
+  its set-up, 14-20 s in; internal/auth took 854 s. The same code passed
+  on pipeline 6614 (!269).
+
+## lint:ci -- the job passes its 5-minute limit
+
+- 2026-12-07 · 051f5fd (record-only change, !270) · pipeline 6662, job
+  79962 · every check it reached passed; stopped by the 5-minute timeout
+  in the Dockerfile item-6 checks. Busy runner.
