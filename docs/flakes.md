@@ -250,6 +250,21 @@ the whole account.
   (background_idle_test.go:110). A different symptom from the 401s above:
   the refusal came early, not the set-up late. Noted on #291.
 
+## TestMarkedPostMovesTheIdleExpiry (internal/auth) -- a 401 during sign-in set-up -- #291
+
+- 2026-12-07 · 1af5109 (batch-a into dev, !271; batch-a has no
+  quarantine yet) · `test:go` on pipeline 6717 (job 80598) · "confirm
+  recovery codes saved: status 401, want 200"
+  (background_credentials_test.go:116) after 30.8 s. The same set-up
+  symptom as the two #291 tests above, in a third sibling, so it joins
+  them in quarantine under #291.
+
+## TestB26_StepFiveReadsEveryUnprotectedRowAndNoStatementJoinsTheMarks/sqlite (internal/store) -- reading the budget state passes its deadline
+
+- 2026-12-07 · 1af5109 (batch-a into dev, !271) · `test:go` on pipeline
+  6717 (job 80598) · "RunDiskBudget: disk budget: read alert budget state:
+  context deadline exceeded" (disk_budget_addendum_test.go:737).
+
 ## TestB30_BlockedAuditInsertsLeaveTheLedgerAndTheNextCheckWritesTheRow/sqlite (internal/store) -- the ledger keeps the old step
 
 - 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
@@ -285,3 +300,6 @@ the whole account.
   79168 and 79167 · "curl: (56) OpenSSL SSL_read: ... unexpected eof while
   reading", then "No files to upload". A network cut during the download,
   not a finding.
+- 2026-12-07 · d561cc3 (CI script change, !273) · pipeline 6730, jobs
+  80722 and 80721 · the same "curl: (56) ... unexpected eof while reading".
+  Second sighting.

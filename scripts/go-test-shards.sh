@@ -32,14 +32,15 @@ else
 fi
 mkdir -p "$(dirname "$profile")"
 
-# Every package but internal/store, as module paths.
-others=$(go list ./... | grep -v '/internal/store$')
+# Every package but internal/store, as module paths. -buildvcs=false: the
+# checkout belongs to root and test:go runs this as tester, so git refuses it.
+others=$(go list -buildvcs=false ./... | grep -v '/internal/store$')
 
 # Packages come first: go test ends its package list at the first flag it does
 # not know, and -test.gocoverdir is one. $others is deliberately unquoted: one
 # word per package.
 if [ -n "$quarantine" ]; then
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086 # $others is split on purpose: one word per package
   go test $others -race -timeout=20m -skip "$quarantine" \
     -cover -test.gocoverdir="$covdir"
   go test ./internal/store -race -timeout=20m -skip "$quarantine|$shard" \
@@ -47,7 +48,7 @@ if [ -n "$quarantine" ]; then
   go test ./internal/store -race -timeout=20m -run "$shard" -skip "$quarantine" \
     -cover -test.gocoverdir="$covdir"
 else
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086 # $others is split on purpose: one word per package
   go test $others -race -timeout=20m \
     -cover -test.gocoverdir="$covdir"
   go test ./internal/store -race -timeout=20m -skip "$shard" \
