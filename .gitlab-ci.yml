@@ -841,17 +841,13 @@ lint:static-scan:
   timeout: 5m
   # #295: the four scan tools are kept in the runner cache, so the job does
   # not download them from GitHub on every run (it ran out its 5 minutes
-  # there). The key is the four ensure scripts, so a new pin starts a fresh
-  # cache. Each ensure script uses a cached binary only if it matches the
-  # pinned SHA-256 and downloads and verifies one otherwise, so a stale or
-  # tampered cache is replaced, never trusted.
+  # there). The key is a fixed name (GitLab allows at most two files in a
+  # key, and four scripts hold the pins). Each ensure script uses a cached
+  # binary only if it matches the pinned SHA-256 and downloads and verifies
+  # one otherwise, so a stale or tampered cache is replaced, never trusted,
+  # and a new pin replaces the old binary on its first run.
   cache:
-    key:
-      files:
-        - scripts/ensure-actionlint.sh
-        - scripts/ensure-zizmor.sh
-        - scripts/ensure-ruff.sh
-        - scripts/ensure-shellcheck.sh
+    key: static-scan-tools
     paths: [.ci-tools/]
     # Saved even when the scan fails, so the tools a run did fetch are kept.
     when: always
