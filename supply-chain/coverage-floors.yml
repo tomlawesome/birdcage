@@ -185,8 +185,10 @@ floors:
                              # provision -> push handshake so the dashboard
                              # smoke test has a live SSE event (#81). Not
                              # shipped; exercised by test:smoke, not go test.
-  internal/db/dbtest: 0     # test-fixture helper used by other packages'
-                             # tests; has no tests of its own.
+  internal/db/dbtest: 68    # test-fixture helper used by other packages'
+                             # tests; has no tests of its own. Since #296
+                             # merges coverage with go tool covdata, it is
+                             # credited with the lines those tests run.
 
   # --- inside or above the 70-85% band ---
   cmd/seed-story: 78         # 78.8% measured, 2026-11-28 (#263). Dev-data seeding CLI, not shipped.
