@@ -162,7 +162,7 @@ partition() {
     | sed 's/^func \(Test[A-Za-z0-9_]*\).*/\1/')"
   [ -n "$names" ] || return 1
   skip="$(flag_val "$(call 2)" -skip)"; run="$(flag_val "$(call 3)" -run)"
-  inb=0; inc=0; shardhit=0; shardmiss=0
+  inb=0; inc=0
   for t in $names; do
     b=0; c=0
     printf '%s\n' "$t" | grep -Eq -- "$skip" || b=1
