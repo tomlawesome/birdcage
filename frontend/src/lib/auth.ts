@@ -2,7 +2,7 @@
 // GET /api/auth/session reports, and which screen of the door it names.
 // The wire shapes are gauntlet v0.4.2's (docs/api/auth.yaml in that
 // module); docs/design/sign-in-screens.md is the specification.
-import { getJSON, inFixtureMode } from './api'
+import { fixturePasskeys, fixtureTotpOff, getJSON, inFixtureMode } from './api'
 
 type PasskeyStatus = 'ready' | 'unset' | 'ip' | 'insecure'
 
@@ -16,6 +16,8 @@ export interface SessionState {
   mustEnrolSecondFactor: boolean
   mustEnrolPasskey: boolean
   hasTOTP: boolean
+  /** Present while authenticated (gauntlet v0.4.8): true when the password was typed in the last five minutes, so a first-factor step need not ask again. */
+  passwordFresh?: boolean
   /** Present only while authenticated. */
   username?: string
   role?: string
@@ -50,13 +52,14 @@ const FIXTURE_SESSION: SessionState = {
   mustEnrolSecondFactor: false,
   mustEnrolPasskey: false,
   hasTOTP: true,
+  passkeys: { count: 0, status: 'ready' },
   username: 'avery',
   role: 'admin',
 }
 
 /** GET /api/auth/session. */
 export async function readSession(): Promise<SessionState> {
-  if (inFixtureMode()) return { ...FIXTURE_SESSION }
+  if (inFixtureMode()) return { ...FIXTURE_SESSION, hasTOTP: !fixtureTotpOff(), passkeys: { count: fixturePasskeys(), status: 'ready' } }
   return getJSON<SessionState>('/api/auth/session')
 }
 

@@ -507,3 +507,23 @@ export interface RunRecord {
 export interface RunsResponse {
   runs: RunRecord[]
 }
+
+/** GET /api/storage (#49 slice 3c-1): the one state the top-bar item and
+ * the band draw (`show`, null draws nothing), the two it is chosen from,
+ * and the figures their words need. `removed`, `removed_since` and
+ * `removed_step` are null while no clean-up episode is open. `removed_step`
+ * is the highest clean-up step (1 to 6) reached in the open episode; the
+ * keep-broken band words what is still kept from it (P-F4, #292). */
+export interface StorageStatus {
+  show: 'close' | 'removed' | 'keep-broken' | 'over' | 'protected' | 'protected-full' | null
+  storage: 'room' | 'close' | 'removed' | 'keep-broken' | 'over' | 'no-limit'
+  protected: 'ok' | 'protected' | 'protected-full'
+  used_bytes: number
+  limit_bytes: number
+  protected_used_bytes: number
+  protected_limit_bytes: number
+  keep_days: number
+  removed: number | null
+  removed_since: string | null
+  removed_step: number | null
+}

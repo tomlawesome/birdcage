@@ -197,3 +197,96 @@ the whole account.
   "listed-migration findings are still in the report: not in
   squawk-report/*.json"; the same suite passed on pipeline 6142 and locally
   on unchanged scripts; the job ran 1,245 s on a busy runner.
+
+## test:go and test:go:quarantine -- a Go module download is cut off (proxy.golang.org, unexpected EOF)
+
+- 2026-12-02 · 8ad8540 (!249) · pipeline 6281, jobs 76084 and 76085 ·
+  `go test` stopped in setup: fetching modernc.org/libc v1.80.1's .mod from
+  the module proxy ended with "unexpected EOF", so every package that
+  imports it failed [setup failed] before any test ran. Both jobs passed on
+  retry (76268, 76269) with nothing changed.
+
+## lint:scripts -- licence-check-python.test.sh reports "(no RECORD file)" missing though it is in the output
+
+- 2026-12-02 · 83d9159 (!255) · pipeline 6303, job 76311 · "a package with
+  no RECORD is caught": exit 1 as wanted, and the printed output contains
+  `(no RECORD file)`, yet the check reported the text missing. The same
+  scripts passed on pipeline 6281; the retry (job 76435) passed.
+
+## TestB23_NoStatementReturnsMoreThanItsLimitAndJudgingIsPaged/sqlite (internal/store) -- a delete passes the 5 s statement deadline
+
+- 2026-12-04 · 63aae02 (frontend-only change: #276 slice 2) · `test:go` on
+  pipeline 6410 (job 77242) · "RunDiskBudget: disk budget step 5: delete:
+  context deadline exceeded". Passed on retry (job 77247) on the same code.
+  First sighting; likely a slow shared runner, not diagnosed.
+
+## cmd/holder (test:go) -- the package's tests are stopped by "signal: interrupt" in under a second
+
+- 2026-12-04 · 8c41b68 (frontend-only change: #276 slice 3, !259) ·
+  `test:go` on pipeline 6427 (job 77451) · "signal: interrupt", then
+  `FAIL cmd/holder 0.751s`; every other package passed. The first retry
+  (job 77485) failed elsewhere (a flood-test flake since fixed, #290); the second (job 77502) passed.
+
+## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- the stream is refused with 401
+
+- 2026-12-04 · da9ac6f (docs and frontend only: #276 slice 6, !261) ·
+  `test:go` on pipeline 6442 (job 77672) · "GET /api/stream: status 401,
+  want 200" after 30.9 s. Passed on retry (job 77705) on the same code.
+- 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
+  on pipeline 6482 (job 78029) · "confirm recovery codes saved: status
+  401" (background_idle_test.go:124). Passed on retry (job 78043).
+
+## TestB30_BlockedAuditInsertsLeaveTheLedgerAndTheNextCheckWritesTheRow/sqlite (internal/store) -- the ledger keeps the old step
+
+- 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
+  on pipeline 6482 (job 78029) · "ledger = map[1:500], want step 1 =
+  1000". Passed five times locally and on retry (job 78043).
+
+## TestRunCommandPollLoopClaimsScanAndIgnoresSelftest (cmd/nightjar) -- no order within 2 s
+
+- 2026-12-06 · 0f708e6 (store test change: #290, !265) · `test:go` on
+  pipeline 6541 (job 78666) · "no order delivered within 2s"
+  (command_test.go:85). Passed on retry (job 78731) on the same code.
+
+## TestTS2_AFailedSecondBatchAndAKillLeaveTheFirstBatchCounted/failure_in_the_second_batch/sqlite (internal/store) -- the first batch's delete passes its time limit
+
+- 2026-12-06 · 0f708e6 (#290, !265) · `test:go` retry on pipeline 6541
+  (job 78731), host load about 14 · "RunDiskBudget: disk budget step 1:
+  delete: context deadline exceeded" (alert_storage_episode_test.go:188).
+  Passed on the first run of the same code (job 78666).
+
+## TestConcurrencyCapHeldConnectionsStayUntilTimeoutAndFreedSlotRedirects (internal/tlssniff) -- the dial times out
+
+- 2026-12-06 · 0f708e6 (#290, !265) · `test:go` retry on pipeline 6541
+  (job 78731), host load about 14 · "dial tcp 127.0.0.1:…: i/o timeout"
+  (tlssniff_test.go:325). Passed on the first run of the same code (job
+  78666).
+
+## test:release-scripts -- the job passes its 5-minute limit -- #295
+
+- 2026-12-06 · bf046f1 (audit fixes, !269) · pipeline 6598, job 79277 ·
+  every script test listed passed; the job was stopped by the 5-minute
+  timeout while attest-tested-image.test.sh was running.
+- 2026-12-06 · b82a5f6 (!266) and f0b01a5 (!269) · pipelines 6600, 6604,
+  6609, 6610 · the same timeout. Cause found (#295):
+  attest-tested-image.test.sh downloaded cosign on every run because it
+  did not set BIRDCAGE_COSIGN; fixed in the commit that adds this line.
+
+## lint:static-scan -- the zizmor download fails
+
+- 2026-12-06 · bf046f1 (audit fixes, !269) · pipeline 6598, job 79282 ·
+  "ensure-zizmor: download failed" for the v1.33.1 release from GitHub. A
+  network failure, not a finding.
+
+## TestProtectedDeleteIsGuardedLikeEveryAdminRoute, TestAdminRoutesRefuseANonAdminWith403, TestAdminRefusalsAreProblemJSON (internal/auth) -- a 500 when a test person confirms the authenticator app
+
+- 2026-12-07 · 051f5fd (record-only change, !270) · `test:go` on pipeline
+  6662 (job 79978) · each "confirm authenticator app: status 500" during
+  its set-up, 14-20 s in; internal/auth took 854 s. The same code passed
+  on pipeline 6614 (!269).
+
+## lint:ci -- the job passes its 5-minute limit
+
+- 2026-12-07 · 051f5fd (record-only change, !270) · pipeline 6662, job
+  79962 · every check it reached passed; stopped by the 5-minute timeout
+  in the Dockerfile item-6 checks. Busy runner.

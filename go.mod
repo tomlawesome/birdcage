@@ -4,9 +4,9 @@ go 1.27.4
 
 require (
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
-	github.com/emersion/go-msgauth v0.7.0
+	github.com/emersion/go-msgauth v0.7.1
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/tomlawesome/gauntlet v0.4.7
+	github.com/tomlawesome/gauntlet v0.4.8
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
