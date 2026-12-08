@@ -368,3 +368,10 @@ the whole account.
   on a heading other than the six Keep a Changelog ones: exit 2 (want
   1)". All 193 checks pass locally on the same commit; passed on retry
   (job 81188).
+
+## TestB31_AKillAfterOneBatchThenACheckWritesOneIncompleteRow/budget_off/sqlite (internal/store) -- the ledger is empty after the kill
+
+- 2026-12-08 · 63f828a (CI and e2e image changes only, !277) · `test:go`
+  on pipeline 6815 (job 81464) · "disk_budget_addendum_test.go:1032:
+  ledger after the kill = map[], want step 1 = 500". The same empty-ledger
+  symptom as TestB30's second sighting above; the two may share a cause.

@@ -83,10 +83,10 @@ while IFS=$'\t' read -r name tag digest; do
   fi
 done <<< "$report"
 
-for want in test:release-scripts; do
-  if grep -q "^$want"$'\t' <<< "$report"; then check "$want is checked" 0 ""
-  else check "$want is checked" 1 "not found among docker CLI image jobs"; fi
-done
+# release:attest left this list for $GOLANG_IMAGE (#285); one job remains.
+want=test:release-scripts
+if grep -q "^$want"$'\t' <<< "$report"; then check "$want is checked" 0 ""
+else check "$want is checked" 1 "not found among docker CLI image jobs"; fi
 
 for f in scripts/quarantine.txt scripts/ci/quarantine-pattern.sh \
          scripts/ci/flake-check.sh scripts/release-candidate.sh; do
