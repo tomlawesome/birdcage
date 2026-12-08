@@ -5,6 +5,7 @@
 - Stages: docs pass, release pass (three stages with property passes), ruling and sweep, fix batch, fix review, security (four lenses) on the fixed head.
 - Fixed now, each with tests first by a different agent and a clean fix review: P-S2 and P-R1 (High), D-S1 (Medium), Tweb-F1, P-F1, P-F6 (Low). Docs: #298.
 - Before promotion: #300. After release: #235.
+- Coverage follow-up: the new `Tx.LockKey` left `internal/db` under its coverage minimum in CI. Tests only, f445d6b, reviewed by a non-author agent.
 - No catch-up from dev needed: dev had no commits missing from batch-b at the fix head.
 
-Audited-through: ec4471bc8e6106f3250cb450ebca6bbb7bba42a8
+Audited-through: f445d6be41477ddb508ccc0c2b69dfd6b9040639
