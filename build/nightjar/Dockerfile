@@ -32,7 +32,7 @@
 # into this image -- it is a runtime feed (ADR-0010 decision 2), fetched
 # by grype itself into GRYPE_DB_CACHE_DIR below, on the operator's own
 # device.
-FROM alpine:3.24 AS grype
+FROM alpine:3.25 AS grype
 ARG GRYPE_VERSION=0.122.1
 ARG GRYPE_SHA256=f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
 WORKDIR /grype

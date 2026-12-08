@@ -20,10 +20,10 @@ set -euo pipefail
 name="$1" script="$2"
 shift 2
 : "${E2E_NET:?E2E_NET is not set}"
-PW_IMAGE="${E2E_PW_IMAGE:-mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579}"
+PW_IMAGE="${E2E_PW_IMAGE:-mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5}"
 PW_MODULES="${E2E_PLAYWRIGHT:-$(cd "$(dirname "$0")/../.." && pwd)/frontend/node_modules}"
 if [ ! -d "$PW_MODULES/playwright" ]; then
-  echo "pw-run: playwright is not installed at $PW_MODULES (run npm ci in frontend/, or set E2E_PLAYWRIGHT to a node_modules holding the playwright and playwright-core that frontend/package-lock.json pins, 1.65.1)" >&2
+  echo "pw-run: playwright is not installed at $PW_MODULES (run npm ci in frontend/, or set E2E_PLAYWRIGHT to a node_modules holding the playwright and playwright-core that frontend/package-lock.json pins, 1.65.2)" >&2
   exit 2
 fi
 

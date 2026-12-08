@@ -151,15 +151,15 @@ eval "$poisoner_env"
 
 # the fixture listening, not just a container that stayed running -- the
 # same distinction smb-stack.test.sh's smbclient check draws.
-docker logs "$POISONER_FIXTURE" 2>&1 | grep -q "Listening for events..."
+docker logs "$POISONER_FIXTURE" 2>&1 | grep "Listening for events..." >/dev/null
 check "$?" "0" "the fixture reports itself listening"
 
 # And the canary's own detector is running, which is what makes the
 # journey's first step meaningful rather than a wait on nothing.
-docker logs "$POISONER_CANARY" 2>&1 | grep -q "poisoner detection active"
+docker logs "$POISONER_CANARY" 2>&1 | grep "poisoner detection active" >/dev/null
 check "$?" "0" "the canary reports its poisoner detector active"
 
-docker exec "$E2E_BIRDCAGE" /birdcage canary enrol --status 2>/dev/null | grep -q "canary=$POISONER_CANARY_ID"
+docker exec "$E2E_BIRDCAGE" /birdcage canary enrol --status 2>/dev/null | grep "canary=$POISONER_CANARY_ID" >/dev/null
 check "$?" "0" "the canary is provisioned and known to birdcage"
 
 "$POISONER_STACK" down >/dev/null 2>&1
