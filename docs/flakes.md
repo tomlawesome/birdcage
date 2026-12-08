@@ -256,8 +256,9 @@ the whole account.
   quarantine yet) · `test:go` on pipeline 6717 (job 80598) · "confirm
   recovery codes saved: status 401, want 200"
   (background_credentials_test.go:116) after 30.8 s. The same set-up
-  symptom as the two #291 tests above, in a third sibling, so it joins
-  them in quarantine under #291.
+  symptom as the two #291 tests above, in a third sibling, so it is counted
+  with them under #291 (one sighting of its own, not a third) and joins them in
+  quarantine.
 
 ## TestB26_StepFiveReadsEveryUnprotectedRowAndNoStatementJoinsTheMarks/sqlite (internal/store) -- reading the budget state passes its deadline
 

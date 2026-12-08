@@ -1060,7 +1060,7 @@
       </p>
       <p>
         <b>Settings</b> &mdash; set on the host with <code>birdcage settings set</code> and the environment
-        (docs/configuration.md). The dashboard writes only a self-test and a maintenance window.
+        (docs/configuration.md). The dashboard writes a self-test, a maintenance window, the keep periods for alerts, mail and history, and people and keys.
       </p>
     </div>
   {/if}
