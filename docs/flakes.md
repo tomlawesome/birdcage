@@ -326,12 +326,21 @@ the whole account.
   6662 (job 79978) · each "confirm authenticator app: status 500" during
   its set-up, 14-20 s in; internal/auth took 854 s. The same code passed
   on pipeline 6614 (!269).
+- 2026-12-08 · 561ad97 (batch-b catch-up, !274) · `test:go` on pipeline
+  6784 (job 81152) · the same 500 in TestAdminRoutesNeedASession,
+  TestAdminRoutesCSRFAndOriginChecks, TestAdminRoutesRefuseANonAdminWith403
+  and TestProtectedDeleteIsGuardedLikeEveryAdminRoute; internal/auth took
+  861 s. They pass locally on the same commit, and the retry (job 81187)
+  passed.
 
 ## lint:ci -- the job passes its 5-minute limit
 
 - 2026-12-07 · 051f5fd (record-only change, !270) · pipeline 6662, job
   79962 · every check it reached passed; stopped by the 5-minute timeout
   in the Dockerfile item-6 checks. Busy runner.
+- 2026-12-08 · 561ad97 (!274) · pipeline 6784, job 81136 · every check
+  it reached passed; stopped by the timeout after verify-identity-pin.
+  Passed on retry (job 81189).
 
 ## lint:trivy-fs -- trivy's vulnerability database download times out
 
@@ -346,3 +355,16 @@ the whole account.
   https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/APKINDEX.tar.gz:
   I/O error", then "unable to select packages". Passed on the next
   pipeline.
+
+## TestBackpressureEvictsAndRecoversAfterDrain/postgres (cmd/mockingbird) -- too few alerts arrive in time
+
+- 2026-12-08 · 561ad97 (!274) · `test:go` on pipeline 6784, job 81152 ·
+  "intake_test.go:224: timed out waiting for 6 alerts, got 2", in the
+  same run as the internal/auth 500s above. Passed on retry (job 81187).
+
+## lint:scripts -- release-readiness.test.sh D5 exits 2, not 1
+
+- 2026-12-08 · 561ad97 (!274) · pipeline 6784, job 81138 · "D5 P4 fails
+  on a heading other than the six Keep a Changelog ones: exit 2 (want
+  1)". All 193 checks pass locally on the same commit; passed on retry
+  (job 81188).
