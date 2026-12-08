@@ -432,14 +432,14 @@ The 2026-09-20 table covered `.gitlab-ci.yml`'s `image:` and `services:` lines f
 
 | # | Dependency | Pinned | Latest upstream (verified 2026-09-22) | Licence | Direct/Transitive | Maintainer | Popularity signal | Shipped / dev-CI-only | Approval status |
 |---|---|---|---|---|---|---|---|---|---|
-| 208 | `registry.gitlab.com/gitlab-org/release-cli:latest` | `latest` (floating, no digest pin) | No newer tagged release found; upstream project is in maintenance mode -- GitLab's own docs point new work at `glab` instead. | MIT | direct | GitLab | high (bundled with every GitLab installation) | CI-only -- `release:gitlab` job image, never shipped | Predates the rule -- not individually recorded |
+| 208 | `registry.gitlab.com/gitlab-org/release-cli` | `v0.24.0@sha256:3f52d526...` (pinned by tag and digest) | v0.24.0 is the newest release (checked 2026-12-07); upstream project is in maintenance mode -- GitLab's own docs point new work at `glab` instead. | MIT | direct | GitLab | high (bundled with every GitLab installation) | CI-only -- `release:gitlab` job image, never shipped | Predates the rule -- not individually recorded |
 | 209 | `openssl (apk package)` | unpinned -- `apk add --no-cache openssl` in several `e2e:*`/`test:go` jobs | Unverified -- Alpine package index version not checked this session. | Apache-2.0 | direct | OpenSSL project | very high (mainstream, widely deployed) | CI-only -- generates test/e2e TLS material, never shipped | Predates the rule -- not individually recorded |
 | 210 | `openssl (apt package)` | unpinned -- `apt-get -qq install -y postgresql-client openssl` in `test:go` | Unverified -- Debian package index version not checked this session. | Apache-2.0 | direct | OpenSSL project, packaged by Debian | very high (mainstream, widely deployed) | CI-only -- captures the Postgres service container's TLS cert, never shipped | Predates the rule -- not individually recorded |
 | 211 | `curl (apk package)` | unpinned -- `RELEASE_APK_PACKAGES` (`bash curl python3`), installed by the `.registry_login` release anchor | Unverified -- Alpine package index version not checked this session. | curl licence (MIT-style) | direct | curl project (Daniel Stenberg et al) | very high (mainstream, widely deployed) | CI/release-only -- release-job HTTP calls, never shipped | Predates the rule -- not individually recorded |
 | 212 | `git (apk package)` | unpinned -- `apk add --no-cache git` in `release:push` | Unverified -- Alpine package index version not checked this session. | GPL-2.0-only | direct | Git project (Software Freedom Conservancy) | very high (mainstream, widely deployed) | CI/release-only -- reads the merge commit's parents, never shipped | Predates the rule -- not individually recorded |
-| 213 | `git (apk package, second job)` | unpinned -- `apk add --no-cache git openssh-client curl jq` in `sync:mirror-to-github` | Unverified this session. | GPL-2.0-only | direct | Git project | very high (mainstream, widely deployed) | CI-only -- mirrors `dev`/`preview`/`main` to GitHub over SSH, never shipped | Predates the rule -- not individually recorded |
-| 214 | `openssh-client (apk package)` | unpinned -- same `sync:mirror-to-github` job as #213 | Unverified this session. | BSD-style (OpenSSH) | direct | OpenBSD/OpenSSH project | very high (mainstream, widely deployed) | CI-only -- same job as #213, never shipped | Predates the rule -- not individually recorded |
-| 215 | `jq (apk package)` | unpinned -- same `sync:mirror-to-github` job as #213 | Unverified this session. | MIT | direct | jq project (independent, stedolan/jqlang) | very high (mainstream, widely deployed) | CI-only -- same job as #213, never shipped | Predates the rule -- not individually recorded |
+| 213 | `git (second job)` | not installed -- ships in the pinned `$DOCKER_CLI_IMAGE` that `sync:mirror-to-github` runs on (no `apk add`) | Unverified this session. | GPL-2.0-only | direct | Git project | very high (mainstream, widely deployed) | CI-only -- mirrors `dev`/`preview`/`main` to GitHub over SSH, never shipped | Predates the rule -- not individually recorded |
+| 214 | `openssh-client` | not installed -- ships in the pinned `$DOCKER_CLI_IMAGE`, same `sync:mirror-to-github` job as #213 | Unverified this session. | BSD-style (OpenSSH) | direct | OpenBSD/OpenSSH project | very high (mainstream, widely deployed) | CI-only -- same job as #213, never shipped | Predates the rule -- not individually recorded |
+| 215 | `jq` | no longer used -- `sync:mirror-to-github` installs nothing and reads GitHub's host keys from the committed `ci/github-known-hosts` | Unverified this session. | MIT | direct | jq project (independent, stedolan/jqlang) | very high (mainstream, widely deployed) | CI-only -- same job as #213, never shipped | Predates the rule -- not individually recorded |
 | 216 | `cosign` | v3.1.6, checksum-pinned in `scripts/ensure-cosign.sh` (fetched by both the GitLab release jobs and GitHub's `countersign.yml`) | v3.1.6 (current, 2026-11-30) | Apache-2.0 | direct | sigstore project (Linux Foundation-hosted, OpenSSF) | high (the standard tool for keyless/key-based container signing) | Build/release-only -- signs and verifies image digests, never shipped in a product image | Predates the rule -- not individually recorded |
 | 217 | `actions/checkout` (in `countersign.yml`) | v7.0.1 (commit `3d3c42e...`, the same SHA pin as row 204; was the floating `@v5` tag until the 2026-09-30 audit fix) | v7.0.1 -- already current (same check as row 204). | MIT | direct | GitHub | very high (mainstream, widely deployed) | CI-only -- countersigning workflow checkout, never shipped | Predates the rule -- not individually recorded |
 ### I. `build/nightjar/Dockerfile` (#108: the scanner agent's own image, landed in commit 4 of that issue's slice)
@@ -581,7 +581,8 @@ no distribution obligation. No other row's licence looked like it creates one.
 **Found in this review, missing from the 2026-09-20 table (section H):**
 - `registry.gitlab.com/gitlab-org/release-cli:latest` -- unpinned `:latest`
   tag, and upstream is in maintenance mode (GitLab's own docs point new work
-  at `glab` instead).
+  at `glab` instead). Fixed 2026-12-08: `release:gitlab` pins `v0.24.0` by
+  tag and digest (row 208, #283).
 - `.github/workflows/countersign.yml` pinned `actions/checkout@v5` -- a
   floating major tag two majors behind the `v7.0.1` the other two workflows
   pin by commit SHA. Fixed 2026-09-30: it now pins the same `v7.0.1`
@@ -590,7 +591,9 @@ no distribution obligation. No other row's licence looked like it creates one.
   place for one.
 - Five more CI-only OS packages fetched via `apk`/`apt` inside job scripts
   (`openssl` x2, `curl`, `git` x2, `openssh-client`, `jq`), all unpinned,
-  none previously listed.
+  none previously listed. Fixed 2026-12-08 for the mirror job: it runs on
+  the pinned docker CLI image, which ships `git` and `openssh-client`, and
+  installs nothing (rows 213-215, #284).
 - `cosign` v3.1.3, checksum-pinned in `scripts/ensure-cosign.sh` and used by
   both the GitLab release path and GitHub's countersigning workflow --
   confirmed still current.

@@ -36,8 +36,8 @@ type KeepPeriod struct {
 type KeepInForce struct {
 	Alerts, Mail, History KeepPeriod
 
-	// bad lists the saved rows that did not parse (K4); their period is the
-	// default. RunRetention logs them, once per run.
+	// bad lists the saved rows that did not parse; their period counts as
+	// kept for good (fail closed). RunRetention logs them, once per run.
 	bad []SettingKey
 }
 
@@ -47,12 +47,51 @@ type KeepKind struct {
 	Kind     string
 	Key      SettingKey
 	Variable string
+
+	// lock is the kind's advisory lock key (see lockKeep).
+	lock int64
 }
 
+// Advisory lock keys, one per kind. Distinct from internal/db's
+// migrationLockKey (875301442), which they follow.
+const (
+	keepLockAlerts  int64 = 875301442 + 1
+	keepLockMail    int64 = 875301442 + 2
+	keepLockHistory int64 = 875301442 + 3
+)
+
 var keepKinds = []KeepKind{
-	{RetentionKindAlerts, SettingAlertsKeepDays, settingAlertsKeepDays},
-	{RetentionKindMail, SettingMailKeepDays, settingMailKeepDays},
-	{RetentionKindHistory, SettingHistoryKeepDays, settingHistoryKeepDays},
+	{RetentionKindAlerts, SettingAlertsKeepDays, settingAlertsKeepDays, keepLockAlerts},
+	{RetentionKindMail, SettingMailKeepDays, settingMailKeepDays, keepLockMail},
+	{RetentionKindHistory, SettingHistoryKeepDays, settingHistoryKeepDays, keepLockHistory},
+}
+
+// keepKindByKey finds a period by its settings row.
+func keepKindByKey(key SettingKey) (KeepKind, bool) {
+	for _, k := range keepKinds {
+		if k.Key == key {
+			return k, true
+		}
+	}
+	return KeepKind{}, false
+}
+
+// lockKeep takes kind's lock for the rest of tx. Every writer of a keep row
+// and every retention batch takes it, so a batch's check of the period in
+// force and its deletes are atomic against a save (lock, re-check, act).
+// An advisory lock rather than SELECT ... FOR UPDATE: with the default in
+// force there is no row to lock.
+func lockKeep(ctx context.Context, tx *db.Tx, k KeepKind) error {
+	// Look the key up by row, so a KeepKind built by hand (lock unset) still
+	// takes the same lock as every other writer.
+	known, ok := keepKindByKey(k.Key)
+	if !ok {
+		return fmt.Errorf("store: %q is not a keep period", k.Key)
+	}
+	if err := tx.LockKey(ctx, known.lock); err != nil {
+		return fmt.Errorf("lock keep period %s: %w", k.Kind, err)
+	}
+	return nil
 }
 
 // KeepKinds returns the three periods in display order (alerts, mail,
@@ -106,38 +145,57 @@ func (p RetentionPolicy) fromPolicy(kind string) (days int, host bool) {
 
 // ResolveKeep works out each period in force (K1): the host's value when
 // p says the host set it, else a saved settings row, else p's value (the
-// built-in default). A saved row that does not parse gives the default
-// (K4). An error is a failed read or a negative value in p; nothing then
+// built-in default). A saved row that does not parse counts as kept for
+// good, source saved: when the value that authorises deletion cannot be
+// read, nothing is deleted by age (fail closed). An error is a failed read or a negative value in p; nothing then
 // counts as in force.
 func ResolveKeep(ctx context.Context, conn db.Conn, p RetentionPolicy) (KeepInForce, error) {
 	var out KeepInForce
 	for _, k := range keepKinds {
-		raw, host := p.fromPolicy(k.Kind)
-		days, err := effectiveKeepDays(raw)
+		period, bad, err := resolveKeepKind(ctx, conn, p, k)
 		if err != nil {
-			return KeepInForce{}, fmt.Errorf("%s: %w", k.Kind, err)
+			return KeepInForce{}, err
 		}
-		period := KeepPeriod{Days: days, Source: KeepSourceDefault}
-		if host {
-			period.Source = KeepSourceHost
-		} else {
-			var v string
-			err := conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, string(k.Key)).Scan(&v)
-			switch {
-			case errors.Is(err, sql.ErrNoRows):
-			case err != nil:
-				return KeepInForce{}, fmt.Errorf("read setting %s: %w", k.Key, err)
-			default:
-				if n, ok := parseSavedKeepDays(v); ok {
-					period = KeepPeriod{Days: n, Source: KeepSourceSaved}
-				} else {
-					out.bad = append(out.bad, k.Key)
-				}
-			}
+		if bad {
+			out.bad = append(out.bad, k.Key)
 		}
 		*out.slot(k.Kind) = period
 	}
 	return out, nil
+}
+
+// resolveKeepKind is ResolveKeep for one kind; bad is true for a saved row
+// that does not parse. It takes no lock.
+func resolveKeepKind(ctx context.Context, conn db.Conn, p RetentionPolicy, k KeepKind) (period KeepPeriod, bad bool, err error) {
+	raw, host := p.fromPolicy(k.Kind)
+	days, err := effectiveKeepDays(raw)
+	if err != nil {
+		return KeepPeriod{}, false, fmt.Errorf("%s: %w", k.Kind, err)
+	}
+	period = KeepPeriod{Days: days, Source: KeepSourceDefault}
+	if host {
+		period.Source = KeepSourceHost
+		return period, false, nil
+	}
+	var v string
+	err = conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, string(k.Key)).Scan(&v)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return period, false, nil
+	case err != nil:
+		return KeepPeriod{}, false, fmt.Errorf("read setting %s: %w", k.Key, err)
+	}
+	period, bad = savedKeepPeriod(v)
+	return period, bad, nil
+}
+
+// savedKeepPeriod is the period a settings row gives. A row that does not
+// parse counts as kept for good (fail closed): bad is true.
+func savedKeepPeriod(v string) (p KeepPeriod, bad bool) {
+	if n, ok := parseSavedKeepDays(v); ok {
+		return KeepPeriod{Days: n, Source: KeepSourceSaved}, false
+	}
+	return KeepPeriod{Days: 0, Source: KeepSourceSaved}, true
 }
 
 // parseSavedKeepDays reads a saved keep period: "0", or digits with no
@@ -171,8 +229,10 @@ var ErrKeepSetOnHost = errors.New("store: the keep period is set on the host")
 // value = <as read>, or INSERT ... ON CONFLICT DO NOTHING when there was no
 // row -- so a save that lands between them affects no row and is refused
 // with ErrKeepChanged on either engine. Run it in the transaction that also
-// writes the audit row. It returns the period that was in force (= from).
-func SaveKeepDays(ctx context.Context, conn db.Conn, p RetentionPolicy, kind KeepKind, from, days int, now time.Time) (KeepPeriod, error) {
+// writes the audit row. It first takes the kind's lock, so a save waits for
+// a retention batch in flight and the next batch sees it. It returns the
+// period that was in force (= from).
+func SaveKeepDays(ctx context.Context, tx *db.Tx, p RetentionPolicy, kind KeepKind, from, days int, now time.Time) (KeepPeriod, error) {
 	if err := validateSettingKeepDays(strconv.Itoa(days)); err != nil {
 		return KeepPeriod{}, fmt.Errorf("%w: %s: %s", ErrSettingInvalidValue, kind.Key, err)
 	}
@@ -184,9 +244,12 @@ func SaveKeepDays(ctx context.Context, conn db.Conn, p RetentionPolicy, kind Kee
 	if err != nil {
 		return KeepPeriod{}, fmt.Errorf("%s: %w", kind.Kind, err)
 	}
+	if err := lockKeep(ctx, tx, kind); err != nil {
+		return KeepPeriod{}, err
+	}
 	var stored string
 	exists := true
-	err = conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, string(kind.Key)).Scan(&stored)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = ?`, string(kind.Key)).Scan(&stored)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		exists = false
@@ -194,8 +257,10 @@ func SaveKeepDays(ctx context.Context, conn db.Conn, p RetentionPolicy, kind Kee
 		return KeepPeriod{}, fmt.Errorf("read setting %s: %w", kind.Key, err)
 	}
 	old := KeepPeriod{Days: def, Source: KeepSourceDefault}
-	if n, ok := parseSavedKeepDays(stored); exists && ok {
-		old = KeepPeriod{Days: n, Source: KeepSourceSaved}
+	if exists {
+		// Same reading as ResolveKeep, so a damaged row (in force: kept for
+		// good) can be repaired by a save made from 0.
+		old, _ = savedKeepPeriod(stored)
 	}
 	if old.Days != from {
 		return old, ErrKeepChanged
@@ -203,10 +268,10 @@ func SaveKeepDays(ctx context.Context, conn db.Conn, p RetentionPolicy, kind Kee
 	at := now.UTC().Format(receivedAtLayout)
 	var res sql.Result
 	if exists {
-		res, err = conn.ExecContext(ctx, `UPDATE settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?`,
+		res, err = tx.ExecContext(ctx, `UPDATE settings SET value = ?, updated_at = ? WHERE key = ? AND value = ?`,
 			strconv.Itoa(days), at, string(kind.Key), stored)
 	} else {
-		res, err = conn.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
+		res, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO NOTHING`,
 			string(kind.Key), strconv.Itoa(days), at)
 	}
 	if err != nil {

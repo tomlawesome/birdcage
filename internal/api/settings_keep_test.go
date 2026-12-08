@@ -670,3 +670,45 @@ func TestTK11_AdminOnlyRead(t *testing.T) {
 		}
 	}
 }
+
+// P-S2 / S2-e (batch b4 design-keep.md): a saved alerts row that does not
+// parse reads as kept for good, saved; repairing it is a lowering.
+func TestS2e_UnparsableSavedRowReadsAsForGoodAndCanBeRepaired(t *testing.T) {
+	forEachKeepEngine(t, func(t *testing.T, database *db.DB) {
+		f := newKeepFixture(t, database, defaultKeepPolicy())
+		if _, err := database.Exec(`INSERT INTO settings (key, value, updated_at) VALUES ('alerts_keep_days', 'abc', ?)`, "2026-12-05T12:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+
+		rec := f.get(t)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET = %d: %s", rec.Code, rec.Body.String())
+		}
+		if got := decodeKeep(t, rec).Alerts; got.Days != 0 || got.Source != "saved" {
+			t.Errorf("alerts = %+v, want days 0, source saved", got)
+		}
+
+		// Repairing to a finite period is a lowering: the step-up is asked.
+		f.step.refuse = true
+		rec = f.put(t, "alerts", `{"days":90,"from":0}`)
+		if rec.Code != http.StatusUnauthorized || len(f.step.calls) != 1 {
+			t.Errorf("PUT 0 -> 90 without a proof: status = %d, step-up calls = %d, want 401 and 1: %s", rec.Code, len(f.step.calls), rec.Body.String())
+		}
+		if v, _ := f.saved(t, "alerts"); v != "abc" {
+			t.Errorf("a refused repair changed the row to %q", v)
+		}
+
+		// Saving 0 from 0 is the no-op: 200, nothing written.
+		f.step.calls = nil
+		rec = f.put(t, "alerts", `{"days":0,"from":0}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT 0 -> 0 = %d: %s", rec.Code, rec.Body.String())
+		}
+		if v, _ := f.saved(t, "alerts"); v != "abc" {
+			t.Errorf("a no-op save changed the row to %q", v)
+		}
+		if n := f.auditCount(t); n != 0 {
+			t.Errorf("audit rows after a no-op save = %d, want 0", n)
+		}
+	})
+}

@@ -292,6 +292,11 @@ func GetSetting(ctx context.Context, database db.Conn, key SettingKey) (string, 
 // updatedAt must be set by the caller (time.Now().UTC()), matching every
 // other *At field this package's mint functions take rather than reading
 // time.Now() itself.
+//
+// A keep-period key (alerts/mail/history_keep_days) is written under the
+// kind's lock in one transaction, so it waits for a retention batch in
+// flight (see lockKeep): database's own when it is a *db.Tx, a new one when
+// it is the *db.DB. Any other Conn is refused for those keys.
 func SetSetting(ctx context.Context, database db.Conn, key SettingKey, value string, updatedAt time.Time) error {
 	def, ok := settingDefs[key]
 	if !ok {
@@ -303,6 +308,40 @@ func SetSetting(ctx context.Context, database db.Conn, key SettingKey, value str
 	if updatedAt.IsZero() {
 		return fmt.Errorf("store: SetSetting: updatedAt must be set by the caller")
 	}
+	kind, isKeep := keepKindByKey(key)
+	if !isKeep {
+		return upsertSetting(ctx, database, key, value, updatedAt)
+	}
+	switch c := database.(type) {
+	case *db.Tx:
+		if err := lockKeep(ctx, c, kind); err != nil {
+			return err
+		}
+		return upsertSetting(ctx, c, key, value, updatedAt)
+	case *db.DB:
+		// The lock is released when its transaction ends, so the lock and
+		// the write must share one transaction.
+		tx, err := c.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("begin setting %q: %w", key, err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := lockKeep(ctx, tx, kind); err != nil {
+			return err
+		}
+		if err := upsertSetting(ctx, tx, key, value, updatedAt); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit setting %q: %w", key, err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("store: SetSetting %q: a keep period must be written through a *db.DB or *db.Tx so it can take its lock", key)
+	}
+}
+
+func upsertSetting(ctx context.Context, database db.Conn, key SettingKey, value string, updatedAt time.Time) error {
 	_, err := database.ExecContext(ctx, `
 		INSERT INTO settings (key, value, updated_at)
 		VALUES (?, ?, ?)

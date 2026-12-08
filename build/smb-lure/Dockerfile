@@ -50,7 +50,7 @@ FROM alpine:3.25
 
 # Base-image packages pinned past the base image's where scan:trivy-images
 # blocks on a fixable HIGH: libcrypto3 and libssl3 3.5.10-r0 (CVE-2026-107494,
-# CVE-2026-124709); busybox, busybox-binsh and ssl_client 1.37.0-r32 on Alpine 3.24 (3.25 ships 1.38.0-r9, pinned the same way)
+# CVE-2026-124709); busybox, busybox-binsh and ssl_client 1.38.0-r9
 # (CVE-2026-140044).
 RUN apk add --no-cache samba-server=4.23.10-r0 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
     busybox=1.38.0-r9 busybox-binsh=1.38.0-r9 ssl_client=1.38.0-r9

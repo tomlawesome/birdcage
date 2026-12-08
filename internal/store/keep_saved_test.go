@@ -1,7 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -154,43 +157,212 @@ func TestTK2_HostValueBeatsASavedRowInTheRun(t *testing.T) {
 	})
 }
 
-// TK3 (K4): a row that does not parse: the default applies, one ERROR line
-// per run naming the key, nothing stops, and it never counts as 0.
-func TestTK3_UnparsableSavedRowFallsBackToTheDefaultAndLogsOncePerRun(t *testing.T) {
-	forEachEngine(t, func(t *testing.T, database *db.DB) {
-		buf := captureDefaultLog(t)
-		putKeepRow(t, database, "alerts_keep_days", "abc")
-		seedAlertAt(t, database, "d181", keepAgo(t, 181, 0))
-		seedAlertAt(t, database, "d179", keepAgo(t, 179, 0))
-		pol := RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365}
+// P-S2 (batch b4 design-keep.md; replaces TK3 / spec K4): a saved row that
+// does not parse fails closed. It resolves to kept for good ({0, saved}),
+// stays in the bad list (one ERROR line per run naming the key) and nothing
+// of that kind is pruned by age until the row is saved again.
 
-		got, err := ResolveKeep(context.Background(), database, pol)
-		if err != nil {
-			t.Fatalf("ResolveKeep with a bad row: %v, want the default and no error", err)
+func errLinesNaming(buf *bytes.Buffer, key string) int {
+	var n int
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(line, "level=ERROR") && strings.Contains(line, key) {
+			n++
 		}
-		if want := (KeepPeriod{Days: 180, Source: KeepSourceDefault}); got.Alerts != want {
-			t.Errorf("alerts in force = %+v, want %+v", got.Alerts, want)
-		}
-		buf.Reset()
+	}
+	return n
+}
 
-		for run := 1; run <= 2; run++ {
-			buf.Reset()
-			runKeep(t, database, pol)
-			var errLines int
-			for _, line := range strings.Split(buf.String(), "\n") {
-				if strings.Contains(line, "level=ERROR") && strings.Contains(line, "alerts_keep_days") {
-					errLines++
+func historySum(r RetentionResult) int64 {
+	var n int64
+	for _, v := range r.History {
+		n += v
+	}
+	return n
+}
+
+// S2-a: for every bad value and every kind, the period reads as for good,
+// two runs each log one ERROR line, and nothing is removed.
+func TestS2a_UnparsableSavedRowKeepsForGoodAndLogsOncePerRun(t *testing.T) {
+	bad := []string{"abc", "", "007", "-1", "366001", " 30"}
+	pol := RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365}
+	for _, v := range bad {
+		t.Run("alerts/"+strconv.Quote(v), func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, database *db.DB) {
+				buf := captureDefaultLog(t)
+				putKeepRow(t, database, "alerts_keep_days", v)
+				seedAlertAt(t, database, "d181", keepAgo(t, 181, 0))
+				seedAlertAt(t, database, "d179", keepAgo(t, 179, 0))
+
+				got, err := ResolveKeep(context.Background(), database, pol)
+				if err != nil {
+					t.Fatalf("ResolveKeep with a bad row: %v, want no error", err)
+				}
+				if want := (KeepPeriod{Days: 0, Source: KeepSourceSaved}); got.Alerts != want {
+					t.Errorf("alerts in force = %+v, want %+v (kept for good, saved)", got.Alerts, want)
+				}
+				for run := 1; run <= 2; run++ {
+					buf.Reset()
+					res := runKeep(t, database, pol)
+					if n := errLinesNaming(buf, "alerts_keep_days"); n != 1 {
+						t.Errorf("run %d: ERROR lines naming alerts_keep_days = %d, want 1\n%s", run, n, buf.String())
+					}
+					if res.Alerts != 0 {
+						t.Errorf("run %d: RetentionResult.Alerts = %d, want 0", run, res.Alerts)
+					}
+				}
+				if !alertPresent(t, database, "d181") {
+					t.Error("the 181-day-old alert was removed under an unparsable saved row")
+				}
+				if !alertPresent(t, database, "d179") {
+					t.Error("the 179-day-old alert was removed")
+				}
+				if rows := keepAuditRows(t, database, "alerts.retention_pruned"); len(rows) != 0 {
+					t.Errorf("alerts.retention_pruned rows = %v, want none", rows)
+				}
+			})
+		})
+	}
+
+	t.Run("mail", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, database *db.DB) {
+			buf := captureDefaultLog(t)
+			putKeepRow(t, database, "mail_keep_days", "abc")
+			seedMail(t, database, "sent-31", keepAgo(t, 31, 0), ptr(ts(keepAgo(t, 31, 0))))
+			got, err := ResolveKeep(context.Background(), database, pol)
+			if err != nil {
+				t.Fatalf("ResolveKeep: %v", err)
+			}
+			if want := (KeepPeriod{Days: 0, Source: KeepSourceSaved}); got.Mail != want {
+				t.Errorf("mail in force = %+v, want %+v", got.Mail, want)
+			}
+			for run := 1; run <= 2; run++ {
+				buf.Reset()
+				res := runKeep(t, database, pol)
+				if n := errLinesNaming(buf, "mail_keep_days"); n != 1 {
+					t.Errorf("run %d: ERROR lines naming mail_keep_days = %d, want 1\n%s", run, n, buf.String())
+				}
+				if res.Mail != 0 {
+					t.Errorf("run %d: RetentionResult.Mail = %d, want 0", run, res.Mail)
 				}
 			}
-			if errLines != 1 {
-				t.Errorf("run %d: ERROR lines naming alerts_keep_days = %d, want 1\n%s", run, errLines, buf.String())
+			if rowCount(t, database, "mail_outbox", "subject", "sent-31") != 1 {
+				t.Error("sent mail 31 days old was removed under an unparsable saved row")
 			}
+			if rows := keepAuditRows(t, database, "mail.retention_pruned"); len(rows) != 0 {
+				t.Errorf("mail.retention_pruned rows = %v, want none", rows)
+			}
+		})
+	})
+
+	t.Run("history", func(t *testing.T) {
+		forEachEngine(t, func(t *testing.T, database *db.DB) {
+			buf := captureDefaultLog(t)
+			putKeepRow(t, database, "history_keep_days", "abc")
+			seedPeriod(t, database, "p-366", keepAgo(t, 400, 0), ptr(ts(keepAgo(t, 366, 0))))
+			got, err := ResolveKeep(context.Background(), database, pol)
+			if err != nil {
+				t.Fatalf("ResolveKeep: %v", err)
+			}
+			if want := (KeepPeriod{Days: 0, Source: KeepSourceSaved}); got.History != want {
+				t.Errorf("history in force = %+v, want %+v", got.History, want)
+			}
+			for run := 1; run <= 2; run++ {
+				buf.Reset()
+				res := runKeep(t, database, pol)
+				if n := errLinesNaming(buf, "history_keep_days"); n != 1 {
+					t.Errorf("run %d: ERROR lines naming history_keep_days = %d, want 1\n%s", run, n, buf.String())
+				}
+				if historySum(res) != 0 {
+					t.Errorf("run %d: RetentionResult.History = %v, want nothing removed", run, res.History)
+				}
+			}
+			if rowCount(t, database, "agent_state_periods", "agent_id", "p-366") != 1 {
+				t.Error("a state period ended 366 days ago was removed under an unparsable saved row")
+			}
+			if rows := keepAuditRows(t, database, "history.retention_pruned"); len(rows) != 0 {
+				t.Errorf("history.retention_pruned rows = %v, want none", rows)
+			}
+		})
+	})
+}
+
+// S2-b: fail closed is per kind; the other kinds still prune.
+func TestS2b_BadAlertsRowDoesNotStopMailOrHistory(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		putKeepRow(t, database, "alerts_keep_days", "abc")
+		seedAlertAt(t, database, "d181", keepAgo(t, 181, 0))
+		seedMail(t, database, "sent-31", keepAgo(t, 31, 0), ptr(ts(keepAgo(t, 31, 0))))
+		seedPeriod(t, database, "p-366", keepAgo(t, 400, 0), ptr(ts(keepAgo(t, 366, 0))))
+		runKeep(t, database, RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365})
+		if rowCount(t, database, "mail_outbox", "subject", "sent-31") != 0 {
+			t.Error("sent mail 31 days old survived: a bad alerts row must not stop the mail prune")
 		}
+		if rowCount(t, database, "agent_state_periods", "agent_id", "p-366") != 0 {
+			t.Error("a state period ended 366 days ago survived: a bad alerts row must not stop the history prune")
+		}
+		if !alertPresent(t, database, "d181") {
+			t.Error("the 181-day-old alert was removed under a bad alerts row")
+		}
+	})
+}
+
+func alertsKeepKind(t *testing.T) KeepKind {
+	t.Helper()
+	for _, k := range KeepKinds() {
+		if k.Kind == RetentionKindAlerts {
+			return k
+		}
+	}
+	t.Fatal("no alerts keep kind")
+	return KeepKind{}
+}
+
+// S2-d: a bad row can be repaired from the screen's path: the period in
+// force reads 0, so a save from 0 succeeds and a save from the default
+// 180 is the stale one.
+func TestS2d_BadRowCanBeRepairedByASaveFromZero(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		ctx := context.Background()
+		pol := RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365}
+		kind := alertsKeepKind(t)
+		putKeepRow(t, database, "alerts_keep_days", "abc")
+		seedAlertAt(t, database, "d181", keepAgo(t, 181, 0))
+
+		tx, err := database.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = SaveKeepDays(ctx, tx, pol, kind, 180, 90, keepClock(t))
+		_ = tx.Rollback()
+		if !errors.Is(err, ErrKeepChanged) {
+			t.Fatalf("SaveKeepDays from 180 on a bad row = %v, want ErrKeepChanged (0 is in force)", err)
+		}
+
+		tx, err = database.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old, err := SaveKeepDays(ctx, tx, pol, kind, 0, 90, keepClock(t))
+		if err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("SaveKeepDays from 0 on a bad row: %v, want success", err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if want := (KeepPeriod{Days: 0, Source: KeepSourceSaved}); old != want {
+			t.Errorf("SaveKeepDays returned %+v, want %+v", old, want)
+		}
+		got, err := ResolveKeep(ctx, database, pol)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := (KeepPeriod{Days: 90, Source: KeepSourceSaved}); got.Alerts != want {
+			t.Errorf("alerts in force after the repair = %+v, want %+v", got.Alerts, want)
+		}
+		runKeep(t, database, pol)
 		if alertPresent(t, database, "d181") {
-			t.Error("the 181-day-old alert survived: the default 180 did not apply")
-		}
-		if !alertPresent(t, database, "d179") {
-			t.Error("the 179-day-old alert was removed: a bad row must not count as 0 or as a short period")
+			t.Error("the 181-day-old alert survived the run after a repair to 90 days")
 		}
 	})
 }
