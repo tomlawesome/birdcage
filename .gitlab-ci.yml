@@ -685,7 +685,7 @@ lint:scripts:
           echo "$left"
           failed="$failed $suite(leaks-temp-files)"
         elif [ -z "$left" ] && [ "$listed" = 1 ]; then
-          echo "$suite leaves nothing behind: remove it from known_leaks (#302)"
+          echo "$suite leaves nothing behind: remove it from KNOWN_LEAKS (#302)"
           failed="$failed $suite(stale-known-leak)"
         fi
         rm -rf "$suite_tmp"
