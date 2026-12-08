@@ -14,8 +14,9 @@
 # 4. (#284) sync:mirror-to-github runs on a digest-pinned image and installs
 #    nothing at job time (a binary fetched at a fixed version and checked
 #    against a committed sha256 is fine).
-# 5. (#285) release:attest installs nothing (including through
-#    .registry_login's before_script) and runs on a digest-pinned image.
+# 5. (#285) release:attest runs on $GOLANG_IMAGE (digest-pinned), installs
+#    nothing, signs with a hash-pinned cosign and takes the password on stdin;
+#    test:signing-scripts runs the signing suites on the same image.
 # 6. (#286) scan:trivy-images can fail the pipeline.
 #
 # Runs in lint:scripts (every scripts/*.test.sh); needs python3 with PyYAML.
@@ -82,7 +83,7 @@ while IFS=$'\t' read -r name tag digest; do
   fi
 done <<< "$report"
 
-for want in test:release-scripts release:attest; do
+for want in test:release-scripts; do
   if grep -q "^$want"$'\t' <<< "$report"; then check "$want is checked" 0 ""
   else check "$want is checked" 1 "not found among docker CLI image jobs"; fi
 done
@@ -1612,8 +1613,119 @@ check "#284: sync:mirror-to-github image is pinned by digest" \
 check "#284: sync:mirror-to-github has no job-time package install" "$(tf noinstall mirror)" "$(instdetail mirror)"
 
 check "#285: release:attest runs no package install (including via .registry_login)" "$(tf noinstall attest)" "$(instdetail attest)"
-check "#285: release:attest image is pinned by digest" \
-  "$(grep -qE "$digestonly" <<< "$(pinv attest-image)"; echo $?)" "image is '$(pinv attest-image)'"
+
+# #285 decision of 2026-12-08 (option 15a): release:attest runs on the digest-
+# pinned $GOLANG_IMAGE, installs nothing, gets cosign from ensure-cosign.sh and
+# passes the registry password to cosign on stdin; test:signing-scripts runs
+# the signing suites on the same image so a missing tool fails a merge request.
+signing_facts() { python3 -I - "$1" <<'PY'
+import json, re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+gv = {k: str(v) for k, v in (doc.get("variables") or {}).items()}
+print("gimage-var=%s" % gv.get("GOLANG_IMAGE", ""))
+banned = ["apk ", "apt", "pip ", "npm ", "go install", "docker ", "RELEASE_APK_PACKAGES"]
+suites = ["attest-tested-image.test.sh", "policy-version.test.sh", "ensure-cosign.test.sh"]
+def lines(job, sects):
+    out = []
+    for s in sects:
+        for e in job.get(s) or []:
+            if isinstance(e, str):
+                out += [l.strip() for l in e.splitlines() if l.strip() and not l.strip().startswith("#")]
+    return out
+def img(job):
+    i = job.get("image")
+    return i.get("name") if isinstance(i, dict) else i
+def get(n):
+    j = doc.get(n)
+    return j if isinstance(j, dict) else None
+a = get("release:attest") or {}
+print("attest-image=%s" % img(a))
+print("attest-tags=%s" % json.dumps(a.get("tags")))
+anchor = lines(doc.get(".registry_login") or {}, ["before_script"])
+bs = lines(a, ["before_script"])
+print("attest-anchor=%s" % ("yes" if anchor and any(l in bs for l in anchor) else "no"))
+print("attest-banned=%s" % "; ".join("%s in: %s" % (b, l) for l in lines(a, ["before_script", "script"]) for b in banned if b in l))
+print("attest-ensure=%s" % ("yes" if any("scripts/ensure-cosign.sh" in l for l in bs) else "no"))
+print("attest-login=%s" % ("yes" if any("cosign" in l and "login" in l and "--password-stdin" in l and "CI_REGISTRY_PASSWORD" in l.split("|")[0] for l in bs) else "no"))
+print("attest-pwarg=%s" % ("; ".join(l for l in bs for seg in l.split("|")[-1:] if "CI_REGISTRY_PASSWORD" in seg and "printf" not in seg and "echo" not in seg and "test -n" not in seg) or "no"))
+s = get("test:signing-scripts")
+print("sign-exists=%s" % ("yes" if s else "no"))
+s = s or {}
+print("sign-image=%s" % img(s))
+print("sign-banned=%s" % "; ".join("%s in: %s" % (b, l) for l in lines(s, ["before_script", "script"]) for b in banned if b in l))
+st = "\n".join(lines(s, ["script"]))
+print("sign-suites=%s" % ("yes" if all(x in st for x in suites) else "no"))
+r = "\n".join(lines(get("test:release-scripts") or {}, ["script"]))
+print("rel-suites=%s" % ("yes" if all(x in r for x in suites) else "no"))
+PY
+}
+sv() { grep "^$2=" <<< "$1" | head -1 | cut -d= -f2-; }
+signing_checks() { # prefix, facts, fail-expected-mode (real|planted)
+  local p="$1" f="$2" v
+  v="$(sv "$f" attest-image)"
+  check "$p: release:attest image is exactly \$GOLANG_IMAGE" "$(tf [ "$v" = '$GOLANG_IMAGE' ])" "image is '$v'"
+  v="$(sv "$f" gimage-var)"
+  check "$p: GOLANG_IMAGE is name:tag@sha256:<64 hex>" "$(grep -qE "$tagdigest" <<< "$v"; echo $?)" "value is '$v'"
+  v="$(sv "$f" attest-tags)"
+  check "$p: release:attest tags are exactly [birdcage-signing]" "$(tf [ "$v" = '["birdcage-signing"]' ])" "tags are $v"
+  v="$(sv "$f" attest-anchor)"
+  check "$p: release:attest does not use the .registry_login before_script" "$(tf [ "$v" = no ])" "before_script holds the anchor's lines"
+  v="$(sv "$f" attest-banned)"
+  check "$p: release:attest before_script and script install or use nothing banned" "$(tf [ -z "$v" ])" "$v"
+  v="$(sv "$f" attest-ensure)"
+  check "$p: release:attest before_script gets cosign from scripts/ensure-cosign.sh" "$(tf [ "$v" = yes ])" "no such line"
+  v="$(sv "$f" attest-login)"
+  check "$p: release:attest logs in with cosign using --password-stdin" "$(tf [ "$v" = yes ])" "no cosign login line piping the password"
+  v="$(sv "$f" attest-pwarg)"
+  check "$p: release:attest never passes the password as an argument" "$(tf [ "$v" = no ])" "$v"
+  v="$(sv "$f" sign-exists)"
+  check "$p: test:signing-scripts exists" "$(tf [ "$v" = yes ])" "no such job"
+  v="$(sv "$f" sign-image)"
+  check "$p: test:signing-scripts image is exactly \$GOLANG_IMAGE" "$(tf [ "$v" = '$GOLANG_IMAGE' ])" "image is '$v'"
+  v="$(sv "$f" sign-banned)"
+  check "$p: test:signing-scripts has no install lines" \
+    "$(tf [ "$(sv "$f" sign-exists)" = yes ] && [ -z "$v" ])" "${v:-job missing}"
+  v="$(sv "$f" sign-suites)"
+  check "$p: test:signing-scripts runs the attest, policy-version and ensure-cosign suites" "$(tf [ "$v" = yes ])" "a suite is not run"
+  v="$(sv "$f" rel-suites)"
+  check "$p: test:release-scripts still runs the same three suites" "$(tf [ "$v" = yes ])" "a suite is missing"
+}
+signing_checks "#285" "$(signing_facts "$ci")"
+
+# Planted defects: a copy of the file whose later definitions (PyYAML keeps the
+# last duplicate key) put release:attest back on the docker CLI image with an
+# install, a stray tag and the password on the command line, and give
+# test:signing-scripts an install and a missing suite. Each must be caught.
+plant="$(mktemp)"; trap 'rm -f "$plant"' EXIT
+{ cat "$ci"; cat <<'YML'
+
+release:attest:
+  image: $DOCKER_CLI_IMAGE
+  tags: [birdcage-signing, extra]
+  before_script:
+    - apk add --no-cache $RELEASE_APK_PACKAGES
+    - docker login -u u -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+  script: [true]
+test:signing-scripts:
+  image: $DOCKER_CLI_IMAGE
+  script:
+    - apk add bash
+    - bash scripts/policy-version.test.sh
+YML
+} > "$plant"
+pf="$(signing_facts "$plant")"
+for want in "attest-image=\$DOCKER_CLI_IMAGE" 'attest-tags=["birdcage-signing", "extra"]'; do
+  check "planted defect: signing_facts reads '$want'" "$(tf grep -qxF "$want" <<< "$pf")" "facts: $(head -3 <<< "$pf" | tr '\n' ';')"
+done
+for key in attest-banned attest-pwarg sign-banned; do
+  check "planted defect: $key is flagged" "$(tf [ -n "$(sv "$pf" $key)" ] && [ "$(sv "$pf" $key)" != no ])" "not flagged"
+done
+for key in attest-ensure attest-login sign-suites; do
+  check "planted defect: $key is caught as missing" "$(tf [ "$(sv "$pf" $key)" = no ])" "reads '$(sv "$pf" $key)'"
+done
 
 # #286: simple form -- the job does not set allow_failure true. The builder may
 # instead keep allow_failure and make its result feed a blocking check
