@@ -654,7 +654,7 @@ print("pin=%s rows=%d status=%s" % (v, len(rows), rows[0].status if rows else "-
 PY
 )"
 check "staleness-check.py reads TRIVY_VERSION from scripts/ensure-trivy.sh (0.77.0) into a tool:trivy row" \
-  "$(grep -qE '^pin=v?0\.76\.2 rows=1 status=behind$' <<< "$pin"; echo $?)" "$pin"
+  "$(grep -qE '^pin=v?0\.77\.0 rows=1 status=behind$' <<< "$pin"; echo $?)" "$pin"
 
 # 8. Registry credentials reach $CI_REGISTRY only (#199). Trivy v0.77.0 adds
 #    TRIVY_USERNAME/TRIVY_PASSWORD (--username/--password) as basic auth on
