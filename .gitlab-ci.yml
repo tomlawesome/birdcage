@@ -84,8 +84,10 @@ variables:
   PYTHON_SLIM_IMAGE: python:3.13-slim-trixie
   # Tag AND index digest (#284), as gauntlet pins it: bump together, on
   # purpose (docker buildx imagetools inspect alpine:<tag>, the top-level
-  # Digest; checked 2026-12-07).
-  ALPINE_IMAGE: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+  # Digest; checked 2026-12-08, 3.25.0, matching docker inspect's RepoDigests).
+  # build/e2e-dns, e2e-mail and e2e-smbclient build FROM it, so their apk
+  # pins and supply-chain/staleness.yml's alpine-branch move with it (#204).
+  ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   # Semgrep CE (#199, owner decision 70a): tag and multi-arch index digest, bumped
   # together on purpose. Straight from Docker Hub; CI-only, never shipped.
   SEMGREP_IMAGE: semgrep/semgrep:1.185.0@sha256:67518c174185a2043fdbed16c70631b79209499b3671178e7194379b48295a0d

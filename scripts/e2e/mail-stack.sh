@@ -80,7 +80,7 @@ build_mail_image() {
   log "building $MAIL_IMAGE from build/e2e-mail/Dockerfile"
   # --build-arg BASE_IMAGE: CI's image pin (refs #128,
   # .gitlab-ci.yml) when set, the Dockerfile's own default on a workstation.
-  docker build --build-arg BASE_IMAGE="${ALPINE_IMAGE:-alpine:3.24}" \
+  docker build --build-arg BASE_IMAGE="${ALPINE_IMAGE:-alpine:3.25}" \
     --file "$REPO_ROOT/build/e2e-mail/Dockerfile" --tag "$MAIL_IMAGE" "$REPO_ROOT" >/dev/null \
     || die "building $MAIL_IMAGE failed"
 }
@@ -93,7 +93,7 @@ build_dns_image() {
   log "building $DNS_IMAGE from build/e2e-dns/Dockerfile"
   # The same two pins as above: CI's image pins when set
   # (refs #128), the Dockerfile's own defaults on a workstation.
-  docker build --build-arg BASE_IMAGE="${ALPINE_IMAGE:-alpine:3.24}" \
+  docker build --build-arg BASE_IMAGE="${ALPINE_IMAGE:-alpine:3.25}" \
     --build-arg GO_IMAGE="${GOLANG_IMAGE:-golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d}" \
     --file "$REPO_ROOT/build/e2e-dns/Dockerfile" --tag "$DNS_IMAGE" "$REPO_ROOT" >/dev/null \
     || die "building $DNS_IMAGE failed"
@@ -124,7 +124,7 @@ start_dns() {
     || die "could not read $DNS's address"
   local attempt
   for attempt in $(seq 1 30); do
-    if docker run --rm --network "$E2E_NET" "${ALPINE_IMAGE:-alpine:3.24}" \
+    if docker run --rm --network "$E2E_NET" "${ALPINE_IMAGE:-alpine:3.25}" \
       nslookup -type=TXT "$DKIM_SELECTOR._domainkey.$DKIM_DOMAIN" "$DNS_IP" 2>/dev/null | grep -q 'v=DKIM1'; then
       log "$DNS ($DNS_IP) serves the DKIM key for $DKIM_SELECTOR._domainkey.$DKIM_DOMAIN (attempt $attempt)"
       return 0
@@ -146,7 +146,7 @@ create_volumes() {
     docker volume create "$vol" >/dev/null || die "creating volume $vol failed"
   done
   printf '%s\n' "$MAIL_PASSWORD_PLACEHOLDER" | docker run --rm --interactive \
-    --volume "$CLIENT_VOL:/client" "${ALPINE_IMAGE:-alpine:3.24}" \
+    --volume "$CLIENT_VOL:/client" "${ALPINE_IMAGE:-alpine:3.25}" \
     sh -c 'cat > /client/password && chown 1000:1000 /client/password && chmod 400 /client/password' \
     || die "writing the test account's password into $CLIENT_VOL failed"
 }
@@ -224,7 +224,7 @@ wait_for_mail() {
 # stack's work volume: the CA to trust, and the account as a netrc file
 # so curl never carries the password on its command line.
 export_client_files() {
-  docker run --rm --volume "$CLIENT_VOL:/client:ro" "${ALPINE_IMAGE:-alpine:3.24}" cat /client/ca.pem \
+  docker run --rm --volume "$CLIENT_VOL:/client:ro" "${ALPINE_IMAGE:-alpine:3.25}" cat /client/ca.pem \
     | "$E2E_STACK" write-work mail-ca.pem || die "could not copy the mail CA into the work volume"
   printf 'machine %s login %s password %s\n' "$MAIL" "$MAIL_USER" "$MAIL_PASSWORD_PLACEHOLDER" \
     | "$E2E_STACK" write-work mail-netrc || die "could not write the mail netrc into the work volume"
