@@ -114,6 +114,18 @@ func (t *Tx) QueryContext(ctx context.Context, query string, args ...any) (*sql.
 	return t.Tx.QueryContext(ctx, t.rebind(query), args...)
 }
 
+// LockKey takes a transaction-level advisory lock on key, held until the
+// transaction ends. It waits for another holder; a cancelled context ends
+// the wait. Postgres only; on SQLite it does nothing (one connection
+// already serialises transactions).
+func (t *Tx) LockKey(ctx context.Context, key int64) error {
+	if t.engine != Postgres {
+		return nil
+	}
+	_, err := t.Tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, key)
+	return err
+}
+
 func (t *Tx) rebind(query string) string {
 	if t.engine != Postgres {
 		return query

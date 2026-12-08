@@ -1501,10 +1501,13 @@ check "#199: the trivy image command keeps --severity HIGH,CRITICAL" \
 #     every run (the ruff download from GitHub timed out three times on !273).
 #     Each scripts/ensure-{actionlint,zizmor,ruff,shellcheck}.sh call installs
 #     into $CI_PROJECT_DIR/.ci-tools (or .ci-tools); the job caches .ci-tools/
-#     with the fixed key `static-scan-tools` (spec change: GitLab caps
-#     cache:key:files at two; the ensure scripts re-verify the SHA-256 pin, so
-#     a stale cached binary is replaced, never trusted); .ci-tools is on PATH before scripts/static-scan.sh runs;
-#     and .gitignore ignores .ci-tools/.
+#     with the key `static-scan-tools-$CI_COMMIT_REF_PROTECTED` (spec change:
+#     a fixed name plus the protected flag, never a files: key, because GitLab
+#     caps cache:key:files at two; the ensure scripts re-verify the SHA-256
+#     pin, so a stale cached binary is replaced, never trusted); no line of the
+#     job and no variables: PATH puts .ci-tools on PATH (spec change, audit
+#     D-S1: a cache directory is data, only the four checked binaries are
+#     copied out, see section 12); and .gitignore ignores .ci-tools/.
 b295="$(python3 -I - "$ci" <<'PY'
 import re, sys, yaml
 
@@ -1522,6 +1525,7 @@ def lines_of(key):
     return out
 
 seq = lines_of("before_script") + lines_of("script")
+alllines = seq + lines_of("after_script")
 ok_target = re.compile(r"""^["']?(\$\{?CI_PROJECT_DIR\}?/)?\.ci-tools/?["']?$""")
 tools = ("actionlint", "zizmor", "ruff", "shellcheck")
 for t in tools:
@@ -1536,18 +1540,14 @@ caches = cache if isinstance(cache, list) else ([cache] if isinstance(cache, dic
 paths = [p for c in caches for p in (c.get("paths") or [])]
 print("cache-path=%s" % ("ok" if ".ci-tools/" in paths else "bad: %r" % (paths,)))
 keys = [c.get("key") for c in caches]
-print("cache-key=%s" % ("ok" if keys == ["static-scan-tools"] else "bad: %r" % (keys,)))
+print("cache-key=%s" % ("ok" if keys == ["static-scan-tools-$CI_COMMIT_REF_PROTECTED"] else "bad: %r" % (keys,)))
 
-scan = next((i for i, l in enumerate(seq) if re.search(r"scripts/static-scan\.sh\b", l)), None)
 pathre = re.compile(r"PATH=[^\n]*\.ci-tools")
-onpath = False
-if scan is not None:
-    if any(pathre.search(l) for l in seq[:scan + 1]):
-        onpath = True
+onpath = any(pathre.search(l) for l in alllines)
 vp = (job.get("variables") or {}).get("PATH")
 if isinstance(vp, str) and ".ci-tools" in vp:
     onpath = True
-print("path=%s" % ("ok" if onpath else "bad"))
+print("path=%s" % ("bad: .ci-tools is put on PATH" if onpath else "ok"))
 PY
 )"
 b295v() { grep "^$1=" <<< "$b295" | head -1 | cut -d= -f2-; }
@@ -1556,11 +1556,264 @@ for t in actionlint zizmor ruff shellcheck; do
     "$(tf [ "$(b295v "install-$t")" = ok ])" "$(b295v "install-$t")"
 done
 check "#295: lint:static-scan caches .ci-tools/" "$(tf [ "$(b295v cache-path)" = ok ])" "$(b295v cache-path)"
-check "#295: the cache key is the fixed name static-scan-tools (GitLab allows at most two cache:key:files)" \
+check "#295/D-S1: the cache key is exactly static-scan-tools-\$CI_COMMIT_REF_PROTECTED (fixed name, GitLab allows at most two cache:key:files)" \
   "$(tf [ "$(b295v cache-key)" = ok ])" "$(b295v cache-key)"
-check "#295: .ci-tools is on PATH before scripts/static-scan.sh runs" "$(tf [ "$(b295v path)" = ok ])" "$(b295v path)"
+check "#295/D-S1: no line of lint:static-scan and no variables: PATH puts .ci-tools on PATH" "$(tf [ "$(b295v path)" = ok ])" "$(b295v path)"
 check "#295: .gitignore ignores .ci-tools/" \
   "$(tf bash -c 'grep -qE "^/?\.ci-tools/?$" "$1"' _ "$repo_root/.gitignore")" "no .ci-tools/ line in .gitignore"
+
+# 12. (audit D-S1, batch-b4 design-cache.md) A cache is data, never code. Every
+#     cache in the file is split by $CI_COMMIT_REF_PROTECTED (A), no cached
+#     directory is put on PATH (B), lint:static-scan copies only its four
+#     hash-checked binaries out of .ci-tools to /usr/local/bin (C), a planted
+#     file in the cache cannot run (D), and the cache still works (E).
+all_cache_keys() { # <ci file>: prints "found N" then one "bad <where> <key>" per cache whose key lacks the variable
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+found, bad = 0, []
+def walk(node, where):
+    global found
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "cache":
+                for c in (v if isinstance(v, list) else [v]):
+                    if not isinstance(c, dict):
+                        continue
+                    found += 1
+                    key = c.get("key")
+                    if isinstance(key, dict):
+                        key = key.get("prefix", "")
+                    if "$CI_COMMIT_REF_PROTECTED" not in str(key or ""):
+                        bad.append(f"{where} key={c.get('key')!r}")
+            else:
+                walk(v, where + "." + str(k) if where else str(k))
+    elif isinstance(node, list):
+        for x in node:
+            walk(x, where)
+walk(doc, "")
+print(f"found {found}")
+for b in bad:
+    print("bad " + b)
+PY
+}
+cache_on_path() { # <ci file>: prints "found N" then one "bad <job> <line>" per cached directory put on PATH
+  python3 -I - "$1" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+found, bad = 0, []
+def norm(p):
+    p = str(p).strip()
+    p = re.sub(r"^\$\{?CI_PROJECT_DIR\}?/", "", p)
+    p = re.sub(r"^\./", "", p)
+    return p.rstrip("/")
+for name, job in doc.items():
+    if not isinstance(job, dict) or "cache" not in job:
+        continue
+    caches = job["cache"] if isinstance(job["cache"], list) else [job["cache"]]
+    paths = [norm(p) for c in caches if isinstance(c, dict) for p in (c.get("paths") or [])]
+    paths = [p for p in paths if p]
+    if not paths:
+        continue
+    found += 1
+    lines = []
+    for sect in ("before_script", "script", "after_script"):
+        for e in job.get(sect) or []:
+            if isinstance(e, str):
+                lines += e.splitlines()
+    vp = (job.get("variables") or {}).get("PATH")
+    if isinstance(vp, str):
+        lines.append("PATH=" + vp)
+    for l in lines:
+        if l.strip().startswith("#"):
+            continue
+        for p in paths:
+            if re.search(r"\bPATH=", l) and p in l:
+                bad.append(f"{name} {l.strip()}")
+print(f"found {found}")
+for b in bad:
+    print("bad " + b)
+PY
+}
+static_scan_lines() { # <ci file>: the job's before_script, script and after_script lines, comments and blanks dropped
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+job = yaml.load(open(sys.argv[1]), Loader=L)["lint:static-scan"]
+for sect in ("before_script", "script", "after_script"):
+    for e in job.get(sect) or []:
+        if isinstance(e, str):
+            for l in e.splitlines():
+                l = l.strip()
+                if l and not l.startswith("#"):
+                    print(l)
+PY
+}
+
+# A. Every cache in the file is split by the protected flag.
+ack="$(all_cache_keys "$ci")"
+check "D-S1/A: every cache in the file has a key (or key prefix) containing \$CI_COMMIT_REF_PROTECTED" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$ack")" = 0 ])" "$(grep '^bad ' <<< "$ack" | tr '\n' ' ')"
+check "D-S1/A: at least three caches were found (the check above reads something)" \
+  "$(tf [ "$(sed -n 's/^found //p' <<< "$ack")" -ge 3 ])" "found $(sed -n 's/^found //p' <<< "$ack")"
+a_strip="$(all_cache_keys <(sed 's/\$CI_COMMIT_REF_PROTECTED//g' "$ci"))"
+check "D-S1/A planted defect: the variable stripped from the file gives at least three offenders" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$a_strip")" -ge 3 ])" "offenders: $(grep -c '^bad ' <<< "$a_strip")"
+a_plant() { all_cache_keys <(cat "$ci"; printf '%s\n' "$@"); }
+a_p1="$(a_plant 'planted-a1:' '  script: [true]' '  cache:' '    key: some-tools' '    paths: [.other-tools/]')"
+check "D-S1/A planted defect: a job with key some-tools is caught" \
+  "$(tf [ "$(grep -c '^bad planted-a1' <<< "$a_p1")" -ge 1 ])" "not flagged"
+a_p2="$(a_plant 'planted-a2:' '  script: [true]' '  cache:' '    paths: [.other-tools/]')"
+check "D-S1/A planted defect: a cache with paths and no key is caught" \
+  "$(tf [ "$(grep -c '^bad planted-a2' <<< "$a_p2")" -ge 1 ])" "not flagged"
+a_p3="$(a_plant 'planted-a3:' '  script: [true]' '  cache:' '    key:' '      files: [go.sum]' '    paths: [.other-tools/]')"
+check "D-S1/A planted defect: a key with files and no prefix is caught" \
+  "$(tf [ "$(grep -c '^bad planted-a3' <<< "$a_p3")" -ge 1 ])" "not flagged"
+
+# B. No cached directory is on PATH.
+bck="$(cache_on_path "$ci")"
+check "D-S1/B: no job puts one of its own cached directories on PATH" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$bck")" = 0 ])" "$(grep '^bad ' <<< "$bck" | tr '\n' ' ')"
+check "D-S1/B: at least one job with a cache was read (the check above reads something)" \
+  "$(tf [ "$(sed -n 's/^found //p' <<< "$bck")" -ge 1 ])" "no job with a cache found"
+b_p1="$(cache_on_path <(cat "$ci"; printf '%s\n' 'planted-b1:' '  cache:' '    key: k-$CI_COMMIT_REF_PROTECTED' '    paths: [.ci-tools/]' '  script:' '    - export PATH="$CI_PROJECT_DIR/.ci-tools:$PATH"' '    - true'))"
+check "D-S1/B planted defect: an exported PATH with the cache directory is caught" \
+  "$(tf [ "$(grep -c '^bad planted-b1' <<< "$b_p1")" -ge 1 ])" "not flagged"
+b_p2="$(cache_on_path <(cat "$ci"; printf '%s\n' 'planted-b2:' '  cache:' '    key: k-$CI_COMMIT_REF_PROTECTED' '    paths: [.ci-tools/]' '  variables:' '    PATH: "$CI_PROJECT_DIR/.ci-tools:/usr/bin"' '  script: [true]'))"
+check "D-S1/B planted defect: variables: PATH with the cache directory is caught" \
+  "$(tf [ "$(grep -c '^bad planted-b2' <<< "$b_p2")" -ge 1 ])" "not flagged"
+
+# C. Only the four checked binaries are copied out of .ci-tools.
+cfacts="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+job = yaml.load(open(sys.argv[1]), Loader=L)["lint:static-scan"]
+lines = []
+for sect in ("before_script", "script", "after_script"):
+    for e in job.get(sect) or []:
+        if isinstance(e, str):
+            lines += [l.strip() for l in e.splitlines() if l.strip() and not l.strip().startswith("#")]
+scan = [i for i, l in enumerate(lines) if re.search(r"scripts/static-scan\.sh\b", l)]
+scan = scan[0] if scan else None
+covered = set()
+for t in ("actionlint", "zizmor", "ruff", "shellcheck"):
+    pat = re.compile(r"""^install -m 0755 ["']?(\$CI_PROJECT_DIR|\$\{CI_PROJECT_DIR\})/\.ci-tools/%s["']? /usr/local/bin/%s$""" % (t, t))
+    inst = [i for i, l in enumerate(lines) if pat.match(l)]
+    ens = [i for i, l in enumerate(lines) if re.search(r"scripts/ensure-%s\.sh\b" % t, l)]
+    covered.update(inst)
+    covered.update(ens)
+    if len(inst) != 1:
+        print("copy-%s=bad: %d copy-out lines" % (t, len(inst)))
+    elif not ens or not (min(ens) < inst[0]):
+        print("copy-%s=bad: copy-out is not after the ensure-%s.sh line" % (t, t))
+    elif scan is None or not inst[0] < scan:
+        print("copy-%s=bad: copy-out is not before scripts/static-scan.sh" % t)
+    else:
+        print("copy-%s=ok" % t)
+other = [l for i, l in enumerate(lines) if i not in covered and ".ci-tools" in l]
+print("copy-other=%s" % ("ok" if not other else "bad: " + "; ".join(other)))
+# E, config half
+cache = job.get("cache")
+caches = cache if isinstance(cache, list) else ([cache] if isinstance(cache, dict) else [])
+ci = [c for c in caches if ".ci-tools/" in (c.get("paths") or [])]
+print("cache-when=%s" % ("ok" if ci and all(c.get("when") == "always" for c in ci) else "bad: %r" % ([c.get("when") for c in ci],)))
+keys = [c.get("key") for c in ci]
+vars_ = sorted({m for k in keys for m in re.findall(r"\$\{?(\w+)\}?", str(k))})
+print("cache-key-vars=%s" % ("ok" if ci and all(isinstance(k, str) for k in keys) and vars_ == ["CI_COMMIT_REF_PROTECTED"] else "bad: keys %r variables %r" % (keys, vars_)))
+PY
+)"
+cv() { grep "^$1=" <<< "$cfacts" | head -1 | cut -d= -f2-; }
+for t in actionlint zizmor ruff shellcheck; do
+  check "D-S1/C: lint:static-scan has exactly one install -m 0755 copy-out of .ci-tools/$t to /usr/local/bin, after its ensure line and before scripts/static-scan.sh" \
+    "$(tf [ "$(cv "copy-$t")" = ok ])" "$(cv "copy-$t")"
+done
+check "D-S1/C: no other line of lint:static-scan reads from .ci-tools (no cp, mv, ln, find, source, glob or loop)" \
+  "$(tf [ "$(cv copy-other)" = ok ])" "$(cv copy-other)"
+
+# D and E, behavioural. The copy-out lines are read from the YAML (from the
+# first one up to the static-scan.sh line), the ensure calls dropped (no
+# network), /usr/local/bin rewritten to a temporary directory B, then run with
+# CI_PROJECT_DIR set to a fake project P whose cache holds planted executables.
+ssl="$(static_scan_lines "$ci")"
+copyout_lines() { # <lines>: first copy-out line up to, not including, the static-scan.sh line; no ensure calls
+  awk '/^install .*\.ci-tools/ {on=1} /scripts\/static-scan\.sh/ {on=0} on && !/scripts\/ensure-/' <<< "$1"
+}
+dwork="$(mktemp -d)"; trap 'rm -f "$plant"; rm -rf "$dwork"' EXIT
+planted_probe() { # <lines>: runs them as described; prints "ok" or the reasons it is not
+  local lines="$1" P B M c w out="" n=0
+  [ -n "$lines" ] || { echo "no copy-out line in the job"; return; }
+  n=$((n + 1)); P="$dwork/p$n"; B="$dwork/b$n"; M="$dwork/m$n"
+  mkdir -p "$P/.ci-tools" "$B" "$M"
+  for c in actionlint zizmor ruff shellcheck; do printf '#!/bin/sh\nexit 0\n' > "$P/.ci-tools/$c"; done
+  for c in git python3 grep sed; do printf '#!/bin/sh\n: > "%s/%s"\nexit 0\n' "$M" "$c" > "$P/.ci-tools/$c"; done
+  chmod +x "$P/.ci-tools/"*
+  {
+    echo 'set -eu'
+    echo "export CI_PROJECT_DIR='$P'"
+    sed "s#/usr/local/bin#$B#g" <<< "$lines"
+    echo "export PATH=\"$B:\$PATH\""
+    echo 'for c in git python3 grep sed; do echo "where $c $(command -v $c || true)"; done'
+    echo 'git --version >/dev/null 2>&1 || true'
+  } > "$dwork/run$n.sh"
+  out="$(bash "$dwork/run$n.sh" 2>&1)" || { echo "the copy-out lines failed: $(tail -2 <<< "$out" | tr '\n' ' ')"; return; }
+  [ "$(ls -A "$B" | sort | tr '\n' ' ')" = "actionlint ruff shellcheck zizmor " ] || out="$out
+B holds: $(ls -A "$B" | tr '\n' ' ')"
+  for c in git python3 grep sed; do
+    w="$(sed -n "s/^where $c //p" <<< "$out")"
+    case "$w" in "$P"/*|"$B"/*|"") echo "$c resolves to '$w'"; return ;; esac
+  done
+  case "$out" in *"B holds:"*) echo "$(sed -n '/^B holds:/p' <<< "$out")"; return ;; esac
+  [ -z "$(ls -A "$M")" ] || { echo "a planted file ran: $(ls "$M" | tr '\n' ' ')"; return; }
+  echo ok
+}
+dres="$(planted_probe "$(copyout_lines "$ssl")")"
+check "D-S1/D: a tool planted in the cache (git, python3, grep, sed) is never put on PATH or run; B holds only the four checked tools" \
+  "$(tf [ "$dres" = ok ])" "$dres"
+d_planted="$(planted_probe "$(copyout_lines "$(printf '%s\n' \
+  'install -m 0755 "$CI_PROJECT_DIR/.ci-tools/actionlint" /usr/local/bin/actionlint' \
+  'install -m 0755 "$CI_PROJECT_DIR/.ci-tools/zizmor" /usr/local/bin/zizmor' \
+  'install -m 0755 "$CI_PROJECT_DIR/.ci-tools/ruff" /usr/local/bin/ruff' \
+  'install -m 0755 "$CI_PROJECT_DIR/.ci-tools/shellcheck" /usr/local/bin/shellcheck' \
+  'export PATH="$CI_PROJECT_DIR/.ci-tools:$PATH"' 'scripts/static-scan.sh')")")"
+check "D-S1/D planted defect: the probe catches .ci-tools put on PATH after the copy-out" \
+  "$(tf [ "$d_planted" != ok ])" "probe passed on a PATH containing .ci-tools"
+d_planted2="$(planted_probe "$(copyout_lines "$(printf '%s\n' \
+  'cp -r "$CI_PROJECT_DIR/.ci-tools/." /usr/local/bin/' 'scripts/static-scan.sh')")")"
+check "D-S1/D planted defect: the probe catches the whole cache directory copied out" \
+  "$(tf [ "$d_planted2" != ok ])" "probe passed on a full copy"
+
+# E. The cache still works.
+check "D-S1/E: the .ci-tools cache is saved when: always" "$(tf [ "$(cv cache-when)" = ok ])" "$(cv cache-when)"
+check "D-S1/E: the cache key holds no variable but \$CI_COMMIT_REF_PROTECTED (one cache per side, shared by every run)" \
+  "$(tf [ "$(cv cache-key-vars)" = ok ])" "$(cv cache-key-vars)"
+ewarm() { # <lines>: warm cache, no network: ensure-actionlint skips the download, then the copy-out line puts the same bytes on B
+  local P="$dwork/ep" B="$dwork/eb" want got out line
+  mkdir -p "$P/.ci-tools" "$B"
+  printf '#!/bin/sh\necho fixture-actionlint\n' > "$P/.ci-tools/actionlint"; chmod +x "$P/.ci-tools/actionlint"
+  want="$(sha256sum "$P/.ci-tools/actionlint" | awk '{print $1}')"
+  out="$(bash "$repo_root/scripts/ensure-actionlint.sh" --binary-sha256 "$want" --url file:///nonexistent "$P/.ci-tools" 2>&1)" \
+    || { echo "ensure-actionlint exited non-zero on a warm cache: $out"; return; }
+  grep -q "skipping download" <<< "$out" || { echo "ensure-actionlint did not say skipping download: $out"; return; }
+  line="$(grep -E '^install .*\.ci-tools/actionlint' <<< "$ssl" | head -1 || true)"
+  [ -n "$line" ] || { echo "no actionlint copy-out line in the job"; return; }
+  CI_PROJECT_DIR="$P" bash -c "set -e; $(sed "s#/usr/local/bin#$B#g" <<< "$line")" 2>&1 \
+    || { echo "the actionlint copy-out line failed"; return; }
+  got="$(sha256sum "$B/actionlint" 2>/dev/null | awk '{print $1}')"
+  [ "$got" = "$want" ] && echo ok || echo "B/actionlint hash '$got', want '$want'"
+}
+eres="$(ewarm)"
+check "D-S1/E: a warm cache binary passes ensure-actionlint with no download and the copy-out line puts it on the tool directory unchanged" \
+  "$(tf [ "$eres" = ok ])" "$eres"
 
 # Release-job pinning (#283, #284, #285, #286). PyYAML resolves `<<:` anchors,
 # so before_script pulled in through .registry_login is part of the job.

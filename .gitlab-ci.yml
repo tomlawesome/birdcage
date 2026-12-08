@@ -889,12 +889,16 @@ lint:static-scan:
   # #295: the four scan tools are kept in the runner cache, so the job does
   # not download them from GitHub on every run (it ran out its 5 minutes
   # there). The key is a fixed name (GitLab allows at most two files in a
-  # key, and four scripts hold the pins). Each ensure script uses a cached
-  # binary only if it matches the pinned SHA-256 and downloads and verifies
-  # one otherwise, so a stale or tampered cache is replaced, never trusted,
-  # and a new pin replaces the old binary on its first run.
+  # key, and four scripts hold the pins) plus the protected flag, so dev,
+  # preview and main never read a cache an unprotected branch wrote (the
+  # rule the Trivy cache follows). Each ensure script uses a cached binary
+  # only if it matches the pinned SHA-256 and downloads and verifies one
+  # otherwise, so a stale or tampered cache is replaced, never trusted, and
+  # a new pin replaces the old binary on its first run. The cache directory
+  # is data, never on PATH: only the four checked binaries are copied out,
+  # one named file each, to /usr/local/bin.
   cache:
-    key: static-scan-tools
+    key: static-scan-tools-$CI_COMMIT_REF_PROTECTED
     paths: [.ci-tools/]
     # Saved even when the scan fails, so the tools a run did fetch are kept.
     when: always
@@ -908,7 +912,10 @@ lint:static-scan:
     - scripts/ensure-ruff.sh "$CI_PROJECT_DIR/.ci-tools"
     - scripts/ensure-shellcheck.sh "$CI_PROJECT_DIR/.ci-tools"
   script:
-    - export PATH="$CI_PROJECT_DIR/.ci-tools:$PATH"
+    - install -m 0755 "$CI_PROJECT_DIR/.ci-tools/actionlint" /usr/local/bin/actionlint
+    - install -m 0755 "$CI_PROJECT_DIR/.ci-tools/zizmor" /usr/local/bin/zizmor
+    - install -m 0755 "$CI_PROJECT_DIR/.ci-tools/ruff" /usr/local/bin/ruff
+    - install -m 0755 "$CI_PROJECT_DIR/.ci-tools/shellcheck" /usr/local/bin/shellcheck
     - scripts/static-scan.sh
   artifacts:
     paths: [static-scan-reports/]
@@ -1205,6 +1212,7 @@ test:frontend:
   needs: [{job: release_readiness, optional: true}]
   cache:
     key:
+      prefix: $CI_COMMIT_REF_PROTECTED
       files:
         - frontend/package-lock.json
     paths:

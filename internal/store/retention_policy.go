@@ -237,6 +237,11 @@ func ensureProtectedBackfill(ctx context.Context, database *db.DB, ranges []*net
 // "history"; rows is how many rows that batch deleted).
 var retentionBatchCommitted func(kind string, rows int)
 
+// retentionBatchChecked, when non-nil, is called inside each prune batch's
+// transaction after the kind's lock is held and the period in force is
+// re-checked, before the candidates are read.
+var retentionBatchChecked func(kind string)
+
 // RunRetention runs the one-off backfill (before its first alert prune),
 // then prunes alerts, sent mail and history, each kind independently: a
 // kind that fails is reported in the returned error (a *RetentionError
@@ -260,30 +265,30 @@ func RunRetention(ctx context.Context, database *db.DB, p RetentionPolicy, now t
 		return res, errors.Join(errs...)
 	}
 	for _, key := range keep.bad {
-		slog.Error("store: a saved keep period does not parse; the default applies until it is saved again",
+		slog.Error("store: a saved keep period does not parse; nothing of this kind is removed by age until it is saved again",
 			"key", string(key))
 	}
 
 	if err := ensureProtectedBackfill(ctx, database, p.InternalRanges, now); err != nil {
 		fail(RetentionKindAlerts, fmt.Errorf("mark protected alerts: %w", err))
-	} else if days := keep.Alerts.Days; days > 0 {
-		counts, err := pruneKind(ctx, database, RetentionKindAlerts, AuditActionAlertsPruned, keepSetting(RetentionKindAlerts, keep.Alerts), days, now, alertSpecs())
+	} else if keep.Alerts.Days > 0 {
+		counts, err := pruneKind(ctx, database, p, keepKind(RetentionKindAlerts), AuditActionAlertsPruned, keep.Alerts, now, alertSpecs())
 		res.Alerts = counts["alerts"]
 		if err != nil {
 			fail(RetentionKindAlerts, err)
 		}
 	}
 
-	if days := keep.Mail.Days; days > 0 {
-		counts, err := pruneKind(ctx, database, RetentionKindMail, AuditActionMailPruned, keepSetting(RetentionKindMail, keep.Mail), days, now, mailSpecs())
+	if keep.Mail.Days > 0 {
+		counts, err := pruneKind(ctx, database, p, keepKind(RetentionKindMail), AuditActionMailPruned, keep.Mail, now, mailSpecs())
 		res.Mail = counts["mail_outbox"]
 		if err != nil {
 			fail(RetentionKindMail, err)
 		}
 	}
 
-	if days := keep.History.Days; days > 0 {
-		counts, err := pruneKind(ctx, database, RetentionKindHistory, AuditActionHistoryPruned, keepSetting(RetentionKindHistory, keep.History), days, now, historySpecs())
+	if keep.History.Days > 0 {
+		counts, err := pruneKind(ctx, database, p, keepKind(RetentionKindHistory), AuditActionHistoryPruned, keep.History, now, historySpecs())
 		for t, n := range counts {
 			if n > 0 {
 				res.History[t] = n
@@ -483,15 +488,24 @@ func selfTestDue(vals []sql.NullString, cutoff, _ time.Time) (bool, string) {
 	return t.Before(cutoff), ""
 }
 
-// pruneKind prunes every table of one kind, in order, and returns the rows
-// removed per table. The audit row is written in the last batch of the
-// last table.
-func pruneKind(ctx context.Context, database *db.DB, kind, action, setting string, days int, now time.Time, specs []pruneSpec) (map[string]int64, error) {
+// keepKind is the KeepKind named kind (one of RetentionKind*).
+func keepKind(kind string) KeepKind {
+	k, _ := KeepKindByName(kind)
+	return k
+}
+
+// pruneKind prunes every table of one kind, in order, at period (what the
+// run resolved from p), and returns the rows removed per table. The audit
+// row is written in the last batch of the last table, or in the batch that
+// finds the period changed.
+func pruneKind(ctx context.Context, database *db.DB, p RetentionPolicy, kk KeepKind, action string, period KeepPeriod, now time.Time, specs []pruneSpec) (map[string]int64, error) {
+	days := period.Days
 	cutoff := now.AddDate(0, 0, -days).Truncate(time.Second)
 	k := &kindRun{
-		database: database, kind: kind, action: action, setting: setting, days: days, now: now, cutoff: cutoff,
+		database: database, kind: kk.Kind, action: action, setting: keepSetting(kk.Kind, period), days: days, now: now, cutoff: cutoff,
 		cutoffText: cutoff.Format("2006-01-02T15:04:05"),
 		counts:     map[string]int64{},
+		policy:     p, keepKind: kk, period: period,
 	}
 	for i, spec := range specs {
 		if err := k.probe(ctx, spec); err != nil {
@@ -499,6 +513,10 @@ func pruneKind(ctx context.Context, database *db.DB, kind, action, setting strin
 		}
 		if err := k.pruneTable(ctx, spec, i == len(specs)-1); err != nil {
 			return k.counts, err
+		}
+		if k.stopped {
+			slog.Info("store: the keep period changed during the run; the rest is left for the next run", "kind", k.kind)
+			break
 		}
 	}
 	return k.counts, nil
@@ -514,6 +532,11 @@ type kindRun struct {
 	cutoff     time.Time
 	cutoffText string
 	counts     map[string]int64
+
+	policy   RetentionPolicy
+	keepKind KeepKind
+	period   KeepPeriod // the period in force when the run resolved it
+	stopped  bool       // a batch found the period changed; the kind stops
 }
 
 func (k *kindRun) total(extra map[string]int64) int64 {
@@ -589,7 +612,7 @@ func (k *kindRun) pruneTable(ctx context.Context, spec pruneSpec, lastSpec bool)
 		if err != nil {
 			return err
 		}
-		if scanned < retentionBatch {
+		if k.stopped || scanned < retentionBatch {
 			return nil
 		}
 		cur = next
@@ -605,6 +628,34 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cur cursor, lastSpe
 		return cursor{}, 0, fmt.Errorf("begin %s batch: %w", spec.table, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Lock, re-check, act: with the kind's lock held no save can land until
+	// this batch commits, so the deletes below are made under the period
+	// read here. If it is no longer the one the run started with, stop the
+	// kind rather than recompute: the cursor has already passed rows a new
+	// cutoff would make due, and one audit row covers one period.
+	if err := lockKeep(ctx, tx, k.keepKind); err != nil {
+		return cursor{}, 0, err
+	}
+	inForce, _, err := resolveKeepKind(ctx, tx, k.policy, k.keepKind)
+	if err != nil {
+		return cursor{}, 0, fmt.Errorf("re-check the keep period in force: %w", err)
+	}
+	if inForce != k.period {
+		if k.total(nil) > 0 {
+			if _, err := audit.Append(ctx, tx, k.auditEntry(k.counts)); err != nil {
+				return cursor{}, 0, fmt.Errorf("record %s: %w", k.action, err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return cursor{}, 0, fmt.Errorf("commit %s stop: %w", spec.table, err)
+		}
+		k.stopped = true
+		return cur, 0, nil
+	}
+	if retentionBatchChecked != nil {
+		retentionBatchChecked(k.kind)
+	}
 
 	selectCols := spec.key
 	for _, c := range spec.cols {
