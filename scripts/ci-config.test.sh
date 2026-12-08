@@ -1687,7 +1687,7 @@ signing_checks() { # prefix, facts, fail-expected-mode (real|planted)
   check "$p: test:signing-scripts image is exactly \$GOLANG_IMAGE" "$(tf [ "$v" = '$GOLANG_IMAGE' ])" "image is '$v'"
   v="$(sv "$f" sign-banned)"
   check "$p: test:signing-scripts has no install lines" \
-    "$(tf [ "$(sv "$f" sign-exists)" = yes ] && [ -z "$v" ])" "${v:-job missing}"
+    "$(tf bash -c '[ "$1" = yes ] && [ -z "$2" ]' _ "$(sv "$f" sign-exists)" "$v")" "${v:-job missing}"
   v="$(sv "$f" sign-suites)"
   check "$p: test:signing-scripts runs the attest, policy-version and ensure-cosign suites" "$(tf [ "$v" = yes ])" "a suite is not run"
   v="$(sv "$f" rel-suites)"
@@ -1721,7 +1721,7 @@ for want in "attest-image=\$DOCKER_CLI_IMAGE" 'attest-tags=["birdcage-signing", 
   check "planted defect: signing_facts reads '$want'" "$(tf grep -qxF "$want" <<< "$pf")" "facts: $(head -3 <<< "$pf" | tr '\n' ';')"
 done
 for key in attest-banned attest-pwarg sign-banned; do
-  check "planted defect: $key is flagged" "$(tf [ -n "$(sv "$pf" $key)" ] && [ "$(sv "$pf" $key)" != no ])" "not flagged"
+  check "planted defect: $key is flagged" "$(tf bash -c '[ -n "$1" ] && [ "$1" != no ]' _ "$(sv "$pf" $key)")" "not flagged"
 done
 for key in attest-ensure attest-login sign-suites; do
   check "planted defect: $key is caught as missing" "$(tf [ "$(sv "$pf" $key)" = no ])" "reads '$(sv "$pf" $key)'"

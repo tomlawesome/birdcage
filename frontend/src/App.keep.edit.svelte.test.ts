@@ -173,6 +173,17 @@ describe('TFK4: a number the cage cannot use is refused where it is typed', () =
     expect(server.to('PUT', putPath('alerts'))[0].body).toEqual({ days: 366000, from: 180 })
   })
 
+  it('1 is the other end of the range: accepted, sent', async () => {
+    const { region, server } = await keepScreen(keepBody())
+    await openRow(region, 'alerts')
+    typeDays(rowOf(region, 'alerts'), '1')
+    fireEvent.input(within(rowOf(region, 'alerts')).getByLabelText('Your password', { selector: 'input' }), { target: { value: ADMIN_PW } })
+    fireEvent.input(within(rowOf(region, 'alerts')).getByLabelText('Authenticator code', { selector: 'input' }), { target: { value: '123456' } })
+    fireEvent.click(within(rowOf(region, 'alerts')).getByRole('button', { name: /^save/ }))
+    await vi.waitFor(() => expect(server.to('PUT', putPath('alerts'))).toHaveLength(1))
+    expect(server.to('PUT', putPath('alerts'))[0].body).toEqual({ days: 1, from: 180, password: ADMIN_PW, code: '123456' })
+  })
+
   it('the refusal clears when the text changes, and the row works again', async () => {
     const { region, server } = await keepScreen(keepBody())
     await openRow(region, 'history')
