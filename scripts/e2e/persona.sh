@@ -206,7 +206,7 @@ step "a login through the page is an http login alert with the typed username, a
 # image on the compose network. pw-run.sh copies the script and the
 # playwright npm modules into the container with docker cp rather than
 # bind-mounting runner paths, which a remote dind daemon does not have.
-PW_IMAGE="${E2E_PW_IMAGE:-mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579}"
+PW_IMAGE="${E2E_PW_IMAGE:-mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5}"
 omv_user="omv-e2e-$$"
 E2E_PW_IMAGE="$PW_IMAGE" "$(dirname "$0")/pw-run.sh" "$E2E_PREFIX-persona-browser" "$(dirname "$0")/persona-omv-login.cjs" "http://$E2E_CANARY" "$omv_user" 'hunter2-e2e' \
   || fail "the browser journey on the nas login page failed" "$E2E_OPENCANARY"
