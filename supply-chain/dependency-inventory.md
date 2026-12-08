@@ -581,7 +581,8 @@ no distribution obligation. No other row's licence looked like it creates one.
 **Found in this review, missing from the 2026-09-20 table (section H):**
 - `registry.gitlab.com/gitlab-org/release-cli:latest` -- unpinned `:latest`
   tag, and upstream is in maintenance mode (GitLab's own docs point new work
-  at `glab` instead).
+  at `glab` instead). Fixed 2026-12-08: `release:gitlab` pins `v0.24.0` by
+  tag and digest (row 208, #283).
 - `.github/workflows/countersign.yml` pinned `actions/checkout@v5` -- a
   floating major tag two majors behind the `v7.0.1` the other two workflows
   pin by commit SHA. Fixed 2026-09-30: it now pins the same `v7.0.1`
@@ -590,7 +591,9 @@ no distribution obligation. No other row's licence looked like it creates one.
   place for one.
 - Five more CI-only OS packages fetched via `apk`/`apt` inside job scripts
   (`openssl` x2, `curl`, `git` x2, `openssh-client`, `jq`), all unpinned,
-  none previously listed.
+  none previously listed. Fixed 2026-12-08 for the mirror job: it runs on
+  the pinned docker CLI image, which ships `git` and `openssh-client`, and
+  installs nothing (rows 213-215, #284).
 - `cosign` v3.1.3, checksum-pinned in `scripts/ensure-cosign.sh` and used by
   both the GitLab release path and GitHub's countersigning workflow --
   confirmed still current.
