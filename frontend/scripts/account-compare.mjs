@@ -20,7 +20,7 @@
 // the people and keys sections of the settings page (at rest, and with the reset-password / revoke row
 // armed), each section's box cut on its own. The name-chip menu is not drawn open in round 28, and nothing
 // in it is drawn for someone who can only look, so neither is compared. Scenes over the threshold sit in
-// NON_BLOCKING below: printed, not failing.
+// NON_BLOCKING below (empty since #289): printed, not failing.
 //
 // Only the sheet is compared (its box): the dashboard behind it is the
 // mock-up's own drawing, which the built page is not meant to equal.
@@ -47,10 +47,8 @@ const THRESHOLD_PCT = 0.1
 const update = process.argv.includes('--update')
 const passwordRef = join(root, '..', 'docs', 'design', 'concepts', 'round-28', 'shots', 'o-build-password-sheet.png')
 // Scenes measured over the threshold: printed, not failing. Each names its measured % and why.
-// Measured 2026-12-04 (#276 slice 6). The threshold is not raised for them.
-//  passkey-remove 871 vs 868 px tall, no %: the build has no `rename` link yet (rename is a later slice),
-//    so the rows and the sheet differ in height; the text sits ~2 px lower in the build.
-const NON_BLOCKING = ['passkey-remove']
+// Empty since #289: passkey-remove (the build lacked `rename`) is now blocking. The threshold is not raised.
+const NON_BLOCKING = []
 
 const server = await createServer({ root, server: { port: 0 } })
 await server.listen()
