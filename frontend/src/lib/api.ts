@@ -27,8 +27,10 @@ import type {
 /** A refused or failed request. `status` is the HTTP status. From
  * sendJSON, `kind` is the problem document's class -- the text after `#`
  * in its `type` (`invalid-credentials`, `rate-limited`, `step-expired`,
- * ...) -- and `detail` its free text, shown only where the sign-in
- * specification says so and never branched on; both are '' when the
+ * ...) -- and `detail` its free text, never branched on. It is shown
+ * where the page says a refusal's reason (the sign-in door's cases, and the
+ * settings sections for people and keys), and is read for a failure at any
+ * status, not only a 400; both are '' when the
  * body was not a problem document, and always '' from getJSON, which
  * does not read the body of a failure. The message is the method (from
  * sendJSON), the path and the status only: a request body never reaches
@@ -409,6 +411,7 @@ export async function fetchStorage(background = false): Promise<StorageStatus> {
         keep_days: 0,
         removed: null,
         removed_since: null,
+        removed_step: null,
       }
     )
   }

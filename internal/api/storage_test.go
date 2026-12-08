@@ -34,7 +34,7 @@ import (
 
 var storageKeys = []string{
 	"show", "storage", "protected", "used_bytes", "limit_bytes", "protected_used_bytes",
-	"protected_limit_bytes", "keep_days", "removed", "removed_since",
+	"protected_limit_bytes", "keep_days", "removed", "removed_since", "removed_step",
 }
 
 func getStorage(t *testing.T, h http.Handler, actor string) map[string]any {
@@ -81,7 +81,7 @@ func TestTS7_StorageRouteAnswersEveryFieldToAnyReader(t *testing.T) {
 			"show": "close", "storage": "close", "protected": "protected",
 			"used_bytes": 403.0, "limit_bytes": 500.0,
 			"protected_used_bytes": 403.0, "protected_limit_bytes": 450.0,
-			"keep_days": 180.0, "removed": nil, "removed_since": nil,
+			"keep_days": 180.0, "removed": nil, "removed_since": nil, "removed_step": nil,
 		}
 		for _, k := range storageKeys {
 			v, present := body[k]
@@ -113,6 +113,10 @@ func TestTS7_StorageRouteShowsAnOpenEpisode(t *testing.T) {
 		t.Errorf("removed, removed_since = %v, %v, want 41200 and 2026-12-05T14:02:00Z", body["removed"], body["removed_since"])
 	}
 
+	if body["removed_step"] != 2.0 {
+		t.Errorf("removed_step = %v, want 2", body["removed_step"])
+	}
+
 	if _, err := database.Exec(`UPDATE alert_prune_state SET episode_max_step = 4 WHERE id = 1`); err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +131,112 @@ func TestTS7_StorageRouteShowsAnOpenEpisode(t *testing.T) {
 	body = getStorage(t, h, "")
 	if body["removed"] != nil || body["removed_since"] != nil {
 		t.Errorf("after the episode closed removed, removed_since = %v, %v, want null, null", body["removed"], body["removed_since"])
+	}
+}
+
+// P-F4 (design-pf4 section 5, G2 to G7): removed_step is the stored highest
+// clean-up step reached in the open episode, null when none is open.
+
+// G2
+func TestStorage_RemovedStepIsNullWithNoEpisode(t *testing.T) {
+	database := openTempDB(t)
+	seedStorage(t, database)
+	h := newHandlerWithStorage(database, fixedNow(time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)),
+		StorageConfig{MaxBytes: 500, Retention: store.RetentionPolicy{AlertsDays: 180}})
+	body := getStorage(t, h, "")
+	v, present := body["removed_step"]
+	if !present {
+		t.Fatalf("removed_step is missing")
+	}
+	if v != nil {
+		t.Errorf("removed_step = %#v, want null", v)
+	}
+}
+
+func setEpisode(t *testing.T, database *db.DB, state string, step int) {
+	t.Helper()
+	if _, err := database.Exec(`UPDATE alert_prune_state SET state = ?, last_run_at = '2026-12-05T14:02:00Z', last_step = ?,
+		episode_started_at = '2026-12-05T14:02:00Z', episode_removed = 41200, episode_max_step = ? WHERE id = 1`, state, step, step); err != nil {
+		t.Fatalf("set the episode: %v", err)
+	}
+}
+
+// G3
+func TestStorage_RemovedStepUnderFourIsSentWithRemoved(t *testing.T) {
+	database := openTempDB(t)
+	seedStorage(t, database)
+	setEpisode(t, database, "trimming", 2)
+	h := newHandlerWithStorage(database, fixedNow(time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)),
+		StorageConfig{MaxBytes: 500, Retention: store.RetentionPolicy{AlertsDays: 180}})
+	body := getStorage(t, h, "")
+	if body["show"] != "removed" {
+		t.Errorf("show = %v, want removed", body["show"])
+	}
+	if body["removed_step"] != 2.0 {
+		t.Errorf("removed_step = %#v, want 2", body["removed_step"])
+	}
+}
+
+// G4 and G5
+func TestStorage_RemovedStepFromFourFollowsTheStoredStepAndClosesToNull(t *testing.T) {
+	for _, step := range []int{4, 5, 6} {
+		database := openTempDB(t)
+		seedStorage(t, database)
+		setEpisode(t, database, "keep period not held", step)
+		h := newHandlerWithStorage(database, fixedNow(time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)),
+			StorageConfig{MaxBytes: 500, Retention: store.RetentionPolicy{AlertsDays: 180}})
+		body := getStorage(t, h, "")
+		if body["show"] != "keep-broken" || body["storage"] != "keep-broken" {
+			t.Errorf("step %d: show, storage = %v, %v, want keep-broken", step, body["show"], body["storage"])
+		}
+		if body["removed_step"] != float64(step) {
+			t.Errorf("step %d: removed_step = %#v, want %d", step, body["removed_step"], step)
+		}
+		if step == 6 {
+			if _, err := database.Exec(`UPDATE alert_prune_state SET state = 'ok', episode_started_at = '' WHERE id = 1`); err != nil {
+				t.Fatal(err)
+			}
+			body = getStorage(t, h, "")
+			if body["removed"] != nil || body["removed_since"] != nil || body["removed_step"] != nil {
+				t.Errorf("closed episode: removed, removed_since, removed_step = %v, %v, %v, want all null",
+					body["removed"], body["removed_since"], body["removed_step"])
+			}
+		}
+	}
+}
+
+// G6
+func TestStorage_RemovedStepIsSentWhenOver(t *testing.T) {
+	database := openTempDB(t)
+	seedStorage(t, database)
+	setEpisode(t, database, "over budget", 6)
+	h := newHandlerWithStorage(database, fixedNow(time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)),
+		StorageConfig{MaxBytes: 400, Retention: store.RetentionPolicy{AlertsDays: 180}})
+	body := getStorage(t, h, "")
+	if body["show"] != "over" {
+		t.Errorf("show = %v, want over", body["show"])
+	}
+	if body["removed_step"] != 6.0 {
+		t.Errorf("removed_step = %#v, want 6", body["removed_step"])
+	}
+}
+
+// G7
+func TestStorage_RemovedStepFollowsTheEpisodeNotTheState(t *testing.T) {
+	database := openTempDB(t)
+	seedStorage(t, database)
+	setEpisode(t, database, "trimming", 3)
+	h := newHandlerWithStorage(database, fixedNow(time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)),
+		StorageConfig{MaxBytes: 5000, Retention: store.RetentionPolicy{AlertsDays: 180}})
+	body := getStorage(t, h, "")
+	if body["show"] != nil || body["storage"] != "room" {
+		t.Errorf("show, storage = %v, %v, want null, room", body["show"], body["storage"])
+	}
+	if body["removed"] != 41200.0 {
+		t.Errorf("removed = %v, want 41200", body["removed"])
+	}
+	if body["removed_step"] != 3.0 {
+		t.Errorf("removed_step = %#v, want 3", body["removed_step"])
 	}
 }
 
