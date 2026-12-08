@@ -73,8 +73,8 @@ PY
 
 scratch() {
   local d="$work/$1"; rm -rf "$d"; mkdir -p "$d"
-  cp -r "$repo/docs" "$repo/scripts" "$repo/.gitlab-ci.yml" "$d/" 2>/dev/null || true
-  cp -r "$repo/.github" "$d/.github"
+  cp -R "$repo/docs" "$repo/scripts" "$repo/.gitlab-ci.yml" "$d/" 2>/dev/null || true
+  cp -R "$repo/.github" "$d/.github"
   echo "$d"
 }
 good_cmd() {

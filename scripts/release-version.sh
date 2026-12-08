@@ -86,7 +86,7 @@ case "$version" in
   [0-9]*.[0-9]*.[0-9]*-*)
     fail "pre-release versions are not used: '$version' (write plain MAJOR.MINOR.PATCH; the pre-release stage is the preview branch and its preview image tag)" ;;
 esac
-if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+if ! printf '%s' "$version" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' >/dev/null; then
   fail "not a version: '$version' (expected plain MAJOR.MINOR.PATCH, digits only, e.g. 0.1.0)"
 fi
 
@@ -94,7 +94,7 @@ case "$mode" in
   version) printf '%s\n' "$version" ;;
   tag)     printf 'v%s\n' "$version" ;;
   stamp)
-    printf '%s' "$commit" | grep -Eq '^[0-9a-f]{40}$' \
+    printf '%s' "$commit" | grep -E '^[0-9a-f]{40}$' >/dev/null \
       || fail "not a commit sha: '$commit' (expected 40 lowercase hex characters)"
     printf '%s+%s\n' "$version" "${commit:0:8}"
     ;;

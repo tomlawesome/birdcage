@@ -152,7 +152,7 @@ fi
 # environment: names such as ACTIONLINT_URL or ACTIONLINT_SHA256 must not
 # appear as expansions in the script source.
 if [ -f "$script" ] && ! grep -nE '\$\{?ACTIONLINT_(ARCHIVE_SHA256|BINARY_SHA256|VERSION|URL)[:}-]' "$script" \
-     | grep -vE '^[0-9]+:[[:space:]]*#' | grep -qE ':-|:\?'; then
+     | grep -vE '^[0-9]+:[[:space:]]*#' | grep -E ':-|:\?' >/dev/null; then
   ok "the pin variables have no environment-default expansion"
 else
   fail_ "the pin variables have no environment-default expansion"

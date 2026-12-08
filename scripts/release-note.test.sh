@@ -65,8 +65,8 @@ for n in $names; do
   if grep -qxF -- "$want" "$work/out"; then ok "names $lower with repo and tag"; else bad "names $lower with repo and tag" "wanted line: $want"; fi
 done
 
-lines="$(grep -c '^- `' "$work/out" || true)"
-if [ "$lines" -eq 6 ]; then ok "exactly six image lines"; else bad "exactly six image lines" "got $lines"; fi
+image_lines="$(grep -c '^- `' "$work/out" || true)"
+if [ "$image_lines" -eq 6 ]; then ok "exactly six image lines"; else bad "exactly six image lines" "got $image_lines"; fi
 
 if grep -q '^- `[^`]*[^`/]/[^`]*:[^`]*`$' "$work/out" && ! grep -qE '^- `:|^- `[^`]*:`|^- `\$|^- ``' "$work/out"; then ok "no empty or unexpanded image line"; else bad "no empty or unexpanded image line" "$(cat "$work/out")"; fi
 

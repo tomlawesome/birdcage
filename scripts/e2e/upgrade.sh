@@ -351,7 +351,7 @@ script="$(printf '%s\n' "$upgrade_cmd" | sed \
 # already gone), so every pattern on them allows that suffix.
 # Nothing unprefixed may survive: a literal `holder` or `smb-audit` here
 # would create or remove something outside this stack on a shared daemon.
-if printf '%s\n' "$script" | grep -Eq -- '--name (holder|mockingbird|opencanary|smb-lure) |container:holder |rm -f (holder|mockingbird|opencanary|smb-lure)( \|\| true)?$|smb-audit|docker pull|mockingbird-(state|log):'; then
+if printf '%s\n' "$script" | grep -E -- '--name (holder|mockingbird|opencanary|smb-lure) |container:holder |rm -f (holder|mockingbird|opencanary|smb-lure)( \|\| true)?$|smb-audit|docker pull|mockingbird-(state|log):' >/dev/null; then
   fail "the edited upgrade command still names something outside this stack:
 $script"
 fi

@@ -123,7 +123,7 @@ esac
 # half-removed remains: ask the dashboard over its real certificate.
 # With the read API token the second up's sign-in minted (#8): the
 # first up's token was sealed under a key that went with its volumes.
-"$STACK" helper "curl -sS --cacert /tls/dashboard-ca.pem -H @/work/dashboard-auth https://$E2E_PREFIX-birdcage:8080/api/alerts" 2>/dev/null | grep -q '"alerts"'
+"$STACK" helper "curl -sS --cacert /tls/dashboard-ca.pem -H @/work/dashboard-auth https://$E2E_PREFIX-birdcage:8080/api/alerts" 2>/dev/null | grep '"alerts"' >/dev/null
 check "$?" "0" "the dashboard answers after the second up"
 
 "$STACK" down >/dev/null 2>&1

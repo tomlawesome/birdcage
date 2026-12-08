@@ -184,10 +184,10 @@ docker run -d --name "$ANSWERER" --network "$E2E_NET" --memory 128m --cpus 0.5 -
   "$HELPER_SRC" python3 -I /opt/attack/attack.py answer self "$BAIT_NAMES" >/dev/null \
   || die "starting the answerer failed"
 for _ in $(seq 1 30); do
-  docker logs "$ANSWERER" 2>&1 | grep -q 'listening on udp' && break
+  docker logs "$ANSWERER" 2>&1 | grep 'listening on udp' >/dev/null && break
   sleep 1
 done
-docker logs "$ANSWERER" 2>&1 | grep -q 'listening on udp' || die "the answerer never started: $(docker logs "$ANSWERER" 2>&1 | tail -3)"
+docker logs "$ANSWERER" 2>&1 | grep 'listening on udp' >/dev/null || die "the answerer never started: $(docker logs "$ANSWERER" 2>&1 | tail -3)"
 ANSWER_IP="$(docker inspect --format '{{(index .NetworkSettings.Networks "'"$E2E_NET"'").IPAddress}}' "$ANSWERER")"
 [ -n "$ANSWER_IP" ] || die "the answerer has no address on $E2E_NET"
 

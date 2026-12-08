@@ -106,7 +106,7 @@ expect() {
   local want="$1" name="$2" needle="${6:-}"
   : > "$work/args.log"
   run "$3" "$4" "$5"
-  if [ "$got" = "$want" ] && { [ -z "$needle" ] || printf '%s' "$out" | grep -qF -- "$needle"; }; then
+  if [ "$got" = "$want" ] && { [ -z "$needle" ] || printf '%s' "$out" | grep -F -- "$needle" >/dev/null; }; then
     echo "ok   $name"; pass=$((pass + 1))
   else
     echo "FAIL $name: exit $got, want $want${needle:+, or missing '$needle'}"

@@ -212,7 +212,7 @@ LEGACY_PREDICATE_TYPES_FILE="$work/legacy.sha256" \
 # the shipped list holds exactly the previous type's hash
 shipped="$here/legacy-predicate-types.sha256"
 entries="$(sed 's/#.*//' "$shipped" 2>/dev/null | tr -d ' \t' | grep -c . || true)"
-if [ "$entries" = 1 ] && sed 's/#.*//' "$shipped" | tr -d ' \t' | grep -qx '[0-9a-f]\{64\}'; then
+if [ "$entries" = 1 ] && sed 's/#.*//' "$shipped" | tr -d ' \t' | grep -x '[0-9a-f]\{64\}' >/dev/null; then
   ok "scripts/legacy-predicate-types.sha256 holds exactly one 64-hex entry"
 else
   bad "scripts/legacy-predicate-types.sha256 holds exactly one 64-hex entry" "found $entries entries (or file missing/malformed)"
@@ -221,7 +221,7 @@ prev="$(git -C "$here" show 7c5774a^:scripts/attest-tested-image.sh 2>/dev/null 
   | sed -n 's/^readonly PREDICATE_TYPE="\(.*\)"$/\1/p' || true)"
 if [ -z "$prev" ]; then
   echo "skip shipped hash vs 7c5774a^ (commit not reachable, e.g. shallow clone)"
-elif sed 's/#.*//' "$shipped" 2>/dev/null | tr -d ' \t' | grep -qx "$(sha_of "$prev")"; then
+elif sed 's/#.*//' "$shipped" 2>/dev/null | tr -d ' \t' | grep -x "$(sha_of "$prev")" >/dev/null; then
   ok "shipped legacy hash equals sha256 of the previous predicate type"
 else
   bad "shipped legacy hash equals sha256 of the previous predicate type" "no entry matches"

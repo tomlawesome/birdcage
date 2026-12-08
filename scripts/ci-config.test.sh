@@ -128,7 +128,7 @@ if grep -qx 'go-scan-line=scripts/static-scan.sh dupl' <<< "$scan"; then
 else
   check "lint:go runs scripts/static-scan.sh dupl, blocking" 1 "$(grep 'static-scan.sh dupl' <<< "$scan" || echo 'no such script line')"
 fi
-if grep '^go-lint-line=' <<< "$scan" | grep -v -- '--enable-only' | grep -q -- '--disable[ =][a-z,]*dupl'; then
+if grep '^go-lint-line=' <<< "$scan" | grep -v -- '--enable-only' | grep -- '--disable[ =][a-z,]*dupl' >/dev/null; then
   check "lint:go main golangci-lint line disables dupl" 0 ""
 else
   check "lint:go main golangci-lint line disables dupl" 1 "$(grep '^go-lint-line=' <<< "$scan")"
@@ -196,7 +196,7 @@ if grep -qx 'exists=True' <<< "$knip"; then
 else
   check "lint:knip exists" 1 "no such job"
 fi
-if grep -q '^npm-ci=' <<< "$knip" && ! grep '^npm-ci=' <<< "$knip" | grep -qv -- '--ignore-scripts'; then
+if grep -q '^npm-ci=' <<< "$knip" && ! grep '^npm-ci=' <<< "$knip" | grep -v -- '--ignore-scripts' >/dev/null; then
   check "every npm ci in lint:knip has --ignore-scripts" 0 ""
 else
   check "every npm ci in lint:knip has --ignore-scripts" 1 "$(grep '^npm-ci=' <<< "$knip" | grep -v -- '--ignore-scripts' || echo 'no npm ci line')"
@@ -369,7 +369,7 @@ chk() { # name, grep-pattern (must match), detail
 }
 chk "lint:squawk exists" '^exists=True$' "no such job"
 chk "lint:squawk is not allow_failure (#199 blocks)" '^allow-failure=(False|None)$' "$(grep '^allow-failure=' <<< "$sq")"
-if grep -q '^npm-ci=' <<< "$sq" && ! grep '^npm-ci=' <<< "$sq" | grep -qv -- '--ignore-scripts'; then
+if grep -q '^npm-ci=' <<< "$sq" && ! grep '^npm-ci=' <<< "$sq" | grep -v -- '--ignore-scripts' >/dev/null; then
   check "every npm ci in lint:squawk has --ignore-scripts" 0 ""
 else
   check "every npm ci in lint:squawk has --ignore-scripts" 1 "$(grep '^npm-ci=' <<< "$sq" | grep -v -- '--ignore-scripts' || echo 'no npm ci line')"
@@ -637,7 +637,7 @@ check "DS-0002 is ignored for exactly the five e2e images and smb-lure" "$(tf [ 
 #    <TOOL>_VERSION, a tool:<name> row from check_tools).
 inv="$repo_root/supply-chain/dependency-inventory.md"
 check "dependency-inventory.md has a Trivy row naming scripts/ensure-trivy.sh" \
-  "$(grep -E "^\\| *[0-9]+ *\\| *\`trivy\`" "$inv" | grep -q 'scripts/ensure-trivy.sh'; echo $?)" "no table row for \`trivy\` naming scripts/ensure-trivy.sh"
+  "$(grep -E "^\\| *[0-9]+ *\\| *\`trivy\`" "$inv" | grep 'scripts/ensure-trivy.sh' >/dev/null; echo $?)" "no table row for \`trivy\` naming scripts/ensure-trivy.sh"
 pin="$(python3 -I - "$here/staleness-check.py" "$repo_root" <<'PY' 2>&1 || true
 import importlib.util, json, os, sys
 spec = importlib.util.spec_from_file_location("sc", sys.argv[1])
@@ -793,7 +793,7 @@ check "lint:semgrep keeps the exit code with '|| rc=\$?' and 'exit \${rc:-0}'" \
   "$(grep -q '^or-rc=' <<< "$sg" && grep -q '^exit-rc=' <<< "$sg"; echo $?)" "no '|| rc=\$?' / exit \${rc:-0}"
 check "lint:semgrep does not capture the exit code with '; rc=\$?'" "$(tf [ -z "$(sgl semi-rc)" ])" "$(sgl semi-rc)"
 check "dependency-inventory.md has a semgrep row 253 naming 1.185.0 and the Semgrep Rules License" \
-  "$(grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep -q '1\.185\.0' && grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep -q 'Semgrep Rules License'; echo $?)" "no row 253 for \`semgrep\`"
+  "$(grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep '1\.185\.0' >/dev/null && grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep 'Semgrep Rules License' >/dev/null; echo $?)" "no row 253 for \`semgrep\`"
 check "docs/ci-hops.md has a lint:semgrep row" \
   "$(grep -qE '^\| *`lint:semgrep` *\|' "$repo_root/docs/ci-hops.md"; echo $?)" "no lint:semgrep row"
 
@@ -975,12 +975,12 @@ mkorigin() { # mkorigin <name> <ok|fail|missing|empty|big>: a bare repo with the
 for k in ok fail missing empty big; do mkorigin "$k" "$k"; done
 runjob() { # runjob <origin-kind> [VAR=val...] -> exit code of the job's lines in a scratch git repo
   local kind="$1"; shift
-  rm -rf "$fx/run"; mkdir -p "$fx/run/mark"; cp -a "$fx/tree/." "$fx/run/"; cp "$repo_root/.gitlab-ci.yml" "$fx/run/"
+  rm -rf "${fx:?}/run"; mkdir -p "$fx/run/mark"; cp -a "$fx/tree/." "$fx/run/"; cp "$repo_root/.gitlab-ci.yml" "$fx/run/"
   git -C "$fx/run" init -q; git -C "$fx/run" remote add origin "$fx/origin-$kind.git"
   ( cd "$fx/run" && timeout 60 env -i PATH="$fx/bin" HOME="$fx" MARK_DIR="$fx/run/mark" RESPONDER_SCOPE_TOKEN="$fx/none" "$@" /bin/sh -e "$fx/job.sh" ) >"$fx/job.out" 2>&1
 }
 ran() { cat "$fx/run/mark/ran" 2>/dev/null | head -1; }
-nopy() { PATH="$fx/bin" command -v python3 | grep -qx "$fx/bin/python3"; }
+nopy() { PATH="$fx/bin" command -v python3 | grep -x "$fx/bin/python3" >/dev/null; }
 check "check 8 runs with only the stub python3 on the job's PATH" "$(tf nopy)" "a real python3 is reachable"
 
 # refusals: nothing may run, and the checkout's copy never does
