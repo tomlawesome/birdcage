@@ -653,10 +653,10 @@ rows = [r for r in sc.check_tools(root, F()) if r.id == "tool:trivy"]
 print("pin=%s rows=%d status=%s" % (v, len(rows), rows[0].status if rows else "-"))
 PY
 )"
-check "staleness-check.py reads TRIVY_VERSION from scripts/ensure-trivy.sh (0.76.2) into a tool:trivy row" \
+check "staleness-check.py reads TRIVY_VERSION from scripts/ensure-trivy.sh (0.77.0) into a tool:trivy row" \
   "$(grep -qE '^pin=v?0\.76\.2 rows=1 status=behind$' <<< "$pin"; echo $?)" "$pin"
 
-# 8. Registry credentials reach $CI_REGISTRY only (#199). Trivy v0.76.2 adds
+# 8. Registry credentials reach $CI_REGISTRY only (#199). Trivy v0.77.0 adds
 #    TRIVY_USERNAME/TRIVY_PASSWORD (--username/--password) as basic auth on
 #    every registry it contacts, including the vulnerability-DB registries
 #    (pkg/remote/remote.go authOptions, used by pkg/db Download), so those
@@ -1473,7 +1473,7 @@ check "#199: no comment in .gitlab-ci.yml still says scan:trivy-images is report
 # The specification (note 63490) says the image scan covers operating-system
 # packages only, ignores unfixed vulnerabilities, and fails the job on a
 # finding like lint:trivy-config and lint:trivy-fs. Flag names are those of the
-# pinned Trivy v0.76.2 (pkg/flag at that tag: `pkg-types`; `vuln-type` is only
+# pinned Trivy v0.77.0 (pkg/flag at that tag: `pkg-types`; `vuln-type` is only
 # its deprecated alias, so it is not accepted here).
 img199="$(tget "j:scan:trivy-images:scripts" | grep -E 'trivy +image\b' || true)"
 check "#199: scan:trivy-images has a trivy image command to inspect" "$(tf [ -n "$img199" ])" "no trivy image line in the job's script"

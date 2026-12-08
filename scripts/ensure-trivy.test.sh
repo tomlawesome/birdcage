@@ -8,8 +8,8 @@
 # Interface under test:
 #   ensure-trivy.sh [--sha256 H] [--base-url URL] <install_dir>
 # --base-url is a directory URL holding the three release files, named as the
-# release names them (trivy_0.76.2_Linux-64bit.tar.gz,
-# trivy_0.76.2_checksums.txt, trivy_0.76.2_checksums.txt.sigstore.json); the
+# release names them (trivy_0.77.0_Linux-64bit.tar.gz,
+# trivy_0.77.0_checksums.txt, trivy_0.77.0_checksums.txt.sigstore.json); the
 # tests serve them with file://. --sha256 replaces the pinned tarball hash so
 # a tiny fixture can stand in for the real archive. Prints the installed path.
 set -euo pipefail
@@ -21,11 +21,11 @@ trap 'rm -rf "$work"' EXIT
 pass=0; fail=0
 : > "$work/stdout"; : > "$work/stderr"
 
-ver=0.76.2
+ver=0.77.0
 asset="trivy_${ver}_Linux-64bit.tar.gz"
 sums="trivy_${ver}_checksums.txt"
 bundle="${sums}.sigstore.json"
-pin_sha=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+pin_sha=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 identity="https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v${ver}"
 issuer="https://token.actions.githubusercontent.com"
 
@@ -104,7 +104,7 @@ run() {
 # --- 0: the script exists and carries the pin from the specification.
 if [ -x "$real_script" ] \
    && grep -qF "$pin_sha" "$real_script" && grep -qF "$asset" "$real_script" \
-   && grep -qE 'TRIVY_VERSION="v?0\.76\.2"' "$real_script" \
+   && grep -qE 'TRIVY_VERSION="v?0\.77\.0"' "$real_script" \
    && grep -qF "reusable-release.yaml@refs/tags/v" "$real_script" \
    && grep -qF "$issuer" "$real_script"; then
   ok "scripts/ensure-trivy.sh exists, is executable and carries the version, asset, hash, identity and issuer pins"
