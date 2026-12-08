@@ -83,7 +83,8 @@ server processes take turns through one advisory lock.
 the database file is on, at least 512 MB; Postgres: no default, the budget is
 off until set, because the server cannot see a Postgres server's disk; owner
 120a) and `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES`
-(a tenth of the budget, at least 128 MB).
+(a tenth of the budget, at least 128 MB; 0 when the budget is off, so no
+protected-store warnings and no band unless it is set).
 
 ## What this replaces in rev 3
 
@@ -99,8 +100,17 @@ reason to keep a row; the "moved in the last hour" rule.
   SQLite measurement.
 - The Postgres default budget is none (owner 120a): the start-up line says the
   budget is off.
-- The route and the screen are slice 3c; until then the work shows in the audit
-  log and the server log.
+- The route (`GET /api/storage`) and the dashboard storage item and band exist
+  (slice 3c); the work also shows in the audit log and the server log.
+- The route also sends `removed_step`: the highest clean-up step reached in
+  the open episode, null when none is open, as `removed` and `removed_since`
+  are. The keep-broken band words what is still kept at that step (4: sweeps,
+  repeats and inside addresses; 5: inside addresses; 6, or anything else:
+  only protected alerts and the last 24 hours), and its hide key carries the
+  step, so a hidden band comes back when a later step is reached (audit #292,
+  P-F4, owner 14a).
+- The budget, and so the `over` state, counts unprotected alerts only;
+  protected alerts have their own limit. The over band says so (P-F5).
 
 ## Addendum: the review of the first build (rules B23 to B38, 2026-12-01)
 

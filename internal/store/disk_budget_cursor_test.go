@@ -127,13 +127,18 @@ func floodRemaining(t *testing.T, database *db.DB, cut bool) (map[int64]bool, in
 func TestB290_ACutRunKeepsItsPlaceInTheFlood(t *testing.T) {
 	var ref, got map[int64]bool
 	var cursorID, stoppedAfter, firstID int64
+	// The flood fixture is SQLite's: other targets are passed over, not a
+	// t.Skip, which would end the whole test before the checks below.
 	for _, tgt := range dbtest.Targets(t) {
 		if tgt.DB.Engine != db.SQLite {
-			t.Skip("the flood fixture is SQLite's")
+			continue
 		}
 		t.Run(tgt.Name+"/uninterrupted", func(t *testing.T) { ref, _, _ = floodRemaining(t, tgt.DB, false) })
 	}
 	for _, tgt := range dbtest.Targets(t) {
+		if tgt.DB.Engine != db.SQLite {
+			continue
+		}
 		t.Run(tgt.Name+"/cut", func(t *testing.T) {
 			got, cursorID, stoppedAfter = floodRemaining(t, tgt.DB, true)
 			_ = tgt.DB.QueryRow(`SELECT MIN(id) FROM alerts WHERE source_ip = ?`, floodIP).Scan(&firstID)

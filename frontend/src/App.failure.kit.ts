@@ -24,7 +24,7 @@ export const VERSION = '0.2.0'
 const withVersion = () => ({ ...canaryQuiet.canaries, canaries: canaryQuiet.canaries.canaries.map((c) => ({ ...c, birdcage_version: VERSION })) })
 
 /** Renders the app on the quiet fixture, at `hash`, with the server's version stamp 0.2.0. */
-export async function start(hash = '#/', storage: unknown = { show: null, storage: 'room', protected: 'ok', used_bytes: 1, limit_bytes: 2 ** 34, protected_used_bytes: 1, protected_limit_bytes: 2 ** 31, keep_days: 180, removed: null, removed_since: null }) {
+export async function start(hash = '#/', storage: unknown = { show: null, storage: 'room', protected: 'ok', used_bytes: 1, limit_bytes: 2 ** 34, protected_used_bytes: 1, protected_limit_bytes: 2 ** 31, keep_days: 180, removed: null, removed_since: null, removed_step: null }) {
   const server = boot(storage, { hash, routes: { 'GET /api/canaries': () => jsonReply(withVersion()) } })
   await ready(server)
   await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0))

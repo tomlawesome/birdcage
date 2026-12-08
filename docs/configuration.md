@@ -326,7 +326,7 @@ valuable first, until the total is at 90% of the budget. Two settings:
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `BIRDCAGE_ALERTS_MAX_BYTES` | the budget for unprotected alerts | SQLite: a quarter of the disk the database file is on, measured at start-up, at least 512 MB. Postgres: none; the budget is off until you set it. |
-| `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB |
+| `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB. With no budget (`BIRDCAGE_ALERTS_MAX_BYTES` is 0, the Postgres default), 0: no protected-store warnings and no band, unless you set it. |
 
 A value is whole bytes in digits, or digits followed by `MB` or `GB` with no
 space (1,024-based): `536870912`, `512MB`, `10GB`. `0` turns that budget (or
@@ -350,6 +350,9 @@ the next starts, and the run stops as soon as the total is at 90% of the budget:
 | 4 | What steps 2 and 3 left of one-off outside addresses | sweeps, repeats, inside addresses |
 | 5 | Rows of outside addresses that swept (two canaries within 15 minutes) or repeated (one canary on three UTC days), in the same three passes | inside addresses |
 | 6 | Every other unprotected row: inside addresses, anything earlier steps passed over | protected alerts |
+
+The dashboard's storage band names what is still kept at the step clean-up has
+reached, and a band hidden at one step comes back when a later step is reached.
 
 - Nothing received in the last 24 hours is touched, and protected alerts never
   are, whatever the step says.

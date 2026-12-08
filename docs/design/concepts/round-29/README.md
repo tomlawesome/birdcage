@@ -93,3 +93,22 @@ band's height.
 ## Owner verdicts
 
 None yet.
+
+## Addendum 2026-12-06: band words by clean-up step (audit #292, P-F4, P-F5)
+
+Owner decision 14a. The mock-up and `gen.py` are unchanged; the build adds
+these words beside them. State 4's rest named sweeps and repeats as kept at
+every step, which is false once clean-up reaches step 5 or 6 (P-F4). The
+route now sends `removed_step`, and state 4's rest follows it:
+
+- step 4: `…; sweeps, repeats and inside addresses are kept. Raise the limit to keep more.` (as above)
+- step 5: `…; inside addresses are kept. Raise the limit to keep more.`
+- step 6, or a missing or unknown step: `…; only protected alerts and the last 24 hours are kept. Raise the limit to keep more.`
+
+The hide key carries the step (`keep-broken@{since}@{step}`), so a hidden
+band comes back when a later step is reached.
+
+State 5's rest left open whether protected alerts count towards the limit
+(P-F5); they do not. It now reads: `Protected alerts are not counted in this
+limit. Alerts from the last 24 hours are never removed, and they alone are
+over it. Raise the limit, or see who is sending them.`

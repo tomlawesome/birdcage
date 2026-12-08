@@ -225,7 +225,7 @@ the whole account.
 - 2026-12-04 · 8c41b68 (frontend-only change: #276 slice 3, !259) ·
   `test:go` on pipeline 6427 (job 77451) · "signal: interrupt", then
   `FAIL cmd/holder 0.751s`; every other package passed. The first retry
-  (job 77485) failed elsewhere (below); the second (job 77502) passed.
+  (job 77485) failed elsewhere (a flood-test flake since fixed, #290); the second (job 77502) passed.
 
 ## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- a 401 during sign-in set-up -- #291
 
@@ -303,3 +303,46 @@ the whole account.
 - 2026-12-07 · d561cc3 (CI script change, !273) · pipeline 6730, jobs
   80722 and 80721 · the same "curl: (56) ... unexpected eof while reading".
   Second sighting.
+
+## test:release-scripts -- the job passes its 5-minute limit -- #295
+
+- 2026-12-06 · bf046f1 (audit fixes, !269) · pipeline 6598, job 79277 ·
+  every script test listed passed; the job was stopped by the 5-minute
+  timeout while attest-tested-image.test.sh was running.
+- 2026-12-06 · b82a5f6 (!266) and f0b01a5 (!269) · pipelines 6600, 6604,
+  6609, 6610 · the same timeout. Cause found (#295):
+  attest-tested-image.test.sh downloaded cosign on every run because it
+  did not set BIRDCAGE_COSIGN; fixed in the commit that adds this line.
+
+## lint:static-scan -- the zizmor download fails
+
+- 2026-12-06 · bf046f1 (audit fixes, !269) · pipeline 6598, job 79282 ·
+  "ensure-zizmor: download failed" for the v1.33.1 release from GitHub. A
+  network failure, not a finding.
+
+## TestProtectedDeleteIsGuardedLikeEveryAdminRoute, TestAdminRoutesRefuseANonAdminWith403, TestAdminRefusalsAreProblemJSON (internal/auth) -- a 500 when a test person confirms the authenticator app
+
+- 2026-12-07 · 051f5fd (record-only change, !270) · `test:go` on pipeline
+  6662 (job 79978) · each "confirm authenticator app: status 500" during
+  its set-up, 14-20 s in; internal/auth took 854 s. The same code passed
+  on pipeline 6614 (!269).
+
+## lint:ci -- the job passes its 5-minute limit
+
+- 2026-12-07 · 051f5fd (record-only change, !270) · pipeline 6662, job
+  79962 · every check it reached passed; stopped by the 5-minute timeout
+  in the Dockerfile item-6 checks. Busy runner.
+
+## lint:trivy-fs -- trivy's vulnerability database download times out
+
+- 2026-12-07 · e3798be (CI change, !273) · pipeline 6742, job 80869 ·
+  "failed to download artifact from mirror.gcr.io/aquasec/trivy-db:2: ...
+  context deadline exceeded". The database download, not the trivy binary
+  download above. Passed on retry (job 80966).
+
+## lint:ci -- the Alpine package index fetch fails
+
+- 2026-12-07 · 6fa9038 (!273) · pipeline 6738, job 80806 · "fetching
+  https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/APKINDEX.tar.gz:
+  I/O error", then "unable to select packages". Passed on the next
+  pipeline.
