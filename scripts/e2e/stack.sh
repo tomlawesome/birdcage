@@ -206,7 +206,7 @@ build_helper_image() {
       || die "E2E_HELPER_IMAGE_SOURCE=$E2E_HELPER_IMAGE_SOURCE does not exist"
     return 0
   fi
-  printf 'FROM %s\nRUN apk add --no-cache curl openssl sqlite jq\n' "${ALPINE_IMAGE:-alpine:3.24}" \
+  printf 'FROM %s\nRUN apk add --no-cache curl openssl sqlite jq\n' "${ALPINE_IMAGE:-alpine:3.25}" \
     | docker build --quiet --tag "$HELPER_IMAGE" - >/dev/null
 }
 
