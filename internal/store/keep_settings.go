@@ -36,8 +36,8 @@ type KeepPeriod struct {
 type KeepInForce struct {
 	Alerts, Mail, History KeepPeriod
 
-	// bad lists the saved rows that did not parse (K4); their period is the
-	// default. RunRetention logs them, once per run.
+	// bad lists the saved rows that did not parse; their period counts as
+	// kept for good (fail closed). RunRetention logs them, once per run.
 	bad []SettingKey
 }
 
@@ -106,8 +106,9 @@ func (p RetentionPolicy) fromPolicy(kind string) (days int, host bool) {
 
 // ResolveKeep works out each period in force (K1): the host's value when
 // p says the host set it, else a saved settings row, else p's value (the
-// built-in default). A saved row that does not parse gives the default
-// (K4). An error is a failed read or a negative value in p; nothing then
+// built-in default). A saved row that does not parse counts as kept for
+// good, source saved: when the value that authorises deletion cannot be
+// read, nothing is deleted by age (fail closed). An error is a failed read or a negative value in p; nothing then
 // counts as in force.
 func ResolveKeep(ctx context.Context, conn db.Conn, p RetentionPolicy) (KeepInForce, error) {
 	var out KeepInForce
@@ -128,9 +129,9 @@ func ResolveKeep(ctx context.Context, conn db.Conn, p RetentionPolicy) (KeepInFo
 			case err != nil:
 				return KeepInForce{}, fmt.Errorf("read setting %s: %w", k.Key, err)
 			default:
-				if n, ok := parseSavedKeepDays(v); ok {
-					period = KeepPeriod{Days: n, Source: KeepSourceSaved}
-				} else {
+				var bad bool
+				period, bad = savedKeepPeriod(v)
+				if bad {
 					out.bad = append(out.bad, k.Key)
 				}
 			}
@@ -138,6 +139,15 @@ func ResolveKeep(ctx context.Context, conn db.Conn, p RetentionPolicy) (KeepInFo
 		*out.slot(k.Kind) = period
 	}
 	return out, nil
+}
+
+// savedKeepPeriod is the period a settings row gives. A row that does not
+// parse counts as kept for good (fail closed): bad is true.
+func savedKeepPeriod(v string) (p KeepPeriod, bad bool) {
+	if n, ok := parseSavedKeepDays(v); ok {
+		return KeepPeriod{Days: n, Source: KeepSourceSaved}, false
+	}
+	return KeepPeriod{Days: 0, Source: KeepSourceSaved}, true
 }
 
 // parseSavedKeepDays reads a saved keep period: "0", or digits with no
@@ -194,8 +204,10 @@ func SaveKeepDays(ctx context.Context, conn db.Conn, p RetentionPolicy, kind Kee
 		return KeepPeriod{}, fmt.Errorf("read setting %s: %w", kind.Key, err)
 	}
 	old := KeepPeriod{Days: def, Source: KeepSourceDefault}
-	if n, ok := parseSavedKeepDays(stored); exists && ok {
-		old = KeepPeriod{Days: n, Source: KeepSourceSaved}
+	if exists {
+		// Same reading as ResolveKeep, so a damaged row (in force: kept for
+		// good) can be repaired by a save made from 0.
+		old, _ = savedKeepPeriod(stored)
 	}
 	if old.Days != from {
 		return old, ErrKeepChanged

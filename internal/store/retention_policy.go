@@ -260,7 +260,7 @@ func RunRetention(ctx context.Context, database *db.DB, p RetentionPolicy, now t
 		return res, errors.Join(errs...)
 	}
 	for _, key := range keep.bad {
-		slog.Error("store: a saved keep period does not parse; the default applies until it is saved again",
+		slog.Error("store: a saved keep period does not parse; nothing of this kind is removed by age until it is saved again",
 			"key", string(key))
 	}
 
