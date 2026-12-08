@@ -641,6 +641,14 @@ lint:scripts:
   image: $PYTHON_ALPINE_IMAGE
   <<: *static_gate
   needs: [{job: release_readiness, optional: true}]
+  variables:
+    # Suites known to leave files in TMPDIR (#300). This list only shrinks:
+    # never add to it; fix the suite instead (#302).
+    KNOWN_LEAKS: >-
+      scripts/attest-tested-image.test.sh
+      scripts/ensure-trivy.test.sh
+      scripts/staleness-check.test.sh
+      scripts/verify-validation-evidence.test.sh
   before_script:
     # curl is not padding: ensure-cosign.sh downloads with it, and its suite
     # drives that path against a file:// fixture. Without curl the suite goes
@@ -661,10 +669,26 @@ lint:scripts:
       set -eu
       found=0
       failed=""
+      # #300: each suite gets its own empty TMPDIR and must leave it empty.
+      # Suites that still leak are in KNOWN_LEAKS (variables above); a listed
+      # suite that leaves nothing behind fails too, so remove it from there.
+      known_leaks=" $KNOWN_LEAKS "
       for suite in scripts/*.test.sh; do
         found=$((found + 1))
         echo "--- $suite"
-        if bash "$suite"; then :; else failed="$failed $suite"; fi
+        suite_tmp="$(mktemp -d)"
+        if TMPDIR="$suite_tmp" bash "$suite"; then :; else failed="$failed $suite"; fi
+        left="$(ls -A "$suite_tmp")"
+        case "$known_leaks" in *" $suite "*) listed=1 ;; *) listed=0 ;; esac
+        if [ -n "$left" ] && [ "$listed" = 0 ]; then
+          echo "$suite left files in its temp directory:"
+          echo "$left"
+          failed="$failed $suite(leaks-temp-files)"
+        elif [ -z "$left" ] && [ "$listed" = 1 ]; then
+          echo "$suite leaves nothing behind: remove it from known_leaks (#302)"
+          failed="$failed $suite(stale-known-leak)"
+        fi
+        rm -rf "$suite_tmp"
       done
       [ "$found" -gt 0 ] || { echo "no scripts/*.test.sh found at all"; exit 1; }
       # Two scripts/e2e suites run here too. The authenticator-code maths
