@@ -90,8 +90,8 @@ variables:
   # together on purpose. Straight from Docker Hub; CI-only, never shipped.
   SEMGREP_IMAGE: semgrep/semgrep:1.185.0@sha256:67518c174185a2043fdbed16c70631b79209499b3671178e7194379b48295a0d
   # Must match .dind's image (tag and digest); scripts/ci-config.test.sh
-  # holds them together. Straight from Docker Hub, no cache prefix:
-  # release:attest runs on the signing runner, which may not reach the cache.
+  # holds them together. Straight from Docker Hub, no cache prefix, like
+  # every image the release jobs run on.
   DOCKER_CLI_IMAGE: docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144
   # Postgres 18 everywhere (owner, 2026-09-27, #140 decision 2b): this is
   # now the one Postgres pin in this file, used by both test:go's service
@@ -102,8 +102,11 @@ variables:
   # build/e2e-samba and build/e2e-snmp are CI-only fixture images (never
   # shipped), built during the e2e stage.
   DEBIAN_TRIXIE_SLIM_IMAGE: debian:trixie-slim
-  # What the release jobs install on .dind's image (.registry_login), and
-  # what test:release-scripts installs on $DOCKER_CLI_IMAGE to run their tests.
+  # What the Docker-daemon release jobs install on .dind's image
+  # (.registry_login), and what test:release-scripts installs on
+  # $DOCKER_CLI_IMAGE to run their tests. Not release:attest: the signing job
+  # runs on $GOLANG_IMAGE and installs nothing (#285). Those jobs hold no key;
+  # moving them to a pre-built tools image is a follow-up, not #285.
   # python3: scripts/verify-validation-evidence.sh judges evidence in it.
   RELEASE_APK_PACKAGES: bash curl python3
 
@@ -727,6 +730,45 @@ test:release-scripts:
       done
       if [ -n "$failed" ]; then
         echo "failed on the release image:$failed"
+        exit 1
+      fi
+
+# The signing scripts' own tests, on the image release:attest runs on and
+# with nothing installed, exactly as that job runs them (#285). A tool the
+# pinned Go image lacks fails a merge request here, not a release (#158).
+# The same suites stay in test:release-scripts too.
+#
+# The gate is .fast_gate's rules behind the batch-intake stop: the #272 pin
+# in scripts/ci-config.test.sh lets no new test: job run on a merge request
+# into a batch, and there test:release-scripts already runs these suites.
+# The batch -> dev merge request, and every later one, runs this job.
+test:signing-scripts:
+  stage: lint
+  image: $GOLANG_IMAGE
+  extends: .dev-landing-check
+  rules:
+    - !reference [.batch-intake, job_rule]
+    - !reference [.dev-landing-check, rules]
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "dev"
+    - if: $CI_COMMIT_BRANCH == "preview"
+    - if: $CI_COMMIT_BRANCH == "main"
+  needs: [{job: release_readiness, optional: true}]
+  script:
+    - |
+      set -eu
+      failed=""
+      for suite in \
+        scripts/attest-tested-image.test.sh \
+        scripts/policy-version.test.sh \
+        scripts/ensure-cosign.test.sh; do
+        echo "--- $suite"
+        if bash "$suite"; then :; else failed="$failed $suite"; fi
+      done
+      if [ -n "$failed" ]; then
+        echo "failed on the signing image:$failed"
         exit 1
       fi
 
@@ -3470,8 +3512,10 @@ e2e:scanner:postgres:
 # bytes that ship, not a second build of the same source.
 # ---------------------------------------------------------------------------
 
-# Every release job needs the same two things: the tools the scripts are
-# written for, and the registry credential. Nothing here is a key. The
+# Every release job that runs a Docker daemon needs the same two things: the
+# tools the scripts are written for, and the registry credential. Nothing
+# here is a key. release:attest, which holds the key, does not use this: it
+# installs nothing and logs in with cosign instead (#285). The
 # credential is the job token GitLab already gives every job -- no CI/CD
 # variable to set, no owner setup, and it is scoped to this project only.
 # The tools are RELEASE_APK_PACKAGES, which test:release-scripts installs
@@ -3609,11 +3653,24 @@ release:push:
 # and this repository's own scripts, and no image build, no test suite and
 # no publication anywhere near the key.
 #
-# No DOCKER_HOST and no daemon: `docker login` writes the credential file
-# without one, and cosign talks to the registry over HTTPS itself.
+# Installs nothing at job time (#285, decision of 2026-12-08). It runs on
+# $GOLANG_IMAGE, already pinned by digest and already trusted to build the
+# binaries being signed; that image has the bash, curl and coreutils the
+# signing scripts need, which test:signing-scripts proves on every merge
+# request. The one extra binary, cosign, comes from scripts/ensure-cosign.sh,
+# which checks it against a committed sha256 before handing back its path.
+# attest-tested-image.sh calls ensure-cosign.sh again and finds that verified
+# copy in the same default directory ($HOME/.local/bin), so it runs the same
+# binary that logged in.
+#
+# No docker CLI and no daemon, so no .registry_login: `cosign login` writes
+# the job token to $HOME/.docker/config.json (DOCKER_CONFIG is not set),
+# which is where cosign attest reads registry credentials from, and cosign
+# talks to the registry over HTTPS itself. The password goes on stdin, never
+# on a command line.
 release:attest:
   stage: release
-  image: $DOCKER_CLI_IMAGE
+  image: $GOLANG_IMAGE
   interruptible: false
   tags: [birdcage-signing]
   rules:
@@ -3621,7 +3678,11 @@ release:attest:
   needs:
     - job: release:push
       artifacts: true
-  <<: *registry_login
+  before_script:
+    - test -n "$CI_REGISTRY_PASSWORD" || { echo "CI_REGISTRY_PASSWORD is not set -- cosign login needs the job token"; exit 1; }
+    - test -n "$CI_REGISTRY_USER" || { echo "CI_REGISTRY_USER is not set -- cosign login needs the job token"; exit 1; }
+    - cosign="$(scripts/ensure-cosign.sh)"
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | "$cosign" login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
   script:
     - |
       set -eu
