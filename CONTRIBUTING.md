@@ -3,9 +3,10 @@
 Birdcage is a small, solo-maintained project. This document records how the
 maintainer works in this repository, so expectations are explicit.
 
-**Outside pull requests are not accepted.** Bug reports and issues are
-welcome and read, but they are information for the maintainer rather than
-work items, and changes are not taken from outside contributors.
+**Outside pull requests are not accepted**, and there is no public bug
+tracker: development happens on a private GitLab, and the GitHub repository
+is its mirror. Security problems are the exception: report them privately,
+see [SECURITY.md](SECURITY.md#reporting-a-vulnerability).
 
 ## Branching
 
@@ -65,8 +66,8 @@ one -- see [docs/ci-hops.md](docs/ci-hops.md) for which check sits at
 which hop and why.
 
 The GitHub mirror (`tomlawesome/birdcage`) is read-only and keeps only
-CodeQL, dependency review and Dependabot -- no issues, no pull requests
-there.
+CodeQL, dependency review, Dependabot and private vulnerability reporting
+-- no issues, no pull requests there.
 
 Secret scanning is a local gitleaks pre-commit gate plus the
 `lint:gitleaks` job, since GitHub's non-provider secret-scanning
