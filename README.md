@@ -44,10 +44,10 @@ certificate on first visit, because Birdcage makes its own;
 [docs/configuration.md](docs/configuration.md#dashboard-tls) covers
 trusting it or bringing your own.
 
-To enrol canaries, Birdcage also needs its canary listener:
-add `-e BIRDCAGE_INGEST_ADDR=:8443 -e BIRDCAGE_ADVERTISE_HOST=<address
-your canaries can reach> -p 8443:8443`, then follow
-[docs/enrolment.md](docs/enrolment.md).
+To enrol canaries, Birdcage also needs its canary listeners: add
+`-e BIRDCAGE_INGEST_ADDR=:8443 -e BIRDCAGE_ADVERTISE_HOST=<address your
+canaries can reach> -p 8443:8443 -p 8444:8444` (8443 takes their alerts,
+8444 their enrolment), then follow [docs/enrolment.md](docs/enrolment.md).
 
 `latest` is the most recent release. To pin one instead, use its tag, such
 as `ghcr.io/tomlawesome/birdcage:v0.2.0`. Postgres, mail, single sign-on
