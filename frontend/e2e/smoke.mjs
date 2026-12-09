@@ -17,7 +17,7 @@
 //
 // The binary itself is not built here (it needs frontend/dist copied into
 // web/dist first, which is a whole build step of its own -- see the
-// README's "run the frontend" section): point BIRDCAGE_BIN at an
+// docs/development.md's "Run the frontend" section): point BIRDCAGE_BIN at an
 // already-built one, default ../birdcage (repo root, where the CI go job
 // builds it).
 //
