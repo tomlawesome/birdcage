@@ -376,3 +376,10 @@ the whole account.
   on pipeline 6815 (job 81464) · "disk_budget_addendum_test.go:1032:
   ledger after the kill = map[], want step 1 = 500". The same empty-ledger
   symptom as TestB30's second sighting above; the two may share a cause.
+
+## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite (internal/store) -- rows left when the 45-second budget runs out
+
+- 2026-12-09 · 1b82fab (catch-up only, !280) · `test:go` on pipeline
+  6978 (job 82881) · "disk_budget_addendum_test.go:554: 13530 rows left,
+  want only the 31 day firsts", after 50.8s against the test's 45s
+  deadline. Passed on retry (job 82996) on the same commit.
