@@ -1992,6 +1992,60 @@ done
 check "#286: scan:trivy-images does not set allow_failure: true" \
   "$(tf [ "$(pinv trivy-allow-failure)" != True ])" "allow_failure is $(pinv trivy-allow-failure)"
 
+# #304: a release must leave <mirror repo>:latest on the release tag's digest
+# for every image. release:mirror-release has to (1) call mirror-image.sh with
+# `latest` inside the loop over all the pairs and (2) fail unless the digest
+# printed for latest equals the one printed for $RELEASE_TAG.
+mirror_latest="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+job = doc.get("release:mirror-release")
+job = job if isinstance(job, dict) else {}
+loop = []
+for entry in job.get("script") or []:
+    if isinstance(entry, str) and re.search(r"^\s*for\s+pair\s+in\b", entry, re.M):
+        lines = [l.strip() for l in entry.splitlines()]
+        start = next(i for i, l in enumerate(lines) if re.match(r"for\s+pair\s+in\b", l))
+        end = next((i for i in range(start, len(lines)) if lines[i] == "done"), len(lines))
+        loop = [l for l in lines[start + 1:end] if l and not l.startswith("#")]
+pairs = 0
+for entry in job.get("script") or []:
+    if isinstance(entry, str):
+        pairs += len(re.findall(r'"\$\{\w+_RELEASE_REPO\}\|\$\{\w+_MIRROR_REPO\}"', entry))
+call = re.compile(r"scripts/mirror-image\.sh\b")
+latest = [l for l in loop if call.search(l) and re.search(r"""(?<![\w$-])["']?latest["']?(?![\w-])""", l)]
+print("loop-lines=%d" % len(loop))
+print("pairs=%d" % pairs)
+print("latest-calls=%d" % len(latest))
+def assigned(l):
+    m = re.match(r"(\w+)=", l)
+    return m.group(1) if m else None
+lv = [assigned(l) for l in latest if assigned(l)]
+rv = [assigned(l) for l in loop if call.search(l) and "RELEASE_TAG" in l and assigned(l)]
+cmp_ok = False
+for i, l in enumerate(loop):
+    for a in lv:
+        for b in rv:
+            if a == b:
+                continue
+            ref = lambda v: re.search(r"\$\{?%s\b" % v, l)
+            if ref(a) and ref(b) and re.search(r"(\s=\s|\s==\s|\s!=\s|\bcmp\b|\bdiff\b)", l):
+                ctx = " ".join(loop[i:i + 3])
+                if re.search(r"\bexit\s+[1-9]|\bexit\b(?!\s+0)|\breturn\s+[1-9]", ctx):
+                    cmp_ok = True
+print("digest-compare=%s" % ("yes" if cmp_ok else "no"))
+PY
+)"
+mlv() { grep "^$1=" <<< "$mirror_latest" | head -1 | cut -d= -f2-; }
+check "#304: release:mirror-release mirrors latest inside the per-image loop (one call, loop over all pairs)" \
+  "$(tf bash -c '[ "$1" -ge 1 ] && [ "$2" -ge 6 ]' _ "$(mlv latest-calls)" "$(mlv pairs)")" \
+  "latest calls in loop: $(mlv latest-calls), pairs: $(mlv pairs)"
+check "#304: release:mirror-release fails unless the latest digest equals the \$RELEASE_TAG digest" \
+  "$(tf [ "$(mlv digest-compare)" = yes ])" "no digest comparison that exits non-zero found (digest-compare=$(mlv digest-compare))"
+
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
