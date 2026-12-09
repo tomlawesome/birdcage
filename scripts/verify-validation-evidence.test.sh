@@ -28,6 +28,11 @@ bad() { echo "FAIL $1"; shift; [ $# -gt 0 ] && printf '%s\n' "$*" | sed 's/^/   
 # sourced -- the same guard scripts/ensure-cosign.sh already uses.
 # shellcheck source=/dev/null
 source "$script"
+# Sourcing replaced the suite's EXIT trap with the script's own (#302), and the
+# script's temp files made in a subshell outlive it: put them under $work and
+# restore the suite's trap.
+export TMPDIR="$work"
+trap 'rm -rf "$work"' EXIT
 
 digest="sha256:$(printf 'a%.0s' $(seq 64))"
 other_digest="sha256:$(printf 'e%.0s' $(seq 64))"

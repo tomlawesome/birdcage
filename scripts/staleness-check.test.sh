@@ -8,6 +8,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 check="$here/staleness-check.py"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# The inline python snippets make tempfile.mkdtemp() dirs and never remove
+# them: keep those inside $work too (#302).
+export TMPDIR="$work"
 pass=0; fail=0
 
 # A small, fixed manifest tree -- one pin per ecosystem this suite

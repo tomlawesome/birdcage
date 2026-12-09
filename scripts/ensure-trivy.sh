@@ -45,8 +45,12 @@ die() {
   return 1
 }
 
+# Global (not local) so the EXIT trap can still see it; an EXIT trap also
+# covers an exit from inside main, which a RETURN trap did not (#302).
+tmpdir=""
+
 main() {
-  local here install_dir tmpdir cosign_bin line_hash actual
+  local here install_dir cosign_bin line_hash actual
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -67,7 +71,7 @@ main() {
 
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "$tmpdir"' RETURN
+  trap 'rm -rf "$tmpdir"' EXIT
 
   cosign_bin="$("$here/ensure-cosign.sh" "$tmpdir/cosign-bin")" || { die "could not get cosign from ensure-cosign.sh"; return 1; }
 
