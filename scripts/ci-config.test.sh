@@ -22,6 +22,12 @@
 # Runs in lint:scripts (every scripts/*.test.sh); needs python3 with PyYAML.
 set -euo pipefail
 
+# Every scratch file or folder this suite makes is added to `scratch`, and
+# this one EXIT trap removes them all. A second `trap ... EXIT` would replace
+# it and leak the rest (#300).
+scratch=()
+trap 'rm -rf "${scratch[@]}"' EXIT
+
 here="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$here/.." && pwd)"
 ci="$repo_root/.gitlab-ci.yml"
@@ -829,7 +835,7 @@ check "every pip install in .gitlab-ci.yml uses --require-hashes" "$(tf bash -c 
 
 # Self-test: the checks above must fail on a digest-less image and on a bare
 # pip install, so they cannot pass by finding nothing.
-st="$(mktemp -d)"
+st="$(mktemp -d)"; scratch+=("$st")
 sed -E 's#^(\s*PYTHON_ALPINE_IMAGE:\s*python:[^@[:space:]]+)@sha256:[0-9a-f]{64}#\1#' "$ci" > "$st/nodigest.yml"
 check "self-test: a PYTHON_ALPINE_IMAGE without digest is caught" \
   "$(tf bash -c 'grep -q "^PYTHON_ALPINE_IMAGE" <<< "$1"' _ "$(pin_failures "$st/nodigest.yml")")" "not caught"
@@ -864,7 +870,7 @@ for name, job in doc.items():
 PY
 }
 check "every script line in .gitlab-ci.yml parses as a string" "$(tf [ -z "$(script_nonstrings "$ci")" ])" "$(script_nonstrings "$ci" | head -3 | tr '\n' ';')"
-st2="$(mktemp -d)"; trap 'rm -rf "$st" "$st2"' EXIT
+st2="$(mktemp -d)"; scratch+=("$st2")
 printf 'j:\n  before_script:\n    - pip install --only-binary :all: -r x\n  script:\n    - echo ok\n' > "$st2/bad.yml"
 printf 'j:\n  before_script:\n    - "pip install --only-binary :all: -r x"\n  script:\n    - [echo, ok]\n' > "$st2/good.yml"
 check "self-test: an unquoted 'pip install --only-binary :all:' line is caught" \
@@ -934,7 +940,7 @@ check "e2e:persona installs playwright (npm ci) or sets E2E_PLAYWRIGHT for perso
 #    python3 and pip plus symlinks to the few real tools the lines use, so no
 #    real python3 is needed there; the stub records, in $MARK_DIR/ran, the
 #    "# MARK:" line of the file it was handed and exits with its "# EXIT:" line.
-fx="$(mktemp -d)"; trap 'rm -rf "$st" "$st2" "$fx"' EXIT
+fx="$(mktemp -d)"; scratch+=("$fx")
 python3 -I - "$ci" "$fx/job.sh" <<'PY'
 import sys, yaml
 class L(yaml.SafeLoader):
@@ -1748,7 +1754,7 @@ ssl="$(static_scan_lines "$ci")"
 copyout_lines() { # <lines>: first copy-out line up to, not including, the static-scan.sh line; no ensure calls
   awk '/^install .*\.ci-tools/ {on=1} /scripts\/static-scan\.sh/ {on=0} on && !/scripts\/ensure-/' <<< "$1"
 }
-dwork="$(mktemp -d)"; trap 'rm -f "$plant"; rm -rf "$dwork"' EXIT
+dwork="$(mktemp -d)"; scratch+=("$dwork")
 planted_probe() { # <lines>: runs them as described; prints "ok" or the reasons it is not
   local lines="$1" P B M c w out="" n=0
   [ -n "$lines" ] || { echo "no copy-out line in the job"; return; }
@@ -1952,7 +1958,7 @@ signing_checks "#285" "$(signing_facts "$ci")"
 # last duplicate key) put release:attest back on the docker CLI image with an
 # install, a stray tag and the password on the command line, and give
 # test:signing-scripts an install and a missing suite. Each must be caught.
-plant="$(mktemp)"; trap 'rm -f "$plant"' EXIT
+plant="$(mktemp)"; scratch+=("$plant")
 { cat "$ci"; cat <<'YML'
 
 release:attest:
