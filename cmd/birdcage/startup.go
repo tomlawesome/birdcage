@@ -338,6 +338,12 @@ type startupConfig struct {
 	alertsKeepDays  int
 	mailKeepDays    int
 	historyKeepDays int
+	// Whether the host set each period (its variable present and not empty;
+	// issue #49 K2). A host-set period overrides the one saved on the
+	// settings screen and cannot be saved there.
+	alertsKeepFromHost  bool
+	mailKeepFromHost    bool
+	historyKeepFromHost bool
 
 	// Issue #49 slice 3b: the alert disk budget (0 turns it off), the size
 	// the protected-alert warnings are measured against (0 turns them off),
@@ -484,19 +490,22 @@ func loadStartupConfig(getenv func(string) string, configLog, httpLog, ingestLog
 
 	// Issue #49 slice 1 keep periods.
 	for _, k := range []struct {
-		env  string
-		def  int
-		into *int
+		env      string
+		def      int
+		into     *int
+		fromHost *bool
 	}{
-		{envAlertsKeepDays, defaultAlertsKeepDays, &cfg.alertsKeepDays},
-		{envMailKeepDays, defaultMailKeepDays, &cfg.mailKeepDays},
-		{envHistoryKeepDays, defaultHistoryKeepDays, &cfg.historyKeepDays},
+		{envAlertsKeepDays, defaultAlertsKeepDays, &cfg.alertsKeepDays, &cfg.alertsKeepFromHost},
+		{envMailKeepDays, defaultMailKeepDays, &cfg.mailKeepDays, &cfg.mailKeepFromHost},
+		{envHistoryKeepDays, defaultHistoryKeepDays, &cfg.historyKeepDays, &cfg.historyKeepFromHost},
 	} {
-		days, err := parseKeepDays(k.env, getenv(k.env), k.def)
+		raw := getenv(k.env)
+		days, err := parseKeepDays(k.env, raw, k.def)
 		if err != nil {
 			return startupConfig{}, &startupError{configLog, err.Error()}
 		}
 		*k.into = days
+		*k.fromHost = raw != ""
 		configLog.Info(fmt.Sprintf("%s=%d", k.env, days))
 	}
 

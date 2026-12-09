@@ -9,8 +9,24 @@
 # 2. The policy file list names the quarantine and flake gates and the
 #    release-candidate script, so editing any of them moves the policy digest.
 #
+# 3. (#283) release:gitlab runs on an image pinned by tag and digest and
+#    installs nothing.
+# 4. (#284) sync:mirror-to-github runs on a digest-pinned image and installs
+#    nothing at job time (a binary fetched at a fixed version and checked
+#    against a committed sha256 is fine).
+# 5. (#285) release:attest runs on $GOLANG_IMAGE (digest-pinned), installs
+#    nothing, signs with a hash-pinned cosign and takes the password on stdin;
+#    test:signing-scripts runs the signing suites on the same image.
+# 6. (#286) scan:trivy-images can fail the pipeline.
+#
 # Runs in lint:scripts (every scripts/*.test.sh); needs python3 with PyYAML.
 set -euo pipefail
+
+# Every scratch file or folder this suite makes is added to `scratch`, and
+# this one EXIT trap removes them all. A second `trap ... EXIT` would replace
+# it and leak the rest (#300).
+scratch=()
+trap 'rm -rf "${scratch[@]}"' EXIT
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$here/.." && pwd)"
@@ -73,10 +89,10 @@ while IFS=$'\t' read -r name tag digest; do
   fi
 done <<< "$report"
 
-for want in test:release-scripts release:attest; do
-  if grep -q "^$want"$'\t' <<< "$report"; then check "$want is checked" 0 ""
-  else check "$want is checked" 1 "not found among docker CLI image jobs"; fi
-done
+# release:attest left this list for $GOLANG_IMAGE (#285); one job remains.
+want=test:release-scripts
+if grep -q "^$want"$'\t' <<< "$report"; then check "$want is checked" 0 ""
+else check "$want is checked" 1 "not found among docker CLI image jobs"; fi
 
 for f in scripts/quarantine.txt scripts/ci/quarantine-pattern.sh \
          scripts/ci/flake-check.sh scripts/release-candidate.sh; do
@@ -128,7 +144,7 @@ if grep -qx 'go-scan-line=scripts/static-scan.sh dupl' <<< "$scan"; then
 else
   check "lint:go runs scripts/static-scan.sh dupl, blocking" 1 "$(grep 'static-scan.sh dupl' <<< "$scan" || echo 'no such script line')"
 fi
-if grep '^go-lint-line=' <<< "$scan" | grep -v -- '--enable-only' | grep -q -- '--disable[ =][a-z,]*dupl'; then
+if grep '^go-lint-line=' <<< "$scan" | grep -v -- '--enable-only' | grep -- '--disable[ =][a-z,]*dupl' >/dev/null; then
   check "lint:go main golangci-lint line disables dupl" 0 ""
 else
   check "lint:go main golangci-lint line disables dupl" 1 "$(grep '^go-lint-line=' <<< "$scan")"
@@ -196,7 +212,7 @@ if grep -qx 'exists=True' <<< "$knip"; then
 else
   check "lint:knip exists" 1 "no such job"
 fi
-if grep -q '^npm-ci=' <<< "$knip" && ! grep '^npm-ci=' <<< "$knip" | grep -qv -- '--ignore-scripts'; then
+if grep -q '^npm-ci=' <<< "$knip" && ! grep '^npm-ci=' <<< "$knip" | grep -v -- '--ignore-scripts' >/dev/null; then
   check "every npm ci in lint:knip has --ignore-scripts" 0 ""
 else
   check "every npm ci in lint:knip has --ignore-scripts" 1 "$(grep '^npm-ci=' <<< "$knip" | grep -v -- '--ignore-scripts' || echo 'no npm ci line')"
@@ -369,7 +385,7 @@ chk() { # name, grep-pattern (must match), detail
 }
 chk "lint:squawk exists" '^exists=True$' "no such job"
 chk "lint:squawk is not allow_failure (#199 blocks)" '^allow-failure=(False|None)$' "$(grep '^allow-failure=' <<< "$sq")"
-if grep -q '^npm-ci=' <<< "$sq" && ! grep '^npm-ci=' <<< "$sq" | grep -qv -- '--ignore-scripts'; then
+if grep -q '^npm-ci=' <<< "$sq" && ! grep '^npm-ci=' <<< "$sq" | grep -v -- '--ignore-scripts' >/dev/null; then
   check "every npm ci in lint:squawk has --ignore-scripts" 0 ""
 else
   check "every npm ci in lint:squawk has --ignore-scripts" 1 "$(grep '^npm-ci=' <<< "$sq" | grep -v -- '--ignore-scripts' || echo 'no npm ci line')"
@@ -637,7 +653,7 @@ check "DS-0002 is ignored for exactly the five e2e images and smb-lure" "$(tf [ 
 #    <TOOL>_VERSION, a tool:<name> row from check_tools).
 inv="$repo_root/supply-chain/dependency-inventory.md"
 check "dependency-inventory.md has a Trivy row naming scripts/ensure-trivy.sh" \
-  "$(grep -E "^\\| *[0-9]+ *\\| *\`trivy\`" "$inv" | grep -q 'scripts/ensure-trivy.sh'; echo $?)" "no table row for \`trivy\` naming scripts/ensure-trivy.sh"
+  "$(grep -E "^\\| *[0-9]+ *\\| *\`trivy\`" "$inv" | grep 'scripts/ensure-trivy.sh' >/dev/null; echo $?)" "no table row for \`trivy\` naming scripts/ensure-trivy.sh"
 pin="$(python3 -I - "$here/staleness-check.py" "$repo_root" <<'PY' 2>&1 || true
 import importlib.util, json, os, sys
 spec = importlib.util.spec_from_file_location("sc", sys.argv[1])
@@ -653,10 +669,10 @@ rows = [r for r in sc.check_tools(root, F()) if r.id == "tool:trivy"]
 print("pin=%s rows=%d status=%s" % (v, len(rows), rows[0].status if rows else "-"))
 PY
 )"
-check "staleness-check.py reads TRIVY_VERSION from scripts/ensure-trivy.sh (0.76.2) into a tool:trivy row" \
-  "$(grep -qE '^pin=v?0\.76\.2 rows=1 status=behind$' <<< "$pin"; echo $?)" "$pin"
+check "staleness-check.py reads TRIVY_VERSION from scripts/ensure-trivy.sh (0.77.0) into a tool:trivy row" \
+  "$(grep -qE '^pin=v?0\.77\.0 rows=1 status=behind$' <<< "$pin"; echo $?)" "$pin"
 
-# 8. Registry credentials reach $CI_REGISTRY only (#199). Trivy v0.76.2 adds
+# 8. Registry credentials reach $CI_REGISTRY only (#199). Trivy v0.77.0 adds
 #    TRIVY_USERNAME/TRIVY_PASSWORD (--username/--password) as basic auth on
 #    every registry it contacts, including the vulnerability-DB registries
 #    (pkg/remote/remote.go authOptions, used by pkg/db Download), so those
@@ -793,7 +809,7 @@ check "lint:semgrep keeps the exit code with '|| rc=\$?' and 'exit \${rc:-0}'" \
   "$(grep -q '^or-rc=' <<< "$sg" && grep -q '^exit-rc=' <<< "$sg"; echo $?)" "no '|| rc=\$?' / exit \${rc:-0}"
 check "lint:semgrep does not capture the exit code with '; rc=\$?'" "$(tf [ -z "$(sgl semi-rc)" ])" "$(sgl semi-rc)"
 check "dependency-inventory.md has a semgrep row 253 naming 1.185.0 and the Semgrep Rules License" \
-  "$(grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep -q '1\.185\.0' && grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep -q 'Semgrep Rules License'; echo $?)" "no row 253 for \`semgrep\`"
+  "$(grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep '1\.185\.0' >/dev/null && grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep 'Semgrep Rules License' >/dev/null; echo $?)" "no row 253 for \`semgrep\`"
 check "docs/ci-hops.md has a lint:semgrep row" \
   "$(grep -qE '^\| *`lint:semgrep` *\|' "$repo_root/docs/ci-hops.md"; echo $?)" "no lint:semgrep row"
 
@@ -819,7 +835,7 @@ check "every pip install in .gitlab-ci.yml uses --require-hashes" "$(tf bash -c 
 
 # Self-test: the checks above must fail on a digest-less image and on a bare
 # pip install, so they cannot pass by finding nothing.
-st="$(mktemp -d)"
+st="$(mktemp -d)"; scratch+=("$st")
 sed -E 's#^(\s*PYTHON_ALPINE_IMAGE:\s*python:[^@[:space:]]+)@sha256:[0-9a-f]{64}#\1#' "$ci" > "$st/nodigest.yml"
 check "self-test: a PYTHON_ALPINE_IMAGE without digest is caught" \
   "$(tf bash -c 'grep -q "^PYTHON_ALPINE_IMAGE" <<< "$1"' _ "$(pin_failures "$st/nodigest.yml")")" "not caught"
@@ -854,7 +870,7 @@ for name, job in doc.items():
 PY
 }
 check "every script line in .gitlab-ci.yml parses as a string" "$(tf [ -z "$(script_nonstrings "$ci")" ])" "$(script_nonstrings "$ci" | head -3 | tr '\n' ';')"
-st2="$(mktemp -d)"; trap 'rm -rf "$st" "$st2"' EXIT
+st2="$(mktemp -d)"; scratch+=("$st2")
 printf 'j:\n  before_script:\n    - pip install --only-binary :all: -r x\n  script:\n    - echo ok\n' > "$st2/bad.yml"
 printf 'j:\n  before_script:\n    - "pip install --only-binary :all: -r x"\n  script:\n    - [echo, ok]\n' > "$st2/good.yml"
 check "self-test: an unquoted 'pip install --only-binary :all:' line is caught" \
@@ -924,7 +940,7 @@ check "e2e:persona installs playwright (npm ci) or sets E2E_PLAYWRIGHT for perso
 #    python3 and pip plus symlinks to the few real tools the lines use, so no
 #    real python3 is needed there; the stub records, in $MARK_DIR/ran, the
 #    "# MARK:" line of the file it was handed and exits with its "# EXIT:" line.
-fx="$(mktemp -d)"; trap 'rm -rf "$st" "$st2" "$fx"' EXIT
+fx="$(mktemp -d)"; scratch+=("$fx")
 python3 -I - "$ci" "$fx/job.sh" <<'PY'
 import sys, yaml
 class L(yaml.SafeLoader):
@@ -975,12 +991,12 @@ mkorigin() { # mkorigin <name> <ok|fail|missing|empty|big>: a bare repo with the
 for k in ok fail missing empty big; do mkorigin "$k" "$k"; done
 runjob() { # runjob <origin-kind> [VAR=val...] -> exit code of the job's lines in a scratch git repo
   local kind="$1"; shift
-  rm -rf "$fx/run"; mkdir -p "$fx/run/mark"; cp -a "$fx/tree/." "$fx/run/"; cp "$repo_root/.gitlab-ci.yml" "$fx/run/"
+  rm -rf "${fx:?}/run"; mkdir -p "$fx/run/mark"; cp -a "$fx/tree/." "$fx/run/"; cp "$repo_root/.gitlab-ci.yml" "$fx/run/"
   git -C "$fx/run" init -q; git -C "$fx/run" remote add origin "$fx/origin-$kind.git"
   ( cd "$fx/run" && timeout 60 env -i PATH="$fx/bin" HOME="$fx" MARK_DIR="$fx/run/mark" RESPONDER_SCOPE_TOKEN="$fx/none" "$@" /bin/sh -e "$fx/job.sh" ) >"$fx/job.out" 2>&1
 }
 ran() { cat "$fx/run/mark/ran" 2>/dev/null | head -1; }
-nopy() { PATH="$fx/bin" command -v python3 | grep -qx "$fx/bin/python3"; }
+nopy() { PATH="$fx/bin" command -v python3 | grep -x "$fx/bin/python3" >/dev/null; }
 check "check 8 runs with only the stub python3 on the job's PATH" "$(tf nopy)" "a real python3 is reachable"
 
 # refusals: nothing may run, and the checkout's copy never does
@@ -1473,7 +1489,7 @@ check "#199: no comment in .gitlab-ci.yml still says scan:trivy-images is report
 # The specification (note 63490) says the image scan covers operating-system
 # packages only, ignores unfixed vulnerabilities, and fails the job on a
 # finding like lint:trivy-config and lint:trivy-fs. Flag names are those of the
-# pinned Trivy v0.76.2 (pkg/flag at that tag: `pkg-types`; `vuln-type` is only
+# pinned Trivy v0.77.0 (pkg/flag at that tag: `pkg-types`; `vuln-type` is only
 # its deprecated alias, so it is not accepted here).
 img199="$(tget "j:scan:trivy-images:scripts" | grep -E 'trivy +image\b' || true)"
 check "#199: scan:trivy-images has a trivy image command to inspect" "$(tf [ -n "$img199" ])" "no trivy image line in the job's script"
@@ -1485,6 +1501,497 @@ check "#199: the trivy image command limits the scan to OS packages (--pkg-types
   "$(grep -qE -- '--pkg-types[ =]os( |$)' <<< "$img199"; echo $?)" "$img199"
 check "#199: the trivy image command keeps --severity HIGH,CRITICAL" \
   "$(grep -qE -- '--severity[ =]HIGH,CRITICAL( |$)' <<< "$img199"; echo $?)" "$img199"
+
+# 11. (#295) lint:static-scan keeps its four scanner binaries in a cached
+#     .ci-tools directory instead of downloading them into /usr/local/bin on
+#     every run (the ruff download from GitHub timed out three times on !273).
+#     Each scripts/ensure-{actionlint,zizmor,ruff,shellcheck}.sh call installs
+#     into $CI_PROJECT_DIR/.ci-tools (or .ci-tools); the job caches .ci-tools/
+#     with the key `static-scan-tools-$CI_COMMIT_REF_PROTECTED` (spec change:
+#     a fixed name plus the protected flag, never a files: key, because GitLab
+#     caps cache:key:files at two; the ensure scripts re-verify the SHA-256
+#     pin, so a stale cached binary is replaced, never trusted); no line of the
+#     job and no variables: PATH puts .ci-tools on PATH (spec change, audit
+#     D-S1: a cache directory is data, only the four checked binaries are
+#     copied out, see section 12); and .gitignore ignores .ci-tools/.
+b295="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda l, s, n: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+job = doc["lint:static-scan"]
+
+def lines_of(key):
+    out = []
+    for x in job.get(key) or []:
+        if isinstance(x, str):
+            out.extend(x.splitlines())
+    return out
+
+seq = lines_of("before_script") + lines_of("script")
+alllines = seq + lines_of("after_script")
+ok_target = re.compile(r"""^["']?(\$\{?CI_PROJECT_DIR\}?/)?\.ci-tools/?["']?$""")
+tools = ("actionlint", "zizmor", "ruff", "shellcheck")
+for t in tools:
+    calls = [l.split() for l in seq if re.search(r"scripts/ensure-%s\.sh\b" % t, l)]
+    good = bool(calls) and all(
+        len(c) >= 2 and ok_target.match(c[c.index(next(w for w in c if "ensure-%s.sh" % t in w)) + 1] if c.index(next(w for w in c if "ensure-%s.sh" % t in w)) + 1 < len(c) else "")
+        for c in calls)
+    print("install-%s=%s" % (t, "ok" if good else "bad: %s" % ["".join(" ".join(c)) for c in calls]))
+
+cache = job.get("cache")
+caches = cache if isinstance(cache, list) else ([cache] if isinstance(cache, dict) else [])
+paths = [p for c in caches for p in (c.get("paths") or [])]
+print("cache-path=%s" % ("ok" if ".ci-tools/" in paths else "bad: %r" % (paths,)))
+keys = [c.get("key") for c in caches]
+print("cache-key=%s" % ("ok" if keys == ["static-scan-tools-$CI_COMMIT_REF_PROTECTED"] else "bad: %r" % (keys,)))
+
+pathre = re.compile(r"PATH=[^\n]*\.ci-tools")
+onpath = any(pathre.search(l) for l in alllines)
+vp = (job.get("variables") or {}).get("PATH")
+if isinstance(vp, str) and ".ci-tools" in vp:
+    onpath = True
+print("path=%s" % ("bad: .ci-tools is put on PATH" if onpath else "ok"))
+PY
+)"
+b295v() { grep "^$1=" <<< "$b295" | head -1 | cut -d= -f2-; }
+for t in actionlint zizmor ruff shellcheck; do
+  check "#295: lint:static-scan installs $t into .ci-tools, not /usr/local/bin" \
+    "$(tf [ "$(b295v "install-$t")" = ok ])" "$(b295v "install-$t")"
+done
+check "#295: lint:static-scan caches .ci-tools/" "$(tf [ "$(b295v cache-path)" = ok ])" "$(b295v cache-path)"
+check "#295/D-S1: the cache key is exactly static-scan-tools-\$CI_COMMIT_REF_PROTECTED (fixed name, GitLab allows at most two cache:key:files)" \
+  "$(tf [ "$(b295v cache-key)" = ok ])" "$(b295v cache-key)"
+check "#295/D-S1: no line of lint:static-scan and no variables: PATH puts .ci-tools on PATH" "$(tf [ "$(b295v path)" = ok ])" "$(b295v path)"
+check "#295: .gitignore ignores .ci-tools/" \
+  "$(tf bash -c 'grep -qE "^/?\.ci-tools/?$" "$1"' _ "$repo_root/.gitignore")" "no .ci-tools/ line in .gitignore"
+
+# 12. (audit D-S1, batch-b4 design-cache.md) A cache is data, never code. Every
+#     cache in the file is split by $CI_COMMIT_REF_PROTECTED (A), no cached
+#     directory is put on PATH (B), lint:static-scan copies only its four
+#     hash-checked binaries out of .ci-tools to /usr/local/bin (C), a planted
+#     file in the cache cannot run (D), and the cache still works (E).
+all_cache_keys() { # <ci file>: prints "found N" then one "bad <where> <key>" per cache whose key lacks the variable
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+found, bad = 0, []
+def walk(node, where):
+    global found
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "cache":
+                for c in (v if isinstance(v, list) else [v]):
+                    if not isinstance(c, dict):
+                        continue
+                    found += 1
+                    key = c.get("key")
+                    if isinstance(key, dict):
+                        key = key.get("prefix", "")
+                    if "$CI_COMMIT_REF_PROTECTED" not in str(key or ""):
+                        bad.append(f"{where} key={c.get('key')!r}")
+            else:
+                walk(v, where + "." + str(k) if where else str(k))
+    elif isinstance(node, list):
+        for x in node:
+            walk(x, where)
+walk(doc, "")
+print(f"found {found}")
+for b in bad:
+    print("bad " + b)
+PY
+}
+cache_on_path() { # <ci file>: prints "found N" then one "bad <job> <line>" per cached directory put on PATH
+  python3 -I - "$1" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+found, bad = 0, []
+def norm(p):
+    p = str(p).strip()
+    p = re.sub(r"^\$\{?CI_PROJECT_DIR\}?/", "", p)
+    p = re.sub(r"^\./", "", p)
+    return p.rstrip("/")
+for name, job in doc.items():
+    if not isinstance(job, dict) or "cache" not in job:
+        continue
+    caches = job["cache"] if isinstance(job["cache"], list) else [job["cache"]]
+    paths = [norm(p) for c in caches if isinstance(c, dict) for p in (c.get("paths") or [])]
+    paths = [p for p in paths if p]
+    if not paths:
+        continue
+    found += 1
+    lines = []
+    for sect in ("before_script", "script", "after_script"):
+        for e in job.get(sect) or []:
+            if isinstance(e, str):
+                lines += e.splitlines()
+    vp = (job.get("variables") or {}).get("PATH")
+    if isinstance(vp, str):
+        lines.append("PATH=" + vp)
+    for l in lines:
+        if l.strip().startswith("#"):
+            continue
+        for p in paths:
+            if re.search(r"\bPATH=", l) and p in l:
+                bad.append(f"{name} {l.strip()}")
+print(f"found {found}")
+for b in bad:
+    print("bad " + b)
+PY
+}
+static_scan_lines() { # <ci file>: the job's before_script, script and after_script lines, comments and blanks dropped
+  python3 -I - "$1" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+job = yaml.load(open(sys.argv[1]), Loader=L)["lint:static-scan"]
+for sect in ("before_script", "script", "after_script"):
+    for e in job.get(sect) or []:
+        if isinstance(e, str):
+            for l in e.splitlines():
+                l = l.strip()
+                if l and not l.startswith("#"):
+                    print(l)
+PY
+}
+
+# A. Every cache in the file is split by the protected flag.
+ack="$(all_cache_keys "$ci")"
+check "D-S1/A: every cache in the file has a key (or key prefix) containing \$CI_COMMIT_REF_PROTECTED" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$ack")" = 0 ])" "$(grep '^bad ' <<< "$ack" | tr '\n' ' ')"
+check "D-S1/A: at least three caches were found (the check above reads something)" \
+  "$(tf [ "$(sed -n 's/^found //p' <<< "$ack")" -ge 3 ])" "found $(sed -n 's/^found //p' <<< "$ack")"
+a_strip="$(all_cache_keys <(sed 's/\$CI_COMMIT_REF_PROTECTED//g' "$ci"))"
+check "D-S1/A planted defect: the variable stripped from the file gives at least three offenders" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$a_strip")" -ge 3 ])" "offenders: $(grep -c '^bad ' <<< "$a_strip")"
+a_plant() { all_cache_keys <(cat "$ci"; printf '%s\n' "$@"); }
+a_p1="$(a_plant 'planted-a1:' '  script: [true]' '  cache:' '    key: some-tools' '    paths: [.other-tools/]')"
+check "D-S1/A planted defect: a job with key some-tools is caught" \
+  "$(tf [ "$(grep -c '^bad planted-a1' <<< "$a_p1")" -ge 1 ])" "not flagged"
+a_p2="$(a_plant 'planted-a2:' '  script: [true]' '  cache:' '    paths: [.other-tools/]')"
+check "D-S1/A planted defect: a cache with paths and no key is caught" \
+  "$(tf [ "$(grep -c '^bad planted-a2' <<< "$a_p2")" -ge 1 ])" "not flagged"
+a_p3="$(a_plant 'planted-a3:' '  script: [true]' '  cache:' '    key:' '      files: [go.sum]' '    paths: [.other-tools/]')"
+check "D-S1/A planted defect: a key with files and no prefix is caught" \
+  "$(tf [ "$(grep -c '^bad planted-a3' <<< "$a_p3")" -ge 1 ])" "not flagged"
+
+# B. No cached directory is on PATH.
+bck="$(cache_on_path "$ci")"
+check "D-S1/B: no job puts one of its own cached directories on PATH" \
+  "$(tf [ "$(grep -c '^bad ' <<< "$bck")" = 0 ])" "$(grep '^bad ' <<< "$bck" | tr '\n' ' ')"
+check "D-S1/B: at least one job with a cache was read (the check above reads something)" \
+  "$(tf [ "$(sed -n 's/^found //p' <<< "$bck")" -ge 1 ])" "no job with a cache found"
+b_p1="$(cache_on_path <(cat "$ci"; printf '%s\n' 'planted-b1:' '  cache:' '    key: k-$CI_COMMIT_REF_PROTECTED' '    paths: [.ci-tools/]' '  script:' '    - export PATH="$CI_PROJECT_DIR/.ci-tools:$PATH"' '    - true'))"
+check "D-S1/B planted defect: an exported PATH with the cache directory is caught" \
+  "$(tf [ "$(grep -c '^bad planted-b1' <<< "$b_p1")" -ge 1 ])" "not flagged"
+b_p2="$(cache_on_path <(cat "$ci"; printf '%s\n' 'planted-b2:' '  cache:' '    key: k-$CI_COMMIT_REF_PROTECTED' '    paths: [.ci-tools/]' '  variables:' '    PATH: "$CI_PROJECT_DIR/.ci-tools:/usr/bin"' '  script: [true]'))"
+check "D-S1/B planted defect: variables: PATH with the cache directory is caught" \
+  "$(tf [ "$(grep -c '^bad planted-b2' <<< "$b_p2")" -ge 1 ])" "not flagged"
+
+# C. Only the four checked binaries are copied out of .ci-tools.
+cfacts="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+job = yaml.load(open(sys.argv[1]), Loader=L)["lint:static-scan"]
+lines = []
+for sect in ("before_script", "script", "after_script"):
+    for e in job.get(sect) or []:
+        if isinstance(e, str):
+            lines += [l.strip() for l in e.splitlines() if l.strip() and not l.strip().startswith("#")]
+scan = [i for i, l in enumerate(lines) if re.search(r"scripts/static-scan\.sh\b", l)]
+scan = scan[0] if scan else None
+covered = set()
+for t in ("actionlint", "zizmor", "ruff", "shellcheck"):
+    pat = re.compile(r"""^install -m 0755 ["']?(\$CI_PROJECT_DIR|\$\{CI_PROJECT_DIR\})/\.ci-tools/%s["']? /usr/local/bin/%s$""" % (t, t))
+    inst = [i for i, l in enumerate(lines) if pat.match(l)]
+    ens = [i for i, l in enumerate(lines) if re.search(r"scripts/ensure-%s\.sh\b" % t, l)]
+    covered.update(inst)
+    covered.update(ens)
+    if len(inst) != 1:
+        print("copy-%s=bad: %d copy-out lines" % (t, len(inst)))
+    elif not ens or not (min(ens) < inst[0]):
+        print("copy-%s=bad: copy-out is not after the ensure-%s.sh line" % (t, t))
+    elif scan is None or not inst[0] < scan:
+        print("copy-%s=bad: copy-out is not before scripts/static-scan.sh" % t)
+    else:
+        print("copy-%s=ok" % t)
+other = [l for i, l in enumerate(lines) if i not in covered and ".ci-tools" in l]
+print("copy-other=%s" % ("ok" if not other else "bad: " + "; ".join(other)))
+# E, config half
+cache = job.get("cache")
+caches = cache if isinstance(cache, list) else ([cache] if isinstance(cache, dict) else [])
+ci = [c for c in caches if ".ci-tools/" in (c.get("paths") or [])]
+print("cache-when=%s" % ("ok" if ci and all(c.get("when") == "always" for c in ci) else "bad: %r" % ([c.get("when") for c in ci],)))
+keys = [c.get("key") for c in ci]
+vars_ = sorted({m for k in keys for m in re.findall(r"\$\{?(\w+)\}?", str(k))})
+print("cache-key-vars=%s" % ("ok" if ci and all(isinstance(k, str) for k in keys) and vars_ == ["CI_COMMIT_REF_PROTECTED"] else "bad: keys %r variables %r" % (keys, vars_)))
+PY
+)"
+cv() { grep "^$1=" <<< "$cfacts" | head -1 | cut -d= -f2-; }
+for t in actionlint zizmor ruff shellcheck; do
+  check "D-S1/C: lint:static-scan has exactly one install -m 0755 copy-out of .ci-tools/$t to /usr/local/bin, after its ensure line and before scripts/static-scan.sh" \
+    "$(tf [ "$(cv "copy-$t")" = ok ])" "$(cv "copy-$t")"
+done
+check "D-S1/C: no other line of lint:static-scan reads from .ci-tools (no cp, mv, ln, find, source, glob or loop)" \
+  "$(tf [ "$(cv copy-other)" = ok ])" "$(cv copy-other)"
+
+# D and E, behavioural. The copy-out lines are read from the YAML (from the
+# first one up to the static-scan.sh line), the ensure calls dropped (no
+# network), /usr/local/bin rewritten to a temporary directory B, then run with
+# CI_PROJECT_DIR set to a fake project P whose cache holds planted executables.
+ssl="$(static_scan_lines "$ci")"
+copyout_lines() { # <lines>: first copy-out line up to, not including, the static-scan.sh line; no ensure calls
+  awk '/^install .*\.ci-tools/ {on=1} /scripts\/static-scan\.sh/ {on=0} on && !/scripts\/ensure-/' <<< "$1"
+}
+dwork="$(mktemp -d)"; scratch+=("$dwork")
+planted_probe() { # <lines>: runs them as described; prints "ok" or the reasons it is not
+  local lines="$1" P B M c w out="" n=0
+  [ -n "$lines" ] || { echo "no copy-out line in the job"; return; }
+  n=$((n + 1)); P="$dwork/p$n"; B="$dwork/b$n"; M="$dwork/m$n"
+  mkdir -p "$P/.ci-tools" "$B" "$M"
+  for c in actionlint zizmor ruff shellcheck; do printf '#!/bin/sh\nexit 0\n' > "$P/.ci-tools/$c"; done
+  for c in git python3 grep sed; do printf '#!/bin/sh\n: > "%s/%s"\nexit 0\n' "$M" "$c" > "$P/.ci-tools/$c"; done
+  chmod +x "$P/.ci-tools/"*
+  {
+    echo 'set -eu'
+    echo "export CI_PROJECT_DIR='$P'"
+    sed "s#/usr/local/bin#$B#g" <<< "$lines"
+    echo "export PATH=\"$B:\$PATH\""
+    echo 'for c in git python3 grep sed; do echo "where $c $(command -v $c || true)"; done'
+    echo 'git --version >/dev/null 2>&1 || true'
+  } > "$dwork/run$n.sh"
+  out="$(bash "$dwork/run$n.sh" 2>&1)" || { echo "the copy-out lines failed: $(tail -2 <<< "$out" | tr '\n' ' ')"; return; }
+  [ "$(ls -A "$B" | sort | tr '\n' ' ')" = "actionlint ruff shellcheck zizmor " ] || out="$out
+B holds: $(ls -A "$B" | tr '\n' ' ')"
+  for c in git python3 grep sed; do
+    w="$(sed -n "s/^where $c //p" <<< "$out")"
+    case "$w" in "$P"/*|"$B"/*|"") echo "$c resolves to '$w'"; return ;; esac
+  done
+  case "$out" in *"B holds:"*) echo "$(sed -n '/^B holds:/p' <<< "$out")"; return ;; esac
+  [ -z "$(ls -A "$M")" ] || { echo "a planted file ran: $(ls "$M" | tr '\n' ' ')"; return; }
+  echo ok
+}
+dres="$(planted_probe "$(copyout_lines "$ssl")")"
+check "D-S1/D: a tool planted in the cache (git, python3, grep, sed) is never put on PATH or run; B holds only the four checked tools" \
+  "$(tf [ "$dres" = ok ])" "$dres"
+d_planted="$(planted_probe "$(copyout_lines "$(printf '%s\n' \
+  'install -m 0755 "$CI_PROJECT_DIR/.ci-tools/actionlint" /usr/local/bin/actionlint' \
+  'install -m 0755 "$CI_PROJECT_DIR/.ci-tools/zizmor" /usr/local/bin/zizmor' \
+  'install -m 0755 "$CI_PROJECT_DIR/.ci-tools/ruff" /usr/local/bin/ruff' \
+  'install -m 0755 "$CI_PROJECT_DIR/.ci-tools/shellcheck" /usr/local/bin/shellcheck' \
+  'export PATH="$CI_PROJECT_DIR/.ci-tools:$PATH"' 'scripts/static-scan.sh')")")"
+check "D-S1/D planted defect: the probe catches .ci-tools put on PATH after the copy-out" \
+  "$(tf [ "$d_planted" != ok ])" "probe passed on a PATH containing .ci-tools"
+d_planted2="$(planted_probe "$(copyout_lines "$(printf '%s\n' \
+  'cp -r "$CI_PROJECT_DIR/.ci-tools/." /usr/local/bin/' 'scripts/static-scan.sh')")")"
+check "D-S1/D planted defect: the probe catches the whole cache directory copied out" \
+  "$(tf [ "$d_planted2" != ok ])" "probe passed on a full copy"
+
+# E. The cache still works.
+check "D-S1/E: the .ci-tools cache is saved when: always" "$(tf [ "$(cv cache-when)" = ok ])" "$(cv cache-when)"
+check "D-S1/E: the cache key holds no variable but \$CI_COMMIT_REF_PROTECTED (one cache per side, shared by every run)" \
+  "$(tf [ "$(cv cache-key-vars)" = ok ])" "$(cv cache-key-vars)"
+ewarm() { # <lines>: warm cache, no network: ensure-actionlint skips the download, then the copy-out line puts the same bytes on B
+  local P="$dwork/ep" B="$dwork/eb" want got out line
+  mkdir -p "$P/.ci-tools" "$B"
+  printf '#!/bin/sh\necho fixture-actionlint\n' > "$P/.ci-tools/actionlint"; chmod +x "$P/.ci-tools/actionlint"
+  want="$(sha256sum "$P/.ci-tools/actionlint" | awk '{print $1}')"
+  out="$(bash "$repo_root/scripts/ensure-actionlint.sh" --binary-sha256 "$want" --url file:///nonexistent "$P/.ci-tools" 2>&1)" \
+    || { echo "ensure-actionlint exited non-zero on a warm cache: $out"; return; }
+  grep -q "skipping download" <<< "$out" || { echo "ensure-actionlint did not say skipping download: $out"; return; }
+  line="$(grep -E '^install .*\.ci-tools/actionlint' <<< "$ssl" | head -1 || true)"
+  [ -n "$line" ] || { echo "no actionlint copy-out line in the job"; return; }
+  CI_PROJECT_DIR="$P" bash -c "set -e; $(sed "s#/usr/local/bin#$B#g" <<< "$line")" 2>&1 \
+    || { echo "the actionlint copy-out line failed"; return; }
+  got="$(sha256sum "$B/actionlint" 2>/dev/null | awk '{print $1}')"
+  [ "$got" = "$want" ] && echo ok || echo "B/actionlint hash '$got', want '$want'"
+}
+eres="$(ewarm)"
+check "D-S1/E: a warm cache binary passes ensure-actionlint with no download and the copy-out line puts it on the tool directory unchanged" \
+  "$(tf [ "$eres" = ok ])" "$eres"
+
+# Release-job pinning (#283, #284, #285, #286). PyYAML resolves `<<:` anchors,
+# so before_script pulled in through .registry_login is part of the job.
+pin="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+gvars = {k: str(v) for k, v in (doc.get("variables") or {}).items()}
+
+def expand(s):
+    for _ in range(5):
+        s = re.sub(r"\$\{?(\w+)\}?", lambda m: gvars.get(m.group(1), m.group(0)), s)
+    return s
+
+# Job-time installs; comment lines are skipped before matching.
+install = re.compile(r"\b(apk\s+(\S+\s+)*add|apt(-get)?\s+(\S+\s+)*install|pip3?\s+(\S+\s+)*install|npm\s+(install|i|ci)|yarn\s+add)\b")
+for name, key in (("release:gitlab", "gitlab"), ("sync:mirror-to-github", "mirror"), ("release:attest", "attest")):
+    job = doc.get(name)
+    job = job if isinstance(job, dict) else {}
+    img = job.get("image")
+    if isinstance(img, dict):
+        img = img.get("name")
+    img = expand(img) if isinstance(img, str) else ""
+    print("%s-image=%s" % (key, img))
+    for sect in ("before_script", "script", "after_script"):
+        for entry in job.get(sect) or []:
+            if not isinstance(entry, str):
+                continue
+            for l in entry.splitlines():
+                l = l.strip()
+                if l and not l.startswith("#") and install.search(l):
+                    print("%s-install=%s: %s" % (key, sect, l))
+print("trivy-allow-failure=%r" % ((doc.get("scan:trivy-images") or {}).get("allow_failure"),))
+PY
+)"
+pinv() { grep "^$1=" <<< "$pin" | head -1 | cut -d= -f2-; }
+tagdigest='^[^@[:space:]]+:[^@:[:space:]/]+@sha256:[0-9a-f]{64}$'
+digestonly='@sha256:[0-9a-f]{64}$'
+noinstall() { ! grep -q "^$1-install=" <<< "$pin"; }
+instdetail() { grep "^$1-install=" <<< "$pin" | head -2 | tr '\n' ';'; }
+
+check "#283: release:gitlab image is pinned by tag and digest (name:tag@sha256:<64 hex>)" \
+  "$(grep -qE "$tagdigest" <<< "$(pinv gitlab-image)"; echo $?)" "image is '$(pinv gitlab-image)'"
+check "#283: release:gitlab installs nothing at job time" "$(tf noinstall gitlab)" "$(instdetail gitlab)"
+
+check "#284: sync:mirror-to-github image is pinned by digest" \
+  "$(grep -qE "$digestonly" <<< "$(pinv mirror-image)"; echo $?)" "image is '$(pinv mirror-image)'"
+check "#284: sync:mirror-to-github has no job-time package install" "$(tf noinstall mirror)" "$(instdetail mirror)"
+
+check "#285: release:attest runs no package install (including via .registry_login)" "$(tf noinstall attest)" "$(instdetail attest)"
+
+# #285 decision of 2026-12-08 (option 15a): release:attest runs on the digest-
+# pinned $GOLANG_IMAGE, installs nothing, gets cosign from ensure-cosign.sh and
+# passes the registry password to cosign on stdin; test:signing-scripts runs
+# the signing suites on the same image so a missing tool fails a merge request.
+signing_facts() { python3 -I - "$1" <<'PY'
+import json, re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+gv = {k: str(v) for k, v in (doc.get("variables") or {}).items()}
+print("gimage-var=%s" % gv.get("GOLANG_IMAGE", ""))
+banned = ["apk ", "apt", "pip ", "npm ", "go install", "docker ", "RELEASE_APK_PACKAGES"]
+suites = ["attest-tested-image.test.sh", "policy-version.test.sh", "ensure-cosign.test.sh"]
+def lines(job, sects):
+    out = []
+    for s in sects:
+        for e in job.get(s) or []:
+            if isinstance(e, str):
+                out += [l.strip() for l in e.splitlines() if l.strip() and not l.strip().startswith("#")]
+    return out
+def img(job):
+    i = job.get("image")
+    return i.get("name") if isinstance(i, dict) else i
+def get(n):
+    j = doc.get(n)
+    return j if isinstance(j, dict) else None
+a = get("release:attest") or {}
+print("attest-image=%s" % img(a))
+print("attest-tags=%s" % json.dumps(a.get("tags")))
+anchor = lines(doc.get(".registry_login") or {}, ["before_script"])
+bs = lines(a, ["before_script"])
+print("attest-anchor=%s" % ("yes" if anchor and any(l in bs for l in anchor) else "no"))
+print("attest-banned=%s" % "; ".join("%s in: %s" % (b, l) for l in lines(a, ["before_script", "script"]) for b in banned if b in l))
+print("attest-ensure=%s" % ("yes" if any("scripts/ensure-cosign.sh" in l for l in bs) else "no"))
+print("attest-login=%s" % ("yes" if any("cosign" in l and "login" in l and "--password-stdin" in l and "CI_REGISTRY_PASSWORD" in l.split("|")[0] for l in bs) else "no"))
+print("attest-pwarg=%s" % ("; ".join(l for l in bs for seg in l.split("|")[-1:] if "CI_REGISTRY_PASSWORD" in seg and "printf" not in seg and "echo" not in seg and "test -n" not in seg) or "no"))
+s = get("test:signing-scripts")
+print("sign-exists=%s" % ("yes" if s else "no"))
+s = s or {}
+print("sign-image=%s" % img(s))
+print("sign-banned=%s" % "; ".join("%s in: %s" % (b, l) for l in lines(s, ["before_script", "script"]) for b in banned if b in l))
+st = "\n".join(lines(s, ["script"]))
+print("sign-suites=%s" % ("yes" if all(x in st for x in suites) else "no"))
+r = "\n".join(lines(get("test:release-scripts") or {}, ["script"]))
+print("rel-suites=%s" % ("yes" if all(x in r for x in suites) else "no"))
+PY
+}
+sv() { grep "^$2=" <<< "$1" | head -1 | cut -d= -f2-; }
+signing_checks() { # prefix, facts, fail-expected-mode (real|planted)
+  local p="$1" f="$2" v
+  v="$(sv "$f" attest-image)"
+  check "$p: release:attest image is exactly \$GOLANG_IMAGE" "$(tf [ "$v" = '$GOLANG_IMAGE' ])" "image is '$v'"
+  v="$(sv "$f" gimage-var)"
+  check "$p: GOLANG_IMAGE is name:tag@sha256:<64 hex>" "$(grep -qE "$tagdigest" <<< "$v"; echo $?)" "value is '$v'"
+  v="$(sv "$f" attest-tags)"
+  check "$p: release:attest tags are exactly [birdcage-signing]" "$(tf [ "$v" = '["birdcage-signing"]' ])" "tags are $v"
+  v="$(sv "$f" attest-anchor)"
+  check "$p: release:attest does not use the .registry_login before_script" "$(tf [ "$v" = no ])" "before_script holds the anchor's lines"
+  v="$(sv "$f" attest-banned)"
+  check "$p: release:attest before_script and script install or use nothing banned" "$(tf [ -z "$v" ])" "$v"
+  v="$(sv "$f" attest-ensure)"
+  check "$p: release:attest before_script gets cosign from scripts/ensure-cosign.sh" "$(tf [ "$v" = yes ])" "no such line"
+  v="$(sv "$f" attest-login)"
+  check "$p: release:attest logs in with cosign using --password-stdin" "$(tf [ "$v" = yes ])" "no cosign login line piping the password"
+  v="$(sv "$f" attest-pwarg)"
+  check "$p: release:attest never passes the password as an argument" "$(tf [ "$v" = no ])" "$v"
+  v="$(sv "$f" sign-exists)"
+  check "$p: test:signing-scripts exists" "$(tf [ "$v" = yes ])" "no such job"
+  v="$(sv "$f" sign-image)"
+  check "$p: test:signing-scripts image is exactly \$GOLANG_IMAGE" "$(tf [ "$v" = '$GOLANG_IMAGE' ])" "image is '$v'"
+  v="$(sv "$f" sign-banned)"
+  check "$p: test:signing-scripts has no install lines" \
+    "$(tf bash -c '[ "$1" = yes ] && [ -z "$2" ]' _ "$(sv "$f" sign-exists)" "$v")" "${v:-job missing}"
+  v="$(sv "$f" sign-suites)"
+  check "$p: test:signing-scripts runs the attest, policy-version and ensure-cosign suites" "$(tf [ "$v" = yes ])" "a suite is not run"
+  v="$(sv "$f" rel-suites)"
+  check "$p: test:release-scripts still runs the same three suites" "$(tf [ "$v" = yes ])" "a suite is missing"
+}
+signing_checks "#285" "$(signing_facts "$ci")"
+
+# Planted defects: a copy of the file whose later definitions (PyYAML keeps the
+# last duplicate key) put release:attest back on the docker CLI image with an
+# install, a stray tag and the password on the command line, and give
+# test:signing-scripts an install and a missing suite. Each must be caught.
+plant="$(mktemp)"; scratch+=("$plant")
+{ cat "$ci"; cat <<'YML'
+
+release:attest:
+  image: $DOCKER_CLI_IMAGE
+  tags: [birdcage-signing, extra]
+  before_script:
+    - apk add --no-cache $RELEASE_APK_PACKAGES
+    - docker login -u u -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+  script: [true]
+test:signing-scripts:
+  image: $DOCKER_CLI_IMAGE
+  script:
+    - apk add bash
+    - bash scripts/policy-version.test.sh
+YML
+} > "$plant"
+pf="$(signing_facts "$plant")"
+for want in "attest-image=\$DOCKER_CLI_IMAGE" 'attest-tags=["birdcage-signing", "extra"]'; do
+  check "planted defect: signing_facts reads '$want'" "$(tf grep -qxF "$want" <<< "$pf")" "facts: $(head -3 <<< "$pf" | tr '\n' ';')"
+done
+for key in attest-banned attest-pwarg sign-banned; do
+  check "planted defect: $key is flagged" "$(tf bash -c '[ -n "$1" ] && [ "$1" != no ]' _ "$(sv "$pf" $key)")" "not flagged"
+done
+for key in attest-ensure attest-login sign-suites; do
+  check "planted defect: $key is caught as missing" "$(tf [ "$(sv "$pf" $key)" = no ])" "reads '$(sv "$pf" $key)'"
+done
+
+# #286: simple form -- the job does not set allow_failure true. The builder may
+# instead keep allow_failure and make its result feed a blocking check
+# (e.g. verify-validation-evidence.sh); if so, they adjust this one test and say so.
+check "#286: scan:trivy-images does not set allow_failure: true" \
+  "$(tf [ "$(pinv trivy-allow-failure)" != True ])" "allow_failure is $(pinv trivy-allow-failure)"
+
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

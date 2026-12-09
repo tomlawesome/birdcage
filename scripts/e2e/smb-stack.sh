@@ -94,14 +94,14 @@ write_smb_conf() {
     | sed \
     -e 's|"smb.enabled": false|"smb.enabled": true|' \
     -e 's|"smb.auditfile": "[^"]*"|"smb.auditfile": "/samba-audit/samba-audit.log"|' \
-    | docker run --rm --interactive --volume "$SMB_CONF_VOL:/out" "${ALPINE_IMAGE:-alpine:3.24}" sh -c 'cat > /out/opencanary.conf' \
+    | docker run --rm --interactive --volume "$SMB_CONF_VOL:/out" "${ALPINE_IMAGE:-alpine:3.25}" sh -c 'cat > /out/opencanary.conf' \
     || die "writing the overriding opencanary.conf failed"
   # Fails loudly rather than silently shipping the stock conf (smb
   # disabled) if either sed pattern ever stops matching the file it is
-  # editing. ${ALPINE_IMAGE:-alpine:3.24}: CI's image pin
+  # editing. ${ALPINE_IMAGE:-alpine:3.25}: CI's image pin
   # (refs #128, .gitlab-ci.yml) when set, the plain Docker Hub tag on a
   # workstation.
-  docker run --rm --volume "$SMB_CONF_VOL:/out:ro" "${ALPINE_IMAGE:-alpine:3.24}" \
+  docker run --rm --volume "$SMB_CONF_VOL:/out:ro" "${ALPINE_IMAGE:-alpine:3.25}" \
     sh -c 'grep -q "\"smb.enabled\": true" /out/opencanary.conf && grep -q "/samba-audit/samba-audit.log" /out/opencanary.conf' \
     || die "the overriding opencanary.conf does not enable smb -- sed pattern out of date?"
 }

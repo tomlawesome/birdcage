@@ -4,3 +4,8 @@
 # --quarantined, so the two cannot drift. Each name must also appear in its
 # docs/flakes.md heading.
 TestSourceLimitersAllowBoundary
+# #291: idle-expiry tests time out sign-in set-up on a busy runner.
+TestStreamReconnectsDoNotMoveTheIdleExpiry
+TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit
+# Counted with its two siblings under #291: one sighting of its own, not a third.
+TestMarkedPostMovesTheIdleExpiry

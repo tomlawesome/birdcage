@@ -55,7 +55,7 @@ step "make a sign-in key"
 # owned by the image's uid 1000, readable by it alone, mounted
 # read-only. $ALPINE_IMAGE is CI's dependency-proxy pin (refs #128).
 docker volume create "$KEY_VOL" >/dev/null || fail "creating $KEY_VOL failed"
-docker run --rm --volume "$KEY_VOL:/key" "${ALPINE_IMAGE:-alpine:3.24}" sh -c '
+docker run --rm --volume "$KEY_VOL:/key" "${ALPINE_IMAGE:-alpine:3.25}" sh -c '
 set -eu
 umask 077
 head -c 32 /dev/urandom > /key/auth.key

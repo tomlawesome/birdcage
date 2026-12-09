@@ -1,6 +1,6 @@
 <script lang="ts">
   // The Passkeys sheet (#276 slice 2, round 28, scenes passkey-none to
-  // passkey-remove-last): the list, `+ add passkey` and `remove`. Both ask
+  // passkey-remove-last): the list, `+ add passkey` and `rename` and `remove`. Remove asks
   // for the password in a panel under the list; adding asks for a name too,
   // and not for the password when it was typed in the last five minutes.
   import { onDestroy, onMount, tick } from 'svelte'
@@ -51,7 +51,7 @@
   let pending = $state(false)
   let loadFailed = $state(false)
   // What is open under the list: nothing, the add form, or one passkey's remove form.
-  let panel = $state<{ kind: 'add' } | { kind: 'remove'; id: string } | null>(null)
+  let panel = $state<{ kind: 'add' } | { kind: 'remove'; id: string } | { kind: 'rename'; id: string } | null>(null)
   let name = $state('')
   let password = $state('')
   // svelte-ignore state_referenced_locally
@@ -79,12 +79,12 @@
 
   async function openPanel(next: NonNullable<typeof panel>) {
     panel = next
-    name = ''
+    name = next.kind === 'rename' ? (list?.find((p) => p.id === next.id)?.name ?? '') : ''
     password = ''
     refusal = ''
     askPassword = next.kind === 'remove' ? true : !fresh
     await tick()
-    ;(next.kind === 'add' ? nameEl : passwordEl)?.focus({ preventScroll: true })
+    ;(next.kind === 'remove' ? passwordEl : nameEl)?.focus({ preventScroll: true })
   }
   function closePanel() {
     panel = null
@@ -155,6 +155,27 @@
     }
   }
 
+  async function rename(e: Event, id: string) {
+    e.preventDefault()
+    if (busy) return
+    busy = true
+    refusal = ''
+    try {
+      await sendJSON('PATCH', `/api/auth/passkeys/${encodeURIComponent(id)}`, { name: name.trim() })
+      if (!open) return
+      closePanel()
+      await load()
+    } catch (err) {
+      if (!open) return
+      // A name the server will not keep says so; anything else is the general refusal.
+      const why = statusOf(err) === 400 ? detailOf(err) : ''
+      if (/name/i.test(why)) refuse(reasonSentence(why), nameEl)
+      else refuse(SECOND_FAILED)
+    } finally {
+      busy = false
+    }
+  }
+
   async function remove(e: Event, id: string) {
     e.preventDefault()
     if (busy) return
@@ -187,7 +208,7 @@
 {#snippet row(p: Passkey)}
   <div class="pk">
     <span><span class="nm">{p.name}</span><span class="fx">{facts(p)}</span></span>
-    <span><button type="button" class="lk" disabled={busy} onclick={() => openPanel({ kind: 'remove', id: p.id })}>remove</button></span>
+    <span><button type="button" class="lk" disabled={busy} onclick={() => openPanel({ kind: 'rename', id: p.id })}>rename</button><span class="dt">·</span><button type="button" class="lk" disabled={busy} onclick={() => openPanel({ kind: 'remove', id: p.id })}>remove</button></span>
   </div>
 {/snippet}
 
@@ -228,6 +249,18 @@
               <div class="do">
                 <button type="button" class="lk" onclick={closePanel}>cancel</button>
                 <button type="submit" class="go" bind:this={submitEl} disabled={busy}>Remove passkey</button>
+              </div>
+            </form>
+          </div>
+        {:else if panel?.kind === 'rename' && panel.id === p.id}
+          <div class="open">
+            {@render row(p)}
+            <form class="frm" novalidate aria-busy={busy} onsubmit={(e) => rename(e, p.id)}>
+              <Field label="Name" bind:el={nameEl} bind:value={name} oninput={() => (refusal = '')} />
+              {#if refusal}<p class="refuse" role="alert">{refusal}</p>{/if}
+              <div class="do">
+                <button type="button" class="lk" onclick={closePanel}>cancel</button>
+                <button type="submit" class="go" bind:this={submitEl} disabled={busy}>Rename</button>
               </div>
             </form>
           </div>

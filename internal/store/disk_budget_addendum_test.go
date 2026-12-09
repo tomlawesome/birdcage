@@ -768,6 +768,11 @@ func TestB26_StepFiveReadsEveryUnprotectedRowAndNoStatementJoinsTheMarks(t *test
 // B27, B28: on the flood the address is judged in pages of at most 1,000 rows,
 // at most 20 pages, it is marked repeat, and a second run reads no judge page.
 func TestB27_FloodIsJudgedInFewPagesMarkedAndNeverJudgedAgain(t *testing.T) {
+	if raceEnabled {
+		// Builds the 216,000-row flood fixture: under -race that alone takes
+		// minutes and pushed the package past its limit (#296).
+		t.Skip("slow flood-fixture test; run without -race by the test:go CI job (#296, as owner 126a for B23)")
+	}
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		floodFixture(t, database)
 		pages := recordJudgePages(t)

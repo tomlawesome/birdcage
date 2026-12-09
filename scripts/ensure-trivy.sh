@@ -10,8 +10,8 @@
 # Why the extra gate: Trivy's own release channels were hijacked in March 2026
 # (CVE-2026-33634), so a hash copied from the same place as the download proves
 # little. The Sigstore bundle ties the checksums file to the upstream release
-# workflow at this exact tag. Verified by hand against the real v0.76.2
-# release on 2026-11-19 ("Verified OK").
+# workflow at this exact tag. Verified by hand against the real v0.77.0
+# release on 2026-12-08 ("Verified OK").
 #
 # Usage: ensure-trivy.sh [--sha256 H] [--base-url URL] <install_dir>
 # --base-url is a directory URL holding the three release files; --sha256
@@ -25,11 +25,11 @@ set -euo pipefail
 # not overridable from the environment: this decides what is trusted to report
 # vulnerabilities, and a protected CI/CD variable is settable outside the
 # repository.
-TRIVY_VERSION="v0.76.2"
-TRIVY_ARCHIVE="trivy_0.76.2_Linux-64bit.tar.gz"
-TRIVY_CHECKSUMS="trivy_0.76.2_checksums.txt"
+TRIVY_VERSION="v0.77.0"
+TRIVY_ARCHIVE="trivy_0.77.0_Linux-64bit.tar.gz"
+TRIVY_CHECKSUMS="trivy_0.77.0_checksums.txt"
 # SHA-256 of $TRIVY_ARCHIVE, from the release's signed checksums file.
-TRIVY_ARCHIVE_SHA256="bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"
+TRIVY_ARCHIVE_SHA256="c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
 TRIVY_BASE_URL=""
 
 fetch() {
@@ -45,8 +45,12 @@ die() {
   return 1
 }
 
+# Global (not local) so the EXIT trap can still see it; an EXIT trap also
+# covers an exit from inside main, which a RETURN trap did not (#302).
+tmpdir=""
+
 main() {
-  local here install_dir tmpdir cosign_bin line_hash actual
+  local here install_dir cosign_bin line_hash actual
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -67,7 +71,7 @@ main() {
 
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "$tmpdir"' RETURN
+  trap 'rm -rf "$tmpdir"' EXIT
 
   cosign_bin="$("$here/ensure-cosign.sh" "$tmpdir/cosign-bin")" || { die "could not get cosign from ensure-cosign.sh"; return 1; }
 
@@ -81,7 +85,7 @@ main() {
   # The identity is exact (never a regexp) and names the tag literally, so
   # bumping TRIVY_VERSION without it fails here rather than trusting a
   # different release.
-  "$cosign_bin" verify-blob --bundle "$tmpdir/${TRIVY_CHECKSUMS}.sigstore.json" --certificate-identity https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.76.2 --certificate-oidc-issuer https://token.actions.githubusercontent.com "$tmpdir/$TRIVY_CHECKSUMS" >&2 \
+  "$cosign_bin" verify-blob --bundle "$tmpdir/${TRIVY_CHECKSUMS}.sigstore.json" --certificate-identity https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.77.0 --certificate-oidc-issuer https://token.actions.githubusercontent.com "$tmpdir/$TRIVY_CHECKSUMS" >&2 \
     || { die "signature verification of $TRIVY_CHECKSUMS failed -- refusing to install"; return 1; }
 
   # 2. The tarball's line in the (now trusted) checksums file equals the pin.

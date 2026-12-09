@@ -82,13 +82,18 @@ variables:
   # exactly as that image installs them, and OpenCanary 0.9.10 declares
   # Python up to 3.13.
   PYTHON_SLIM_IMAGE: python:3.13-slim-trixie
-  ALPINE_IMAGE: alpine:3.24
+  # Tag AND index digest (#284), as gauntlet pins it: bump together, on
+  # purpose (docker buildx imagetools inspect alpine:<tag>, the top-level
+  # Digest; checked 2026-12-08, 3.25.0, matching docker inspect's RepoDigests).
+  # build/e2e-dns, e2e-mail and e2e-smbclient build FROM it, so their apk
+  # pins and supply-chain/staleness.yml's alpine-branch move with it (#204).
+  ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   # Semgrep CE (#199, owner decision 70a): tag and multi-arch index digest, bumped
   # together on purpose. Straight from Docker Hub; CI-only, never shipped.
   SEMGREP_IMAGE: semgrep/semgrep:1.185.0@sha256:67518c174185a2043fdbed16c70631b79209499b3671178e7194379b48295a0d
   # Must match .dind's image (tag and digest); scripts/ci-config.test.sh
-  # holds them together. Straight from Docker Hub, no cache prefix:
-  # release:attest runs on the signing runner, which may not reach the cache.
+  # holds them together. Straight from Docker Hub, no cache prefix, like
+  # every image the release jobs run on.
   DOCKER_CLI_IMAGE: docker:29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144
   # Postgres 18 everywhere (owner, 2026-09-27, #140 decision 2b): this is
   # now the one Postgres pin in this file, used by both test:go's service
@@ -99,8 +104,11 @@ variables:
   # build/e2e-samba and build/e2e-snmp are CI-only fixture images (never
   # shipped), built during the e2e stage.
   DEBIAN_TRIXIE_SLIM_IMAGE: debian:trixie-slim
-  # What the release jobs install on .dind's image (.registry_login), and
-  # what test:release-scripts installs on $DOCKER_CLI_IMAGE to run their tests.
+  # What the Docker-daemon release jobs install on .dind's image
+  # (.registry_login), and what test:release-scripts installs on
+  # $DOCKER_CLI_IMAGE to run their tests. Not release:attest: the signing job
+  # runs on $GOLANG_IMAGE and installs nothing (#285). Those jobs hold no key;
+  # moving them to a pre-built tools image is a follow-up, not #285.
   # python3: scripts/verify-validation-evidence.sh judges evidence in it.
   RELEASE_APK_PACKAGES: bash curl python3
 
@@ -653,10 +661,19 @@ lint:scripts:
       set -eu
       found=0
       failed=""
+      # #300: each suite gets its own empty TMPDIR and must leave it empty.
       for suite in scripts/*.test.sh; do
         found=$((found + 1))
         echo "--- $suite"
-        if bash "$suite"; then :; else failed="$failed $suite"; fi
+        suite_tmp="$(mktemp -d)"
+        if TMPDIR="$suite_tmp" bash "$suite"; then :; else failed="$failed $suite"; fi
+        left="$(ls -A "$suite_tmp")"
+        if [ -n "$left" ]; then
+          echo "$suite left files in its temp directory:"
+          echo "$left"
+          failed="$failed $suite(leaks-temp-files)"
+        fi
+        rm -rf "$suite_tmp"
       done
       [ "$found" -gt 0 ] || { echo "no scripts/*.test.sh found at all"; exit 1; }
       # Two scripts/e2e suites run here too. The authenticator-code maths
@@ -724,6 +741,45 @@ test:release-scripts:
       done
       if [ -n "$failed" ]; then
         echo "failed on the release image:$failed"
+        exit 1
+      fi
+
+# The signing scripts' own tests, on the image release:attest runs on and
+# with nothing installed, exactly as that job runs them (#285). A tool the
+# pinned Go image lacks fails a merge request here, not a release (#158).
+# The same suites stay in test:release-scripts too.
+#
+# The gate is .fast_gate's rules behind the batch-intake stop: the #272 pin
+# in scripts/ci-config.test.sh lets no new test: job run on a merge request
+# into a batch, and there test:release-scripts already runs these suites.
+# The batch -> dev merge request, and every later one, runs this job.
+test:signing-scripts:
+  stage: lint
+  image: $GOLANG_IMAGE
+  extends: .dev-landing-check
+  rules:
+    - !reference [.batch-intake, job_rule]
+    - !reference [.dev-landing-check, rules]
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == "dev"
+    - if: $CI_COMMIT_BRANCH == "preview"
+    - if: $CI_COMMIT_BRANCH == "main"
+  needs: [{job: release_readiness, optional: true}]
+  script:
+    - |
+      set -eu
+      failed=""
+      for suite in \
+        scripts/attest-tested-image.test.sh \
+        scripts/policy-version.test.sh \
+        scripts/ensure-cosign.test.sh; do
+        echo "--- $suite"
+        if bash "$suite"; then :; else failed="$failed $suite"; fi
+      done
+      if [ -n "$failed" ]; then
+        echo "failed on the signing image:$failed"
         exit 1
       fi
 
@@ -839,16 +895,36 @@ lint:static-scan:
   image: $GOLANG_IMAGE
   <<: [*static_gate, *git_safe]
   timeout: 5m
+  # #295: the four scan tools are kept in the runner cache, so the job does
+  # not download them from GitHub on every run (it ran out its 5 minutes
+  # there). The key is a fixed name (GitLab allows at most two files in a
+  # key, and four scripts hold the pins) plus the protected flag, so dev,
+  # preview and main never read a cache an unprotected branch wrote (the
+  # rule the Trivy cache follows). Each ensure script uses a cached binary
+  # only if it matches the pinned SHA-256 and downloads and verifies one
+  # otherwise, so a stale or tampered cache is replaced, never trusted, and
+  # a new pin replaces the old binary on its first run. The cache directory
+  # is data, never on PATH: only the four checked binaries are copied out,
+  # one named file each, to /usr/local/bin.
+  cache:
+    key: static-scan-tools-$CI_COMMIT_REF_PROTECTED
+    paths: [.ci-tools/]
+    # Saved even when the scan fails, so the tools a run did fetch are kept.
+    when: always
   before_script:
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     # $GOLANG_IMAGE has no xz, which the shellcheck .tar.xz needs: the
     # OS package from the image's own Debian repositories, nothing else.
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends xz-utils
-    - scripts/ensure-actionlint.sh /usr/local/bin
-    - scripts/ensure-zizmor.sh /usr/local/bin
-    - scripts/ensure-ruff.sh /usr/local/bin
-    - scripts/ensure-shellcheck.sh /usr/local/bin
+    - scripts/ensure-actionlint.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-zizmor.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-ruff.sh "$CI_PROJECT_DIR/.ci-tools"
+    - scripts/ensure-shellcheck.sh "$CI_PROJECT_DIR/.ci-tools"
   script:
+    - install -m 0755 "$CI_PROJECT_DIR/.ci-tools/actionlint" /usr/local/bin/actionlint
+    - install -m 0755 "$CI_PROJECT_DIR/.ci-tools/zizmor" /usr/local/bin/zizmor
+    - install -m 0755 "$CI_PROJECT_DIR/.ci-tools/ruff" /usr/local/bin/ruff
+    - install -m 0755 "$CI_PROJECT_DIR/.ci-tools/shellcheck" /usr/local/bin/shellcheck
     - scripts/static-scan.sh
   artifacts:
     paths: [static-scan-reports/]
@@ -1145,6 +1221,7 @@ test:frontend:
   needs: [{job: release_readiness, optional: true}]
   cache:
     key:
+      prefix: $CI_COMMIT_REF_PROTECTED
       files:
         - frontend/package-lock.json
     paths:
@@ -1303,10 +1380,10 @@ test:go:
       install -d -o tester -g tester /tmp/gotest
       # tester has to read the certificate the URL below names.
       chmod 0644 /tmp/postgres-ca.pem
-    # -timeout=20m: room above internal/store's ~100s post-#138 runtime
-    # (was ~500-550s, hitting go test's 10m per-package default under a
-    # busy runner) plus every other package, so a genuinely hung test
-    # still fails the job instead of running forever.
+    # -timeout=20m: go test applies it to each run. internal/store alone no
+    # longer fits one run under -race on the shared runner (#296), so
+    # scripts/go-test-shards.sh splits it in two, each run with its own
+    # 20 minutes, and merges the coverage into one profile.
     # Tests listed in scripts/quarantine.txt (#196) are skipped here and run
     # by test:go:quarantine, which does not block. The pattern comes from
     # that same file, so the skip list and the flake check's list cannot drift.
@@ -1319,9 +1396,10 @@ test:go:
       GOFLAGS='$GOFLAGS'
       GOPRIVATE='$GOPRIVATE'
       BIRDCAGE_TEST_DATABASE_URL='$BIRDCAGE_TEST_DATABASE_URL'
-      go test ./... -race -skip '$QUARANTINE_SKIP' -timeout=20m -coverprofile=/tmp/gotest/coverage.out"
+      sh scripts/go-test-shards.sh /tmp/gotest/coverage.out"
     # #49 (owner 126a): the real-disk budget tests skip under -race (they time
-    # out) and run here without it, same engines, same Postgres.
+    # out) and run here without it, same engines, same Postgres. B27 builds
+    # the same 216,000-row flood fixture and joined them (#296).
     - >-
       su tester -c "cd '$CI_PROJECT_DIR' &&
       HOME=/home/tester
@@ -1330,7 +1408,7 @@ test:go:
       GOFLAGS='$GOFLAGS'
       GOPRIVATE='$GOPRIVATE'
       BIRDCAGE_TEST_DATABASE_URL='$BIRDCAGE_TEST_DATABASE_URL'
-      go test ./internal/store -run '^(TestB23|TestB24|TestRealSpace)' -skip '$QUARANTINE_SKIP' -count=1 -timeout=20m"
+      go test ./internal/store -run '^(TestB23|TestB24|TestB27|TestRealSpace)' -skip '$QUARANTINE_SKIP' -count=1 -timeout=20m"
     # Read back as root: the profile is tester-owned but world-readable,
     # and nothing below writes to it.
     - go tool cover -func=/tmp/gotest/coverage.out | tail -1
@@ -3453,8 +3531,10 @@ e2e:scanner:postgres:
 # bytes that ship, not a second build of the same source.
 # ---------------------------------------------------------------------------
 
-# Every release job needs the same two things: the tools the scripts are
-# written for, and the registry credential. Nothing here is a key. The
+# Every release job that runs a Docker daemon needs the same two things: the
+# tools the scripts are written for, and the registry credential. Nothing
+# here is a key. release:attest, which holds the key, does not use this: it
+# installs nothing and logs in with cosign instead (#285). The
 # credential is the job token GitLab already gives every job -- no CI/CD
 # variable to set, no owner setup, and it is scoped to this project only.
 # The tools are RELEASE_APK_PACKAGES, which test:release-scripts installs
@@ -3592,11 +3672,24 @@ release:push:
 # and this repository's own scripts, and no image build, no test suite and
 # no publication anywhere near the key.
 #
-# No DOCKER_HOST and no daemon: `docker login` writes the credential file
-# without one, and cosign talks to the registry over HTTPS itself.
+# Installs nothing at job time (#285, decision of 2026-12-08). It runs on
+# $GOLANG_IMAGE, already pinned by digest and already trusted to build the
+# binaries being signed; that image has the bash, curl and coreutils the
+# signing scripts need, which test:signing-scripts proves on every merge
+# request. The one extra binary, cosign, comes from scripts/ensure-cosign.sh,
+# which checks it against a committed sha256 before handing back its path.
+# attest-tested-image.sh calls ensure-cosign.sh again and finds that verified
+# copy in the same default directory ($HOME/.local/bin), so it runs the same
+# binary that logged in.
+#
+# No docker CLI and no daemon, so no .registry_login: `cosign login` writes
+# the job token to $HOME/.docker/config.json (DOCKER_CONFIG is not set),
+# which is where cosign attest reads registry credentials from, and cosign
+# talks to the registry over HTTPS itself. The password goes on stdin, never
+# on a command line.
 release:attest:
   stage: release
-  image: $DOCKER_CLI_IMAGE
+  image: $GOLANG_IMAGE
   interruptible: false
   tags: [birdcage-signing]
   rules:
@@ -3604,7 +3697,11 @@ release:attest:
   needs:
     - job: release:push
       artifacts: true
-  <<: *registry_login
+  before_script:
+    - test -n "$CI_REGISTRY_PASSWORD" || { echo "CI_REGISTRY_PASSWORD is not set -- cosign login needs the job token"; exit 1; }
+    - test -n "$CI_REGISTRY_USER" || { echo "CI_REGISTRY_USER is not set -- cosign login needs the job token"; exit 1; }
+    - cosign="$(scripts/ensure-cosign.sh)"
+    - printf '%s' "$CI_REGISTRY_PASSWORD" | "$cosign" login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
   script:
     - |
       set -eu
@@ -3842,7 +3939,15 @@ release:mirror-release:
 # worse than none.
 release:gitlab:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  # Pinned by tag and digest, not :latest, because this job creates the
+  # protected tag (#283): whoever controls a floating tag runs code beside
+  # that right. v0.24.0 is release-cli's newest release (checked
+  # 2026-12-07); the digest is that tag's, read with `docker buildx
+  # imagetools inspect`. Bump tag and digest together, on purpose. It is not
+  # a Docker Hub image like the ones above, so the runner's Docker Hub
+  # mirror does not apply: release-cli is published only on GitLab's own
+  # registry.
+  image: registry.gitlab.com/gitlab-org/release-cli:v0.24.0@sha256:3f52d526f48e8d10625c722fa6d6423ee82aadeae1b1aa91f07b62551d96dacf
   interruptible: false
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
@@ -3868,7 +3973,11 @@ release:gitlab:
 
 sync:mirror-to-github:
   stage: sync
-  image: $ALPINE_IMAGE
+  # The pinned docker CLI image (#284): it already ships git and
+  # openssh-client, which is all this job runs, so nothing is installed
+  # beside the deploy key. GitHub's host keys come from the committed
+  # ci/github-known-hosts, not a fetch, so curl and jq are not needed.
+  image: $DOCKER_CLI_IMAGE
   needs: []
   interruptible: false
   rules:
@@ -3881,7 +3990,6 @@ sync:mirror-to-github:
   variables:
     GIT_DEPTH: 0
   script:
-    - apk add --no-cache git openssh-client curl jq >/dev/null
     - test -n "$GITHUB_MIRROR_SSH_KEY" || { echo "GITHUB_MIRROR_SSH_KEY is not set -- is ${CI_COMMIT_TAG:-$CI_COMMIT_BRANCH} protected?"; exit 1; }
     - mkdir -p ~/.ssh && chmod 700 ~/.ssh
     # GitLab's variable editor trims the key's final newline and OpenSSH
@@ -3891,7 +3999,7 @@ sync:mirror-to-github:
     - '[ -n "$(tail -c1 ~/.ssh/mirror_key)" ] && echo >> ~/.ssh/mirror_key || true'
     - 'head -1 ~/.ssh/mirror_key | grep -q "PRIVATE KEY" || { echo "GITHUB_MIRROR_SSH_KEY does not begin with a PRIVATE KEY header"; exit 1; }'
     - 'ssh-keygen -y -f ~/.ssh/mirror_key > /dev/null || { echo "GITHUB_MIRROR_SSH_KEY is not a readable private key"; exit 1; }'
-    - curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com \(.)"' > ~/.ssh/known_hosts
+    - grep -v '^#' ci/github-known-hosts > ~/.ssh/known_hosts
     - test -s ~/.ssh/known_hosts
     - export GIT_SSH_COMMAND="ssh -i ~/.ssh/mirror_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
     - git remote add github git@github.com:tomlawesome/birdcage.git 2>/dev/null || git remote set-url github git@github.com:tomlawesome/birdcage.git

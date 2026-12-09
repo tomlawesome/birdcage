@@ -17,12 +17,12 @@ mkdir -p "$work/fixtures"
 build_archive() {
   local dir="$1" content="$2"
   local d="$work/fixtures/$dir"
-  mkdir -p "$d/shellcheck-v0.11.0/"
-  printf '%s' "$content" > "$d/shellcheck-v0.11.0/shellcheck"
-  chmod +x "$d/shellcheck-v0.11.0/shellcheck"
-  # Same member layout as the real release archive: shellcheck-v0.11.0/.
+  mkdir -p "$d/shellcheck-v0.12.0/"
+  printf '%s' "$content" > "$d/shellcheck-v0.12.0/shellcheck"
+  chmod +x "$d/shellcheck-v0.12.0/shellcheck"
+  # Same member layout as the real release archive: shellcheck-v0.12.0/.
   printf 'licence text' > "$d/LICENSE.txt"
-  tar -C "$d" -cJf "$work/fixtures/$dir.tar.xz" LICENSE.txt shellcheck-v0.11.0
+  tar -C "$d" -cJf "$work/fixtures/$dir.tar.xz" LICENSE.txt shellcheck-v0.12.0
 }
 build_archive good-src "fixture shellcheck binary -- good copy"
 build_archive bad-src "fixture shellcheck binary -- corrupted copy"
@@ -30,7 +30,7 @@ good_archive="$work/fixtures/good-src.tar.xz"
 bad_archive="$work/fixtures/bad-src.tar.xz"
 good_archive_sha="$(sha256sum "$good_archive" | awk '{print $1}')"
 bad_archive_sha="$(sha256sum "$bad_archive" | awk '{print $1}')"
-good_binary_sha="$(sha256sum "$work/fixtures/good-src/shellcheck-v0.11.0/shellcheck" | awk '{print $1}')"
+good_binary_sha="$(sha256sum "$work/fixtures/good-src/shellcheck-v0.12.0/shellcheck" | awk '{print $1}')"
 
 # run <install_dir> <url> -- invokes the real script exactly as a caller
 # would, pinned against the good fixture's hashes and pointed at a fixture
@@ -81,7 +81,7 @@ fi
 # script took the skip branch.
 t3="$work/t3"
 mkdir -p "$t3"
-cp "$work/fixtures/good-src/shellcheck-v0.11.0/shellcheck" "$t3/shellcheck"
+cp "$work/fixtures/good-src/shellcheck-v0.12.0/shellcheck" "$t3/shellcheck"
 chmod +x "$t3/shellcheck"
 got=0; run "$t3" "file://$work/fixtures/does-not-exist.tar.xz" || got=$?
 if [ "$got" = 0 ] && grep -qi "skipping download" "$work/stderr"; then
@@ -97,7 +97,7 @@ fi
 # than trusting what was already there.
 t4="$work/t4"
 mkdir -p "$t4"
-cp "$work/fixtures/bad-src/shellcheck-v0.11.0/shellcheck" "$t4/shellcheck"
+cp "$work/fixtures/bad-src/shellcheck-v0.12.0/shellcheck" "$t4/shellcheck"
 chmod +x "$t4/shellcheck"
 got=0; run "$t4" "file://$good_archive" || got=$?
 target="$t4/shellcheck"
@@ -152,7 +152,7 @@ fi
 # environment: names such as SHELLCHECK_URL or SHELLCHECK_SHA256 must not
 # appear as expansions in the script source.
 if [ -f "$script" ] && ! grep -nE '\$\{?SHELLCHECK_(ARCHIVE_SHA256|BINARY_SHA256|VERSION|URL)[:}-]' "$script" \
-     | grep -vE '^[0-9]+:[[:space:]]*#' | grep -qE ':-|:\?'; then
+     | grep -vE '^[0-9]+:[[:space:]]*#' | grep -E ':-|:\?' >/dev/null; then
   ok "the pin variables have no environment-default expansion"
 else
   fail_ "the pin variables have no environment-default expansion"

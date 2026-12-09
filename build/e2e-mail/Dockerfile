@@ -12,9 +12,11 @@
 # ---------------------------------------------------------------------
 # Versions, and how they were chosen
 #
-# alpine:3.24 is the base build/smb-lure and build/e2e-smbclient already
-# use. The three packages are pinned to the exact versions in that
-# release's `main` repository on 2026-09-25 (read with `apk policy`),
+# alpine:3.25 is CI's ALPINE_IMAGE, which build/e2e-smbclient and
+# build/e2e-dns use too, and the base build/smb-lure ships on. The three
+# packages are pinned to the exact versions in that release's `main`
+# repository (read with `apk policy` in alpine:3.25 on 2026-12-08, #204:
+# the same versions 3.24 carried when they were chosen on 2026-09-25),
 # the same way build/smb-lure pins Samba: owner, 2026-09-25, on #80 --
 # "a test-only image built from Alpine's own postfix and dovecot
 # packages, pinned to exact versions". Licences and the CVE check for
@@ -31,7 +33,7 @@
 # BASE_IMAGE defaults to the plain Docker Hub tag for a workstation
 # build; scripts/e2e/mail-stack.sh passes CI's image pin
 # (refs #128, .gitlab-ci.yml's ALPINE_IMAGE) as a build arg.
-ARG BASE_IMAGE=alpine:3.24
+ARG BASE_IMAGE=alpine:3.25
 FROM ${BASE_IMAGE}
 
 RUN apk add --no-cache postfix=3.11.8-r0 dovecot=2.4.5-r0 openssl=3.5.10-r0

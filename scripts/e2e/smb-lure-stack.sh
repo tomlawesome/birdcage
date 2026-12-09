@@ -113,7 +113,7 @@ build_client_image() {
   log "building $CLIENT_IMAGE from build/e2e-smbclient/Dockerfile"
   # --build-arg BASE_IMAGE: CI's image pin (refs #128,
   # .gitlab-ci.yml) when set, the Dockerfile's own default on a workstation.
-  docker build --build-arg BASE_IMAGE="${ALPINE_IMAGE:-alpine:3.24}" \
+  docker build --build-arg BASE_IMAGE="${ALPINE_IMAGE:-alpine:3.25}" \
     --file "$REPO_ROOT/build/e2e-smbclient/Dockerfile" --tag "$CLIENT_IMAGE" "$REPO_ROOT" >/dev/null \
     || die "building $CLIENT_IMAGE failed"
 }
@@ -331,9 +331,9 @@ smbclient() {
 # the same view the canary agent has. Used only when something failed.
 audit_log() {
   echo "--- $AUDIT_VOL /audit/smb.log ---"
-  # ${ALPINE_IMAGE:-alpine:3.24}: CI's image pin (refs #128,
+  # ${ALPINE_IMAGE:-alpine:3.25}: CI's image pin (refs #128,
   # .gitlab-ci.yml) when set, the plain Docker Hub tag on a workstation.
-  docker run --rm --volume "$AUDIT_VOL:/audit:ro" "${ALPINE_IMAGE:-alpine:3.24}" cat /audit/smb.log 2>/dev/null || true
+  docker run --rm --volume "$AUDIT_VOL:/audit:ro" "${ALPINE_IMAGE:-alpine:3.25}" cat /audit/smb.log 2>/dev/null || true
 }
 
 wait_for_lure_canary() {
@@ -432,7 +432,7 @@ audit_survives_extended_outage() {
   log "both the canary and the lure are stopped; waiting ${outage_seconds}s"
   sleep "$outage_seconds"
   local content
-  content="$(docker run --rm --volume "$AUDIT_VOL:/audit:ro" "${ALPINE_IMAGE:-alpine:3.24}" cat /audit/smb.log 2>/dev/null)" \
+  content="$(docker run --rm --volume "$AUDIT_VOL:/audit:ro" "${ALPINE_IMAGE:-alpine:3.25}" cat /audit/smb.log 2>/dev/null)" \
     || die "could not read the audit file while both containers were down"
   case "$content" in
     *"$LURE_BAIT_ONE"*) log "the audit file still names $LURE_BAIT_ONE after a ${outage_seconds}s outage" ;;

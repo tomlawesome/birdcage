@@ -65,7 +65,7 @@ cleanup_key
 docker volume create "$KEY_VOL" >/dev/null
 # $ALPINE_IMAGE is CI's dependency-proxy pin (refs #128); a workstation
 # pulls the plain tag, as scripts/e2e/stack.sh's helper does.
-docker run --rm --volume "$KEY_VOL:/key" "${ALPINE_IMAGE:-alpine:3.24}" sh -c '
+docker run --rm --volume "$KEY_VOL:/key" "${ALPINE_IMAGE:-alpine:3.25}" sh -c '
 set -eu
 umask 077
 head -c 32 /dev/urandom > /key/auth.key

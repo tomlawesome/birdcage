@@ -15,13 +15,14 @@
 # BASE_IMAGE defaults to the plain Docker Hub tag for a workstation
 # build; scripts/e2e/smb-lure-stack.sh passes CI's image pin
 # (refs #128, .gitlab-ci.yml's ALPINE_IMAGE) as a build arg.
-ARG BASE_IMAGE=alpine:3.24
+ARG BASE_IMAGE=alpine:3.25
 FROM ${BASE_IMAGE}
 
 # Pinned to the same Samba version build/smb-lure/Dockerfile pins its
 # server to, from the same Alpine release, so the client and server in
 # this journey are never a version apart -- and so a bump to one is a
-# visible prompt to bump the other.
-RUN apk add --no-cache samba-client=4.23.8-r0
+# visible prompt to bump the other. Both read 4.23.10-r0 from Alpine
+# 3.25's `main` (`apk policy`, 2026-12-08, #204).
+RUN apk add --no-cache samba-client=4.23.10-r0
 
 ENTRYPOINT ["smbclient"]

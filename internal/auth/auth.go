@@ -512,7 +512,15 @@ func (s *Service) wrap(dashboard, admin http.Handler) http.Handler {
 		check := func() bool { return s.gate.StillSignedIn(r) == nil }
 		dashboard.ServeHTTP(w, r.WithContext(api.WithCredentialCheck(r.Context(), check)))
 	})
-	s.gate.Handle(gauntlet.TokenKindAPI, guarded)
+	// A read API token never reaches an admin-only read (#49 K6): it gets
+	// the 404 a token gets on every admin route.
+	s.gate.Handle(gauntlet.TokenKindAPI, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if api.AdminOnlyRead(r.URL.Path) {
+			api.WriteProblem(w, http.StatusNotFound, "")
+			return
+		}
+		guarded.ServeHTTP(w, r)
+	}))
 
 	routes := s.gate.Routes()
 	inner := http.NewServeMux()
@@ -522,6 +530,7 @@ func (s *Service) wrap(dashboard, admin http.Handler) http.Handler {
 	if admin != nil {
 		inner.Handle("/api/admin/", s.adminGuard(admin))
 	}
+	inner.Handle("/api/settings/", s.adminReadGuard(guarded))
 	inner.Handle("/api/", guarded)
 	counted := s.gate.Protect(inner)
 	background := s.gate.ProtectBackground(inner)
@@ -576,6 +585,26 @@ func (s *Service) adminGuard(admin http.Handler) http.Handler {
 			return
 		}
 		admin.ServeHTTP(w, r.WithContext(api.WithActor(r.Context(), user.Username)))
+	})
+}
+
+// adminReadGuard is the check in front of a dashboard read only an admin
+// may make (api.AdminOnlyRead): no token in the context, an admin account.
+// A read changes nothing, so the write routes' header and origin checks do
+// not apply.
+func (s *Service) adminReadGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gate.TokenFromContext(r) != nil {
+			s.log.Warn(fmt.Sprintf("admin read refused: token in context: %q %q", r.Method, r.URL.Path))
+			api.WriteProblem(w, http.StatusForbidden, "an API token cannot use this route")
+			return
+		}
+		if user := gate.UserFromContext(r); user == nil || !user.Role.AtLeast(gauntlet.RoleAdmin) {
+			s.log.Warn(fmt.Sprintf("admin read refused: not an admin: %q %q", r.Method, r.URL.Path))
+			api.WriteProblem(w, http.StatusForbidden, "this route needs an admin account")
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

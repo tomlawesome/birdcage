@@ -251,6 +251,10 @@
     margin-top: -8px;
     border-top: 1px solid var(--hair);
   }
+  :global(.sheet .dt) {
+    color: var(--ink-3);
+    margin: 0 9px;
+  }
   :global(.sheet .pk) {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -260,14 +264,13 @@
     border-bottom: 1px solid var(--hair);
   }
   :global(.sheet .pk .nm) {
-    display: block;
     font: 14px var(--sans);
     color: var(--ink);
   }
   :global(.sheet .pk .fx) {
     display: block;
     margin-top: 3px;
-    font: 12px var(--mono);
+    font: 11px var(--mono);
     color: var(--ink-2);
   }
   :global(.sheet .pk.none .fx) {
@@ -280,7 +283,7 @@
   /* the thing being changed: one inset panel with the amber mark on its edge */
   :global(.sheet .open) {
     position: relative;
-    margin: 0 -16px;
+    margin: -1px -16px 0;
     padding: 0 15px;
     border: 1px solid var(--hair-2);
     border-radius: 8px;
@@ -295,6 +298,9 @@
     width: 3px;
     border-radius: 2px;
     background: var(--now);
+  }
+  :global(.sheet .open > .pk) {
+    border-bottom: 0;
   }
   :global(.sheet .open.new) {
     margin-top: 14px;
