@@ -280,6 +280,9 @@ the whole account.
 - 2026-12-06 · 0f708e6 (store test change: #290, !265) · `test:go` on
   pipeline 6541 (job 78666) · "no order delivered within 2s"
   (command_test.go:85). Passed on retry (job 78731) on the same code.
+- 2026-12-09 · 7a151b1 (pin bump only, !281) · `test:go` on pipeline
+  6999 · "command_test.go:85: no order delivered within 2s". The same
+  code passed test:go on !282's pipeline.
 
 ## TestTS2_AFailedSecondBatchAndAKillLeaveTheFirstBatchCounted/failure_in_the_second_batch/sqlite (internal/store) -- the first batch's delete passes its time limit
 
