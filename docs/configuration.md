@@ -678,12 +678,18 @@ proxy, set `BIRDCAGE_PUBLIC_URL` to the https address people type.
 
 ### The key file: back it up
 
-Make a key and mount it read-only:
+Make a key in a volume of its own and mount it read-only:
 
 ```
-head -c 32 /dev/urandom > key
-chmod 0400 key
+docker run --rm -v birdcage-key:/key alpine:3.25 sh -c \
+  'set -eu; umask 077; head -c 32 /dev/urandom > /key/auth.key; chown 1000:1000 /key/auth.key; chmod 400 /key/auth.key'
+docker run ... -v birdcage-key:/run/secrets/birdcage:ro \
+  -e BIRDCAGE_AUTH_KEY_FILE=/run/secrets/birdcage/auth.key ...
 ```
+
+If you mount a file from the host instead, it must be owned by uid 1000,
+the user the container runs as, with mode 0400. Never make it readable by
+group or others.
 
 **Losing this file loses every account.** The accounts are sealed under it
 and cannot be opened without it, so they cannot be recovered. Back it up
