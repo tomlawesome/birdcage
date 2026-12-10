@@ -13,10 +13,10 @@
 # ---------------------------------------------------------------------
 # Versions, and how they were chosen
 #
-# alpine:3.24 is the current Alpine stable release (3.24.2, checked
-# 2026-09-23) and the base build/nightjar/Dockerfile already uses.
+# alpine:3.25 is the current Alpine stable release (3.25.0, checked
+# 2026-12-08) and the base build/nightjar/Dockerfile already uses.
 #
-# samba 4.23.8-r0 is the exact version in that release's `main`
+# samba 4.23.10-r0 is the exact version in that release's `main`
 # repository on the same date. Pinned exactly, not floating, because this
 # is the one shipped component whose CVE history the design turns on: a
 # rebuild has to be a deliberate act that names the version it moved to,
@@ -36,9 +36,9 @@
 # ---------------------------------------------------------------------
 # Stage 1: the share content, generated from the templates. Discarded --
 # neither python3 nor the templates reach the shipped image.
-FROM alpine:3.24 AS content
+FROM alpine:3.25 AS content
 
-RUN apk add --no-cache python3=3.14.10-r2
+RUN apk add --no-cache python3=3.14.11-r0
 
 COPY build/smb-lure/make-bait.py /make-bait.py
 COPY build/smb-lure/bait /templates
@@ -46,14 +46,14 @@ RUN python3 /make-bait.py /templates /content
 
 # ---------------------------------------------------------------------
 # Stage 2: the image that runs.
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Base-image packages pinned past the base image's where scan:trivy-images
 # blocks on a fixable HIGH: libcrypto3 and libssl3 3.5.10-r0 (CVE-2026-107494,
-# CVE-2026-124709); busybox, busybox-binsh and ssl_client 1.37.0-r32
+# CVE-2026-124709); busybox, busybox-binsh and ssl_client 1.38.0-r9
 # (CVE-2026-140044).
-RUN apk add --no-cache samba-server=4.23.8-r0 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
-    busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32
+RUN apk add --no-cache samba-server=4.23.10-r0 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
+    busybox=1.38.0-r9 busybox-binsh=1.38.0-r9 ssl_client=1.38.0-r9
 
 COPY build/smb-lure/smb.conf /etc/samba/smb.conf.in
 COPY build/smb-lure/entrypoint.sh /entrypoint.sh

@@ -102,6 +102,6 @@ ui="$work/x/var/www/openmediavault"
 [ -f "$ui/index.html" ] || { echo "fetch-omv-ui.sh: no web root in $deb" >&2; exit 1; }
 
 mkdir -p "$out/ui" "$out/licences"
-cp -r "$ui/." "$out/ui/"
+cp -R "$ui/." "$out/ui/"
 cp "$work/x/usr/share/doc/openmediavault/copyright" "$out/licences/copyright"
 cp "$ui/3rdpartylicenses.txt" "$out/licences/3rdpartylicenses.txt"

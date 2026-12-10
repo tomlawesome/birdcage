@@ -33,9 +33,9 @@ passwords says they are held elsewhere.
 docker build -f build/smb-lure/Dockerfile -t smb-lure .
 ```
 
-Base `alpine:3.24` (3.24.2, the current stable release), `samba-server`
-pinned to `4.23.8-r0`, the exact version in that release's `main`
-repository on 2026-09-23. The pin is exact so that a rebuild is a
+Base `alpine:3.25` (3.25.0, the current stable release), `samba-server`
+pinned to `4.23.10-r0`, the exact version in that release's `main`
+repository on 2026-12-08. The pin is exact so that a rebuild is a
 deliberate act naming the version it moved to. **Rebuild on every Alpine
 security update to samba** — that is the trigger, and a pin that has aged
 out of the repository fails the build loudly, which is the intended

@@ -200,7 +200,7 @@ run_all() {
     fail "shellcheck suppression without a reason (needs a second # and text):"
     printf '%s\n' "$bare" | sed 's/^/    /' >&2
   fi
-  if git ls-files | grep -q '\.shellcheckrc$'; then
+  if git ls-files | grep '\.shellcheckrc$' >/dev/null; then
     fail "a .shellcheckrc is tracked: project-wide disables are not allowed"
   fi
 

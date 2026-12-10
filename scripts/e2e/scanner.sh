@@ -601,7 +601,7 @@ printf '%s\n' '{
   "requires": true,
   "packages": { "": { "name": "fixture-app", "version": "1.0.0" } },
   "dependencies": {}
-}' | docker run --rm --interactive --volume "$SCANNER_FIXTURE_VOL:/host" "${ALPINE_IMAGE:-alpine:3.24}" \
+}' | docker run --rm --interactive --volume "$SCANNER_FIXTURE_VOL:/host" "${ALPINE_IMAGE:-alpine:3.25}" \
   sh -c 'cat > /host/opt/app/package-lock.json' \
   || fail "overwriting the fixture's package-lock.json to drop lodash failed" "${E2E_PREFIX}-scanner-leg5"
 

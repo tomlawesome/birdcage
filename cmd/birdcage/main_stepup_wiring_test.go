@@ -37,8 +37,8 @@ func TestMainWiresTheStepUpIntoTheAdminHandler(t *testing.T) {
 		switch sel.Sel.Name {
 		case "NewAdminHandler":
 			bare++
-		case "NewAdminHandlerWithStepUp":
-			if len(call.Args) == 4 {
+		case "NewAdminHandlerWithStepUp", "NewAdminHandlerWithKeep":
+			if len(call.Args) >= 4 {
 				if arg, ok := call.Args[3].(*ast.SelectorExpr); ok && arg.Sel.Name == "StepUp" {
 					withStepUp++
 				}
@@ -50,6 +50,6 @@ func TestMainWiresTheStepUpIntoTheAdminHandler(t *testing.T) {
 		t.Errorf("main.go builds the admin handler through NewAdminHandler (no step-up) %d time(s)", bare)
 	}
 	if withStepUp != 1 {
-		t.Errorf("main.go calls NewAdminHandlerWithStepUp with the sign-in service's StepUp %d time(s), want exactly 1", withStepUp)
+		t.Errorf("main.go builds the admin handler with the sign-in service's StepUp %d time(s), want exactly 1", withStepUp)
 	}
 }

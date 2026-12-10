@@ -42,6 +42,12 @@ func (h *handler) handleStorage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	keep, err := store.ResolveKeep(r.Context(), h.db, h.storage.Retention)
+	if err != nil {
+		log.Printf("api: read the keep periods in force: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	state := store.DeriveStorageState(st)
 	body := storageResponse{
 		Storage:             state.Storage,
@@ -50,7 +56,7 @@ func (h *handler) handleStorage(w http.ResponseWriter, r *http.Request) {
 		LimitBytes:          st.MaxBytes,
 		ProtectedUsedBytes:  st.Totals.ProtectedBytes(),
 		ProtectedLimitBytes: st.ProtectedMaxBytes,
-		KeepDays:            h.storage.AlertKeepDays,
+		KeepDays:            keep.Alerts.Days,
 	}
 	if state.Show != "" {
 		body.Show = &state.Show

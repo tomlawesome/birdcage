@@ -12,7 +12,7 @@
 #
 # One allowlist entry, keyed by file: scripts/ensure-trivy.sh verifies the
 # third-party Trivy release (#199, owner decision 66a) and may use exactly the
-# Trivy release workflow identity at tag v0.76.2 with the GitHub issuer (no
+# Trivy release workflow identity at tag v0.77.0 with the GitHub issuer (no
 # workflow-trigger pin: that release is built on a tag push). The Trivy
 # identity is refused in every other file, and a regexp is refused everywhere.
 set -euo pipefail
@@ -23,7 +23,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 pass=0; fail=0
 issuer='https://token.actions.githubusercontent.com'
-trivy_id='https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.76.2'
+trivy_id='https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.77.0'
 
 # check <root>: prints one line per violation; exit 0 always.
 check() {
@@ -51,7 +51,7 @@ for f in sorted(files):
             m = re.search(r"--certificate-identity[= ]+['\"]?([^'\" ]+)", line)
             if m and "-regexp" not in line[m.start():m.start()+30] and rel == "scripts/ensure-trivy.sh":
                 if m.group(1) != trivy_id:
-                    out.append(f"{rel}: identity not pinned to the Trivy release workflow at v0.76.2 ({m.group(1)})")
+                    out.append(f"{rel}: identity not pinned to the Trivy release workflow at v0.77.0 ({m.group(1)})")
                 if issuer not in line:
                     out.append(f"{rel}: identity pinned but the GitHub OIDC issuer is missing")
             elif m and "-regexp" not in line[m.start():m.start()+30]:
@@ -73,8 +73,8 @@ PY
 
 scratch() {
   local d="$work/$1"; rm -rf "$d"; mkdir -p "$d"
-  cp -r "$repo/docs" "$repo/scripts" "$repo/.gitlab-ci.yml" "$d/" 2>/dev/null || true
-  cp -r "$repo/.github" "$d/.github"
+  cp -R "$repo/docs" "$repo/scripts" "$repo/.gitlab-ci.yml" "$d/" 2>/dev/null || true
+  cp -R "$repo/.github" "$d/.github"
   echo "$d"
 }
 good_cmd() {

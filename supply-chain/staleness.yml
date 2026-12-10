@@ -103,13 +103,13 @@ unchecked: []
 
 alpine-branch:
   # None of these three has a literal `FROM alpine:X.Y` -- each builds
-  # `FROM ${BASE_IMAGE}`, an ARG whose default is `alpine:3.24` (read the
+  # `FROM ${BASE_IMAGE}`, an ARG whose default is `alpine:3.25` (read the
   # Dockerfile itself for the current default). Bump this alongside that
   # default, or the apk pins in these three files quietly get checked
   # against the wrong Alpine branch.
-  build/e2e-dns/Dockerfile: v3.24
-  build/e2e-mail/Dockerfile: v3.24
-  build/e2e-smbclient/Dockerfile: v3.24
+  build/e2e-dns/Dockerfile: v3.25
+  build/e2e-mail/Dockerfile: v3.25
+  build/e2e-smbclient/Dockerfile: v3.25
   # build/birdcage/Dockerfile's apk pin (git~=2.54) is in its
   # `FROM golang:<ver>-alpine` stage, whose base is Alpine 3.24 (read from
   # that pinned image's /etc/alpine-release, 3.24.4, 2026-11-17; #215).

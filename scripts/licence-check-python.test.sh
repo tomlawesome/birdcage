@@ -59,7 +59,7 @@ expect() {
 expect_grep() {
   local want="$1" name="$2" pkgs="$3" pol="$4" needle="$5" got=0 out
   out="$(PYTHON_PACKAGES_DIR="$pkgs" POLICY_FILE="$pol" "$checker" 2>&1)" || got=$?
-  if [ "$got" = "$want" ] && printf '%s' "$out" | grep -qF "$needle"; then
+  if [ "$got" = "$want" ] && printf '%s' "$out" | grep -F "$needle" >/dev/null; then
     echo "ok   $name"; pass=$((pass + 1))
   else
     echo "FAIL $name: exit $got, want $want, or missing '$needle'"

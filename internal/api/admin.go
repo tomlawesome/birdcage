@@ -60,7 +60,7 @@ func actorFrom(ctx context.Context) string {
 	return a
 }
 
-// adminRouteSpecs is the entire admin write API: four unsafe routes, in
+// adminRouteSpecs is the entire admin write API: five unsafe routes, in
 // their own table so the dashboard table and its read-only test stay as
 // they are.
 func adminRouteSpecs(h *handler) []dashboardRouteSpec {
@@ -69,6 +69,7 @@ func adminRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodPut, "/api/admin/canaries/{id}/maintenance", h.handleAdminMaintenanceSet},
 		{http.MethodDelete, "/api/admin/canaries/{id}/maintenance", h.handleAdminMaintenanceClear},
 		{http.MethodDelete, "/api/admin/alerts/protected", h.handleAdminProtectedDelete},
+		{http.MethodPut, "/api/admin/settings/keep/{kind}", h.handleAdminSettingsKeep},
 	}
 }
 
@@ -83,10 +84,21 @@ func NewAdminHandler(database *db.DB, now func() time.Time, runner SelfTestRunne
 // protected-alert delete needs (#49). With stepUp nil that route refuses
 // and deletes nothing.
 func NewAdminHandlerWithStepUp(database *db.DB, now func() time.Time, runner SelfTestRunner, stepUp StepUpFunc) http.Handler {
-	if now == nil {
-		now = time.Now
+	return newAdminHandler(&handler{db: database, now: now, runner: runner, stepUp: stepUp})
+}
+
+// NewAdminHandlerWithKeep is NewAdminHandlerWithStepUp with the settings PUT
+// /api/admin/settings/keep/{kind} needs (#49 K8-K13): the keep periods as
+// start-up read them, and the alert budget its answer reports. Without it
+// that route treats every period as unset on the host with a zero default.
+func NewAdminHandlerWithKeep(database *db.DB, now func() time.Time, runner SelfTestRunner, stepUp StepUpFunc, storage StorageConfig) http.Handler {
+	return newAdminHandler(&handler{db: database, now: now, runner: runner, stepUp: stepUp, storage: storage})
+}
+
+func newAdminHandler(h *handler) http.Handler {
+	if h.now == nil {
+		h.now = time.Now
 	}
-	h := &handler{db: database, now: now, runner: runner, stepUp: stepUp}
 	mux := http.NewServeMux()
 	allowed := map[string][]string{}
 	for _, spec := range adminRouteSpecs(h) {

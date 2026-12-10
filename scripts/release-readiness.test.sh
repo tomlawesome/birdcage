@@ -1114,7 +1114,7 @@ out="$out"; expect "R5 the token never appears in the output of a redirected run
 # --- Low: child processes get only the environment they need ---------------
 # A copy of scripts/ whose children (release-version.sh, staleness-check.py)
 # are spies that write their environment to a file.
-spy="$work/spy"; mkdir -p "$spy/out"; cp -r "$here" "$spy/scripts"
+spy="$work/spy"; mkdir -p "$spy/out"; cp -R "$here" "$spy/scripts"
 cat > "$spy/scripts/release-version.sh" <<'SH'
 #!/usr/bin/env bash
 env > "$SPY_OUT/version.env"

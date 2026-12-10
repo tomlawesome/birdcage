@@ -196,14 +196,14 @@ mkrepo; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"
 sq_expect "squawk: findings only in manifest-listed migrations pass" pass 0001_old.sql,0002_old.sql
 grep -q 0001_old.sql <<< "$out" && check "squawk: listed-migration findings are still printed" 0 "" \
   || check "squawk: listed-migration findings are still printed" 1 "not in log"
-rep | grep -q 0001_old.sql && check "squawk: listed-migration findings are still in the report" 0 "" \
+rep | grep 0001_old.sql >/dev/null && check "squawk: listed-migration findings are still in the report" 0 "" \
   || check "squawk: listed-migration findings are still in the report" 1 "not in squawk-report/*.json"
 # (0003_new.sql above is clean, so only the listed ones carry findings.)
 
 # 2. new migration (not in the manifest) with findings: fail; report still written.
 mkrepo; echo 'select 3;' > "$dir/w/$mig/0003_new.sql"
 sq_expect "squawk: finding in a migration missing from the manifest fails" fail 0003_new.sql
-rep | grep -q 0003_new.sql && check "squawk: the failing run still writes the report" 0 "" \
+rep | grep 0003_new.sql >/dev/null && check "squawk: the failing run still writes the report" 0 "" \
   || check "squawk: the failing run still writes the report" 1 "no report"
 
 # 3. listed migration whose content changed (hash differs) with findings: fail.

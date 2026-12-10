@@ -67,7 +67,7 @@ PY
 # breaks exactly one rule from an otherwise-good base.
 scratch() {
   local d="$work/$1"; rm -rf "$d"; mkdir -p "$d/.github"
-  cp -r "$repo/.github/workflows" "$d/.github/workflows"
+  cp -R "$repo/.github/workflows" "$d/.github/workflows"
   cp "$repo/.gitlab-ci.yml" "$d/.gitlab-ci.yml"
   grep -q '^    environment: countersign$' "$d/.github/workflows/countersign.yml" \
     || sed -i 's/^    runs-on: ubuntu-latest$/&\n    environment: countersign/' "$d/.github/workflows/countersign.yml"

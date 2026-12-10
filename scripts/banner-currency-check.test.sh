@@ -100,7 +100,7 @@ real_run 1 "the real persona files with nginx one behind fail naming nginx" ngin
 real_run 1 "an answer over --max-body-bytes is refused naming the package" "openssh" "$fx/real-current" --max-body-bytes 100
 real_run 1 "the refusal says the answer was too large" "too large" "$fx/real-current" --max-body-bytes 100
 big="$(mktemp -d)"
-cp -r "$fx/real-current/." "$big/"
+cp -R "$fx/real-current/." "$big/"
 python3 - "$big/debian/openssh.json" <<'PY'
 import json, sys
 p = sys.argv[1]

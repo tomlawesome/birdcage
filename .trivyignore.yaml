@@ -1,4 +1,4 @@
-# Trivy ignore list (Trivy v0.76.2 YAML format). Every entry needs a
+# Trivy ignore list (Trivy v0.77.0 YAML format). Every entry needs a
 # statement (the reason) and an expired_at date; misconfigurations also name
 # the files they cover (checked by scripts/ci-config.test.sh).
 # misconfigurations paths are relative to the scanned dir (lint:trivy-config

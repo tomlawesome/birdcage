@@ -12,20 +12,20 @@ set -euo pipefail
 # protected CI/CD variable is settable outside the repository entirely.
 # --version/--sha256/--binary-sha256/--url are flags, written at the call
 # site, and every call site lives in .gitlab-ci.yml or a test under scripts/.
-SHELLCHECK_VERSION="v0.11.0"
-# SHA-256 of shellcheck-v0.11.0.linux.x86_64.tar.xz. The publisher gives no
+SHELLCHECK_VERSION="v0.12.0"
+# SHA-256 of shellcheck-v0.12.0.linux.x86_64.tar.xz. The publisher gives no
 # checksums, signatures or attestations, and releases are not immutable, so
-# this is our own hash, taken on 2026-11-18 from a local download and
+# this is our own hash, taken on 2026-12-08 from a local download and
 # cross-checked against the SHA-256 GitHub records for the asset (release
 # API "digest" field) and against a second, separate download -- all three
 # matched (the gitleaks method). The archive is .tar.xz, so the image needs
 # xz-utils.
-SHELLCHECK_ARCHIVE_SHA256="8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+SHELLCHECK_ARCHIVE_SHA256="28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"
 # SHA-256 of the `shellcheck` binary extracted from that same archive, computed
 # locally the same day. Used only as the idempotency check below (if a
 # binary is already at the target path with this hash, the archive is not
 # re-fetched); the archive checksum above is what gates what gets installed.
-SHELLCHECK_BINARY_SHA256="4da528ddb3a4d1b7b24a59d4e16eb2f5fd960f4bd9a3708a15baddbdf1d5a55b"
+SHELLCHECK_BINARY_SHA256="2e1c33d3178d2638978618a20bdb9d0dc099899d2570d91a6f5cc37224aece46"
 
 SHELLCHECK_URL=""
 sha256_of() {

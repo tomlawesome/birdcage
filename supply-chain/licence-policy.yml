@@ -190,6 +190,9 @@ allow-python-licenses:
   # The Classifier form of Apache-2.0 -- needed by bcrypt, ntlmlib,
   # pyopenssl and requests, whose own raw License: fields disagree on
   # wording ("Apache License, Version 2.0", "Apache 2.0", "Apache-2.0").
+  - Apache-2.0
+  # The SPDX form of the same licence. pyopenssl 26.5.1 declares only a
+  # License-Expression of "Apache-2.0" and dropped the Classifier (#204).
   - BSD-3-Clause
   # gitpython, idna, markupsafe, pycparser, smmap; also one alternative
   # of cryptography's "Apache-2.0 OR BSD-3-Clause" License-Expression.

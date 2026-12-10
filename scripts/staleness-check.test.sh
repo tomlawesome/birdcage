@@ -8,6 +8,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 check="$here/staleness-check.py"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# The inline python snippets make tempfile.mkdtemp() dirs and never remove
+# them: keep those inside $work too (#302).
+export TMPDIR="$work"
 pass=0; fail=0
 
 # A small, fixed manifest tree -- one pin per ecosystem this suite
@@ -80,7 +83,7 @@ expect() {
   # must_contain, when set by the caller, is a row the table has to show
   # verbatim -- the exit code alone cannot tell "behind at 3.22" from
   # "behind at 3.21".
-  if [ "$got" = "$want" ] && { [ -z "${must_contain:-}" ] || printf '%s' "$out" | grep -qF -- "$must_contain"; }; then
+  if [ "$got" = "$want" ] && { [ -z "${must_contain:-}" ] || printf '%s' "$out" | grep -F -- "$must_contain" >/dev/null; }; then
     echo "ok   $name"; pass=$((pass + 1))
   else
     echo "FAIL $name: exit $got, want $want"; echo "$out" | sed 's/^/       /'
@@ -423,7 +426,7 @@ row_has() {
   shift 2
   row="$(printf '%s\n' "$digest_out" | grep -F -- "$prefix" | head -1 || true)"
   [ -n "$row" ] || ok=0
-  for want in "$@"; do printf '%s' "$row" | grep -qF -- "$want" || ok=0; done
+  for want in "$@"; do printf '%s' "$row" | grep -F -- "$want" >/dev/null || ok=0; done
   if [ "$ok" = 1 ]; then echo "ok   $name"; pass=$((pass + 1))
   else echo "FAIL $name"; echo "       row: ${row:-<none>}"; fail=$((fail + 1)); fi
 }
@@ -823,7 +826,7 @@ assert rows["npm:widget"]["status"] == "waiting", rows["npm:widget"]'
 wait_run "{$npm_cur,\"1.1.0\":\"2026-11-28T00:00:00Z\"}" "{$py_cur}"
 python3 "$check" --root "$cd_root" --upstream "$work/dated.json" --today "$WT" \
   --report "$work/report.md" >/dev/null 2>&1 || true
-if [ -f "$work/report.md" ] && grep 'npm:widget' "$work/report.md" | grep -q '2026-11-28'
+if [ -f "$work/report.md" ] && grep 'npm:widget' "$work/report.md" | grep '2026-11-28' >/dev/null
 then echo "ok   #204 waiting: the report line for a waiting row shows its released date"; pass=$((pass + 1))
 else echo "FAIL #204 waiting: the report line for a waiting row shows its released date"; grep 'npm:widget' "$work/report.md" 2>&1 | sed 's/^/       /'; fail=$((fail + 1)); fi
 

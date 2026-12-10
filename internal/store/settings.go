@@ -91,6 +91,14 @@ const (
 	// validated, closed key set -- a second table for one row would be
 	// a second convention. Empty by default: never ticked.
 	SettingHistoryLastTick SettingKey = "history_last_tick"
+	// The three keep periods saved from the settings screen (issue #49),
+	// decimal days, "0" = kept for good. A period whose host variable
+	// (BIRDCAGE_ALERTS_KEEP_DAYS etc.) is set ignores its row; with neither,
+	// the built-in default applies. ResolveKeep (keep_settings.go) is the one
+	// reader. GetSetting answers the built-in default for a key never written.
+	SettingAlertsKeepDays  SettingKey = "alerts_keep_days"
+	SettingMailKeepDays    SettingKey = "mail_keep_days"
+	SettingHistoryKeepDays SettingKey = "history_keep_days"
 )
 
 // orderedSettingKeys is settingDefs' key order for anything that lists
@@ -105,6 +113,9 @@ var orderedSettingKeys = []SettingKey{
 	SettingAdminApprovalSigningDomain,
 	SettingReleaseAddress,
 	SettingHistoryLastTick,
+	SettingAlertsKeepDays,
+	SettingMailKeepDays,
+	SettingHistoryKeepDays,
 }
 
 // SettingKeys returns every known setting key, in a stable order. The
@@ -144,6 +155,9 @@ var settingDefs = map[SettingKey]settingDef{
 	SettingAdminApprovalSigningDomain:  {validate: validateSettingSigningDomain, defaultValue: ""},
 	SettingReleaseAddress:              {validate: validateSettingAddress, defaultValue: ""},
 	SettingHistoryLastTick:             {validate: validateSettingTimestamp, defaultValue: ""},
+	SettingAlertsKeepDays:              {validate: validateSettingKeepDays, defaultValue: "180"},
+	SettingMailKeepDays:                {validate: validateSettingKeepDays, defaultValue: "30"},
+	SettingHistoryKeepDays:             {validate: validateSettingKeepDays, defaultValue: "365"},
 }
 
 // scheduleTimePattern matches a strict, zero-padded 24-hour "HH:MM", e.g.
@@ -227,6 +241,15 @@ func validateSettingTimestamp(value string) error {
 	return nil
 }
 
+// validateSettingKeepDays accepts a keep period as saved from the settings
+// screen: decimal digits with no sign or leading zero, 0 to MaxKeepDays.
+func validateSettingKeepDays(value string) error {
+	if _, ok := parseSavedKeepDays(value); !ok {
+		return fmt.Errorf("must be a whole number of days from 0 (kept for good) to %d, got %q", MaxKeepDays, value)
+	}
+	return nil
+}
+
 // ErrSettingUnknown is returned by GetSetting and SetSetting for a key
 // outside settingDefs -- the CLI's (and eventually the dashboard's) way of
 // failing loudly on a typo'd setting name rather than silently reading or
@@ -269,6 +292,11 @@ func GetSetting(ctx context.Context, database db.Conn, key SettingKey) (string, 
 // updatedAt must be set by the caller (time.Now().UTC()), matching every
 // other *At field this package's mint functions take rather than reading
 // time.Now() itself.
+//
+// A keep-period key (alerts/mail/history_keep_days) is written under the
+// kind's lock in one transaction, so it waits for a retention batch in
+// flight (see lockKeep): database's own when it is a *db.Tx, a new one when
+// it is the *db.DB. Any other Conn is refused for those keys.
 func SetSetting(ctx context.Context, database db.Conn, key SettingKey, value string, updatedAt time.Time) error {
 	def, ok := settingDefs[key]
 	if !ok {
@@ -280,6 +308,40 @@ func SetSetting(ctx context.Context, database db.Conn, key SettingKey, value str
 	if updatedAt.IsZero() {
 		return fmt.Errorf("store: SetSetting: updatedAt must be set by the caller")
 	}
+	kind, isKeep := keepKindByKey(key)
+	if !isKeep {
+		return upsertSetting(ctx, database, key, value, updatedAt)
+	}
+	switch c := database.(type) {
+	case *db.Tx:
+		if err := lockKeep(ctx, c, kind); err != nil {
+			return err
+		}
+		return upsertSetting(ctx, c, key, value, updatedAt)
+	case *db.DB:
+		// The lock is released when its transaction ends, so the lock and
+		// the write must share one transaction.
+		tx, err := c.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("begin setting %q: %w", key, err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := lockKeep(ctx, tx, kind); err != nil {
+			return err
+		}
+		if err := upsertSetting(ctx, tx, key, value, updatedAt); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit setting %q: %w", key, err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("store: SetSetting %q: a keep period must be written through a *db.DB or *db.Tx so it can take its lock", key)
+	}
+}
+
+func upsertSetting(ctx context.Context, database db.Conn, key SettingKey, value string, updatedAt time.Time) error {
 	_, err := database.ExecContext(ctx, `
 		INSERT INTO settings (key, value, updated_at)
 		VALUES (?, ?, ?)

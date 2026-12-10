@@ -43,8 +43,8 @@ expect 0 "clean file passes"
 echo 'written by Zanzibar, 2026' > "$repo/hit.txt"; track
 expect 1 "file with a hashed word fails (case-insensitive)"
 out="$(python3 "$guard" --root "$repo" --hashes "$work/hashes" --allow "$work/allow" 2>&1 || true)"
-if echo "$out" | grep -qi zanzibar; then echo "FAIL output leaks the word"; fail=$((fail+1)); else echo "ok   output omits the word"; pass=$((pass+1)); fi
-echo "$out" | grep -q 'hit.txt' && { echo "ok   output names the path"; pass=$((pass+1)); } || { echo "FAIL output lacks path"; fail=$((fail+1)); }
+if echo "$out" | grep -i zanzibar >/dev/null; then echo "FAIL output leaks the word"; fail=$((fail+1)); else echo "ok   output omits the word"; pass=$((pass+1)); fi
+echo "$out" | grep 'hit.txt' >/dev/null && { echo "ok   output names the path"; pass=$((pass+1)); } || { echo "FAIL output lacks path"; fail=$((fail+1)); }
 git -C "$repo" rm -qf hit.txt
 
 echo 'contact zanzibar@example.test' > "$repo/mail.txt"; track
@@ -84,8 +84,8 @@ git -C "$hrepo" branch side
 git -C "$hrepo" rm -qf old.txt; git -C "$hrepo" commit -qm three
 run 0 "tree mode ignores a word already removed from the tree" --root "$hrepo"
 run 1 "history mode finds a word removed in a later commit" --root "$hrepo" --history
-if echo "$out" | grep -qi zanzibar; then echo "FAIL history output leaks the word"; fail=$((fail+1)); else echo "ok   history output omits the word"; pass=$((pass+1)); fi
-if echo "$out" | grep -q 'old.txt'; then echo "ok   history output names the path"; pass=$((pass+1)); else echo "FAIL history output lacks path"; fail=$((fail+1)); fi
+if echo "$out" | grep -i zanzibar >/dev/null; then echo "FAIL history output leaks the word"; fail=$((fail+1)); else echo "ok   history output omits the word"; pass=$((pass+1)); fi
+if echo "$out" | grep 'old.txt' >/dev/null; then echo "ok   history output names the path"; pass=$((pass+1)); else echo "FAIL history output lacks path"; fail=$((fail+1)); fi
 
 # a blob first committed at an allowlisted path, then the same content at an
 # ordinary path: the blob is one object, but the second path must be reported
@@ -96,7 +96,7 @@ echo 'Copyright zanzibar' > "$arepo/ALLOWED.txt"; git -C "$arepo" add -A; git -C
 run 0 "history mode: a word only at an allowlisted path passes" --root "$arepo" --history
 echo 'Copyright zanzibar' > "$arepo/ordinary.txt"; git -C "$arepo" add -A; git -C "$arepo" commit -qm two
 run 1 "history mode: same content later added at an ordinary path is reported" --root "$arepo" --history
-if echo "$out" | grep -q 'ordinary.txt'; then echo "ok   history output names the ordinary path"; pass=$((pass+1)); else echo "FAIL history output lacks the ordinary path"; fail=$((fail+1)); fi
+if echo "$out" | grep 'ordinary.txt' >/dev/null; then echo "ok   history output names the ordinary path"; pass=$((pass+1)); else echo "FAIL history output lacks the ordinary path"; fail=$((fail+1)); fi
 
 # a submodule entry is not a file and must not count as an oversize skip
 srepo="$work/sub"; mkdir "$srepo"
@@ -106,16 +106,16 @@ echo 'nothing personal' > "$srepo/a.txt"; git -C "$srepo" add -A; git -C "$srepo
 git -C "$srepo" update-index --add --cacheinfo 160000,1111111111111111111111111111111111111111,vendor/mod
 git -C "$srepo" commit -qm sub
 run 0 "tree mode: a submodule entry passes" --root "$srepo"
-if echo "$out" | grep -q skipped; then echo "FAIL tree mode counts a submodule as an oversize skip"; fail=$((fail+1)); else echo "ok   tree mode: submodule is not an oversize skip"; pass=$((pass+1)); fi
+if echo "$out" | grep skipped >/dev/null; then echo "FAIL tree mode counts a submodule as an oversize skip"; fail=$((fail+1)); else echo "ok   tree mode: submodule is not an oversize skip"; pass=$((pass+1)); fi
 run 0 "history mode: a submodule entry passes" --root "$srepo" --history
-if echo "$out" | grep -q skipped; then echo "FAIL history mode counts a submodule as an oversize skip"; fail=$((fail+1)); else echo "ok   history mode: submodule is not an oversize skip"; pass=$((pass+1)); fi
+if echo "$out" | grep skipped >/dev/null; then echo "FAIL history mode counts a submodule as an oversize skip"; fail=$((fail+1)); else echo "ok   history mode: submodule is not an oversize skip"; pass=$((pass+1)); fi
 
 # --- config errors exit 2 ---
 # a hashes file with no format header is a config error
 printf '%s\n' "$h" > "$work/nohdr"
 run 2 "hashes file without the hmac-sha256 header exits 2" --root "$repo" --hashes "$work/nohdr"
 run 2 "missing hashes file exits 2" --root "$repo" --hashes "$work/absent"
-if echo "$out" | grep -q Traceback; then echo "FAIL missing hashes file prints a traceback"; fail=$((fail+1)); else echo "ok   missing hashes file prints no traceback"; pass=$((pass+1)); fi
+if echo "$out" | grep Traceback >/dev/null; then echo "FAIL missing hashes file prints a traceback"; fail=$((fail+1)); else echo "ok   missing hashes file prints no traceback"; pass=$((pass+1)); fi
 if [ -n "$out" ]; then echo "ok   missing hashes file gives a message"; pass=$((pass+1)); else echo "FAIL missing hashes file gives no message"; fail=$((fail+1)); fi
 
 # --- SEC-5: keyed hashing (HMAC-SHA256), key from a file, never argv ---
@@ -126,15 +126,15 @@ git -C "$cleanrepo" init -q
 echo 'nothing personal here' > "$cleanrepo/clean.txt"; git -C "$cleanrepo" add -A
 
 no_tb() { # no_tb <name>: $out holds no traceback, no argparse usage error, and some message
-  if echo "$out" | grep -q '^usage:'; then echo "FAIL $1 is an argument-parsing error, not a config error"; fail=$((fail+1)); else echo "ok   $1 is not an argument-parsing error"; pass=$((pass+1)); fi
-  if echo "$out" | grep -q Traceback; then echo "FAIL $1 prints a traceback"; fail=$((fail+1)); else echo "ok   $1 prints no traceback"; pass=$((pass+1)); fi
+  if echo "$out" | grep '^usage:' >/dev/null; then echo "FAIL $1 is an argument-parsing error, not a config error"; fail=$((fail+1)); else echo "ok   $1 is not an argument-parsing error"; pass=$((pass+1)); fi
+  if echo "$out" | grep Traceback >/dev/null; then echo "FAIL $1 prints a traceback"; fail=$((fail+1)); else echo "ok   $1 prints no traceback"; pass=$((pass+1)); fi
   if [ -n "$out" ]; then echo "ok   $1 gives a message"; pass=$((pass+1)); else echo "FAIL $1 gives no message"; fail=$((fail+1)); fi
 }
 key_msg() { # key_msg <name>: the message says the key is the problem
-  if echo "$out" | grep -qi 'key'; then echo "ok   $1 message mentions the key"; pass=$((pass+1)); else echo "FAIL $1 message does not mention the key"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); fi
+  if echo "$out" | grep -i 'key' >/dev/null; then echo "ok   $1 message mentions the key"; pass=$((pass+1)); else echo "FAIL $1 message does not mention the key"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); fi
 }
 not_clean() { # not_clean <name>: $out does not claim the tree is clean
-  if echo "$out" | grep -qi 'clean'; then echo "FAIL $1 reports clean"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); else echo "ok   $1 does not report clean"; pass=$((pass+1)); fi
+  if echo "$out" | grep -i 'clean' >/dev/null; then echo "FAIL $1 reports clean"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); else echo "ok   $1 does not report clean"; pass=$((pass+1)); fi
 }
 
 # the old salted format is refused as a config error, not read as an empty list
@@ -197,7 +197,7 @@ printf 'hmac-sha256\n%s\n%s\n' "$(kc "$pkey")" "$ph" > "$work/hashes-p"
 printf 'written by zanzibar\n' > "$repo/leak.txt"; track
 leaked=0
 leak_check() { # leak_check <label>: $out holds neither the key text nor its hex
-  if echo "$out" | grep -q 'zebrafjordkey' || echo "$out" | grep -qi "$(printf '%s' 'zebrafjordkey0123456789abcdefXY' | od -An -tx1 | tr -d ' \n')"; then
+  if echo "$out" | grep 'zebrafjordkey' >/dev/null || echo "$out" | grep -i "$(printf '%s' 'zebrafjordkey0123456789abcdefXY' | od -An -tx1 | tr -d ' \n')" >/dev/null; then
     echo "FAIL $1 output echoes the key"; fail=$((fail+1)); leaked=1; fi
 }
 run 1 "hit run with a printable key" --key-file "$pkey" --root "$repo" --hashes "$work/hashes-p"; leak_check "hit run"
@@ -210,24 +210,24 @@ git -C "$repo" rm -qf leak.txt
 # --- --add: reads the word from stdin, prints only a keyed hash, never argv ---
 add_out="$(printf 'zanzibar\n' | python3 "$guard" --key-file "$key" --add 2>&1)" && got=0 || got=$?
 if [ "$got" = 0 ]; then echo "ok   --add reads a word from stdin and exits 0"; pass=$((pass+1)); else echo "FAIL --add from stdin: exit $got, want 0"; echo "$add_out" | sed 's/^/       /'; fail=$((fail+1)); fi
-if printf '%s\n' "$add_out" | grep -Eq '^[0-9a-f]{64}$' && [ "$(printf '%s\n' "$add_out" | wc -l)" = 1 ]; then
+if printf '%s\n' "$add_out" | grep -E '^[0-9a-f]{64}$' >/dev/null && [ "$(printf '%s\n' "$add_out" | wc -l)" = 1 ]; then
   echo "ok   --add emits exactly one 64-hex line"; pass=$((pass+1))
 else echo "FAIL --add output is not exactly one 64-hex line"; echo "$add_out" | sed 's/^/       /'; fail=$((fail+1)); fi
 if [ "$add_out" = "$h" ]; then echo "ok   --add output is the keyed hash of the word"; pass=$((pass+1)); else echo "FAIL --add output differs from the keyed hash of the word"; fail=$((fail+1)); fi
-if echo "$add_out" | grep -qi zanzibar; then echo "FAIL --add output echoes the word"; fail=$((fail+1)); else echo "ok   --add output omits the word"; pass=$((pass+1)); fi
+if echo "$add_out" | grep -i zanzibar >/dev/null; then echo "FAIL --add output echoes the word"; fail=$((fail+1)); else echo "ok   --add output omits the word"; pass=$((pass+1)); fi
 # a word on argv is refused: non-zero, no hash printed, no traceback
 for argv_form in "--add zanzibar" "--add=zanzibar"; do
   got=0
   # shellcheck disable=SC2086  # argv_form is split on purpose: it holds the flag and the word as separate arguments
   add_out="$(printf 'other\n' | python3 "$guard" --key-file "$key" $argv_form 2>&1)" || got=$?
   if [ "$got" != 0 ]; then echo "ok   '$argv_form' is rejected (exit $got)"; pass=$((pass+1)); else echo "FAIL '$argv_form' was accepted"; fail=$((fail+1)); fi
-  if echo "$add_out" | grep -Eq '[0-9a-f]{64}'; then echo "FAIL '$argv_form' printed a hash"; fail=$((fail+1)); else echo "ok   '$argv_form' prints no hash"; pass=$((pass+1)); fi
-  if echo "$add_out" | grep -q Traceback; then echo "FAIL '$argv_form' prints a traceback"; fail=$((fail+1)); else echo "ok   '$argv_form' prints no traceback"; pass=$((pass+1)); fi
+  if echo "$add_out" | grep -E '[0-9a-f]{64}' >/dev/null; then echo "FAIL '$argv_form' printed a hash"; fail=$((fail+1)); else echo "ok   '$argv_form' prints no hash"; pass=$((pass+1)); fi
+  if echo "$add_out" | grep Traceback >/dev/null; then echo "FAIL '$argv_form' prints a traceback"; fail=$((fail+1)); else echo "ok   '$argv_form' prints no traceback"; pass=$((pass+1)); fi
 done
 # --add with no key is a config error, not a hash under an empty key
 add_out="$(printf 'zanzibar\n' | env -u NO_REAL_NAMES_KEY_FILE HOME="$work/emptyhome" python3 "$guard" --add 2>&1)" && got=0 || got=$?
-if [ "$got" = 2 ] && ! echo "$add_out" | grep -Eq '[0-9a-f]{64}' && ! echo "$add_out" | grep -q Traceback \
-   && ! echo "$add_out" | grep -q '^usage:' && echo "$add_out" | grep -qi key; then
+if [ "$got" = 2 ] && ! echo "$add_out" | grep -E '[0-9a-f]{64}' >/dev/null && ! echo "$add_out" | grep Traceback >/dev/null \
+   && ! echo "$add_out" | grep '^usage:' >/dev/null && echo "$add_out" | grep -i key >/dev/null; then
   echo "ok   --add with no key exits 2 and prints no hash"; pass=$((pass+1))
 else echo "FAIL --add with no key: exit $got"; echo "$add_out" | sed 's/^/       /'; fail=$((fail+1)); fi
 
@@ -240,7 +240,7 @@ mk() { printf 'hmac-sha256\n%s\n' "$@" > "$work/kc-case"; } # mk <lines...>
 kc_fail() { # kc_fail <name> <hashes file>: exit 2, plain message naming the key check, not clean
   run 2 "$1" --root "$repo" --hashes "$2"
   no_tb "$1"; not_clean "$1"
-  if echo "$out" | grep -qi 'key.check\|key check'; then echo "ok   $1 message names the key check"; pass=$((pass+1)); else echo "FAIL $1 message does not name the key check"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); fi
+  if echo "$out" | grep -i 'key.check\|key check' >/dev/null; then echo "ok   $1 message names the key check"; pass=$((pass+1)); else echo "FAIL $1 message does not name the key check"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); fi
 }
 printf 'hmac-sha256\n%s\n' "$h" > "$work/kc-missing"
 kc_fail "missing key-check line exits 2" "$work/kc-missing"
@@ -258,7 +258,7 @@ kc_fail "two different key-check lines exit 2" "$work/kc-dup2"
 printf 'hmac-sha256\n%s\n%s\n' "$(kc "$key2")" "$h" > "$work/kc-wrongkey"
 kc_fail "key-check made under a different key exits 2" "$work/kc-wrongkey"
 run 2 "wrong-key run over a tree with a listed word exits 2 (not 1)" --root "$repo" --hashes "$work/kc-wrongkey"
-if echo "$out" | grep -q 'kchit.txt'; then echo "FAIL wrong-key run reports tree findings"; fail=$((fail+1)); else echo "ok   wrong-key run reports no findings"; pass=$((pass+1)); fi
+if echo "$out" | grep 'kchit.txt' >/dev/null; then echo "FAIL wrong-key run reports tree findings"; fail=$((fail+1)); else echo "ok   wrong-key run reports no findings"; pass=$((pass+1)); fi
 run 2 "wrong-key history run exits 2" --root "$hrepo" --hashes "$work/kc-wrongkey" --history
 not_clean "wrong-key history run"
 # a key that differs only by a trailing newline (the CI file-variable case)
@@ -281,12 +281,12 @@ git -C "$repo" rm -qf kchit.txt
 # header + key-check with no entries still reports no entries (checked after the key check)
 printf 'hmac-sha256\n%s\n' "$kcline" > "$work/kc-noentries"
 run 2 "header plus key-check and no entries exits 2" --root "$cleanrepo" --hashes "$work/kc-noentries"
-if echo "$out" | grep -qi 'no entries'; then echo "ok   header plus key-check and no entries says no entries"; pass=$((pass+1)); else echo "FAIL no-entries message missing"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); fi
+if echo "$out" | grep -i 'no entries' >/dev/null; then echo "ok   header plus key-check and no entries says no entries"; pass=$((pass+1)); else echo "FAIL no-entries message missing"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); fi
 no_tb "no-entries run"
 # the key check comes first: no entries AND a wrong key reports the key check
 printf 'hmac-sha256\n%s\n' "$(kc "$key2")" > "$work/kc-noentries-wrong"
 run 2 "no entries and a wrong key exits 2" --root "$cleanrepo" --hashes "$work/kc-noentries-wrong"
-if echo "$out" | grep -qi 'key.check\|key check'; then echo "ok   key check is verified before the no-entries check"; pass=$((pass+1)); else echo "FAIL key check not verified before no-entries"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); fi
+if echo "$out" | grep -i 'key.check\|key check' >/dev/null; then echo "ok   key check is verified before the no-entries check"; pass=$((pass+1)); else echo "FAIL key check not verified before no-entries"; echo "$out" | sed 's/^/       /'; fail=$((fail+1)); fi
 
 # --- --key-check: print exactly the one line for the key in use ---
 kc_out="$(python3 "$guard" --key-file "$key" --key-check 2>&1)" && got=0 || got=$?
@@ -294,20 +294,20 @@ if [ "$got" = 0 ]; then echo "ok   --key-check exits 0"; pass=$((pass+1)); else 
 if [ "$kc_out" = "$kcline" ]; then echo "ok   --key-check prints exactly the expected line"; pass=$((pass+1)); else echo "FAIL --key-check output differs from the expected line"; echo "$kc_out" | sed 's/^/       /'; fail=$((fail+1)); fi
 if [ "$(printf '%s\n' "$kc_out" | wc -l)" = 1 ]; then echo "ok   --key-check prints one line"; pass=$((pass+1)); else echo "FAIL --key-check prints more than one line"; fail=$((fail+1)); fi
 kc_out="$(python3 "$guard" --key-file "$pkey" --key-check 2>&1)" && got=0 || got=$?
-if [ "$kc_out" = "$(kc "$pkey")" ] && ! echo "$kc_out" | grep -q 'zebrafjordkey' \
-   && ! echo "$kc_out" | grep -qi "$(printf '%s' 'zebrafjordkey0123456789abcdefXY' | od -An -tx1 | tr -d ' \n')"; then
+if [ "$kc_out" = "$(kc "$pkey")" ] && ! echo "$kc_out" | grep 'zebrafjordkey' >/dev/null \
+   && ! echo "$kc_out" | grep -i "$(printf '%s' 'zebrafjordkey0123456789abcdefXY' | od -An -tx1 | tr -d ' \n')" >/dev/null; then
   echo "ok   --key-check prints the key-check and no key bytes"; pass=$((pass+1))
 else echo "FAIL --key-check with a printable key"; fail=$((fail+1)); fi
 kc_out="$(env NO_REAL_NAMES_KEY_FILE="$nlkey" python3 "$guard" --key-check 2>&1)" || true
 if [ "$kc_out" = "$(kc "$nlkey")" ] && [ "$kc_out" != "$kcline" ]; then echo "ok   --key-check uses the key bytes as stored (newline counts)"; pass=$((pass+1)); else echo "FAIL --key-check trims or alters the key"; fail=$((fail+1)); fi
 kc_out="$(env -u NO_REAL_NAMES_KEY_FILE HOME="$work/emptyhome" python3 "$guard" --key-check 2>&1)" && got=0 || got=$?
-if [ "$got" = 2 ] && ! echo "$kc_out" | grep -q 'fingerprint: [0-9a-f]\{64\}'; then echo "ok   --key-check with no key exits 2"; pass=$((pass+1)); else echo "FAIL --key-check with no key: exit $got"; fail=$((fail+1)); fi
+if [ "$got" = 2 ] && ! echo "$kc_out" | grep 'fingerprint: [0-9a-f]\{64\}' >/dev/null; then echo "ok   --key-check with no key exits 2"; pass=$((pass+1)); else echo "FAIL --key-check with no key: exit $got"; fail=$((fail+1)); fi
 for combo in "--add" "--history"; do
   got=0
   kc_out="$(printf 'zanzibar\n' | python3 "$guard" --key-file "$key" --key-check $combo --root "$repo" --hashes "$work/hashes" 2>&1)" || got=$?
   if [ "$got" = 2 ]; then echo "ok   --key-check with $combo exits 2"; pass=$((pass+1)); else echo "FAIL --key-check with $combo: exit $got, want 2"; fail=$((fail+1)); fi
-  if echo "$kc_out" | grep -Eq '^fingerprint: [0-9a-f]{64}$|^[0-9a-f]{64}$'; then echo "FAIL --key-check with $combo printed a hash line"; fail=$((fail+1)); else echo "ok   --key-check with $combo prints no hash line"; pass=$((pass+1)); fi
-  if echo "$kc_out" | grep -q Traceback; then echo "FAIL --key-check with $combo prints a traceback"; fail=$((fail+1)); else echo "ok   --key-check with $combo prints no traceback"; pass=$((pass+1)); fi
+  if echo "$kc_out" | grep -E '^fingerprint: [0-9a-f]{64}$|^[0-9a-f]{64}$' >/dev/null; then echo "FAIL --key-check with $combo printed a hash line"; fail=$((fail+1)); else echo "ok   --key-check with $combo prints no hash line"; pass=$((pass+1)); fi
+  if echo "$kc_out" | grep Traceback >/dev/null; then echo "FAIL --key-check with $combo prints a traceback"; fail=$((fail+1)); else echo "ok   --key-check with $combo prints no traceback"; pass=$((pass+1)); fi
 done
 
 echo "fixtures: $pass passed, $fail failed"
