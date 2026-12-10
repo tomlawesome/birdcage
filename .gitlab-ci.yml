@@ -3920,6 +3920,12 @@ release:mirror-release:
         mirror_repo="${pair#*|}"
         digest="$(scripts/mirror-image.sh "$repo" "$RELEASE_TAG" "$mirror_repo")"
         scripts/mirror-image.sh "$repo" "sha256-${digest#sha256:}" "$mirror_repo"
+        # release:promote moved `latest` to this release on GitLab; copy that
+        # move too, or GHCR's `latest` stays on an old release (#304).
+        latest_digest="$(scripts/mirror-image.sh "$repo" latest "$mirror_repo")"
+        if [ "$latest_digest" != "$digest" ]; then
+          echo "${mirror_repo}:latest is ${latest_digest}, want ${RELEASE_TAG}'s ${digest}"; exit 1
+        fi
       done
 
 # The annotated tag and the release note, created together once the digest

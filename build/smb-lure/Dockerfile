@@ -38,7 +38,7 @@
 # neither python3 nor the templates reach the shipped image.
 FROM alpine:3.25 AS content
 
-RUN apk add --no-cache python3=3.14.10-r1
+RUN apk add --no-cache python3=3.14.11-r0
 
 COPY build/smb-lure/make-bait.py /make-bait.py
 COPY build/smb-lure/bait /templates
