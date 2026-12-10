@@ -8,6 +8,7 @@
 - Coverage follow-up: the new `Tx.LockKey` left `internal/db` under its coverage minimum in CI. Tests only, f445d6b, reviewed by a non-author agent.
 - Build follow-up: Alpine dropped the pinned smb-lure `python3` build after the audit, failing build:images on the batch->dev MR. Pin bump only, reviewed by its author (2 lines); the recurring cause is #305.
 - Second build follow-up: Alpine then dropped the e2e-dns `unbound` pin, failing e2e:mail. Pin bump only, reviewed by its author; same cause, #305.
+- Fix review of everything after 332df5e (the two pin bumps, their inventory rows and the flake notes): clean, by a non-author agent, 2026-12-10. The stale date in the e2e-dns Dockerfile comment is wording only.
 - No catch-up from dev needed: dev had no commits missing from batch-b at the fix head.
 
-Audited-through: 332df5e07f8dcb4904de0d35b5ec9588a1d4deb5
+Audited-through: fef8d6f7799f43ef6fbd804c02d599443ac34c7d
