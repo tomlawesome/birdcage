@@ -383,3 +383,9 @@ the whole account.
   6978 (job 82881) · "disk_budget_addendum_test.go:554: 13530 rows left,
   want only the 31 day firsts", after 50.8s against the test's 45s
   deadline. Passed on retry (job 82996) on the same commit.
+
+## TestDownstreamTooSlow (internal/agent/receiver) -- the test's own POST gets EOF
+
+- 2026-12-10 · 400fd16 (pin bump only, !283) · `test:go` on pipeline
+  7000 (job 83189) · "receiver_test.go:261: POST .../event: EOF". Passed
+  on retry (job 83190) on the same commit.
