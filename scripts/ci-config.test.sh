@@ -1996,7 +1996,9 @@ check "#286: scan:trivy-images does not set allow_failure: true" \
 # for every image. release:mirror-release has to (1) call mirror-image.sh with
 # `latest` inside the loop over all the pairs and (2) fail unless the digest
 # printed for latest equals the one printed for $RELEASE_TAG.
-mirror_latest="$(python3 -I - "$ci" <<'PY'
+# mirror_analyse <ci yaml file>: prints the #304 facts about release:mirror-release.
+mirror_analyse() {
+python3 -I - "$1" <<'PY'
 import re, sys, yaml
 class L(yaml.SafeLoader):
     pass
@@ -2038,13 +2040,55 @@ for i, l in enumerate(loop):
                     cmp_ok = True
 print("digest-compare=%s" % ("yes" if cmp_ok else "no"))
 PY
-)"
+}
+mirror_latest="$(mirror_analyse "$ci")"
 mlv() { grep "^$1=" <<< "$mirror_latest" | head -1 | cut -d= -f2-; }
 check "#304: release:mirror-release mirrors latest inside the per-image loop (one call, loop over all pairs)" \
   "$(tf bash -c '[ "$1" -ge 1 ] && [ "$2" -ge 6 ]' _ "$(mlv latest-calls)" "$(mlv pairs)")" \
   "latest calls in loop: $(mlv latest-calls), pairs: $(mlv pairs)"
 check "#304: release:mirror-release fails unless the latest digest equals the \$RELEASE_TAG digest" \
   "$(tf [ "$(mlv digest-compare)" = yes ])" "no digest comparison that exits non-zero found (digest-compare=$(mlv digest-compare))"
+
+# #304 P-F5: self-test. The two checks above must reject a job that does not
+# really mirror latest to the right place and refuse on a differing digest.
+# mirror_accepts <ci yaml file>: 0 when the #304 checks would pass for it.
+mirror_accepts() {
+  local out; out="$(mirror_analyse "$1")"
+  [ "$(grep '^latest-calls=' <<< "$out" | cut -d= -f2-)" -ge 1 ] \
+    && [ "$(grep '^pairs=' <<< "$out" | cut -d= -f2-)" -ge 6 ] \
+    && [ "$(grep '^digest-compare=' <<< "$out" | cut -d= -f2-)" = yes ]
+}
+not() { ! "$@"; }
+mutdir="$(mktemp -d)"
+mutate() { # name, old, new: writes $mutdir/<name>.yml from $ci with old replaced by new
+  python3 -I - "$ci" "$mutdir/$1.yml" "$2" "$3" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+if s.count(sys.argv[3]) != 1:
+    sys.exit("mutation anchor not found exactly once: %r" % sys.argv[3])
+open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4]))
+PY
+}
+cmp_if='if [ "$latest_digest" != "$digest" ]; then
+          echo "${mirror_repo}:latest is ${latest_digest}, want ${RELEASE_TAG}'"'"'s ${digest}"; exit 1
+        fi'
+check "#304 P-F5: the real release:mirror-release job is accepted" \
+  "$(tf mirror_accepts "$ci")" "the #304 checks reject the real job"
+if mutate inverted "$cmp_if" 'if [ "$latest_digest" = "$digest" ]; then
+          echo "same digest"; exit 1
+        fi'; then
+  check "#304 P-F5: an inverted digest comparison (if = ... exit 1) is rejected" \
+    "$(tf not mirror_accepts "$mutdir/inverted.yml")" "inverted comparison was accepted"
+else check "#304 P-F5: an inverted digest comparison (if = ... exit 1) is rejected" 1 "mutation failed"; fi
+if mutate andexit "$cmp_if" '[ "$latest_digest" = "$digest" ] && exit 1'; then
+  check "#304 P-F5: an inverted '[ = ] && exit 1' comparison is rejected" \
+    "$(tf not mirror_accepts "$mutdir/andexit.yml")" "inverted && exit 1 was accepted"
+else check "#304 P-F5: an inverted '[ = ] && exit 1' comparison is rejected" 1 "mutation failed"; fi
+if mutate wrongdest 'latest "$mirror_repo")"' 'latest "$repo")"'; then
+  check "#304 P-F5: a latest call with the wrong destination repo is rejected" \
+    "$(tf not mirror_accepts "$mutdir/wrongdest.yml")" "wrong-destination latest call was accepted"
+else check "#304 P-F5: a latest call with the wrong destination repo is rejected" 1 "mutation failed"; fi
+rm -rf "$mutdir"
 
 
 echo "$pass passed, $fail failed"
