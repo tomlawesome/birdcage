@@ -50,7 +50,7 @@ RUN CGO_ENABLED=0 go build -trimpath -o /out/e2e-dkim-sign ./cmd/e2e-dkim-sign
 
 FROM ${BASE_IMAGE}
 
-RUN apk add --no-cache unbound=1.26.2-r0
+RUN apk add --no-cache unbound=1.26.3-r0
 
 COPY build/e2e-dns/unbound.conf /etc/unbound/unbound.conf
 COPY build/e2e-dns/entrypoint.sh /entrypoint.sh
