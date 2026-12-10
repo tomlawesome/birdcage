@@ -376,3 +376,9 @@ the whole account.
   on pipeline 6815 (job 81464) · "disk_budget_addendum_test.go:1032:
   ledger after the kill = map[], want step 1 = 500". The same empty-ledger
   symptom as TestB30's second sighting above; the two may share a cause.
+
+## TestRunCommandPollLoopClaimsScanAndIgnoresSelftest (cmd/nightjar) -- no order within 2s
+
+- 2026-12-09 · 7a151b1 (pin bump only, !281) · `test:go` on pipeline
+  6999 · "command_test.go:85: no order delivered within 2s". The same
+  code passed test:go on !282's pipeline.
