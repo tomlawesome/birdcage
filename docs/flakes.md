@@ -280,6 +280,9 @@ the whole account.
 - 2026-12-06 · 0f708e6 (store test change: #290, !265) · `test:go` on
   pipeline 6541 (job 78666) · "no order delivered within 2s"
   (command_test.go:85). Passed on retry (job 78731) on the same code.
+- 2026-12-09 · 7a151b1 (pin bump only, !281) · `test:go` on pipeline
+  6999 · "command_test.go:85: no order delivered within 2s". The same
+  code passed test:go on !282's pipeline.
 
 ## TestTS2_AFailedSecondBatchAndAKillLeaveTheFirstBatchCounted/failure_in_the_second_batch/sqlite (internal/store) -- the first batch's delete passes its time limit
 
@@ -377,8 +380,18 @@ the whole account.
   ledger after the kill = map[], want step 1 = 500". The same empty-ledger
   symptom as TestB30's second sighting above; the two may share a cause.
 
-## TestRunCommandPollLoopClaimsScanAndIgnoresSelftest (cmd/nightjar) -- no order within 2s
+## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite (internal/store) -- rows left when the 45-second budget runs out
 
-- 2026-12-09 · 7a151b1 (pin bump only, !281) · `test:go` on pipeline
-  6999 · "command_test.go:85: no order delivered within 2s". The same
-  code passed test:go on !282's pipeline.
+- 2026-12-09 · 1b82fab (catch-up only, !280) · `test:go` on pipeline
+  6978 (job 82881) · "disk_budget_addendum_test.go:554: 13530 rows left,
+  want only the 31 day firsts", after 50.8s against the test's 45s
+  deadline. Passed on retry (job 82996) on the same commit.
+- 2026-12-10 · 06d5ef7 (catch-up merge, !285) · `test:go` on pipeline
+  7016 (job 83404) · "54524 rows left, want only the 31 day firsts".
+  Passed on retry (job 83545) on the same commit.
+
+## TestDownstreamTooSlow (internal/agent/receiver) -- the test's own POST gets EOF
+
+- 2026-12-10 · 400fd16 (pin bump only, !283) · `test:go` on pipeline
+  7000 (job 83189) · "receiver_test.go:261: POST .../event: EOF". Passed
+  on retry (job 83190) on the same commit.

@@ -1,96 +1,87 @@
+> [!WARNING]
+> **Under heavy development:** Birdcage is pre-1.0 and still changing
+> shape. Not every feature described in the docs is finished.
+
 # Birdcage
 
-Birdcage centralizes alerts from multiple OpenCanary honeypot instances into
-a single dashboard — one place to see every decoy hit across your fleet,
-instead of digging through per-instance logs. Beyond visibility, it aims to
-add intelligent analysis of that activity, log collection and tracing
-around each hit, and integration with CrowdSec and RouterOS (via a
-dedicated service account) to attempt automated mitigating action against
-confirmed threats.
+See every hit on your honeypots in one place. Birdcage gathers the alerts
+from all your OpenCanary decoys into one dashboard: who touched what, when,
+and from where, across your whole network, instead of one log per decoy.
+Each canary enrols with its own credentials and reports over HTTPS. One
+container, one Go binary with the dashboard built in, on SQLite or
+Postgres.
 
-Birdcage is a separate application from
-[mikroview](https://github.com/tomlawesome/mikroview), with its own
-deployment: same look and sign-in model, talking to it only through API
-keys ([ADR-0003](docs/adr/0003-mikroview-sidecar.md),
-[ADR-0008](docs/adr/0008-container-only-distribution-and-two-images.md)).
+<p align="center">
+  <img src="docs/screenshots/dashboard-dark.png" alt="The Birdcage dashboard: one sentence saying what is happening, a timeline of hits per canary, a card for each canary, and the newest events" width="820" />
+</p>
 
-Birdcage is in early implementation — the components landed so far are the
-HTTPS agent ingest listener (per-agent bearer tokens, TLS 1.3 -- a canary
-is one kind of agent, a scanner another, per ADR-0009) and the dashboard
-HTTP API (`cmd/birdcage`). See:
+## Quickstart
 
-- [docs/v1-scope.md](docs/v1-scope.md) — what's in v1 vs. explicitly
-  deferred, and the tracking epics.
-- [docs/architecture.md](docs/architecture.md) — system context and
-  component boundaries.
-- [docs/opencanary.md](docs/opencanary.md) — what we use of OpenCanary,
-  what we route round and why; nothing goes upstream.
-- [docs/configuration.md](docs/configuration.md) — `DATABASE_URL`
-  (SQLite/Postgres 18, the supported version; 17 is expected to work but not
-  promised) and backup/restore for both.
-- [docs/adr/](docs/adr/) — the decisions behind the stack, storage, and
-  branching model.
-- [docs/testing.md](docs/testing.md) — the test layers, the coverage
-  ratchet, and what a test has to prove.
-- [SECURITY.md](SECURITY.md) — threat model and deployment hardening.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — branching and testing expectations.
+Make a sign-in key in a volume of its own, then start Birdcage with a
+second volume for its data:
 
-## Run the frontend
-
-The dashboard (`frontend/`, a Svelte 5 + TypeScript app) is embedded into
-the `birdcage` binary at build time — `go build ./...` works with no
-frontend built at all (it just serves the API), but a real UI needs one
-build step first:
-
-```
-cd frontend && npm ci && npm run build
-cp -r frontend/dist/. web/dist/
-go build ./...
+```sh
+docker run --rm -v birdcage-key:/key alpine:3.25 sh -c \
+  'set -eu; umask 077; head -c 32 /dev/urandom > /key/auth.key; chown 1000:1000 /key/auth.key; chmod 400 /key/auth.key'
+docker run -d --name birdcage --restart unless-stopped \
+  -v birdcage-data:/var/lib/birdcage \
+  -v birdcage-key:/run/secrets/birdcage:ro \
+  -e BIRDCAGE_AUTH_KEY_FILE=/run/secrets/birdcage/auth.key \
+  -p 8080:8080 \
+  ghcr.io/tomlawesome/birdcage:latest
 ```
 
-`web/dist/` is gitignored except for the placeholder `.gitkeep` `go:embed`
-needs to compile against a fresh clone — never commit a real build there.
+The key seals every sign-in record. Birdcage will not start without it,
+and a restored backup is no use without it. Keep a copy somewhere safe,
+**apart from your database backups**: a backup that holds both gives
+whoever reads it every account. To take that copy:
 
-For day-to-day frontend work, run the dev server against a real backend on
-loopback `:8080` -- the dashboard refuses to start as plain HTTP on
-anything else (issue #63, see [SECURITY.md](SECURITY.md#network-exposure)),
-so a local run needs `BIRDCAGE_HTTP_ADDR` set explicitly. It also needs a
-sign-in key file (see [Sign-in](docs/configuration.md#sign-in)); make a
-throwaway one for local work:
-
-```
-head -c 32 /dev/urandom > /tmp/birdcage-dev.key
-BIRDCAGE_AUTH_KEY_FILE=/tmp/birdcage-dev.key BIRDCAGE_HTTP_ADDR=127.0.0.1:8080 go run ./cmd/birdcage
+```sh
+(umask 077; docker run --rm -v birdcage-key:/key:ro alpine:3.25 cat /key/auth.key > birdcage-auth.key)
 ```
 
-```
-cd frontend && npm run dev
-```
+Open `https://<docker-host>:8080` and create the first admin. It asks for
+a one-time setup code that Birdcage prints to its log, so only someone
+with access to the host can claim the admin role:
+`docker logs birdcage | grep 'setup code'`. Then it asks for a second
+step: an authenticator app or a passkey. The browser warns about the
+certificate on first visit, because Birdcage makes its own;
+[docs/configuration.md](docs/configuration.md#dashboard-tls) covers
+trusting it or bringing your own.
 
-The page opens on the sign-in door: on a fresh database, first run asks
-for the setup code birdcage wrote to its log, then a second step
-(authenticator app or passkey) before the dashboard.
+To enrol canaries, Birdcage also needs its canary listeners: add
+`-e BIRDCAGE_INGEST_ADDR=:8443 -e BIRDCAGE_ADVERTISE_HOST=<address your
+canaries can reach> -p 8443:8443 -p 8444:8444` (8443 takes their alerts,
+8444 their enrolment), then follow [docs/enrolment.md](docs/enrolment.md).
 
-`npm run dev` also understands `?scene=quiet|silent|night` in the URL: it
-loads one of the fixtures under `frontend/src/dev/fixtures/` instead of
-calling the API, and answers as a signed-in admin, so the door is skipped
-and the chrome and later slices can be built and reviewed without a
-running backend or seeded data.
+`latest` is the most recent release. To pin one instead, use its tag, such
+as `ghcr.io/tomlawesome/birdcage:v0.2.0`. Postgres, mail, single sign-on
+and every other setting are in [docs/configuration.md](docs/configuration.md).
 
-Other frontend commands: `npm run check` (types), `npm test` (vitest),
-`npm run preview` (serve a production build locally), and the pixel
-gates `npm run compare:band`, `compare:below-band`, `compare:canary` and
-`compare:door` (the sign-in door against its ratified round-22 mock-up,
-at `?pulses=sparse`).
+## Docs
 
-To check the built binary actually serves the dashboard end to end:
-seed a fresh SQLite database with the round-6 night story
-(`go run ./cmd/seed-story ./seed.db`), build the binary with a real
-frontend embedded as above, then run `BIRDCAGE_BIN=../birdcage npm run
-smoke` from `frontend/` -- it starts that binary against the seeded
-database on a free port, signs in through the door's screens (first run with the
-logged setup code, an authenticator app, the recovery codes) and checks
-a real browser sees the sweep sentence and four tiles.
+- [docs/configuration.md](docs/configuration.md) — every setting:
+  storage, sign-in, mail, certificates, keep periods, backup and restore
+- [docs/enrolment.md](docs/enrolment.md) — adding canaries and scanners,
+  and upgrading them
+- [docs/opencanary.md](docs/opencanary.md) — what Birdcage uses of
+  OpenCanary, and what it works around
+- [docs/v1-scope.md](docs/v1-scope.md) — what 1.0 will include, and
+  what is planned after it
+- [docs/architecture.md](docs/architecture.md) — how the parts fit
+  together
+- [SECURITY.md](SECURITY.md) — threat model, hardening and how to report
+  a vulnerability
+- [CHANGELOG.md](CHANGELOG.md) — what changed in each release
+- [docs/development.md](docs/development.md) — running, building and
+  checking a checkout
+
+## Contributions
+
+Not accepted: no pull requests, and there is no public bug tracker.
+Development happens on a private GitLab and this repository is its
+mirror. Security problems are the exception: report them privately, see
+[SECURITY.md](SECURITY.md#reporting-a-vulnerability).
 
 ## Licence
 

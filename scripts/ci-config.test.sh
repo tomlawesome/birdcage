@@ -1992,6 +1992,120 @@ done
 check "#286: scan:trivy-images does not set allow_failure: true" \
   "$(tf [ "$(pinv trivy-allow-failure)" != True ])" "allow_failure is $(pinv trivy-allow-failure)"
 
+# #304: a release must leave <mirror repo>:latest on the release tag's digest
+# for every image. release:mirror-release has to (1) call mirror-image.sh with
+# `latest` inside the loop over all the pairs and (2) fail unless the digest
+# printed for latest equals the one printed for $RELEASE_TAG.
+# mirror_analyse <ci yaml file>: prints the #304 facts about release:mirror-release.
+mirror_analyse() {
+python3 -I - "$1" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+job = doc.get("release:mirror-release")
+job = job if isinstance(job, dict) else {}
+loop = []
+for entry in job.get("script") or []:
+    if isinstance(entry, str) and re.search(r"^\s*for\s+pair\s+in\b", entry, re.M):
+        lines = [l.strip() for l in entry.splitlines()]
+        start = next(i for i, l in enumerate(lines) if re.match(r"for\s+pair\s+in\b", l))
+        end = next((i for i in range(start, len(lines)) if lines[i] == "done"), len(lines))
+        loop = [l for l in lines[start + 1:end] if l and not l.startswith("#")]
+pairs = 0
+for entry in job.get("script") or []:
+    if isinstance(entry, str):
+        pairs += len(re.findall(r'"\$\{\w+_RELEASE_REPO\}\|\$\{\w+_MIRROR_REPO\}"', entry))
+call = re.compile(r"scripts/mirror-image\.sh\b")
+# A latest call counts only when it copies from $repo to $mirror_repo (P-F5).
+v = lambda n: r'"?\$\{?%s\}?"?' % n
+latest_re = re.compile(r"scripts/mirror-image\.sh\s+" + v("repo") + r"""\s+["']?latest["']?\s+""" + v("mirror_repo") + r"""(?=[\s)"]|$)""")
+latest = [l for l in loop if latest_re.search(l)]
+print("loop-lines=%d" % len(loop))
+print("pairs=%d" % pairs)
+print("latest-calls=%d" % len(latest))
+def assigned(l):
+    m = re.match(r"(\w+)=", l)
+    return m.group(1) if m else None
+lv = [assigned(l) for l in latest if assigned(l)]
+rv = [assigned(l) for l in loop if call.search(l) and "RELEASE_TAG" in l and assigned(l)]
+cmp_ok = False
+# Accept only a refusal that fires when the digests differ (P-F5):
+#   if [ "$a" != "$b" ]; then ... exit N ... fi
+#   [ "$a" != "$b" ] && exit N    or    [ "$a" = "$b" ] || exit N
+fail = r"\bexit\s+[1-9]"
+for i, l in enumerate(loop):
+    for a in lv:
+        for b in rv:
+            if a == b:
+                continue
+            x, y = r'"?\$\{?%s\}?"?' % a, r'"?\$\{?%s\}?"?' % b
+            pair = lambda op: r"\[\s+(?:%s\s+%s\s+%s|%s\s+%s\s+%s)\s+\]" % (x, op, y, y, op, x)
+            ne, eq = pair("!="), pair("==?")
+            m = re.search(r"^if\s+" + ne + r"\s*;\s*then\b(.*)$", l)
+            if m:
+                body = [m.group(1)]
+                for k in range(i + 1, len(loop)):
+                    if loop[k] in ("fi", "else") or loop[k].startswith(("fi ", "elif ")):
+                        break
+                    body.append(loop[k])
+                if re.search(fail, " ".join(body)):
+                    cmp_ok = True
+            if re.search(ne + r"\s*&&\s*(?:\{[^}]*)?" + fail, l) or re.search(eq + r"\s*\|\|\s*(?:\{[^}]*)?" + fail, l):
+                cmp_ok = True
+print("digest-compare=%s" % ("yes" if cmp_ok else "no"))
+PY
+}
+mirror_latest="$(mirror_analyse "$ci")"
+mlv() { grep "^$1=" <<< "$mirror_latest" | head -1 | cut -d= -f2-; }
+check "#304: release:mirror-release mirrors latest inside the per-image loop (one call, loop over all pairs)" \
+  "$(tf bash -c '[ "$1" -ge 1 ] && [ "$2" -ge 6 ]' _ "$(mlv latest-calls)" "$(mlv pairs)")" \
+  "latest calls in loop: $(mlv latest-calls), pairs: $(mlv pairs)"
+check "#304: release:mirror-release fails unless the latest digest equals the \$RELEASE_TAG digest" \
+  "$(tf [ "$(mlv digest-compare)" = yes ])" "no digest comparison that exits non-zero found (digest-compare=$(mlv digest-compare))"
+
+# #304 P-F5: self-test. The two checks above must reject a job that does not
+# really mirror latest to the right place and refuse on a differing digest.
+# mirror_accepts <ci yaml file>: 0 when the #304 checks would pass for it.
+mirror_accepts() {
+  local out; out="$(mirror_analyse "$1")"
+  [ "$(grep '^latest-calls=' <<< "$out" | cut -d= -f2-)" -ge 1 ] \
+    && [ "$(grep '^pairs=' <<< "$out" | cut -d= -f2-)" -ge 6 ] \
+    && [ "$(grep '^digest-compare=' <<< "$out" | cut -d= -f2-)" = yes ]
+}
+not() { ! "$@"; }
+mutdir="$(mktemp -d)"
+mutate() { # name, old, new: writes $mutdir/<name>.yml from $ci with old replaced by new
+  python3 -I - "$ci" "$mutdir/$1.yml" "$2" "$3" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+if s.count(sys.argv[3]) != 1:
+    sys.exit("mutation anchor not found exactly once: %r" % sys.argv[3])
+open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4]))
+PY
+}
+cmp_if='if [ "$latest_digest" != "$digest" ]; then
+          echo "${mirror_repo}:latest is ${latest_digest}, want ${RELEASE_TAG}'"'"'s ${digest}"; exit 1
+        fi'
+check "#304 P-F5: the real release:mirror-release job is accepted" \
+  "$(tf mirror_accepts "$ci")" "the #304 checks reject the real job"
+if mutate inverted "$cmp_if" 'if [ "$latest_digest" = "$digest" ]; then
+          echo "same digest"; exit 1
+        fi'; then
+  check "#304 P-F5: an inverted digest comparison (if = ... exit 1) is rejected" \
+    "$(tf not mirror_accepts "$mutdir/inverted.yml")" "inverted comparison was accepted"
+else check "#304 P-F5: an inverted digest comparison (if = ... exit 1) is rejected" 1 "mutation failed"; fi
+if mutate andexit "$cmp_if" '[ "$latest_digest" = "$digest" ] && exit 1'; then
+  check "#304 P-F5: an inverted '[ = ] && exit 1' comparison is rejected" \
+    "$(tf not mirror_accepts "$mutdir/andexit.yml")" "inverted && exit 1 was accepted"
+else check "#304 P-F5: an inverted '[ = ] && exit 1' comparison is rejected" 1 "mutation failed"; fi
+if mutate wrongdest 'latest "$mirror_repo")"' 'latest "$repo")"'; then
+  check "#304 P-F5: a latest call with the wrong destination repo is rejected" \
+    "$(tf not mirror_accepts "$mutdir/wrongdest.yml")" "wrong-destination latest call was accepted"
+else check "#304 P-F5: a latest call with the wrong destination repo is rejected" 1 "mutation failed"; fi
+rm -rf "$mutdir"
+
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
