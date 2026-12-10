@@ -29,7 +29,7 @@ sign-in key file (see [Sign-in](configuration.md#sign-in)); make a
 throwaway one for local work:
 
 ```
-head -c 32 /dev/urandom > /tmp/birdcage-dev.key
+(umask 077; head -c 32 /dev/urandom > /tmp/birdcage-dev.key)
 BIRDCAGE_AUTH_KEY_FILE=/tmp/birdcage-dev.key BIRDCAGE_HTTP_ADDR=127.0.0.1:8080 go run ./cmd/birdcage
 ```
 

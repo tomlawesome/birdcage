@@ -678,12 +678,18 @@ proxy, set `BIRDCAGE_PUBLIC_URL` to the https address people type.
 
 ### The key file: back it up
 
-Make a key and mount it read-only:
+Make a key in a volume of its own and mount it read-only:
 
 ```
-head -c 32 /dev/urandom > key
-chmod 0400 key
+docker run --rm -v birdcage-key:/key alpine:3.25 sh -c \
+  'set -eu; umask 077; head -c 32 /dev/urandom > /key/auth.key; chown 1000:1000 /key/auth.key; chmod 400 /key/auth.key'
+docker run ... -v birdcage-key:/run/secrets/birdcage:ro \
+  -e BIRDCAGE_AUTH_KEY_FILE=/run/secrets/birdcage/auth.key ...
 ```
+
+If you mount a file from the host instead, it must be owned by uid 1000,
+the user the container runs as, with mode 0400. Never make it readable by
+group or others.
 
 **Losing this file loses every account.** The accounts are sealed under it
 and cannot be opened without it, so they cannot be recovered. Back it up
@@ -692,6 +698,15 @@ whoever reads it everything. Changing the file to a different one has the
 same effect as losing it: birdcage refuses to start rather than treat the
 existing accounts as empty and offer a new setup code.
 
+To take a copy, and to put a copy back into the volume with the same
+owner and mode:
+
+```
+(umask 077; docker run --rm -v birdcage-key:/key:ro alpine:3.25 cat /key/auth.key > birdcage-auth.key)
+docker run --rm -i -v birdcage-key:/key alpine:3.25 sh -c \
+  'set -eu; umask 077; cat > /key/auth.key; chown 1000:1000 /key/auth.key; chmod 400 /key/auth.key' < birdcage-auth.key
+```
+
 To start again without the old key, stop birdcage, back up the database,
 and delete the three rows of the `auth_documents` table (`accounts`,
 `tokens` and `signins`). That permanently removes every account, API token
@@ -699,7 +714,7 @@ and the sign-in history. The next start is a first run and logs a new setup
 code (see [Sign-in](#sign-in)), once you have run `birdcage auth reset`:
 an account existed, so without it birdcage refuses to start (see
 [Sign-in accounts after a restore](#sign-in-accounts-after-a-restore)).
-Restoring the original key file instead keeps everything.
+Restoring the original key file instead (see [The key file](#the-key-file-back-it-up)) keeps everything.
 
 ### Admin passkeys
 

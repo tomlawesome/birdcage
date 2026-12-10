@@ -17,23 +17,28 @@ Postgres.
 
 ## Quickstart
 
-Make a sign-in key, then start Birdcage with a volume for its data:
+Make a sign-in key in a volume of its own, then start Birdcage with a
+second volume for its data:
 
 ```sh
-mkdir -p ~/birdcage
-head -c 32 /dev/urandom > ~/birdcage/auth.key
-chmod 0444 ~/birdcage/auth.key
+docker run --rm -v birdcage-key:/key alpine:3.25 sh -c \
+  'set -eu; umask 077; head -c 32 /dev/urandom > /key/auth.key; chown 1000:1000 /key/auth.key; chmod 400 /key/auth.key'
 docker run -d --name birdcage --restart unless-stopped \
   -v birdcage-data:/var/lib/birdcage \
-  -v ~/birdcage/auth.key:/run/secrets/birdcage-auth-key:ro \
-  -e BIRDCAGE_AUTH_KEY_FILE=/run/secrets/birdcage-auth-key \
+  -v birdcage-key:/run/secrets/birdcage:ro \
+  -e BIRDCAGE_AUTH_KEY_FILE=/run/secrets/birdcage/auth.key \
   -p 8080:8080 \
   ghcr.io/tomlawesome/birdcage:latest
 ```
 
 The key seals every sign-in record. Birdcage will not start without it,
-and a restored backup is no use without it, so keep a copy with your
-backups.
+and a restored backup is no use without it. Keep a copy somewhere safe,
+**apart from your database backups**: a backup that holds both gives
+whoever reads it every account. To take that copy:
+
+```sh
+(umask 077; docker run --rm -v birdcage-key:/key:ro alpine:3.25 cat /key/auth.key > birdcage-auth.key)
+```
 
 Open `https://<docker-host>:8080` and create the first admin. It asks for
 a one-time setup code that Birdcage prints to its log, so only someone
