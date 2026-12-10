@@ -32,8 +32,9 @@ docker run -d --name birdcage --restart unless-stopped \
 ```
 
 The key seals every sign-in record. Birdcage will not start without it,
-and a restored backup is no use without it, so keep a copy with your
-backups.
+and a restored backup is no use without it. Keep a copy somewhere safe,
+**apart from your database backups**: a backup that holds both gives
+whoever reads it every account.
 
 Open `https://<docker-host>:8080` and create the first admin. It asks for
 a one-time setup code that Birdcage prints to its log, so only someone
