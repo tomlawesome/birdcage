@@ -5,6 +5,7 @@
 - Stages: docs pass, release pass (three stages with property passes), sweep and ruling, fix batch, fix review, security (four lenses) on the fixed head, fix review of the security fix.
 - Fixed now, each reviewed clean: P-S1 and SEC-1 (Medium; SEC-1 with tests first by a different agent), P-F5 (Low, tests first by a different agent), SEC-L1 (Low). Docs: #306.
 - After release: #235 (P-R1, P-R2, the key-file warning).
+- After the audit: 95f575d pins dovecot 2.4.5-r1 in the e2e mail image (Alpine dropped 2.4.5-r0, failing e2e:mail on !288). Reviewed by a non-author agent: clean.
 - No catch-up from dev needed: dev had no commits missing from the fix branch.
 
-Audited-through: c29e9bf96252d621d3769fe7332a029af2256fbc
+Audited-through: 95f575d3445a5c8ab8bbdfb3c72a7affe7bd641c
