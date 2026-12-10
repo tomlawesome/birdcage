@@ -2018,7 +2018,10 @@ for entry in job.get("script") or []:
     if isinstance(entry, str):
         pairs += len(re.findall(r'"\$\{\w+_RELEASE_REPO\}\|\$\{\w+_MIRROR_REPO\}"', entry))
 call = re.compile(r"scripts/mirror-image\.sh\b")
-latest = [l for l in loop if call.search(l) and re.search(r"""(?<![\w$-])["']?latest["']?(?![\w-])""", l)]
+# A latest call counts only when it copies from $repo to $mirror_repo (P-F5).
+v = lambda n: r'"?\$\{?%s\}?"?' % n
+latest_re = re.compile(r"scripts/mirror-image\.sh\s+" + v("repo") + r"""\s+["']?latest["']?\s+""" + v("mirror_repo") + r"""(?=[\s)"]|$)""")
+latest = [l for l in loop if latest_re.search(l)]
 print("loop-lines=%d" % len(loop))
 print("pairs=%d" % pairs)
 print("latest-calls=%d" % len(latest))
@@ -2028,16 +2031,29 @@ def assigned(l):
 lv = [assigned(l) for l in latest if assigned(l)]
 rv = [assigned(l) for l in loop if call.search(l) and "RELEASE_TAG" in l and assigned(l)]
 cmp_ok = False
+# Accept only a refusal that fires when the digests differ (P-F5):
+#   if [ "$a" != "$b" ]; then ... exit N ... fi
+#   [ "$a" != "$b" ] && exit N    or    [ "$a" = "$b" ] || exit N
+fail = r"\bexit\s+[1-9]"
 for i, l in enumerate(loop):
     for a in lv:
         for b in rv:
             if a == b:
                 continue
-            ref = lambda v: re.search(r"\$\{?%s\b" % v, l)
-            if ref(a) and ref(b) and re.search(r"(\s=\s|\s==\s|\s!=\s|\bcmp\b|\bdiff\b)", l):
-                ctx = " ".join(loop[i:i + 3])
-                if re.search(r"\bexit\s+[1-9]|\bexit\b(?!\s+0)|\breturn\s+[1-9]", ctx):
+            x, y = r'"?\$\{?%s\}?"?' % a, r'"?\$\{?%s\}?"?' % b
+            pair = lambda op: r"\[\s+(?:%s\s+%s\s+%s|%s\s+%s\s+%s)\s+\]" % (x, op, y, y, op, x)
+            ne, eq = pair("!="), pair("==?")
+            m = re.search(r"^if\s+" + ne + r"\s*;\s*then\b(.*)$", l)
+            if m:
+                body = [m.group(1)]
+                for k in range(i + 1, len(loop)):
+                    if loop[k] in ("fi", "else") or loop[k].startswith(("fi ", "elif ")):
+                        break
+                    body.append(loop[k])
+                if re.search(fail, " ".join(body)):
                     cmp_ok = True
+            if re.search(ne + r"\s*&&\s*(?:\{[^}]*)?" + fail, l) or re.search(eq + r"\s*\|\|\s*(?:\{[^}]*)?" + fail, l):
+                cmp_ok = True
 print("digest-compare=%s" % ("yes" if cmp_ok else "no"))
 PY
 }
