@@ -408,10 +408,19 @@ the whole account.
   Not retried: the branch was pushed again for another failure, and the
   new pipeline ran test:frontend afresh. Second sighting.
 
-## TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite (internal/store, test:go) (host)
+## Disk-budget flood tests, SQLite: TestB20, TestB23, TestB24 (internal/store, test:go) (host) -- #312
 
 - 2026-12-11 · 259251a (git pin and staleness config only) · pipeline 7170,
   job 85036 · "one run removed 14996 rows in 27.2s, want at least 20000"
+  (TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite)
   at disk_budget_addendum_test.go:496. The runner was crowded: internal/api
   took 647s in the same job. Passed on a retry of the same job (85133).
   First sighting.
+- 2026-12-11 · c4548ab (batch-b into dev) · pipeline 7189, job 85231 ·
+  TestB20_AFailureInTheSecondBatchLeavesNoHalfBatchAndTheNextRunResumes/sqlite:
+  "read alerts: scan alert: context deadline exceeded" at
+  disk_budget_test.go:1383. Retried as job 85342. Second sighting.
+- 2026-12-11 · c4548ab · pipeline 7189, job 85342 ·
+  TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite: "37026 rows
+  left, want only the 31 day firsts" at disk_budget_addendum_test.go:554.
+  Runner load average about 25. Third sighting: #312 filed.
