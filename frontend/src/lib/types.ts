@@ -1,6 +1,6 @@
 // Shapes match the JSON the Go API sends -- snake_case field names, same
 // convention as internal/api's existing routes (see alertsResponse's
-// next_before). Defined here once so src/lib/api.ts and every later
+// next_cursor). Defined here once so src/lib/api.ts and every later
 // slice (the band, tiles, events) import the same types rather than
 // each guessing the shape independently.
 

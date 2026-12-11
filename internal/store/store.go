@@ -194,10 +194,10 @@ const (
 
 // NormalizeLimit applies AlertFilter.Limit's defaulting/capping rule: a
 // limit <= 0 becomes defaultLimit, and anything above maxLimit is capped
-// to it. Exported so the API handler can compute the exact same
-// effective page size ListAlerts used (to decide whether a page was
-// short, i.e. whether next_before should be null) without duplicating
-// the two numbers above.
+// to it. The API handler validates and clamps ?limit= itself and asks
+// for one row more (AlertFilter.LookAhead) to decide whether
+// next_cursor is null (docs/api/paging.md); this rule is the store's own
+// guard for any other caller.
 func NormalizeLimit(limit int) int {
 	if limit <= 0 {
 		return defaultLimit

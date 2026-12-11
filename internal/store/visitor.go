@@ -718,9 +718,9 @@ const (
 )
 
 // NormalizeVisitorLimit applies VisitorFilter.Limit's defaulting/capping
-// rule, mirroring NormalizeLimit -- exported for the same reason: the API
-// handler needs the exact effective page size to decide whether
-// next_before should be null.
+// rule, mirroring NormalizeLimit: the store's own guard, while the API
+// handler clamps ?limit= itself and uses VisitorFilter.LookAhead to
+// decide whether next_cursor is null (docs/api/paging.md).
 func NormalizeVisitorLimit(limit int) int {
 	if limit <= 0 {
 		return defaultVisitorLimit

@@ -591,7 +591,9 @@ func listScanRuns(ctx context.Context, conn historyConn, canaryID string) ([]sca
 	return out, nil
 }
 
-// DefaultScanRunsLimit bounds GET /api/canaries/{id}/runs.
+// DefaultScanRunsLimit is ListScannerRuns' page size when limit <= 0.
+// GET /api/canaries/{id}/runs sets its own default and maximum
+// (docs/api/paging.md).
 const DefaultScanRunsLimit = 50
 
 // ListScannerRuns returns canaryID's completed scan runs, newest issued

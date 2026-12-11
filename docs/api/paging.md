@@ -45,8 +45,10 @@ skips a row or shows one twice.
 ## The cursor
 
 Treat the cursor as an opaque token: do not read it, build it or change it.
-Its content may change between releases. A cursor that was changed, made
-up, or issued by a different route is refused with a `bad-request` problem.
+Its content may change between releases. A malformed cursor, or one issued
+by a different route, is refused with a `bad-request` problem. The cursor
+is not signed: it only marks a place within data the caller can already
+read, so an edited cursor can at most start a page somewhere else.
 
 ## Times in filters
 
