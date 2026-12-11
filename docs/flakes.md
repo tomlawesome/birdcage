@@ -407,3 +407,11 @@ the whole account.
   the same timeout at reflow-check.mjs:446 waiting for '.tiles .tile'.
   Not retried: the branch was pushed again for another failure, and the
   new pipeline ran test:frontend afresh. Second sighting.
+
+## TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite (internal/store, test:go) (host)
+
+- 2026-12-11 · 259251a (git pin and staleness config only) · pipeline 7170,
+  job 85036 · "one run removed 14996 rows in 27.2s, want at least 20000"
+  at disk_budget_addendum_test.go:496. The runner was crowded: internal/api
+  took 647s in the same job. Passed on a retry of the same job (85133).
+  First sighting.
