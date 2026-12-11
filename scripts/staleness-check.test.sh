@@ -965,20 +965,21 @@ branch = (cfg.get("alpine-branch") or {}).get("build/birdcage/Dockerfile")
 assert branch and re.fullmatch(r"v3\.\d+", str(branch)), "alpine-branch entry for build/birdcage/Dockerfile: %r" % branch
 text = open(top + "/build/birdcage/Dockerfile").read()
 assert "git~=" in text
+want = re.search(r"git~=(\S+)", text).group(1)
 m = re.search(r"^FROM golang:[\d.]+-alpine(\d+\.\d+)?", text, re.M)
 tags = []
 class F:
     fixture = None
     def get(self, url, headers=None):
         tags.append(url)
-        data = b"P:git\nV:2.54.1-r0\n\n"
+        data = ("P:git\nV:%s.1-r0\n\n" % want).encode()
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tf:
             i = tarfile.TarInfo("APKINDEX"); i.size = len(data); tf.addfile(i, io.BytesIO(data))
         return True, buf.getvalue(), None
 rows = [r for r in sc.check_apk(top, F(), cfg["alpine-branch"]) if r.file == "build/birdcage/Dockerfile"]
 git = [r for r in rows if r.id == "apk:git"]
-assert git and git[0].status == "current" and git[0].pinned == "~=2.54", [vars(r) for r in rows]
+assert git and git[0].status == "current" and git[0].pinned == "~=" + want, [vars(r) for r in rows]
 assert any(f"/alpine/{branch}/" in u for u in tags), (branch, tags)
 PYEOF
 then echo "ok   build/birdcage/Dockerfile has an alpine-branch entry and its git~= pin is a row"; pass=$((pass + 1))
