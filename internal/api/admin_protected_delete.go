@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tomlawesome/birdcage/internal/problem"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
@@ -144,17 +145,9 @@ func refusalOf(ids []int64) refusalGroup {
 }
 
 func writeProtectedRefusal(w http.ResponseWriter, ref *store.ProtectedDeleteRefusal) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusConflict)
-	if err := json.NewEncoder(w).Encode(map[string]any{
-		"type": "about:blank", "title": http.StatusText(http.StatusConflict), "status": http.StatusConflict,
-		"detail":        "nothing was deleted: some of these alerts cannot be deleted",
+	problem.Write(w, http.StatusConflict, "nothing was deleted: some of these alerts cannot be deleted", map[string]any{
 		"missing":       refusalOf(ref.Missing),
 		"not_protected": refusalOf(ref.NotProtected),
 		"too_young":     refusalOf(ref.TooYoung),
-	}); err != nil {
-		log.Printf("api: write problem: %v", err)
-	}
+	})
 }

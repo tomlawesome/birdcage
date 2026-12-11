@@ -12,11 +12,13 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/ca"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/problem"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
 )
@@ -164,22 +166,28 @@ func newHandler(database *db.DB, hub *stream.Hub, now func() time.Time, limits l
 	// with a dashboard path never matches one either, for the same
 	// reason in reverse: see TestIngestMuxCannotReachDashboardRoutes and
 	// TestDashboardMuxCannotReachIngestRoute in http_test.go.
+	//
+	// A wrong method on a route's path is a 405 problem with an Allow
+	// header (#217), answered before the bearer-token check like
+	// ServeMux's own 405 was.
 	mux := http.NewServeMux()
+	var methods []problem.Route
 	for _, route := range ingestRoutes(h) {
 		mux.Handle(route.pattern, requireBearerToken(database, now, h.limiters, h.coalescer, h.dualUse, h.rotationHook, route))
+		method, path, _ := strings.Cut(route.pattern, " ")
+		methods = append(methods, problem.Route{Method: method, Path: path})
 	}
+	problem.RegisterMethodNotAllowed(mux, methods, writeIngestError)
 	mux.HandleFunc("/", notFoundJSON)
 	return mux
 }
 
+// notFoundJSON answers any path no route claims: a 404 problem.
 func notFoundJSON(w http.ResponseWriter, _ *http.Request) {
-	writeIngestError(w, http.StatusNotFound, "not found")
+	writeIngestError(w, http.StatusNotFound, "")
 }
 
-// writeJSON and writeIngestError mirror internal/api's own (unexported
-// there, so not reusable directly): one place in this package that
-// writes a response body, and one shape for every error response,
-// {"error": "..."}.
+// writeJSON is the one place this package writes a success body.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -188,6 +196,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	}
 }
 
+// writeIngestError is every failure this package writes (#217): the same
+// RFC 9457 problem the dashboard API writes (internal/problem), plus an
+// "error" member equal to detail. The agent's ingest client
+// (internal/agent/client) still reads {"error": ...}, and an agent one
+// release behind the server still will: drop the member in the next minor
+// release, once that client reads detail. (internal/agent/enrol reads
+// /enrol/*, which keeps its own {"error"} shape.) msg reaches
+// the agent, so it never carries internal error text.
 func writeIngestError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
+	body := problem.Body(status, msg, nil)
+	body["error"] = body["detail"]
+	problem.WriteBody(w, status, body)
 }

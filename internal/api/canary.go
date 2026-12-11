@@ -127,12 +127,12 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	id := q.Get("id")
 	if id == "" {
-		writeError(w, http.StatusBadRequest, "id must name a canary")
+		WriteProblem(w, http.StatusBadRequest, "id must name a canary")
 		return
 	}
 	window, err := store.ParseRange(q.Get("range"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
+		WriteProblem(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
 		return
 	}
 
@@ -140,7 +140,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 	canaries, err := store.ListCanaries(r.Context(), h.db, now, window, h.birdcageVersion)
 	if err != nil {
 		log.Printf("api: list canaries: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	var found *store.Canary
@@ -151,7 +151,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if found == nil {
-		writeError(w, http.StatusNotFound, "unknown canary")
+		WriteProblem(w, http.StatusNotFound, "unknown canary")
 		return
 	}
 
@@ -162,7 +162,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 		// answering 200 without self_test would look like "never ran"
 		// to the page, exactly as handleCanaries refuses to (#224).
 		log.Printf("api: self-test service results for %s: %v", found.ID, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	if ok {
@@ -172,7 +172,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 	runs, err := store.ListSelfTestRuns(r.Context(), h.db, found.ID, now.Add(-window), now)
 	if err != nil {
 		log.Printf("api: list self-test runs for %s: %v", found.ID, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	summaries := make([]selfTestRunSummary, len(runs))
@@ -190,7 +190,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 	facts, err := h.canaryFacts(r, *found, now)
 	if err != nil {
 		log.Printf("api: canary facts for %s: %v", found.ID, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
@@ -334,12 +334,12 @@ func (h *handler) handleCanaryRuns(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	runs, err := store.ListScannerRuns(r.Context(), h.db, id, store.DefaultScanRunsLimit)
 	if errors.Is(err, store.ErrCanaryNotFound) {
-		writeError(w, http.StatusNotFound, "unknown canary")
+		WriteProblem(w, http.StatusNotFound, "unknown canary")
 		return
 	}
 	if err != nil {
 		log.Printf("api: list scan runs for %s: %v", id, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, canaryRunsResponse{Runs: runs})

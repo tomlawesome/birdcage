@@ -24,7 +24,7 @@ type alertsResponse struct {
 // into a store.AlertFilter. Every parse failure is reported as the
 // specific thing that was wrong, since these are caller-supplied values
 // (unlike a database failure, which is never shown verbatim -- see
-// writeError's doc comment).
+// WriteProblem's doc comment).
 func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	filter := store.AlertFilter{
@@ -36,7 +36,7 @@ func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("since"); v != "" {
 		t, err := time.Parse(time.RFC3339, v)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "since must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
+			WriteProblem(w, http.StatusBadRequest, "since must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
 			return
 		}
 		filter.Since = t
@@ -44,7 +44,7 @@ func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("until"); v != "" {
 		t, err := time.Parse(time.RFC3339, v)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "until must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
+			WriteProblem(w, http.StatusBadRequest, "until must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
 			return
 		}
 		filter.Until = t
@@ -52,7 +52,7 @@ func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "limit must be an integer")
+			WriteProblem(w, http.StatusBadRequest, "limit must be an integer")
 			return
 		}
 		filter.Limit = n
@@ -60,7 +60,7 @@ func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("before"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "before must be an integer alert id")
+			WriteProblem(w, http.StatusBadRequest, "before must be an integer alert id")
 			return
 		}
 		filter.Before = n
@@ -69,7 +69,7 @@ func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	alerts, err := store.ListAlerts(r.Context(), h.db, filter)
 	if err != nil {
 		log.Printf("api: list alerts: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
@@ -94,7 +94,7 @@ func (h *handler) handleInstances(w http.ResponseWriter, r *http.Request) {
 	instances, err := store.ListInstances(r.Context(), h.db)
 	if err != nil {
 		log.Printf("api: list instances: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, instancesResponse{Instances: instances})
@@ -107,7 +107,7 @@ func (h *handler) handleStats(w http.ResponseWriter, r *http.Request) {
 	stats, err := store.GetStats(r.Context(), h.db, h.now())
 	if err != nil {
 		log.Printf("api: get stats: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, stats)
@@ -144,14 +144,14 @@ type canariesResponse struct {
 func (h *handler) handleCanaries(w http.ResponseWriter, r *http.Request) {
 	window, err := store.ParseRange(r.URL.Query().Get("range"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
+		WriteProblem(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
 		return
 	}
 
 	canaries, err := store.ListCanaries(r.Context(), h.db, h.now(), window, h.birdcageVersion)
 	if err != nil {
 		log.Printf("api: list canaries: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
@@ -169,7 +169,7 @@ func (h *handler) handleCanaries(w http.ResponseWriter, r *http.Request) {
 			// answering 200 without self_test would look like "never
 			// ran" to the page (#224). Fail the whole response instead.
 			log.Printf("api: self-test service results for %s: %v", c.ID, err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+			WriteProblem(w, http.StatusInternalServerError, "internal error")
 			return
 		}
 		if ok {
@@ -204,7 +204,7 @@ func (h *handler) handleScans(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
-			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			WriteProblem(w, http.StatusBadRequest, "limit must be a positive integer")
 			return
 		}
 		limit = min(n, scansMaxLimit)
@@ -212,7 +212,7 @@ func (h *handler) handleScans(w http.ResponseWriter, r *http.Request) {
 	scans, err := store.ListScanSnapshots(r.Context(), h.db, limit+1) // one more than shown says whether the list was cut
 	if err != nil {
 		log.Printf("api: list scan snapshots: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	truncated := len(scans) > limit
@@ -272,13 +272,13 @@ func (h *handler) handleFindings(w http.ResponseWriter, r *http.Request) {
 		filter.States = []store.FindingState{store.FindingFixed}
 	case "all":
 	default:
-		writeError(w, http.StatusBadRequest, `state must be "fixed" or "all"`)
+		WriteProblem(w, http.StatusBadRequest, `state must be "fixed" or "all"`)
 		return
 	}
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 {
-			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			WriteProblem(w, http.StatusBadRequest, "limit must be a positive integer")
 			return
 		}
 		filter.Limit = min(n, findingsMaxLimit)
@@ -288,13 +288,13 @@ func (h *handler) handleFindings(w http.ResponseWriter, r *http.Request) {
 	findings, err := store.ListFindings(r.Context(), h.db, filter)
 	if err != nil {
 		log.Printf("api: list findings: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	agents, err := store.FindingsStaleness(r.Context(), h.db, agentID)
 	if err != nil {
 		log.Printf("api: findings staleness: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	truncated := len(findings) > limit
@@ -319,7 +319,7 @@ func (h *handler) handleVisitors(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	window, err := store.ParseRange(q.Get("range"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
+		WriteProblem(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
 		return
 	}
 
@@ -329,7 +329,7 @@ func (h *handler) handleVisitors(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("before"); v != "" {
 		t, err := time.Parse(time.RFC3339Nano, v)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "before must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
+			WriteProblem(w, http.StatusBadRequest, "before must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
 			return
 		}
 		filter.Before = t
@@ -337,7 +337,7 @@ func (h *handler) handleVisitors(w http.ResponseWriter, r *http.Request) {
 	if v := q.Get("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "limit must be an integer")
+			WriteProblem(w, http.StatusBadRequest, "limit must be an integer")
 			return
 		}
 		filter.Limit = n
@@ -346,7 +346,7 @@ func (h *handler) handleVisitors(w http.ResponseWriter, r *http.Request) {
 	visitors, err := store.ListVisitors(r.Context(), h.db, now, filter, h.internalRanges)
 	if err != nil {
 		log.Printf("api: list visitors: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
@@ -395,7 +395,7 @@ func (h *handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 	rangeParam := q.Get("range")
 	window, err := store.ParseRange(rangeParam)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
+		WriteProblem(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
 		return
 	}
 	if rangeParam == "" {
@@ -408,7 +408,7 @@ func (h *handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 	periods, err := store.ListStatePeriods(r.Context(), h.db, since, until, q.Get("canary"))
 	if err != nil {
 		log.Printf("api: list state periods: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
@@ -453,7 +453,7 @@ func (h *handler) handleMail(w http.ResponseWriter, r *http.Request) {
 	status, err := store.GetMailStatus(r.Context(), h.db)
 	if err != nil {
 		log.Printf("api: get mail status: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, mailResponse{Configured: h.mailConfigured, MailStatus: status})
@@ -467,7 +467,7 @@ func (h *handler) handleTrace(w http.ResponseWriter, r *http.Request) {
 	rangeParam := r.URL.Query().Get("range")
 	window, err := store.ParseRange(rangeParam)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
+		WriteProblem(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
 		return
 	}
 	if rangeParam == "" {
@@ -477,7 +477,7 @@ func (h *handler) handleTrace(w http.ResponseWriter, r *http.Request) {
 	trace, err := store.ListTrace(r.Context(), h.db, h.now(), rangeParam, window, h.internalRanges, h.birdcageVersion)
 	if err != nil {
 		log.Printf("api: list trace: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, trace)

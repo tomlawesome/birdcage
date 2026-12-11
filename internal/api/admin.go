@@ -7,12 +7,12 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/audit"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/problem"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
@@ -100,42 +100,25 @@ func newAdminHandler(h *handler) http.Handler {
 		h.now = time.Now
 	}
 	mux := http.NewServeMux()
-	allowed := map[string][]string{}
+	routes := make([]problem.Route, 0, len(adminRouteSpecs(h)))
 	for _, spec := range adminRouteSpecs(h) {
 		mux.HandleFunc(spec.method+" "+spec.path, spec.handler)
-		allowed[spec.path] = append(allowed[spec.path], spec.method)
+		routes = append(routes, problem.Route{Method: spec.method, Path: spec.path})
 	}
-	for path, methods := range allowed {
-		sort.Strings(methods)
-		allow := strings.Join(methods, ", ")
-		// Method-less, so less specific than the entries above: it
-		// answers only the methods the table does not list.
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Allow", allow)
-			WriteProblem(w, http.StatusMethodNotAllowed, "")
-		})
-	}
+	problem.RegisterMethodNotAllowed(mux, routes, WriteProblem)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, http.StatusNotFound, "")
 	})
 	return mux
 }
 
-// WriteProblem writes an RFC 9457 problem+json response (#217): type
-// about:blank, the status text as title, and detail when given. detail is
-// shown to the client, so it never carries internal error text.
+// WriteProblem is every failure this package writes (#217): an RFC 9457
+// problem+json body built by internal/problem, whose doc comment names the
+// type URI form. detail reaches the client, so it never carries internal
+// error text: a handler that hits an unexpected failure logs it and passes
+// "internal error" or "". An empty detail gets the status's plain default.
 func WriteProblem(w http.ResponseWriter, status int, detail string) {
-	body := map[string]any{"type": "about:blank", "title": http.StatusText(status), "status": status}
-	if detail != "" {
-		body["detail"] = detail
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		log.Printf("api: write problem: %v", err)
-	}
+	problem.Write(w, status, detail, nil)
 }
 
 // requireActor is the signed-in username for the audit row. A request that
