@@ -35,7 +35,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
-- Built with Go 1.27.4 (#203), which also carries Go 1.27.3's `crypto/x509`
+- Built with Go 1.27.5 (#203, #204), which fixes six security issues in
+  `net/http`, `mime/multipart` and `encoding/json` (CVE-2026-97044, -97047,
+  -97048, -97049, -97050, -97053) and still carries Go 1.27.3's `crypto/x509`
   fix (#194).
 - `enrol` and the upgrade command refuse to make a new certificate authority
   once certificates have been issued from the current one, so existing

@@ -1,6 +1,6 @@
 module github.com/tomlawesome/birdcage
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
