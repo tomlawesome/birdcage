@@ -1165,17 +1165,20 @@ class F:
             return True, json.dumps([{"name": n} for n in chunk]).encode(), None
         return False, None, "HTTP 404"
 old = [f"v0.{i // 100}.{i % 100}" for i in range(250)]
+# Too many to page inside the request ceiling: only the prefix route can
+# answer past these.
+many = [f"v0.{100 + i // 100}.{i % 100}" for i in range(2000)]
 def look(names, pre, pinned, latest, fail_page=None, fail_refs=False):
     f = F(names, fail_page, fail_refs)
     return sc.oldest_newer_tag(f, "o/r", pre, pinned, latest), len(f.calls)
 if scen == "one-page":
-    assert look(["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7")[0] == "0.17.6"
+    assert look(["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7") == ("0.17.6", 1)
 elif scen == "later-page-latest":
-    tag, n = look(old + ["0.17.5", "0.17.6", "0.17.7"], "", "0.17.6", "0.17.7")
+    tag, n = look(many + ["0.17.5", "0.17.6", "0.17.7"], "", "0.17.6", "0.17.7")
     assert tag == "0.17.7", tag
     assert n <= 12, n
 elif scen == "later-page-oldest":
-    tag, n = look(old + ["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7")
+    tag, n = look(many + ["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7")
     assert tag == "0.17.6", tag
     assert n <= 12, n
 elif scen == "thousands-no-match":
@@ -1193,6 +1196,16 @@ elif scen == "later-page-fails":
     assert tag is None, tag
     tag, n = look(names, "", "0.9.3", "1.2.0", fail_page=3)
     assert tag is None, tag
+elif scen == "paging-cap":
+    # No shared dotted part, and the match sits past the page cap: None,
+    # inside the ceiling, never an answer from the pages that were read.
+    names = many + ["v0.9.3", "v1.1.0", "v1.2.0"]
+    tag, n = look(names, "", "0.9.3", "1.2.0")
+    assert tag is None and n <= 12, (tag, n)
+    # A newer tag early in the list must not stand in for an older newer
+    # one the cap hid.
+    tag, n = look(["v1.2.0"] + many + ["v1.1.0"], "", "0.9.3", "1.2.0")
+    assert tag is None and n <= 12, (tag, n)
 elif scen == "prefix-lookup-fails":
     tag, n = look(old + ["0.17.6", "0.17.7"], "", "0.17.6", "0.17.7", fail_refs=True)
     assert tag is None, tag
@@ -1230,6 +1243,7 @@ tagcase "latest tag found on a later page (#315)" later-page-latest
 tagcase "the oldest newer tag found on a later page (#315)" later-page-oldest
 tagcase "thousands of tags, no match: None within the request ceiling" thousands-no-match
 tagcase "no shared version part: pages the list; a failed page yields None" later-page-fails
+tagcase "no shared version part, match past the page cap: None" paging-cap
 tagcase "a failed prefix lookup yields None" prefix-lookup-fails
 tagcase "every request failing yields None" all-fail
 tagcase "Go module prefix cmd/x/" go-prefix
