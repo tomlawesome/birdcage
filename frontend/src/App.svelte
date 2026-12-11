@@ -549,7 +549,7 @@
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
         if (current()) {
           loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
-          visitorsNext = v.next_before ?? null
+          visitorsNext = v.next_cursor ?? null
           retryPage(false)
         }
       } catch {
@@ -946,7 +946,7 @@
       <!-- #257: the visitors page. Until the first read lands (or while it
            fails) only the neutral group line shows; the footer says why. -->
       {#if data && trace}
-        <VisitorsPage {visitors} nextBefore={visitorsNext} {canaries} {trace} range={activeRange} rangeLabel={RANGE_LABELS[activeRange]} onlist={(l) => (visitorsLoaded = l)} />
+        <VisitorsPage {visitors} nextCursor={visitorsNext} {canaries} {trace} range={activeRange} rangeLabel={RANGE_LABELS[activeRange]} onlist={(l) => (visitorsLoaded = l)} />
       {:else}
         <div class="vgrp">visitors &middot; {RANGE_LABELS[activeRange]}</div>
       {/if}

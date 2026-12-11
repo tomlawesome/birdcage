@@ -83,7 +83,7 @@ export function boot(storage: unknown, { hash = '#/', over = {}, routes = {} }: 
   const server = stubServer({
     'GET /api/auth/session': () => jsonReply(signedIn(over)),
     'GET /api/canaries': () => jsonReply(f.canaries),
-    'GET /api/canary': () => jsonReply((f.canary as Record<string, unknown>)['canary-iot']),
+    'GET /api/canaries/canary-iot': () => jsonReply((f.canary as Record<string, unknown>)['canary-iot']),
     'GET /api/canaries/canary-iot/runs': () => jsonReply({ runs: [] }),
     'GET /api/visitors': () => jsonReply(f.visitors),
     'GET /api/trace': () => jsonReply(f.trace),
