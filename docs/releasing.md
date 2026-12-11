@@ -61,8 +61,11 @@ matching tag on `ghcr.io/tomlawesome/<name>` with
 `docker buildx imagetools create` (a registry-to-registry manifest-and-blob
 copy — no rebuild, no local image ever tagged with a name a caller might
 push by hand), then re-resolves the GHCR tag and refuses if it does not
-match. `scripts/mirror-image.sh` is the shared implementation; its tests
-are `scripts/mirror-image.test.sh`.
+match. `release:mirror-release` also copies `latest`, which
+`release:promote` has just moved on GitLab, and fails unless GHCR's
+`latest` then has the same digest as the version tag (#304).
+`scripts/mirror-image.sh` is the shared implementation; its tests are
+`scripts/mirror-image.test.sh`.
 
 The cosign attestation `release:attest` minted is not part of the image
 manifest. cosign v3 stores it as a Sigstore bundle attached to the digest

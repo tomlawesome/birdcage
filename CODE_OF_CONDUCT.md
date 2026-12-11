@@ -37,10 +37,10 @@ the project in public spaces.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported by opening a GitHub issue asking for a private contact channel
-(see [SECURITY.md](SECURITY.md) for the same pattern used for vulnerability
-reports). All complaints will be reviewed and investigated promptly and
-fairly.
+reported privately through GitHub's vulnerability reporting for this
+repository, the same channel [SECURITY.md](SECURITY.md#reporting-a-vulnerability)
+describes for security problems: only the maintainer sees it. All
+complaints will be reviewed and investigated promptly and fairly.
 
 ## Attribution
 

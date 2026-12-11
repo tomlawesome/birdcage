@@ -9,7 +9,7 @@
 // count (mikroview's own web/embed.go carries the same trick, and the
 // same reasoning against ever committing a real build in its place).
 // Running `npm run build` in frontend/ and copying its output here
-// (see the README's "run the frontend" section) fills the directory
+// (see docs/development.md) fills the directory
 // with the real UI before the final `go build`.
 package web
 
