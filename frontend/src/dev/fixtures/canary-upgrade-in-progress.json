@@ -53,7 +53,7 @@
   },
   "visitors": {
     "visitors": [],
-    "next_before": null
+    "next_cursor": null
   },
   "trace": {
     "now": "2026-09-20T09:14:31Z",

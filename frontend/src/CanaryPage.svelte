@@ -7,7 +7,7 @@
   //
   // Takes its data as props, like every other block on the dashboard --
   // App.svelte owns the fetching (issue #39's rule), including this
-  // page's own /api/canary read.
+  // page's own /api/canaries/{id} read.
   import type { CanaryPageResponse, HistoryResponse, Range, RunsResponse, TraceResponse, Visitor } from './lib/types'
   import CanaryLine from './lib/band/CanaryLine.svelte'
   import { selfTestCards, silences, traceOf, type CanaryPageInput } from './lib/canary/model'

@@ -697,11 +697,19 @@ func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges [
 // analogue of AlertFilter.Before, which cuts on id instead since alerts
 // aren't grouped. A zero Before means "no cursor, start from the newest
 // visitor".
+//
+// BeforeIP extends Before into a keyset cursor (issue #220): with it set,
+// a visitor whose LastAt equals Before is still returned when its
+// SourceIP sorts before BeforeIP, so visitors last seen at the same
+// instant page without a gap or a repeat. LookAhead returns one visitor
+// beyond the normalized Limit, so a pager can tell whether more exist.
 type VisitorFilter struct {
-	Since  time.Time
-	Until  time.Time
-	Before time.Time
-	Limit  int
+	Since     time.Time
+	Until     time.Time
+	Before    time.Time
+	BeforeIP  string
+	Limit     int
+	LookAhead bool
 }
 
 const (
@@ -710,9 +718,9 @@ const (
 )
 
 // NormalizeVisitorLimit applies VisitorFilter.Limit's defaulting/capping
-// rule, mirroring NormalizeLimit -- exported for the same reason: the API
-// handler needs the exact effective page size to decide whether
-// next_before should be null.
+// rule, mirroring NormalizeLimit: the store's own guard, while the API
+// handler clamps ?limit= itself and uses VisitorFilter.LookAhead to
+// decide whether next_cursor is null (docs/api/paging.md).
 func NormalizeVisitorLimit(limit int) int {
 	if limit <= 0 {
 		return defaultVisitorLimit
@@ -724,8 +732,9 @@ func NormalizeVisitorLimit(limit int) int {
 }
 
 // ListVisitors groups every alert in [filter.Since, filter.Until] by
-// source_ip into a Visitor, newest last_at first, paged by filter.Before
-// and filter.Limit.
+// source_ip into a Visitor, newest last_at first and, among visitors
+// last seen at the same instant, source_ip descending, paged by
+// filter.Before/BeforeIP and filter.Limit.
 //
 // alertsInRange already returns rows newest id (== newest received_at)
 // first; bucketing them by source_ip while walking that order in a single
@@ -756,12 +765,20 @@ func ListVisitors(ctx context.Context, database *db.DB, now time.Time, filter Vi
 	for _, ip := range order {
 		built = append(built, buildVisitor(ip, bySource[ip], now, internalRanges))
 	}
-	sort.SliceStable(built, func(i, j int) bool { return built[i].LastAt.After(built[j].LastAt) })
+	sort.SliceStable(built, func(i, j int) bool {
+		if !built[i].LastAt.Equal(built[j].LastAt) {
+			return built[i].LastAt.After(built[j].LastAt)
+		}
+		return built[i].SourceIP > built[j].SourceIP
+	})
 
 	limit := NormalizeVisitorLimit(filter.Limit)
+	if filter.LookAhead {
+		limit++
+	}
 	visitors := make([]Visitor, 0, limit)
 	for _, v := range built {
-		if !filter.Before.IsZero() && !v.LastAt.Before(filter.Before) {
+		if !filter.Before.IsZero() && !visitorBefore(v, filter.Before, filter.BeforeIP) {
 			continue
 		}
 		visitors = append(visitors, v)
@@ -770,4 +787,15 @@ func ListVisitors(ctx context.Context, database *db.DB, now time.Time, filter Vi
 		}
 	}
 	return visitors, nil
+}
+
+// visitorBefore reports whether v sorts after the cursor (before, ip) in
+// ListVisitors' order: last seen earlier, or at the same instant with a
+// smaller source_ip. An empty ip excludes the whole instant, which is
+// the old ?before= meaning.
+func visitorBefore(v Visitor, before time.Time, ip string) bool {
+	if v.LastAt.Before(before) {
+		return true
+	}
+	return v.LastAt.Equal(before) && ip != "" && v.SourceIP < ip
 }

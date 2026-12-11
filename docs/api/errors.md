@@ -29,6 +29,8 @@ read `detail`.
 Sign-in routes (`/api/auth/*`, `/api/tokens`) are answered by the sign-in
 library and keep its own problem types.
 
+List routes all page the same way: see [paging.md](paging.md).
+
 ## bad-request
 
 400. Something in the request is wrong: a query parameter out of range, a

@@ -9,15 +9,16 @@ import (
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
-// alertsResponse is GET /api/alerts' body. NextBefore is the id of the
-// last (oldest) alert on this page, for the caller to pass back as
-// ?before= to fetch the next page -- nil once a page comes back shorter
-// than the effective limit, which is the only reliable "nothing more"
-// signal available (a full page can occasionally also be the last one;
-// the caller just tries once more and gets an empty page back).
+// alertsResponse is GET /api/alerts' body. NextCursor is the paging
+// cursor (docs/api/paging.md): a string to pass back as ?cursor=, or nil
+// on the last page.
 type alertsResponse struct {
 	Alerts     []store.Alert `json:"alerts"`
-	NextBefore *int64        `json:"next_before"`
+	NextCursor *string       `json:"next_cursor"`
+	// NextBefore is the old cursor (#220): the id of the last alert on
+	// the page, for ?before=, nil on the last page. Deprecated; goes in
+	// the next minor release.
+	NextBefore *int64 `json:"next_before"`
 }
 
 // handleAlerts serves GET /api/alerts, translating query parameters
@@ -25,16 +26,23 @@ type alertsResponse struct {
 // specific thing that was wrong, since these are caller-supplied values
 // (unlike a database failure, which is never shown verbatim -- see
 // WriteProblem's doc comment).
+//
+// Alerts come newest first by id (store.ListAlerts: id order is receipt
+// order), so the cursor carries the last id shown.
 func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	canary, ok := canaryFilter(w, q, "/api/alerts", "instance")
+	if !ok {
+		return
+	}
 	filter := store.AlertFilter{
-		InstanceID: q.Get("instance"),
+		InstanceID: canary,
 		SourceIP:   q.Get("source_ip"),
 		Service:    q.Get("service"),
 	}
 
 	if v := q.Get("since"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
+		t, err := parseTimeFilter(v)
 		if err != nil {
 			WriteProblem(w, http.StatusBadRequest, "since must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
 			return
@@ -42,22 +50,33 @@ func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		filter.Since = t
 	}
 	if v := q.Get("until"); v != "" {
-		t, err := time.Parse(time.RFC3339, v)
+		t, err := parseTimeFilter(v)
 		if err != nil {
 			WriteProblem(w, http.StatusBadRequest, "until must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
 			return
 		}
 		filter.Until = t
 	}
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			WriteProblem(w, http.StatusBadRequest, "limit must be an integer")
+	limit, cursor, ok := readPage(w, q, pageRouteAlerts, alertsPageLimits)
+	if !ok {
+		return
+	}
+	filter.Limit = limit
+	filter.LookAhead = true
+	if cursor != nil {
+		if cursor.I < 1 {
+			WriteProblem(w, http.StatusBadRequest, errBadCursor.Error())
 			return
 		}
-		filter.Limit = n
+		filter.Before = cursor.I
 	}
+	// ?before=<id> is the old cursor (#220), accepted for one release.
+	// TODO(next minor release): remove ?before= and next_before.
 	if v := q.Get("before"); v != "" {
+		if cursor != nil {
+			WriteProblem(w, http.StatusBadRequest, "send cursor or before, not both")
+			return
+		}
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
 			WriteProblem(w, http.StatusBadRequest, "before must be an integer alert id")
@@ -73,12 +92,15 @@ func (h *handler) handleAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	more := len(alerts) > limit
+	if more {
+		alerts = alerts[:limit]
+	}
 	resp := alertsResponse{Alerts: alerts}
-	// A short page (fewer rows than the effective limit) is the only
-	// reliable "nothing more" signal SQL gives us here -- see
-	// store.NormalizeLimit's doc comment for why the handler recomputes
-	// the same effective limit rather than trusting filter.Limit as-is.
-	if len(alerts) == store.NormalizeLimit(filter.Limit) {
+	resp.NextCursor = nextCursor(more, func() pageCursor {
+		return pageCursor{R: pageRouteAlerts, I: alerts[len(alerts)-1].ID}
+	})
+	if more {
 		next := alerts[len(alerts)-1].ID
 		resp.NextBefore = &next
 	}
@@ -179,47 +201,48 @@ func (h *handler) handleCanaries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, canariesResponse{Canaries: out})
 }
 
-// scansResponse is GET /api/scans' body. Truncated is true when the
-// limit cut the list: more snapshots exist than Scans holds (issue #219).
+// scansResponse is GET /api/scans' body, paged by cursor
+// (docs/api/paging.md).
 type scansResponse struct {
-	Scans     []store.ScanSnapshot `json:"scans"`
-	Truncated bool                 `json:"truncated"`
+	Scans      []store.ScanSnapshot `json:"scans"`
+	NextCursor *string              `json:"next_cursor"`
+	// Truncated is the old "more exist" flag (issue #219), true exactly
+	// when NextCursor is set. Deprecated; goes in the next minor release.
+	Truncated bool `json:"truncated"`
 }
 
-// scansDefaultLimit and scansMaxLimit bound GET /api/scans' list the
-// same way the findings limits bound GET /api/findings (issue #219,
-// CWE-770).
-const (
-	scansDefaultLimit = 1000
-	scansMaxLimit     = 5000
-)
-
-// handleScans serves GET /api/scans[?limit=] (#108 slice 1): the
-// read-back of recorded Nightjar scan receipts, newest first, same auth
-// posture as GET /api/alerts (the sign-in gate, issue #8). ?limit= caps
-// the list: default scansDefaultLimit, clamped to scansMaxLimit; a
-// non-positive or non-numeric limit is a 400.
+// handleScans serves GET /api/scans[?limit=&cursor=] (#108 slice 1): the
+// read-back of recorded Nightjar scan receipts, newest first (by id,
+// which is receipt order), same auth posture as GET /api/alerts (the
+// sign-in gate, issue #8). ?limit= defaults to 1000 and is clamped to
+// 5000 (issue #219, CWE-770).
 func (h *handler) handleScans(w http.ResponseWriter, r *http.Request) {
-	limit := scansDefaultLimit
-	if v := r.URL.Query().Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			WriteProblem(w, http.StatusBadRequest, "limit must be a positive integer")
+	limit, cursor, ok := readPage(w, r.URL.Query(), pageRouteScans, scansPageLimits)
+	if !ok {
+		return
+	}
+	var before int64
+	if cursor != nil {
+		if cursor.I < 1 {
+			WriteProblem(w, http.StatusBadRequest, errBadCursor.Error())
 			return
 		}
-		limit = min(n, scansMaxLimit)
+		before = cursor.I
 	}
-	scans, err := store.ListScanSnapshots(r.Context(), h.db, limit+1) // one more than shown says whether the list was cut
+	scans, err := store.ListScanSnapshotsBefore(r.Context(), h.db, before, limit+1) // one more than shown says whether more exist
 	if err != nil {
 		log.Printf("api: list scan snapshots: %v", err)
 		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	truncated := len(scans) > limit
-	if truncated {
+	more := len(scans) > limit
+	if more {
 		scans = scans[:limit]
 	}
-	writeJSON(w, http.StatusOK, scansResponse{Scans: scans, Truncated: truncated})
+	next := nextCursor(more, func() pageCursor {
+		return pageCursor{R: pageRouteScans, I: scans[len(scans)-1].ID}
+	})
+	writeJSON(w, http.StatusOK, scansResponse{Scans: scans, NextCursor: next, Truncated: more})
 }
 
 // findingsResponse is GET /api/findings' body. Agents carries one
@@ -230,41 +253,35 @@ func (h *handler) handleScans(w http.ResponseWriter, r *http.Request) {
 // ever posted a scan appears here, not only ones with open findings
 // right now, since staleness is a fact about the agent's last attempt,
 // not about any one finding.
-//
-// Truncated is true when the limit cut the list: more findings matched
-// than Findings holds (issue #213).
 type findingsResponse struct {
-	Findings  []store.Finding                  `json:"findings"`
-	Agents    map[string]store.AgentScanStatus `json:"agents"`
-	Truncated bool                             `json:"truncated"`
+	Findings   []store.Finding                  `json:"findings"`
+	Agents     map[string]store.AgentScanStatus `json:"agents"`
+	NextCursor *string                          `json:"next_cursor"`
+	// Truncated is the old "more exist" flag (issue #213), true exactly
+	// when NextCursor is set. Deprecated; goes in the next minor release.
+	Truncated bool `json:"truncated"`
 }
 
-// findingsDefaultLimit and findingsMaxLimit bound GET /api/findings'
-// list (issue #213, CWE-770). A ?limit= above the maximum is clamped,
-// not refused, and the response says it was cut.
-const (
-	findingsDefaultLimit = 1000
-	findingsMaxLimit     = 5000
-)
-
-// handleFindings serves GET /api/findings[?agent_id=], issue #109's
-// read-back of the findings store -- the filter-and-page-over
-// scan_snapshots' own handleScans comment named as its own follow-up.
-// Read-only, same auth posture as every other dashboard route (the
-// sign-in gate, #8); there is no write route here --
-// acceptance is the store method and CLI `birdcage findings accept`
-// (cmd/birdcage/finding.go), not an API call, per the dashboard's
-// read-only rule (dashboardRouteSpecs' own comment).
+// handleFindings serves GET /api/findings[?canary=], issue #109's
+// read-back of the findings store. Read-only, same auth posture as every
+// other dashboard route (the sign-in gate, #8); there is no write route
+// here -- acceptance is the store method and CLI `birdcage findings
+// accept` (cmd/birdcage/finding.go), not an API call, per the
+// dashboard's read-only rule (dashboardRouteSpecs' own comment).
 //
+// ?canary= (old name ?agent_id=, one release) narrows to one canary.
 // ?state= picks which findings (issue #213): unset, the standing ones
 // (open and accepted, what ADR-0010 decision 4 says the table is for);
-// "fixed" only resolved ones; "all" every state. ?limit= caps the list,
-// newest last_seen first: default findingsDefaultLimit, clamped to
-// findingsMaxLimit.
+// "fixed" only resolved ones; "all" every state. Paged by cursor
+// (docs/api/paging.md), newest last_seen first, id descending among
+// equal last_seen; ?limit= defaults to 1000, clamped to 5000.
 func (h *handler) handleFindings(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	agentID := q.Get("agent_id")
-	filter := store.FindingFilter{AgentID: agentID, Limit: findingsDefaultLimit}
+	agentID, ok := canaryFilter(w, q, "/api/findings", "agent_id")
+	if !ok {
+		return
+	}
+	filter := store.FindingFilter{AgentID: agentID}
 	switch q.Get("state") {
 	case "":
 		filter.States = []store.FindingState{store.FindingOpen, store.FindingAccepted}
@@ -275,16 +292,19 @@ func (h *handler) handleFindings(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, http.StatusBadRequest, `state must be "fixed" or "all"`)
 		return
 	}
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			WriteProblem(w, http.StatusBadRequest, "limit must be a positive integer")
+	limit, cursor, ok := readPage(w, q, pageRouteFindings, findingsPageLimits)
+	if !ok {
+		return
+	}
+	if cursor != nil {
+		seen, err := cursor.cursorTime()
+		if err != nil || cursor.I < 1 {
+			WriteProblem(w, http.StatusBadRequest, errBadCursor.Error())
 			return
 		}
-		filter.Limit = min(n, findingsMaxLimit)
+		filter.BeforeSeen, filter.BeforeID = seen, cursor.I
 	}
-	limit := filter.Limit
-	filter.Limit++ // one more than shown says whether the list was cut
+	filter.Limit = limit + 1 // one more than shown says whether more exist
 	findings, err := store.ListFindings(r.Context(), h.db, filter)
 	if err != nil {
 		log.Printf("api: list findings: %v", err)
@@ -297,24 +317,33 @@ func (h *handler) handleFindings(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	truncated := len(findings) > limit
-	if truncated {
+	more := len(findings) > limit
+	if more {
 		findings = findings[:limit]
 	}
-	writeJSON(w, http.StatusOK, findingsResponse{Findings: findings, Agents: agents, Truncated: truncated})
+	next := nextCursor(more, func() pageCursor {
+		last := findings[len(findings)-1]
+		return pageCursor{R: pageRouteFindings, T: last.LastSeen.UTC().Format(time.RFC3339Nano), I: last.ID}
+	})
+	writeJSON(w, http.StatusOK, findingsResponse{Findings: findings, Agents: agents, NextCursor: next, Truncated: more})
 }
 
-// visitorsResponse is GET /api/visitors' body. NextBefore mirrors
-// alertsResponse.NextBefore's short-page signal (see handleAlerts), just
-// keyed on a visitor's last_at instead of an alert id, since visitors
-// are a grouping over alerts rather than alert rows themselves.
+// visitorsResponse is GET /api/visitors' body, paged by cursor
+// (docs/api/paging.md).
 type visitorsResponse struct {
 	Visitors   []store.Visitor `json:"visitors"`
-	NextBefore *string         `json:"next_before"`
+	NextCursor *string         `json:"next_cursor"`
+	// NextBefore is the old cursor: the last visitor's last_at, for
+	// ?before=, nil on the last page. It cannot split visitors last seen
+	// at the same instant; next_cursor can. Deprecated; goes in the next
+	// minor release.
+	NextBefore *string `json:"next_before"`
 }
 
 // handleVisitors serves GET /api/visitors?range=<Range>, defaulting and
-// rejecting an unrecognized range exactly like handleCanaries.
+// rejecting an unrecognized range exactly like handleCanaries. Visitors
+// come newest last_at first, source_ip descending among equal last_at;
+// the cursor carries both.
 func (h *handler) handleVisitors(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	window, err := store.ParseRange(q.Get("range"))
@@ -326,21 +355,33 @@ func (h *handler) handleVisitors(w http.ResponseWriter, r *http.Request) {
 	now := h.now().UTC()
 	filter := store.VisitorFilter{Since: now.Add(-window), Until: now}
 
+	limit, cursor, ok := readPage(w, q, pageRouteVisitors, visitorsPageLimits)
+	if !ok {
+		return
+	}
+	filter.Limit = limit
+	filter.LookAhead = true
+	if cursor != nil {
+		last, err := cursor.cursorTime()
+		if err != nil || cursor.K == "" {
+			WriteProblem(w, http.StatusBadRequest, errBadCursor.Error())
+			return
+		}
+		filter.Before, filter.BeforeIP = last, cursor.K
+	}
+	// ?before=<RFC3339Nano> is the old cursor (#220), accepted for one
+	// release. TODO(next minor release): remove ?before= and next_before.
 	if v := q.Get("before"); v != "" {
+		if cursor != nil {
+			WriteProblem(w, http.StatusBadRequest, "send cursor or before, not both")
+			return
+		}
 		t, err := time.Parse(time.RFC3339Nano, v)
 		if err != nil {
 			WriteProblem(w, http.StatusBadRequest, "before must be an RFC3339 timestamp, e.g. 2026-01-02T15:04:05Z")
 			return
 		}
 		filter.Before = t
-	}
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			WriteProblem(w, http.StatusBadRequest, "limit must be an integer")
-			return
-		}
-		filter.Limit = n
 	}
 
 	visitors, err := store.ListVisitors(r.Context(), h.db, now, filter, h.internalRanges)
@@ -350,11 +391,16 @@ func (h *handler) handleVisitors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	more := len(visitors) > limit
+	if more {
+		visitors = visitors[:limit]
+	}
 	resp := visitorsResponse{Visitors: visitors}
-	// Same "short page" signal as handleAlerts: a page shorter than the
-	// effective limit is the only reliable "nothing more" indicator
-	// available without a second query.
-	if len(visitors) == store.NormalizeVisitorLimit(filter.Limit) {
+	resp.NextCursor = nextCursor(more, func() pageCursor {
+		last := visitors[len(visitors)-1]
+		return pageCursor{R: pageRouteVisitors, T: last.LastAt.UTC().Format(time.RFC3339Nano), K: last.SourceIP}
+	})
+	if more {
 		next := visitors[len(visitors)-1].LastAt.Format(time.RFC3339Nano)
 		resp.NextBefore = &next
 	}

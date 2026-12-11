@@ -90,7 +90,8 @@ type selfTestRunSummary struct {
 	FailedServices []string   `json:"failed_services,omitempty"`
 }
 
-// canaryPageResponse is GET /api/canary's body (issue #118): one
+// canaryPageResponse is GET /api/canaries/{id}'s body (issue #118; the
+// path route since #221): one
 // canary's own view. The canary itself is exactly the shape
 // /api/canaries already sends for it, so the page and the tile can never
 // disagree about a status; the rest is what only this page asks for.
@@ -113,55 +114,59 @@ type canaryPageCanary struct {
 	UpgradeAvailable bool `json:"upgrade_available"`
 }
 
-// handleCanary serves GET /api/canary?id=<id>&range=<Range>: everything
-// one canary's page draws that the fleet reads do not already carry.
-// Deliberately a separate route rather than more fields on
-// /api/canaries: the per-run self-test history and the token lookups
+// handleCanaryPage serves GET /api/canaries/{id}?range=<Range> (issue
+// #221): everything one canary's page draws that the fleet reads do not
+// already carry. Deliberately a separate route rather than more fields
+// on /api/canaries: the per-run self-test history and the token lookups
 // below are per-canary queries, and the dashboard polls /api/canaries
 // every thirty seconds for every canary.
 //
 // An unknown id is 404, unlike /api/history's "unknown canary matches no
 // periods": a page about a canary that does not exist has nothing to
 // draw, where a history section legitimately has nothing to say.
+func (h *handler) handleCanaryPage(w http.ResponseWriter, r *http.Request) {
+	h.serveCanaryPage(w, r, r.PathValue("id"))
+}
+
+// handleCanary serves GET /api/canary?id=<id>&range=<Range>, the old
+// name of GET /api/canaries/{id} (issue #221), with the same body.
+// TODO(next minor release): remove this alias.
 func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	id := q.Get("id")
+	id := r.URL.Query().Get("id")
 	if id == "" {
 		WriteProblem(w, http.StatusBadRequest, "id must name a canary")
 		return
 	}
-	window, err := store.ParseRange(q.Get("range"))
+	h.serveCanaryPage(w, r, id)
+}
+
+// serveCanaryPage is the canary page body for id, shared by the path
+// route and its query alias.
+func (h *handler) serveCanaryPage(w http.ResponseWriter, r *http.Request, id string) {
+	window, err := store.ParseRange(r.URL.Query().Get("range"))
 	if err != nil {
 		WriteProblem(w, http.StatusBadRequest, "range must be one of 15m, 1h, 24h, 14d, 90d")
 		return
 	}
 
 	now := h.now().UTC()
-	canaries, err := store.ListCanaries(r.Context(), h.db, now, window, h.birdcageVersion)
-	if err != nil {
-		log.Printf("api: list canaries: %v", err)
-		WriteProblem(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	var found *store.Canary
-	for i := range canaries {
-		if canaries[i].ID == id {
-			found = &canaries[i]
-			break
-		}
-	}
-	if found == nil {
+	canary, err := store.GetCanary(r.Context(), h.db, id, now, window, h.birdcageVersion)
+	if errors.Is(err, store.ErrCanaryNotFound) {
 		WriteProblem(w, http.StatusNotFound, "unknown canary")
 		return
 	}
-
-	out := canaryPageCanary{canaryWithSelfTest: canaryWithSelfTest{Canary: *found, EnrolledAt: found.EnrolledAt}}
-	results, ok, err := store.SelfTestServiceResults(r.Context(), h.db, found.ID)
+	if err != nil {
+		log.Printf("api: get canary %s: %v", id, err)
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	out := canaryPageCanary{canaryWithSelfTest: canaryWithSelfTest{Canary: canary, EnrolledAt: canary.EnrolledAt}}
+	results, ok, err := store.SelfTestServiceResults(r.Context(), h.db, canary.ID)
 	if err != nil {
 		// A failed lookup is a store fault, not an absent self-test:
 		// answering 200 without self_test would look like "never ran"
 		// to the page, exactly as handleCanaries refuses to (#224).
-		log.Printf("api: self-test service results for %s: %v", found.ID, err)
+		log.Printf("api: self-test service results for %s: %v", canary.ID, err)
 		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -169,9 +174,9 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 		out.SelfTest = results
 	}
 
-	runs, err := store.ListSelfTestRuns(r.Context(), h.db, found.ID, now.Add(-window), now)
+	runs, err := store.ListSelfTestRuns(r.Context(), h.db, canary.ID, now.Add(-window), now)
 	if err != nil {
-		log.Printf("api: list self-test runs for %s: %v", found.ID, err)
+		log.Printf("api: list self-test runs for %s: %v", canary.ID, err)
 		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -185,11 +190,11 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	out.UpgradeAvailable = h.upgradeAvailable(*found)
+	out.UpgradeAvailable = h.upgradeAvailable(canary)
 
-	facts, err := h.canaryFacts(r, *found, now)
+	facts, err := h.canaryFacts(r, canary, now)
 	if err != nil {
-		log.Printf("api: canary facts for %s: %v", found.ID, err)
+		log.Printf("api: canary facts for %s: %v", canary.ID, err)
 		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -318,21 +323,37 @@ func nextScheduleTime(schedule string, now time.Time) (time.Time, bool) {
 	return next, true
 }
 
-// canaryRunsResponse is GET /api/canaries/{id}/runs' body.
+// canaryRunsResponse is GET /api/canaries/{id}/runs' body, paged by
+// cursor (docs/api/paging.md).
 type canaryRunsResponse struct {
-	Runs []store.ScanRunSummary `json:"runs"`
+	Runs       []store.ScanRunSummary `json:"runs"`
+	NextCursor *string                `json:"next_cursor"`
 }
 
 // handleCanaryRuns serves GET /api/canaries/{id}/runs (issue #116,
 // ADR-0012 decision 11): a scanner's completed ordered runs, newest
-// first, at most store.DefaultScanRunsLimit -- trigger, when, verdict,
-// last stage, reason and the settling snapshot's id. Never the run id.
-// An unknown canary is 404, as on /api/canary; a canary with no scan
-// runs (a honeypot, or a scanner registered before #116) is an empty
-// list.
+// issued first -- trigger, when, verdict, last stage, reason and the
+// settling snapshot's id. Never the run id: the cursor's tiebreak is a
+// digest of it (store.ScanRunSummary.PageKey). ?limit= defaults to 50,
+// clamped to 500. An unknown canary is 404, as on /api/canaries/{id}; a
+// canary with no scan runs (a honeypot, or a scanner registered before
+// #116) is an empty list.
 func (h *handler) handleCanaryRuns(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	runs, err := store.ListScannerRuns(r.Context(), h.db, id, store.DefaultScanRunsLimit)
+	limit, cursor, ok := readPage(w, r.URL.Query(), pageRouteRuns, runsPageLimits)
+	if !ok {
+		return
+	}
+	var after *store.ScanRunsCursor
+	if cursor != nil {
+		issued, err := cursor.cursorTime()
+		if err != nil || cursor.K == "" {
+			WriteProblem(w, http.StatusBadRequest, errBadCursor.Error())
+			return
+		}
+		after = &store.ScanRunsCursor{IssuedAt: issued, PageKey: cursor.K}
+	}
+	runs, err := store.ListScannerRunsPage(r.Context(), h.db, id, after, limit+1) // one more than shown says whether more exist
 	if errors.Is(err, store.ErrCanaryNotFound) {
 		WriteProblem(w, http.StatusNotFound, "unknown canary")
 		return
@@ -342,7 +363,15 @@ func (h *handler) handleCanaryRuns(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, canaryRunsResponse{Runs: runs})
+	more := len(runs) > limit
+	if more {
+		runs = runs[:limit]
+	}
+	next := nextCursor(more, func() pageCursor {
+		last := runs[len(runs)-1]
+		return pageCursor{R: pageRouteRuns, T: last.IssuedAt.UTC().Format(time.RFC3339Nano), K: last.PageKey}
+	})
+	writeJSON(w, http.StatusOK, canaryRunsResponse{Runs: runs, NextCursor: next})
 }
 
 // joinListening appends one "service port" entry to the listening row,

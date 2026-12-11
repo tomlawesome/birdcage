@@ -50,11 +50,12 @@ jq -e '$jq_filter' /tmp/resp.json >/dev/null
   fi
 }
 
-api_route /api/alerts '(.alerts | type == "array") and has("next_before")'
+# next_before is the old cursor, kept one release beside next_cursor (#220).
+api_route /api/alerts '(.alerts | type == "array") and has("next_cursor") and has("next_before")'
 api_route /api/instances '.instances | type == "array"'
 api_route /api/stats 'has("total") and has("last_24h") and has("distinct_sources") and has("instances")'
 api_route /api/canaries '.canaries | type == "array"'
-api_route /api/visitors '(.visitors | type == "array") and has("next_before")'
+api_route /api/visitors '(.visitors | type == "array") and has("next_cursor") and has("next_before")'
 api_route /api/trace 'has("now") and has("range") and (.canaries | type == "array") and has("last_hit")'
 api_route /api/history 'has("range") and has("since") and has("until") and (.periods | type == "array") and (.summary | type == "array")'
 api_route /api/mail 'has("configured")'

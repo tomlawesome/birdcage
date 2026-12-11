@@ -53,14 +53,15 @@ func concretePath(p string) string { return strings.ReplaceAll(p, "{id}", "canar
 // for a route that has no 400. A route in neither list fails the test, so
 // a new route has to decide.
 var badRequestURL = map[string]string{
-	"/api/alerts":   "/api/alerts?limit=x",
-	"/api/canaries": "/api/canaries?range=bogus",
-	"/api/canary":   "/api/canary",
-	"/api/scans":    "/api/scans?limit=x",
-	"/api/findings": "/api/findings?state=bogus",
-	"/api/visitors": "/api/visitors?range=bogus",
-	"/api/history":  "/api/history?range=bogus",
-	"/api/trace":    "/api/trace?range=bogus",
+	"/api/alerts":        "/api/alerts?limit=x",
+	"/api/canaries":      "/api/canaries?range=bogus",
+	"/api/canary":        "/api/canary",
+	"/api/canaries/{id}": "/api/canaries/canary-x?range=bogus",
+	"/api/scans":         "/api/scans?limit=x",
+	"/api/findings":      "/api/findings?state=bogus",
+	"/api/visitors":      "/api/visitors?range=bogus",
+	"/api/history":       "/api/history?range=bogus",
+	"/api/trace":         "/api/trace?range=bogus",
 }
 
 var noBadRequest = map[string]bool{

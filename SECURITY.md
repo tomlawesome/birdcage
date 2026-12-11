@@ -360,6 +360,7 @@ only at the point that text is displayed, per surface:
   | `/api/instances`           | GET    | session or read API token     |
   | `/api/stats`               | GET    | session or read API token     |
   | `/api/canaries`            | GET    | session or read API token     |
+  | `/api/canaries/{id}`       | GET    | session or read API token     |
   | `/api/canary`              | GET    | session or read API token     |
   | `/api/canaries/{id}/runs`  | GET    | session or read API token     |
   | `/api/scans`               | GET    | session or read API token     |
@@ -378,8 +379,8 @@ only at the point that text is displayed, per surface:
   operator-accepted, fixed) and the version that fixes them -- which is
   a map of the fleet's weak points to anyone who can fetch it. By default
   it lists open and accepted findings only (`?state=fixed` or `?state=all`
-  for the rest), at most 1,000 of them (`?limit=` up to 5,000), with
-  `truncated` set when the list was cut (issue #213). `/api/scans`
+  for the rest), at most 1,000 per page (`?limit=` up to 5,000), with
+  `next_cursor` set when more remain (issues #213, #220). `/api/scans`
   is the lesser version of the same exposure: receipts and counts, not
   finding bodies, for every scan birdcage has recorded.
   `/api/settings/keep` (issue #49) is the one dashboard read refused to a

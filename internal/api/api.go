@@ -160,6 +160,7 @@ func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*
 	mux.Handle("/api/instances", protected)
 	mux.Handle("/api/stats", protected)
 	mux.Handle("/api/canaries", protected)
+	mux.Handle("/api/canaries/{id}", protected)
 	mux.Handle("/api/canaries/{id}/runs", protected)
 	mux.Handle("/api/canary", protected)
 	mux.Handle("/api/scans", protected)
@@ -187,9 +188,10 @@ type dashboardRouteSpec struct {
 	handler http.HandlerFunc
 }
 
-// dashboardRouteSpecs is birdcage's entire dashboard API -- fifteen GET
+// dashboardRouteSpecs is birdcage's entire dashboard API -- sixteen GET
 // routes (including /api/stream, issue #44, /api/history, issue #56,
-// /api/mail, issue #55, /api/scans, issue #108 slice 1, /api/canary,
+// /api/mail, issue #55, /api/scans, issue #108 slice 1,
+// /api/canaries/{id}, issue #221, and its old alias /api/canary,
 // issue #118, /api/canaries/{id}/runs, issue #116, /api/findings,
 // issue #109, /api/storage, issue #49 slice 3c, and /api/settings/keep,
 // issue #49, which internal/auth lets only an admin session read; see
@@ -214,6 +216,7 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodGet, "/api/stats", h.handleStats},
 		{http.MethodGet, "/api/canaries", h.handleCanaries},
 		{http.MethodGet, "/api/canary", h.handleCanary},
+		{http.MethodGet, "/api/canaries/{id}", h.handleCanaryPage},
 		{http.MethodGet, "/api/canaries/{id}/runs", h.handleCanaryRuns},
 		{http.MethodGet, "/api/scans", h.handleScans},
 		{http.MethodGet, "/api/findings", h.handleFindings},

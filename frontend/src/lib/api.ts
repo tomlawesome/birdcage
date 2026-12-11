@@ -346,13 +346,13 @@ export async function fetchCanaries(range: Range = '14d', background = false): P
   return getJSON<CanariesResponse>(`/api/canaries?range=${range}`, background)
 }
 
-export async function fetchVisitors(range: Range = '14d', background = false, before?: string): Promise<VisitorsResponse> {
+export async function fetchVisitors(range: Range = '14d', background = false, cursor?: string): Promise<VisitorsResponse> {
   const scene = fixtureScene()
-  // A fixture is one page: asked for the page before it, it has none.
-  if (scene) return before ? { visitors: [], next_before: null } : (await loadFixture(scene)).visitors
-  // #257: `before` is the previous page's next_before, for the visitors
-  // page's "older" pill.
-  const page = before ? `&before=${encodeURIComponent(before)}` : ''
+  // A fixture is one page: asked for the page after it, it has none.
+  if (scene) return cursor ? { visitors: [], next_cursor: null } : (await loadFixture(scene)).visitors
+  // #257, #220: `cursor` is the previous page's next_cursor, for the
+  // visitors page's "older" pill (docs/api/paging.md).
+  const page = cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
   return getJSON<VisitorsResponse>(`/api/visitors?range=${range}${page}`, background)
 }
 
@@ -426,7 +426,7 @@ export async function fetchStorage(background = false): Promise<StorageStatus> {
   return getJSON<StorageStatus>('/api/storage', background)
 }
 
-/** GET /api/canary (issue #118): one canary's own page -- the canary as
+/** GET /api/canaries/{id} (issues #118, #221): one canary's own page -- the canary as
  * the fleet read already reports it, its standing facts, and every
  * self-test run in the window. A fixture scene without a `canary` block,
  * or without this canary in it, throws the same ApiError a real 404
@@ -435,10 +435,10 @@ export async function fetchCanary(id: string, range: Range = '14d', background =
   const scene = fixtureScene()
   if (scene) {
     const page = (await loadFixture(scene)).canary?.[id]
-    if (!page) throw new ApiError(`/api/canary?id=${id}: 404`, 404)
+    if (!page) throw new ApiError(`/api/canaries/${id}: 404`, 404)
     return page
   }
-  return getJSON<CanaryPageResponse>(`/api/canary?id=${encodeURIComponent(id)}&range=${range}`, background)
+  return getJSON<CanaryPageResponse>(`/api/canaries/${encodeURIComponent(id)}?range=${range}`, background)
 }
 
 /** GET /api/canaries/{id}/runs (ADR-0012 decision 11): a scanner's own

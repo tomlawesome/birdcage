@@ -17,7 +17,7 @@ import type {
 import { portForService } from '../sentence/ports'
 
 /** Everything the page is drawn from: its own read (issue #118's
- * /api/canary) plus the dashboard reads App.svelte already holds, none
+ * /api/canaries/{id}) plus the dashboard reads App.svelte already holds, none
  * of which are re-fetched for this page. */
 export interface CanaryPageInput {
   page: CanaryPageResponse

@@ -35,7 +35,7 @@ describe('fixture scenes', () => {
     scene(name)
     const page = await fetchVisitors('14d')
     expect(page.visitors).toHaveLength(count)
-    expect(await fetchVisitors('14d', false, 'cursor')).toEqual({ visitors: [], next_before: null })
+    expect(await fetchVisitors('14d', false, 'cursor')).toEqual({ visitors: [], next_cursor: null })
   })
 
   it('a fixture without history, mail or runs answers as nothing recorded rather than failing', async () => {
@@ -57,14 +57,14 @@ describe('fixture scenes', () => {
 
 describe('fetchVisitors against a server', () => {
   it('asks for the range alone on the first page', async () => {
-    const server = stubServer({ 'GET /api/visitors': jsonReply({ visitors: [], next_before: null }) })
+    const server = stubServer({ 'GET /api/visitors': jsonReply({ visitors: [], next_cursor: null }) })
     await fetchVisitors('90d')
     expect(server.calls[0].path).toBe('/api/visitors?range=90d')
   })
 
-  it('the older page sends the previous page next_before, URL-encoded', async () => {
-    const server = stubServer({ 'GET /api/visitors': jsonReply({ visitors: [], next_before: null }) })
-    await fetchVisitors('14d', false, '2026-11-01T00:00:00Z')
-    expect(server.calls[0].path).toBe('/api/visitors?range=14d&before=2026-11-01T00%3A00%3A00Z')
+  it('the older page sends the previous page next_cursor, URL-encoded', async () => {
+    const server = stubServer({ 'GET /api/visitors': jsonReply({ visitors: [], next_cursor: null }) })
+    await fetchVisitors('14d', false, 'eyJ2IjoxfQ==')
+    expect(server.calls[0].path).toBe('/api/visitors?range=14d&cursor=eyJ2IjoxfQ%3D%3D')
   })
 })
