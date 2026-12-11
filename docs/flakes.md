@@ -403,3 +403,7 @@ the whole account.
   locator('.tiles .tile') to be visible" at reflow-check.mjs:446. Passed on
   a retry of the same job (84729). The same code passed in !290's pipeline.
   First sighting.
+- 2026-12-11 · 9d55825 (git pin bump only) · pipeline 7161, job 84969 ·
+  the same timeout at reflow-check.mjs:446 waiting for '.tiles .tile'.
+  Not retried: the branch was pushed again for another failure, and the
+  new pipeline ran test:frontend afresh. Second sighting.
