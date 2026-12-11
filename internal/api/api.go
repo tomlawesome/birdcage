@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/problem"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
 )
@@ -151,10 +152,9 @@ func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*
 	// dashboardRoutes at the "/api/" prefix) so anything dashboardRoutes
 	// does *not* register -- any other path under /api/ -- falls through
 	// to notFoundJSON below instead of dashboardRoutes' own mux producing
-	// a plain-text 404. A wrong method on a known path is still handled
-	// correctly: the request reaches dashboardRoutes' mux either way, and
-	// that mux's own method-specific patterns (net/http's Go 1.22+ "GET
-	// /path" syntax) are what produce the 405, not this outer dispatch.
+	// a plain-text 404. A wrong method on a known path reaches
+	// dashboardRoutes' mux too, where its explicit 405 handler answers it
+	// as a problem with an Allow header (#217).
 	mux := http.NewServeMux()
 	mux.Handle("/api/alerts", protected)
 	mux.Handle("/api/instances", protected)
@@ -233,16 +233,24 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 // these routes, because nothing else is ever registered on it. That
 // property is what the sign-in gate (issue #8, ADR-0016) relies on: a
 // read API token is routed to this handler and nowhere else.
+//
+// A method the table does not list on one of its paths is a 405 problem
+// with an Allow header (#217), not ServeMux's plain-text 405.
 func dashboardRoutes(h *handler) *http.ServeMux {
 	mux := http.NewServeMux()
-	for _, spec := range dashboardRouteSpecs(h) {
+	specs := dashboardRouteSpecs(h)
+	routes := make([]problem.Route, 0, len(specs))
+	for _, spec := range specs {
 		mux.HandleFunc(spec.method+" "+spec.path, spec.handler)
+		routes = append(routes, problem.Route{Method: spec.method, Path: spec.path})
 	}
+	problem.RegisterMethodNotAllowed(mux, routes, WriteProblem)
 	return mux
 }
 
+// notFoundJSON answers any /api/ path no route claims: a 404 problem.
 func notFoundJSON(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotFound, "not found")
+	WriteProblem(w, http.StatusNotFound, "")
 }
 
 // writeJSON is the only place a response body is written in this
@@ -259,13 +267,4 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Printf("api: write response: %v", err)
 	}
-}
-
-// writeError is every error response in this package: a JSON body of
-// the shape {"error": "..."}. msg is shown to the client, so it must
-// never carry a raw SQL error or other internal detail -- callers that
-// hit an unexpected failure log it themselves and pass a generic
-// message here (see handleAlerts et al.).
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
 }

@@ -293,9 +293,9 @@ func TestTS8_AStoreErrorIsAGenericFiveHundred(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("GET /api/storage with a broken store = %d, want 500", rec.Code)
 	}
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body) != 1 || body["error"] != "internal error" {
-		t.Errorf("body = %s (%v), want {\"error\":\"internal error\"}", rec.Body.String(), err)
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body) != 4 || body["detail"] != "internal error" {
+		t.Errorf("body = %s (%v), want the problem with detail \"internal error\" and no other members", rec.Body.String(), err)
 	}
 }
 

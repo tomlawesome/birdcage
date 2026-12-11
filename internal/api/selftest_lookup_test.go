@@ -83,12 +83,12 @@ func TestSelfTestLookupFailureIs500(t *testing.T) {
 			if rec.Code != http.StatusInternalServerError {
 				t.Fatalf("status = %d, want 500; body=%s", rec.Code, rec.Body.String())
 			}
-			var body map[string]string
+			var body map[string]any
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatalf("decode body: %v; body=%s", err, rec.Body.String())
 			}
-			if body["error"] != "internal error" {
-				t.Errorf("body = %s, want the generic {\"error\":\"internal error\"}", rec.Body.String())
+			if body["detail"] != "internal error" {
+				t.Errorf("body = %s, want the generic problem detail \"internal error\"", rec.Body.String())
 			}
 			if strings.Contains(rec.Body.String(), "self_test") {
 				t.Errorf("body leaks lookup detail: %s", rec.Body.String())

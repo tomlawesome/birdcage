@@ -124,13 +124,13 @@ func TestHandleAlertsBadQueryParams(t *testing.T) {
 			t.Errorf("%s: status = %d, want 400; body=%s", target, rec.Code, rec.Body.String())
 			continue
 		}
-		var body map[string]string
+		var body map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Errorf("%s: decode body: %v", target, err)
 			continue
 		}
-		if body["error"] == "" {
-			t.Errorf("%s: body = %v, want a non-empty \"error\"", target, body)
+		if d, _ := body["detail"].(string); d == "" {
+			t.Errorf("%s: body = %v, want a non-empty problem \"detail\" (#217)", target, body)
 		}
 	}
 }
@@ -207,15 +207,15 @@ func TestUnknownAPIPathReturnsJSON404(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404; body=%s", rec.Code, rec.Body.String())
 	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("Content-Type = %q, want application/json", ct)
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Errorf("Content-Type = %q, want application/problem+json (#217)", ct)
 	}
-	var body map[string]string
+	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode body: %v; body=%s", err, rec.Body.String())
 	}
-	if body["error"] != "not found" {
-		t.Errorf(`body = %v, want {"error":"not found"}`, body)
+	if body["type"] != "/docs/api/errors.md#not-found" {
+		t.Errorf(`body = %v, want the not-found problem`, body)
 	}
 }
 
