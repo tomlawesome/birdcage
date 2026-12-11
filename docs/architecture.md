@@ -99,7 +99,7 @@ Instead:
   ahead, and the old name keeps working for that release. The current
   example: v0.3.0 replaces `next_before`/`before=` and `truncated` with
   `next_cursor`/`cursor=` (see [docs/api/paging.md](api/paging.md)) and
-  keeps the old names until v0.4.0 (issue #311, paging cursor).
+  keeps the old names until v0.4.0 (#311, drop the one-release API compatibility shims).
 - Read-token users should parse only the fields they need, pin those field
   names, and ignore unknown fields.
 - Errors follow [docs/api/errors.md](api/errors.md) (RFC 9457 problem
