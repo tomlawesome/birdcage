@@ -253,6 +253,8 @@ func notFoundJSON(w http.ResponseWriter, r *http.Request) {
 // never reaches the client) rather than silently dropped.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Printf("api: write response: %v", err)

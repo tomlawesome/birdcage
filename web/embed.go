@@ -60,19 +60,45 @@ func Handler() (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	return handlerFor(dist), nil
+}
+
+// shellCSP is the policy on every response that serves the app shell.
+// style-src has no 'unsafe-inline': Vite emits the component CSS as an
+// external file, and Svelte 5 applies dynamic styles (style: directives
+// and a dynamic style attribute) through the CSSOM, which CSP allows.
+// index.html has no inline script, so script-src is 'self' only.
+const shellCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+	"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+
+func handlerFor(dist fs.FS) http.Handler {
 	fileServer := http.FileServer(http.FS(dist))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
 		clean := path.Clean(strings.TrimPrefix(r.URL.Path, "/")) // nosemgrep: go.lang.security.filepath-clean-misuse.filepath-clean-misuse -- lookup in the read-only embedded fs.FS, which rejects .. paths (#199)
 		if clean == "." || clean == "" {
 			clean = "index.html"
 		}
-		if info, err := fs.Stat(dist, clean); err != nil || info.IsDir() {
+		info, err := fs.Stat(dist, clean)
+		if err != nil || info.IsDir() {
+			h.Set("Cache-Control", "no-cache")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Content-Security-Policy", shellCSP)
 			fallback := new(http.Request)
 			*fallback = *r
 			fallback.URL.Path = "/"
 			fileServer.ServeHTTP(w, fallback)
 			return
 		}
+		switch {
+		case strings.HasPrefix(clean, "assets/"):
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		case clean == "index.html":
+			h.Set("Cache-Control", "no-cache")
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("Content-Security-Policy", shellCSP)
+		}
 		fileServer.ServeHTTP(w, r)
-	}), nil
+	})
 }
