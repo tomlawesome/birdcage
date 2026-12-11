@@ -19,12 +19,12 @@ set -euo pipefail
 # protected CI/CD variable is settable outside the repository entirely.
 # --version/--sha256/--url are flags, written at the call site, and every
 # call site lives in .gitlab-ci.yml or a test under scripts/.
-GO_VERSION="go1.27.4"
-# SHA-256 of go1.27.4.linux-amd64.tar.gz, copied from
+GO_VERSION="go1.27.5"
+# SHA-256 of go1.27.5.linux-amd64.tar.gz, copied from
 #   https://go.dev/dl/?mode=json
-# (include=all); go1.27.4 entry fetched and compared with this pin
-# 2026-11-16: hash matches, archive size 70680823 bytes.
-GO_ARCHIVE_SHA256="7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"
+# (include=all); go1.27.5 entry fetched and compared with this pin
+# 2026-12-11: hash from the go.dev JSON listing.
+GO_ARCHIVE_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
 
 GO_URL=""
 

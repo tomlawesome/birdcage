@@ -69,7 +69,7 @@ variables:
   # 1.27.2 under an open merge request and changed how coverage statements are
   # counted, failing test:go on unchanged code. Bump tag and digest together,
   # on purpose, with the coverage floors re-measured in the same change.
-  GOLANG_IMAGE: golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d
+  GOLANG_IMAGE: golang:1.27.5@sha256:136941523eae697a27517a6ecc060bdb3638096779dc6159a0760eb4f784a0cd
   NODE_IMAGE: node:26-trixie
   # Tag AND index digest (#234): bump together, on purpose. 3.14 not 3.15:
   # PyYAML 6.0.3 (ci/requirements-ci.txt) has no cp315 musllinux wheel yet, and
@@ -426,7 +426,7 @@ lint:go:
       unformatted=$(gofmt -l $files)
       [ -z "$unformatted" ] || { echo "Not gofmt-clean:"; echo "$unformatted"; gofmt -d $files; exit 1; }
     # Built from source with the image's Go: the prebuilt binary is built
-    # with an older Go and refuses go.mod's `go 1.27.4` directive.
+    # with an older Go and refuses go.mod's `go 1.27.5` directive.
     - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
     # .golangci.yml lists the linters; gosec (#199) and dupl (#200) are run
     # separately below.
@@ -814,11 +814,11 @@ lint:agent-deps:
 # govulncheck (#51, owner approval 2026-09-27): golang.org/x/vuln is a
 # CI-only tool, never linked into birdcage (supply-chain/dependency-inventory.md,
 # "Approved third-party modules (the ledger)"). Installed from source and run against this project's
-# own `go 1.27.4` (go.mod) -- the Go checksum database verifies the
+# own `go 1.27.5` (go.mod) -- the Go checksum database verifies the
 # module download the same way it does for golangci-lint above.
 #
 # GOTOOLCHAIN=local on both steps, deliberately: golang.org/x/vuln's own
-# go.mod names a lower floor than 1.27.4, and GOTOOLCHAIN=auto's default
+# go.mod names a lower floor than 1.27.5, and GOTOOLCHAIN=auto's default
 # module-aware toolchain selection picks a toolchain that satisfies
 # *that* floor, not this project's -- observed directly: it built
 # govulncheck with go1.26.8, which then refused to analyse this
@@ -826,7 +826,7 @@ lint:agent-deps:
 # go1.27") on every commit, clean or not. GOTOOLCHAIN=local pins both
 # steps to $GOLANG_IMAGE's own go, which already satisfies govulncheck's
 # floor and matches go.mod exactly -- confirmed against the real
-# golang:1.27.4 image.
+# golang:1.27.5 image.
 #
 # A reachable vulnerability fails the job; an unreachable one is printed
 # only -- govulncheck's own default. Proved locally, not assumed: a
@@ -1357,7 +1357,7 @@ test:go:
     # This run sets BIRDCAGE_TEST_DATABASE_URL, so internal/db is
     # measured against real Postgres here and reads higher than it does
     # on a workstation, where the same tests fall back to SQLite.
-    # golang:1.27.4 ships python3 (3.13.5, verified), which the checker
+    # golang:1.27.5 ships python3 (3.13.5, verified), which the checker
     # needs.
     # #93: run the suite as a NON-ROOT user. internal/startcheck proves
     # birdcage refuses to start on unsafe file permissions, and those
