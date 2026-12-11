@@ -1206,6 +1206,36 @@ elif scen == "paging-cap":
     # one the cap hid.
     tag, n = look(["v1.2.0"] + many + ["v1.1.0"], "", "0.9.3", "1.2.0")
     assert tag is None and n <= 12, (tag, n)
+elif scen == "prefix-over-100":
+    # pinned 0.17.6 -> latest 0.18.0 share only "0.". Prefix `0.` answers 311
+    # refs, `v0.` answers 0; page one is 100 other tags. The answer is whole.
+    fill = [f"z{i}" for i in range(100)]
+    zero = [f"0.{a}.{b}" for a in range(17) for b in range(18)]
+    zero += ["0.17.5", "0.17.6", "0.17.7", "0.17.8", "0.18.0"]
+    assert len(zero) == 311, len(zero)
+    tag, n = look(fill + zero, "", "0.17.6", "0.18.0")
+    assert tag == "0.17.7", tag
+    assert n <= 12, n
+elif scen == "prefix-exactly-100-pages":
+    # `0.` answers exactly 100 refs (maybe cut off), `v0.` 0: not trusted, the
+    # list (300 tags, 3 pages) is paged instead.
+    fill = [f"z{i}" for i in range(100)]
+    zero = [f"0.1.{b}" for b in range(94)] + ["0.17.5", "0.17.6", "0.17.7", "0.17.8", "0.18.0", "0.18.1"]
+    assert len(zero) == 100, len(zero)
+    f = F(fill + zero + [f"y{i}" for i in range(100)])
+    tag = sc.oldest_newer_tag(f, "o/r", "", "0.17.6", "0.18.0")
+    assert tag == "0.17.7", tag
+    assert any("page=2" in u for u in f.calls), f.calls
+    assert len(f.calls) <= 12, len(f.calls)
+elif scen == "prefix-exactly-100-too-long":
+    # `0.` answers exactly 100 refs, but the list (2300 tags) is too long to
+    # page inside the ceiling and the match sits at its end: None.
+    fill = [f"z{i}" for i in range(2200)]
+    zero = [f"0.1.{b}" for b in range(94)] + ["0.17.5", "0.17.6", "0.17.7", "0.17.8", "0.18.0", "0.18.1"]
+    assert len(zero) == 100, len(zero)
+    tag, n = look(fill + zero, "", "0.17.6", "0.18.0")
+    assert tag is None, tag
+    assert n <= 12, n
 elif scen == "prefix-lookup-fails":
     tag, n = look(old + ["0.17.6", "0.17.7"], "", "0.17.6", "0.17.7", fail_refs=True)
     assert tag is None, tag
@@ -1244,6 +1274,9 @@ tagcase "the oldest newer tag found on a later page (#315)" later-page-oldest
 tagcase "thousands of tags, no match: None within the request ceiling" thousands-no-match
 tagcase "no shared version part: pages the list; a failed page yields None" later-page-fails
 tagcase "no shared version part, match past the page cap: None" paging-cap
+tagcase "prefix answer of 311 refs is whole (#315)" prefix-over-100
+tagcase "prefix answer of exactly 100 refs: pages the list (#315)" prefix-exactly-100-pages
+tagcase "prefix answer of exactly 100 refs, list too long: None within the ceiling" prefix-exactly-100-too-long
 tagcase "a failed prefix lookup yields None" prefix-lookup-fails
 tagcase "every request failing yields None" all-fail
 tagcase "Go module prefix cmd/x/" go-prefix
