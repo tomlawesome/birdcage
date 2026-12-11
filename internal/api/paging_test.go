@@ -112,21 +112,27 @@ func pagedRoutes() []pagedRoute {
 			},
 		},
 		{
-			name: "runs", path: "/api/canaries/scanner-a/runs", listKey: "runs", rowKey: numKey("issued_at"),
+			name: "runs", path: "/api/canaries/scanner-a/runs", listKey: "runs", rowKey: numKey("snapshot_id"),
 			seed: func(t *testing.T, database *db.DB, n int, tied bool) []string {
 				insertScannerCanary(t, database, "scanner-a", true)
 				t0 := time.Date(2026, 9, 23, 4, 0, 0, 0, time.UTC)
 				var want []string
 				for i := 0; i < n; i++ {
 					issued := t0.Add(time.Duration(i) * time.Hour)
+					if tied {
+						issued = t0 // every run issued at the same instant
+					}
 					_, runID := mintScanRun(t, database, "scanner-a", store.TriggerProof, issued, issued.Add(30*time.Minute))
-					at := issued.Add(time.Minute)
+					at := issued.Add(time.Duration(i+1) * time.Minute)
 					settleScanRun(t, database, "scanner-a", runID, store.ScanSnapshot{
 						CanaryID: "scanner-a", TakenAt: at, ReceivedAt: at, Status: store.ScanStatusFailed, Reason: "x",
 					}, at)
-					want = append([]string{issued.UTC().Format(time.RFC3339Nano)}, want...)
+					want = append([]string{strconv.Itoa(i + 1)}, want...)
 				}
-				return nil // runs cannot tie on issue time; compare with the unpaged order instead
+				if tied {
+					return nil
+				}
+				return want
 			},
 		},
 	}
