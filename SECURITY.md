@@ -352,6 +352,8 @@ only at the point that text is displayed, per surface:
   routes (`/api/auth/*`, `/api/tokens`) sit beside the ones below. A read
   API token reaches only the read-only routes below, never an account or
   token route. See [docs/configuration.md](docs/configuration.md#sign-in).
+  What a read-token client can rely on staying stable is in
+  [API compatibility](docs/architecture.md#api-compatibility).
 
   | Route                      | Method | Auth                          |
   | -------------------------- | ------ | ----------------------------- |
