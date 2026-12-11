@@ -211,7 +211,7 @@ func TestMatchScanRunPassSettlesProof(t *testing.T) {
 		if !registered(t, database, "scan-a") {
 			t.Error("proof pass did not settle pending")
 		}
-		snaps, err := ListScanSnapshots(context.Background(), database)
+		snaps, err := ListScanSnapshots(context.Background(), database, 0)
 		if err != nil || len(snaps) != 1 || snaps[0].SelfTestRunID != cmd.ID {
 			t.Fatalf("snapshots = %+v (%v), want one linked to %s", snaps, err, cmd.ID)
 		}
@@ -283,7 +283,7 @@ func TestMatchScanRunFailures(t *testing.T) {
 				if registered(t, database, "scan-a") {
 					t.Error("failed run settled pending")
 				}
-				if snaps, _ := ListScanSnapshots(context.Background(), database); len(snaps) != 1 {
+				if snaps, _ := ListScanSnapshots(context.Background(), database, 0); len(snaps) != 1 {
 					t.Errorf("snapshots = %d, want the answer stored", len(snaps))
 				}
 			})
@@ -316,7 +316,7 @@ func TestMatchScanRunUnknownAndStale(t *testing.T) {
 		if m := matchAndStore(t, database, "scan-a", "no-such-run", snap, snap.ReceivedAt); m.Outcome != ScanRunUnknown {
 			t.Errorf("unknown run = %+v, want unknown", m)
 		}
-		if snaps, _ := ListScanSnapshots(context.Background(), database); len(snaps) != 0 {
+		if snaps, _ := ListScanSnapshots(context.Background(), database, 0); len(snaps) != 0 {
 			t.Errorf("unknown-run answers stored %d snapshots, want 0", len(snaps))
 		}
 
@@ -331,7 +331,7 @@ func TestMatchScanRunUnknownAndStale(t *testing.T) {
 		if registered(t, database, "scan-a") {
 			t.Error("stale answer settled pending")
 		}
-		if snaps, _ := ListScanSnapshots(context.Background(), database); len(snaps) != 1 || snaps[0].SelfTestRunID != "" {
+		if snaps, _ := ListScanSnapshots(context.Background(), database, 0); len(snaps) != 1 || snaps[0].SelfTestRunID != "" {
 			t.Errorf("stale snapshot = %+v, want stored unlinked", snaps)
 		}
 	})
@@ -451,7 +451,7 @@ func TestListScannerRunsOrderLimitAndSnapshot(t *testing.T) {
 		if len(runs) != 2 || !runs[0].IssuedAt.Equal(scanT0.Add(2*time.Hour)) || !runs[1].IssuedAt.Equal(scanT0.Add(time.Hour)) {
 			t.Fatalf("runs = %+v, want the two newest completed, newest first", runs)
 		}
-		snaps, _ := ListScanSnapshots(ctx, database)
+		snaps, _ := ListScanSnapshots(ctx, database, 0)
 		if runs[0].SnapshotID == nil || *runs[0].SnapshotID != snaps[0].ID {
 			t.Errorf("newest run snapshot = %v, want %d", runs[0].SnapshotID, snaps[0].ID)
 		}

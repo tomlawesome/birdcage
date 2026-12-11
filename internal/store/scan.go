@@ -130,12 +130,17 @@ func RecordScanSnapshot(ctx context.Context, database db.Conn, s ScanSnapshot) e
 	return nil
 }
 
-// ListScanSnapshots returns every recorded scan receipt, newest first --
-// the minimal read-back GET /api/scans serves for slice 1. Filtering and
-// paging are left to #109, once there is a findings table worth either
-// over. A row whose received_at does not parse is left out and logged.
-func ListScanSnapshots(ctx context.Context, database *db.DB) ([]ScanSnapshot, error) {
-	rows, err := database.QueryContext(ctx, `SELECT `+scanSnapshotColumns+` FROM scan_snapshots ORDER BY id DESC`)
+// ListScanSnapshots returns recorded scan receipts, newest first -- the
+// read-back GET /api/scans serves. limit caps the rows (issue #219); 0
+// means all. A row whose received_at does not parse is left out and logged.
+func ListScanSnapshots(ctx context.Context, database *db.DB, limit int) ([]ScanSnapshot, error) {
+	q := `SELECT ` + scanSnapshotColumns + ` FROM scan_snapshots ORDER BY id DESC`
+	args := []any{}
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := database.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query scan snapshots: %w", err)
 	}
