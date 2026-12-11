@@ -8,6 +8,76 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [0.2.0] - 2026-12-11
 
+### Added
+
+- The dashboard now needs a sign-in (#8). Everything under `/api/` answers
+  `401` without a signed-in session or a read API token, so a script that
+  called the API before must now send a token. Accounts live in your
+  database, sealed under a key file, and a restart signs everyone out.
+  **Before upgrading, make a key file of at least 32 bytes and set
+  `BIRDCAGE_AUTH_KEY_FILE` to its path: birdcage will not start without
+  it.** Back the file up apart from the database; losing it loses every
+  account. See "Sign-in" in `docs/configuration.md`. Optional settings:
+  `BIRDCAGE_PUBLIC_URL`, `BIRDCAGE_AUTH_ADMIN_PASSKEY`,
+  `BIRDCAGE_OIDC_ISSUER`, `BIRDCAGE_OIDC_CLIENT_ID` and
+  `BIRDCAGE_OIDC_CLIENT_SECRET_FILE` (single sign-on, all three or none),
+  `BIRDCAGE_TRUSTED_PROXIES` and `BIRDCAGE_CLIENT_IP_HEADER` (behind a
+  reverse proxy), and `BIRDCAGE_GEOIP_IPINFO_TOKEN_FILE` or
+  `BIRDCAGE_GEOIP_MAXMIND_ACCOUNT_ID` with
+  `BIRDCAGE_GEOIP_MAXMIND_LICENCE_KEY_FILE` (country shown with each
+  sign-in).
+- The first admin can only be made with a one-time setup code that birdcage
+  writes to its log on a first start, on the line containing `with setup
+  code`, whatever `BIRDCAGE_LOG_LEVEL` is. A restart gives a new code. If
+  birdcage starts with no accounts but can tell some existed (a wrong
+  database, or a restore that lost them), it refuses to start instead of
+  offering a new setup code; `birdcage auth reset` is the deliberate way
+  past that (#164).
+- When `BIRDCAGE_PUBLIC_URL` is an `https://` address on a domain name,
+  every admin must hold a passkey and is held at a screen that adds one
+  until they do. Set `BIRDCAGE_AUTH_ADMIN_PASSKEY=optional` to waive that,
+  or `required` to insist on it; an address browsers cannot make a passkey
+  for (an IP address, plain `http://`) makes it optional (#180).
+- Each person can change their password, set up an authenticator app, make
+  recovery codes and add, rename and remove passkeys from the name at the
+  top right. Admins get a `SETTINGS` page in the rail to let people in,
+  make or stop admins, reset passwords, clear second steps and make or
+  revoke read-only API keys. A new account with no second step can add one
+  for five minutes after its password sign-in without typing the password
+  again (#276, #289, #281).
+- Alerts, sent mail and history are now removed after a keep period instead
+  of being kept for ever (#49). Defaults: `BIRDCAGE_ALERTS_KEEP_DAYS` 180,
+  `BIRDCAGE_MAIL_KEEP_DAYS` 30, `BIRDCAGE_HISTORY_KEEP_DAYS` 365; `0` keeps
+  that data for good. An admin can also change them on the Settings page,
+  and a setting in the environment wins over the saved value. Alerts from
+  your own network that carry something a visitor tried, and the
+  poisoner's, are protected and removed only by an admin
+  (`DELETE /api/admin/alerts/protected`, with the admin's password and a
+  second step). Repeated alerts from one source are folded: the first 5 a
+  minute are kept whole and the rest are counted into the fifth row.
+- Unprotected alerts are also kept under a disk budget, removed least
+  valuable first once it is exceeded: `BIRDCAGE_ALERTS_MAX_BYTES` (SQLite:
+  a quarter of the disk the database is on, at least 512 MB; Postgres: off
+  until you set it) and `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` (a tenth of
+  the budget, at least 128 MB, which only warns). Values are bytes, or
+  digits followed by `MB` or `GB`; `0` turns one off (#49).
+- Scanner findings are removed by age: a fixed finding last seen, and a scan
+  record received, more than `BIRDCAGE_FINDINGS_RETENTION_DAYS` days ago
+  (default 90; `0` keeps them for good) goes, except each agent's newest
+  scan records and open or accepted findings (#216, #213).
+- The Visitors page is back: every address that touched a canary in the
+  chosen range, newest first, opened from the status strip's "N visitors"
+  or the rail (#257).
+- The SMB lure and SNMP listener are now listed on the canary page and
+  checked by the self-test (#243).
+- `birdcage crowdsec add <ip> --reason "<why>"` places a permanent ban in
+  your CrowdSec Local API, only on request. It is off unless you set
+  `BIRDCAGE_CROWDSEC_LAPI_URL`, `BIRDCAGE_CROWDSEC_MACHINE_ID` and
+  `BIRDCAGE_CROWDSEC_PASSWORD_FILE` (and, for a private CA,
+  `BIRDCAGE_CROWDSEC_CA_FILE`). It needs CrowdSec 1.6.6 or later (#4).
+- Releases now also publish the `latest` tag on GHCR, at the same digest as
+  the release tag (#304).
+
 ### Changed
 
 - Honeypot canaries now show a lure persona (`nas` or `server`) with its own
@@ -27,13 +97,41 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - A dashboard left open and untouched now signs itself out after the idle
   limit: its own background refreshes and event-stream reconnects no longer
   count as activity (#190).
-- The dashboard no longer shows the self-test and maintenance buttons (#228).
+- The dashboard is laid out to scroll instead of clipping below 1600 by
+  1000 pixels, the empty-install screen says what to do next, and the
+  rail and top row lose their dead entries and inert buttons (#168).
+- The sign-in screen has new motion between its states; reduced-motion
+  settings are respected (#261).
+- The canary page's "run the self-test now" and "mark as maintenance"
+  buttons, and the silent tile's, are shown to admins only, and the routes
+  behind them refuse everyone else. They accept only requests from
+  `BIRDCAGE_PUBLIC_URL`, so set it or they are refused (#227, #228).
+- When the self-test lookup fails, the canary API now answers `500` instead
+  of `200` with the self-test left out, which looked like "no self-test has
+  run" (#224).
 
 ### Fixed
 
 - A plain `http://` visit to the dashboard's TLS port is now redirected to
   `https://` instead of failing (#212).
-- The canary page's status pills show the right state again (#229).
+- The canary page's "lookback in mikroview" and "raw lines" pills had no
+  target and did nothing, so they are hidden until there is somewhere to
+  send you; the "open <canary>" pill on a dropped-out row now links to
+  that canary (#229).
+- False alerts and incidents no longer appear: the agent's own SSH
+  readiness check and a self-test's SSH connection no longer show as
+  visitors or a flagged sweep (#238, #239); the poisoner's answers and
+  visits to ports that have a listener, such as the SMB lure, no longer
+  count towards the five-port scan alert (#240, #241); and enrolling a
+  canary no longer records a false 59-second "OpenCanary down" incident
+  (#244).
+- The self-test now covers every lure: a retry of a pending canary tests the
+  SMB lure and SNMP too, and the mssql check waits for the server's reply
+  before logging in, so it no longer loses its marker on a busy host
+  (#253, #254).
+- When the cage page cannot work out its figures it now shows an error line
+  with a "copy details" button and retries, instead of staying on
+  "listening for the cage" (#282).
 
 ### Security
 
@@ -42,6 +140,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   -97048, -97049, -97050, -97053) and still carries Go 1.27.3's `crypto/x509`
   fix (#194). `golang.org/x/net` also moves to v0.64.0 (GO-2026-7051,
   GO-2026-7052); birdcage uses only its `bpf` package.
+- A stolen agent token can no longer grow the database without limit: an
+  event's `raw` text is cut at 8 KiB, `service` and `source_ip` over 64
+  bytes are refused, and `/ingest/scans` takes at most 60 a minute per
+  canary (answered `429` with `Retry-After`) (#233).
 - `enrol` and the upgrade command refuse to make a new certificate authority
   once certificates have been issued from the current one, so existing
   canaries are not cut off (#214).
