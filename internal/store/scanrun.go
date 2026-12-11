@@ -13,7 +13,9 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -490,6 +492,23 @@ type ScanRunSummary struct {
 	LastStage  ScanStage      `json:"last_stage"`
 	Reason     string         `json:"reason,omitempty"`
 	SnapshotID *int64         `json:"snapshot_id,omitempty"`
+	// PageKey breaks ties between runs issued at the same instant when
+	// paging (issue #220): a digest of the run id, never the id itself
+	// (decision 11), and never on the wire.
+	PageKey string `json:"-"`
+}
+
+// ScanRunsCursor is a position in ListScannerRunsPage's order: the
+// IssuedAt and PageKey of the last run already shown.
+type ScanRunsCursor struct {
+	IssuedAt time.Time
+	PageKey  string
+}
+
+// scanRunPageKey is ScanRunSummary.PageKey for a run id.
+func scanRunPageKey(commandID string) string {
+	sum := sha256.Sum256([]byte(commandID))
+	return hex.EncodeToString(sum[:8])
 }
 
 // scanRunRecord is one scan run row, read whole for the read model.
@@ -581,6 +600,14 @@ const DefaultScanRunsLimit = 50
 // canaryID names no canary; an empty, non-nil list for one with no scan
 // runs.
 func ListScannerRuns(ctx context.Context, database *db.DB, canaryID string, limit int) ([]ScanRunSummary, error) {
+	return ListScannerRunsPage(ctx, database, canaryID, nil, limit)
+}
+
+// ListScannerRunsPage is ListScannerRuns from a paging cursor (issue
+// #220): newest issued first, PageKey descending among runs issued at
+// the same instant, and only runs after after in that order when after
+// is non-nil.
+func ListScannerRunsPage(ctx context.Context, database *db.DB, canaryID string, after *ScanRunsCursor, limit int) ([]ScanRunSummary, error) {
 	if limit <= 0 {
 		limit = DefaultScanRunsLimit
 	}
@@ -597,11 +624,20 @@ func ListScannerRuns(ctx context.Context, database *db.DB, canaryID string, limi
 	}
 	completed := runs[:0]
 	for _, r := range runs {
-		if r.completedAt != nil {
-			completed = append(completed, r)
+		if r.completedAt == nil {
+			continue
 		}
+		if after != nil && !(r.issuedAt.Before(after.IssuedAt) || (r.issuedAt.Equal(after.IssuedAt) && scanRunPageKey(r.commandID) < after.PageKey)) {
+			continue
+		}
+		completed = append(completed, r)
 	}
-	sort.SliceStable(completed, func(i, j int) bool { return completed[i].issuedAt.After(completed[j].issuedAt) })
+	sort.SliceStable(completed, func(i, j int) bool {
+		if !completed[i].issuedAt.Equal(completed[j].issuedAt) {
+			return completed[i].issuedAt.After(completed[j].issuedAt)
+		}
+		return scanRunPageKey(completed[i].commandID) > scanRunPageKey(completed[j].commandID)
+	})
 	if len(completed) > limit {
 		completed = completed[:limit]
 	}
@@ -619,6 +655,7 @@ func ListScannerRuns(ctx context.Context, database *db.DB, canaryID string, limi
 			Verdict:   r.verdict(),
 			LastStage: r.stage,
 			Reason:    r.reason,
+			PageKey:   scanRunPageKey(r.commandID),
 		}
 		if id, ok := snapshots[r.commandID]; ok {
 			out[i].SnapshotID = &id

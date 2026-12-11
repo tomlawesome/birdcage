@@ -181,6 +181,10 @@ type AlertFilter struct {
 	// Limit caps the number of rows returned. See NormalizeLimit for the
 	// default/cap rule.
 	Limit int
+	// LookAhead fetches one row beyond the normalized Limit, so a pager
+	// can tell "there is more" from "this page is exactly the last"
+	// (issue #220) without a second query.
+	LookAhead bool
 }
 
 const (
@@ -248,6 +252,9 @@ func receivedAtCompare(engine db.Engine, op string) string {
 // same ordering argument holds regardless.)
 func ListAlerts(ctx context.Context, database *db.DB, filter AlertFilter) ([]Alert, error) {
 	limit := NormalizeLimit(filter.Limit)
+	if filter.LookAhead {
+		limit++
+	}
 
 	var (
 		where []string

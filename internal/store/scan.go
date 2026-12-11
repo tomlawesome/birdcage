@@ -134,8 +134,20 @@ func RecordScanSnapshot(ctx context.Context, database db.Conn, s ScanSnapshot) e
 // read-back GET /api/scans serves. limit caps the rows (issue #219); 0
 // means all. A row whose received_at does not parse is left out and logged.
 func ListScanSnapshots(ctx context.Context, database *db.DB, limit int) ([]ScanSnapshot, error) {
-	q := `SELECT ` + scanSnapshotColumns + ` FROM scan_snapshots ORDER BY id DESC`
+	return ListScanSnapshotsBefore(ctx, database, 0, limit)
+}
+
+// ListScanSnapshotsBefore is ListScanSnapshots from a paging cursor
+// (issue #220): only snapshots with id < beforeID, or all when beforeID
+// is 0. id order is receipt order, as for alerts (ListAlerts).
+func ListScanSnapshotsBefore(ctx context.Context, database *db.DB, beforeID int64, limit int) ([]ScanSnapshot, error) {
+	q := `SELECT ` + scanSnapshotColumns + ` FROM scan_snapshots`
 	args := []any{}
+	if beforeID > 0 {
+		q += ` WHERE id < ?`
+		args = append(args, beforeID)
+	}
+	q += ` ORDER BY id DESC`
 	if limit > 0 {
 		q += ` LIMIT ?`
 		args = append(args, limit)

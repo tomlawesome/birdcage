@@ -865,8 +865,36 @@ func AnyClientCertsIssued(ctx context.Context, database *db.DB) (bool, error) {
 // returned Canary as BirdcageVersion, the JSON field the dashboard reads
 // "current is Y" from.
 func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWindow time.Duration, birdcageVersion string) ([]Canary, error) {
+	return loadCanaries(ctx, database, now, rangeWindow, birdcageVersion, "")
+}
+
+// GetCanary is ListCanaries for one canary (issue #221): the same Canary
+// ListCanaries would return for id, read by id rather than by loading
+// every canary and scanning for it. ErrCanaryNotFound when id names no
+// canary.
+func GetCanary(ctx context.Context, database *db.DB, id string, now time.Time, rangeWindow time.Duration, birdcageVersion string) (Canary, error) {
+	if id == "" {
+		return Canary{}, ErrCanaryNotFound
+	}
+	canaries, err := loadCanaries(ctx, database, now, rangeWindow, birdcageVersion, id)
+	if err != nil {
+		return Canary{}, err
+	}
+	if len(canaries) == 0 {
+		return Canary{}, ErrCanaryNotFound
+	}
+	return canaries[0], nil
+}
+
+// loadCanaries is ListCanaries' and GetCanary's one body: every canary
+// when id is empty, else only that one.
+func loadCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWindow time.Duration, birdcageVersion, id string) ([]Canary, error) {
 	now = now.UTC()
 
+	where, args := "", []any{}
+	if id != "" {
+		where, args = "WHERE id = ? ", append(args, id)
+	}
 	rows, err := database.QueryContext(ctx, `
 		SELECT id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, last_heartbeat_at, agent_log_read_ok,
 			agent_dropped, agent_rejected, agent_event_id_collisions, agent_position_found, last_seen_addr, registered_at,
@@ -875,7 +903,7 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 			credential_dual_use_versions, credential_dual_use_versions_at,
 			db_refresh_failing_since, db_refresh_error, agent_opencanary_up,
 			agent_smb_lure_up, agent_snmp_up, maintenance_until
-		FROM agents ORDER BY id`)
+		FROM agents `+where+`ORDER BY id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query canaries: %w", err)
 	}
@@ -969,7 +997,7 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 		return nil, fmt.Errorf("iterate canaries: %w", err)
 	}
 
-	hits, err := hitsSinceByInstance(ctx, database, now, rangeWindow)
+	hits, err := hitsSinceByInstance(ctx, database, now, rangeWindow, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1071,19 +1099,27 @@ func applyStatus(c *Canary, now time.Time) {
 // canaries' counts up directly -- an instance_id with no alerts in the
 // window is simply absent from the map, which a zero-value map lookup
 // already reads back as 0.
-func hitsSinceByInstance(ctx context.Context, database *db.DB, now time.Time, rangeWindow time.Duration) (map[string]int64, error) {
+//
+// A non-empty instanceID counts that one instance only (GetCanary).
+func hitsSinceByInstance(ctx context.Context, database *db.DB, now time.Time, rangeWindow time.Duration, instanceID string) (map[string]int64, error) {
 	// synthetic = 0 (issue #46 item 2): this is the Hits count
 	// ListCanaries attaches to every tile, which must never count
 	// birdcage's own scheduled self-test as a hit.
 	since := now.Add(-rangeWindow).Format(receivedAtLayout)
 	nowStr := now.Format(receivedAtLayout)
+	args := []any{since, nowStr}
+	only := ""
+	if instanceID != "" {
+		only = " AND instance_id = ?"
+		args = append(args, instanceID)
+	}
 	query := fmt.Sprintf(`
 		SELECT instance_id, COALESCE(SUM(repeats), 0) FROM alerts
-		WHERE %s AND %s AND synthetic = 0
+		WHERE %s AND %s AND synthetic = 0%s
 		GROUP BY instance_id`,
-		receivedAtCompare(database.Engine, ">="), receivedAtCompare(database.Engine, "<="))
+		receivedAtCompare(database.Engine, ">="), receivedAtCompare(database.Engine, "<="), only)
 
-	rows, err := database.QueryContext(ctx, query, since, nowStr)
+	rows, err := database.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query hits per instance: %w", err)
 	}
