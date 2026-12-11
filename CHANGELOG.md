@@ -36,8 +36,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - When `BIRDCAGE_PUBLIC_URL` is an `https://` address on a domain name,
   every admin must hold a passkey and is held at a screen that adds one
   until they do. Set `BIRDCAGE_AUTH_ADMIN_PASSKEY=optional` to waive that,
-  or `required` to insist on it; an address browsers cannot make a passkey
-  for (an IP address, plain `http://`) makes it optional (#180).
+  or `required` to insist on it. On an address browsers cannot make a
+  passkey for (an IP address, plain `http://`) it is optional, and
+  `required` there stops birdcage from starting (#180).
 - Each person can change their password, set up an authenticator app, make
   recovery codes and add, rename and remove passkeys from the name at the
   top right. Admins get a `SETTINGS` page in the rail to let people in,
