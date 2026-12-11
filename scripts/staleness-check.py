@@ -1871,7 +1871,9 @@ def oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest):
     incomplete and is not trusted: if `pinned` and `latest` share a leading
     dotted part (0.17.6, 0.17.7 -> "0.17.") the host's prefix endpoint
     (git/matching-refs/tags/) is asked for each prefix spelling (with and
-    without `v`), else the list is paged until a short page. One lookup makes
+    without `v`); a prefix answer of any size is whole, except one of exactly
+    30 or 100 refs, which may be cut short. Then, and with no shared part,
+    the list is paged until a short page. One lookup makes
     at most TAG_REQUEST_CAP requests; reaching it, a failed request, bad JSON
     or no match gives None (a missing date counts as old: stricter, never
     looser). Pre-releases are never chosen; a package path inside a module
@@ -1906,8 +1908,9 @@ def oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest):
         shared.append(a)
     if shared:
         dotted = ".".join(shared) + "."
+        cut_short = False
         for pre in pres:
-            names = []
+            found = []
             for spelling in (pre + dotted, pre + "v" + dotted):
                 if requests >= TAG_REQUEST_CAP:
                     return None
@@ -1915,17 +1918,28 @@ def oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest):
                 refs = _get_json_list(
                     fetcher, f"{base}/git/matching-refs/tags/"
                     f"{urllib.parse.quote(spelling, safe='/')}?per_page=100")
-                if refs is None or len(refs) >= 100:  # failed, or maybe truncated
+                if refs is None:
                     return None
-                names += [r["ref"][len("refs/tags/"):] for r in refs
+                # The host answers this endpoint whole, however many refs
+                # match. Only a count of exactly one page (its default 30,
+                # or the 100 asked for) could be a cut-off answer: that one
+                # is not trusted, and the list is paged instead.
+                if len(refs) in (30, 100):
+                    cut_short = True
+                    break
+                found += [r["ref"][len("refs/tags/"):] for r in refs
                           if isinstance(r, dict) and isinstance(r.get("ref"), str)
                           and r["ref"].startswith("refs/tags/")]
-            tag = _oldest_in_cut(names, pre, lo, hi)
+            if cut_short:
+                break
+            tag = _oldest_in_cut(found, pre, lo, hi)
             if tag:
                 return tag
-        return None
+        if not cut_short:
+            return None
 
-    # No shared dotted part: page the whole list, up to the cap.
+    # No shared dotted part, or a prefix answer that may be cut short: page
+    # the whole list, up to the cap.
     page = 1
     while len(page1) >= 100:
         page += 1
