@@ -6,6 +6,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
 ### Changed
 
 - Honeypot canaries now show a lure persona (`nas` or `server`) with its own
@@ -52,5 +54,6 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   nightjar, smb-lure and holder -- published by digest, each with a
   key-based validation attestation, and mirrored to GHCR.
 
-[Unreleased]: https://github.com/tomlawesome/birdcage/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/tomlawesome/birdcage/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/tomlawesome/birdcage/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/tomlawesome/birdcage/releases/tag/v0.1.0
