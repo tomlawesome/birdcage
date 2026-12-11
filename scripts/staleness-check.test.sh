@@ -1131,6 +1131,100 @@ PYEOF
   else echo "FAIL staleness reads $tvar from scripts/ensure-$tname.sh"; fail=$((fail + 1)); fi
 done
 
+# Tag lookup for the release date (#315): the Git host lists tags in name
+# order, not newest first, so the oldest newer tag can sit past the first
+# page of 100 (astral-sh/ruff: 0.17.x behind hundreds of old v0.x.y).
+# Offline: a fake fetcher serves the tag list (100 a page, `&page=N`) and
+# git/matching-refs/tags/<prefix>, and counts the requests one lookup makes.
+tagcase() {  # tagcase <name> <scenario>
+  if python3 -I - "$check" "$2" <<'PYEOF'
+import importlib.util, json, re, sys, urllib.parse
+spec = importlib.util.spec_from_file_location("sc", sys.argv[1])
+sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
+scen = sys.argv[2]
+class F:
+    def __init__(self, names, fail_page=None):
+        self.names, self.fail_page, self.calls = names, fail_page, []
+    def get(self, url, headers=None):
+        self.calls.append(url)
+        base = "https://api.github.com/repos/o/r/"
+        if not url.startswith(base):
+            return False, None, "HTTP 404"
+        rest = url[len(base):]
+        if rest.startswith("git/matching-refs/tags/"):
+            pre = urllib.parse.unquote(rest[len("git/matching-refs/tags/"):].split("?")[0])
+            return True, json.dumps([{"ref": "refs/tags/" + n} for n in self.names if n.startswith(pre)]).encode(), None
+        if rest.startswith("tags?"):
+            q = urllib.parse.parse_qs(rest[5:])
+            page = int(q.get("page", ["1"])[0])
+            if self.fail_page == page:
+                return False, None, "HTTP 500"
+            chunk = self.names[(page - 1) * 100: page * 100]
+            return True, json.dumps([{"name": n} for n in chunk]).encode(), None
+        return False, None, "HTTP 404"
+old = [f"v0.{i // 100}.{i % 100}" for i in range(250)]
+def look(names, pre, pinned, latest, fail_page=None):
+    f = F(names, fail_page)
+    return sc.oldest_newer_tag(f, "o/r", pre, pinned, latest), len(f.calls)
+if scen == "one-page":
+    assert look(["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7")[0] == "0.17.6"
+elif scen == "later-page-latest":
+    tag, n = look(old + ["0.17.5", "0.17.6", "0.17.7"], "", "0.17.6", "0.17.7")
+    assert tag == "0.17.7", tag
+    assert n <= 12, n
+elif scen == "later-page-oldest":
+    tag, n = look(old + ["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7")
+    assert tag == "0.17.6", tag
+    assert n <= 12, n
+elif scen == "thousands-no-match":
+    names = [f"v0.{i // 100}.{i % 100}" for i in range(3000)]
+    tag, n = look(names, "", "0.17.6", "0.17.7")
+    assert tag is None, tag
+    assert n <= 12, n
+elif scen == "later-page-fails":
+    tag, n = look(old + ["0.17.6", "0.17.7"], "", "0.17.6", "0.17.7", fail_page=2)
+    assert tag is None, tag
+elif scen == "all-fail":
+    f = type("G", (), {"get": lambda s, u, headers=None: (False, None, "HTTP 500")})()
+    assert sc.oldest_newer_tag(f, "o/r", "", "0.17.6", "0.17.7") is None
+elif scen == "go-prefix":
+    names = ["cmd/x/v1.2.2", "cmd/x/v1.2.3", "cmd/y/v1.2.4", "v1.2.5"]
+    assert look(names, "cmd/x/", "1.2.2", "1.2.3")[0] == "cmd/x/v1.2.3"
+elif scen == "go-prefix-fallback":
+    names = ["cmd/y/v1.2.4", "v1.2.2", "v1.2.3", "v1.2.4"]
+    assert look(names, "cmd/x/", "1.2.2", "1.2.4")[0] == "v1.2.3"
+    assert look(["v1.2.2", "v1.2.3"], "a/b/c/", "1.2.2", "1.2.3")[0] == "v1.2.3"
+elif scen == "go-prefix-later-page":
+    names = old + ["cmd/x/v1.2.2", "cmd/x/v1.2.3"]
+    tag, n = look(names, "cmd/x/", "1.2.2", "1.2.3")
+    assert tag == "cmd/x/v1.2.3", tag
+    assert n <= 12, n
+elif scen == "prerelease":
+    names = ["0.17.6", "0.17.8-rc1", "v1.0.0-beta", "0.17.9"]
+    assert look(names, "", "0.17.6", "0.17.9")[0] == "0.17.9"
+    assert look(["0.17.6", "0.17.8-rc1"], "", "0.17.6", "0.17.8")[0] is None
+    assert look(["v0.9.0", "v1.0.0-beta"], "", "0.9.0", "1.0.0")[0] is None
+elif scen == "prerelease-later-page":
+    tag, n = look(old + ["0.17.6", "0.17.7-rc1", "0.17.8"], "", "0.17.6", "0.17.8")
+    assert tag == "0.17.8", tag
+else:
+    raise SystemExit("unknown scenario " + scen)
+PYEOF
+  then echo "ok   tag lookup: $1"; pass=$((pass + 1))
+  else echo "FAIL tag lookup: $1"; fail=$((fail + 1)); fi
+}
+tagcase "a one-page list still works" one-page
+tagcase "latest tag found on a later page (#315)" later-page-latest
+tagcase "the oldest newer tag found on a later page (#315)" later-page-oldest
+tagcase "thousands of tags, no match: None within the request ceiling" thousands-no-match
+tagcase "a failed later page yields None" later-page-fails
+tagcase "every request failing yields None" all-fail
+tagcase "Go module prefix cmd/x/" go-prefix
+tagcase "Go module prefix falls back to shorter prefixes, then the root" go-prefix-fallback
+tagcase "Go module prefix tag on a later page (#315)" go-prefix-later-page
+tagcase "pre-release tags are never chosen" prerelease
+tagcase "pre-release tags skipped on a later page (#315)" prerelease-later-page
+
 # Same host, https -> http: the scheme is compared too, so no credential
 # survives a downgrade (a port or scheme change is a different origin). The
 # redirect handler is driven directly: the origin cannot be faked with two
