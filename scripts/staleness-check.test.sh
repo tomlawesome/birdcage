@@ -1143,8 +1143,8 @@ spec = importlib.util.spec_from_file_location("sc", sys.argv[1])
 sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
 scen = sys.argv[2]
 class F:
-    def __init__(self, names, fail_page=None):
-        self.names, self.fail_page, self.calls = names, fail_page, []
+    def __init__(self, names, fail_page=None, fail_refs=False):
+        self.names, self.fail_page, self.fail_refs, self.calls = names, fail_page, fail_refs, []
     def get(self, url, headers=None):
         self.calls.append(url)
         base = "https://api.github.com/repos/o/r/"
@@ -1152,6 +1152,8 @@ class F:
             return False, None, "HTTP 404"
         rest = url[len(base):]
         if rest.startswith("git/matching-refs/tags/"):
+            if self.fail_refs:
+                return False, None, "HTTP 500"
             pre = urllib.parse.unquote(rest[len("git/matching-refs/tags/"):].split("?")[0])
             return True, json.dumps([{"ref": "refs/tags/" + n} for n in self.names if n.startswith(pre)]).encode(), None
         if rest.startswith("tags?"):
@@ -1163,8 +1165,8 @@ class F:
             return True, json.dumps([{"name": n} for n in chunk]).encode(), None
         return False, None, "HTTP 404"
 old = [f"v0.{i // 100}.{i % 100}" for i in range(250)]
-def look(names, pre, pinned, latest, fail_page=None):
-    f = F(names, fail_page)
+def look(names, pre, pinned, latest, fail_page=None, fail_refs=False):
+    f = F(names, fail_page, fail_refs)
     return sc.oldest_newer_tag(f, "o/r", pre, pinned, latest), len(f.calls)
 if scen == "one-page":
     assert look(["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7")[0] == "0.17.6"
@@ -1182,7 +1184,17 @@ elif scen == "thousands-no-match":
     assert tag is None, tag
     assert n <= 12, n
 elif scen == "later-page-fails":
-    tag, n = look(old + ["0.17.6", "0.17.7"], "", "0.17.6", "0.17.7", fail_page=2)
+    # No shared dotted part (0.9.3 -> 1.2.0), so the lookup has to page
+    # the tag list; a failed page must not be answered from page one.
+    names = old + ["v0.9.3", "v1.1.0", "v1.2.0"]
+    tag, n = look(names, "", "0.9.3", "1.2.0")
+    assert tag == "v1.1.0" and n <= 12, (tag, n)
+    tag, n = look(names, "", "0.9.3", "1.2.0", fail_page=2)
+    assert tag is None, tag
+    tag, n = look(names, "", "0.9.3", "1.2.0", fail_page=3)
+    assert tag is None, tag
+elif scen == "prefix-lookup-fails":
+    tag, n = look(old + ["0.17.6", "0.17.7"], "", "0.17.6", "0.17.7", fail_refs=True)
     assert tag is None, tag
 elif scen == "all-fail":
     f = type("G", (), {"get": lambda s, u, headers=None: (False, None, "HTTP 500")})()
@@ -1217,7 +1229,8 @@ tagcase "a one-page list still works" one-page
 tagcase "latest tag found on a later page (#315)" later-page-latest
 tagcase "the oldest newer tag found on a later page (#315)" later-page-oldest
 tagcase "thousands of tags, no match: None within the request ceiling" thousands-no-match
-tagcase "a failed later page yields None" later-page-fails
+tagcase "no shared version part: pages the list; a failed page yields None" later-page-fails
+tagcase "a failed prefix lookup yields None" prefix-lookup-fails
 tagcase "every request failing yields None" all-fail
 tagcase "Go module prefix cmd/x/" go-prefix
 tagcase "Go module prefix falls back to shorter prefixes, then the root" go-prefix-fallback
