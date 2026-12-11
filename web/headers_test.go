@@ -5,61 +5,86 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
-func serve(t *testing.T, path string) *httptest.ResponseRecorder {
-	t.Helper()
-	h, err := Handler()
-	if err != nil {
-		t.Fatalf("Handler() = %v", err)
+const testAsset = "/assets/index-3f9a1c2b.js"
+
+// testDist is a minimal built frontend: a shell with no inline script
+// and one hashed asset.
+func testDist() fstest.MapFS {
+	return fstest.MapFS{
+		"index.html": {Data: []byte(`<!doctype html><html><head></head><body><div id="root"></div>` +
+			`<script type="module" src="` + testAsset + `"></script></body></html>`)},
+		"assets/index-3f9a1c2b.js": {Data: []byte(`console.log("app");`)},
 	}
+}
+
+func get(t *testing.T, path string) *httptest.ResponseRecorder {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	handlerFor(testDist()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 	return rec
 }
 
-// TestShellCarriesCSPAndReferrerPolicy pins issue #218 for GET /.
-func TestShellCarriesCSPAndReferrerPolicy(t *testing.T) {
-	rec := serve(t, "/")
-	csp := rec.Header().Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'self'", "frame-ancestors 'none'"} {
-		if !strings.Contains(csp, want) {
-			t.Errorf("Content-Security-Policy = %q, want it to contain %q", csp, want)
-		}
+// shellPaths are every request that is answered with index.html: the
+// shell itself, an SPA route, and a missing asset that falls back to it.
+var shellPaths = []string{"/", "/index.html", "/visitors", "/assets/missing.js"}
+
+func TestRealAssetIsImmutable(t *testing.T) {
+	rec := get(t, testAsset)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	if strings.Contains(csp, "'unsafe-inline'") && !strings.Contains(csp, "style-src") {
-		t.Errorf("Content-Security-Policy = %q: 'unsafe-inline' would apply to scripts", csp)
-	}
-	for _, d := range strings.Split(csp, ";") {
-		d = strings.TrimSpace(d)
-		if (strings.HasPrefix(d, "script-src") || strings.HasPrefix(d, "default-src")) && strings.Contains(d, "'unsafe-inline'") {
-			t.Errorf("directive %q allows inline script", d)
-		}
-	}
-	if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
-		t.Errorf("Referrer-Policy = %q, want %q", got, "no-referrer")
+	const want = "public, max-age=31536000, immutable"
+	if got := rec.Header().Get("Cache-Control"); got != want {
+		t.Errorf("Cache-Control = %q, want %q", got, want)
 	}
 }
 
-// TestShellIsNotCachedWithoutRevalidation pins index.html to no-cache.
-func TestShellIsNotCachedWithoutRevalidation(t *testing.T) {
-	rec := serve(t, "/")
-	if got := rec.Header().Get("Cache-Control"); got != "no-cache" {
-		t.Errorf("Cache-Control on / = %q, want %q", got, "no-cache")
+func TestShellResponsesAreNoCache(t *testing.T) {
+	for _, p := range shellPaths {
+		t.Run(p, func(t *testing.T) {
+			cc := get(t, p).Header().Get("Cache-Control")
+			if cc != "no-cache" {
+				t.Errorf("Cache-Control = %q, want %q", cc, "no-cache")
+			}
+			if strings.Contains(cc, "immutable") {
+				t.Errorf("shell served for %s must never be immutable", p)
+			}
+		})
 	}
 }
 
-// TestAssetsAreImmutable pins hashed assets to a long immutable cache.
-// dist/ holds only .gitkeep in a checkout with no frontend build, so
-// there is no real hashed asset to request; the path below is a
-// representative Vite-style name and the headers must be set by path
-// prefix, not only when the file exists.
-func TestAssetsAreImmutable(t *testing.T) {
-	rec := serve(t, "/assets/index-3f9a1c2b.js")
-	cc := rec.Header().Get("Cache-Control")
-	for _, want := range []string{"immutable", "max-age=31536000"} {
-		if !strings.Contains(cc, want) {
-			t.Errorf("Cache-Control on /assets/ = %q, want it to contain %q", cc, want)
-		}
+func TestShellResponsesCarryCSPAndReferrerPolicy(t *testing.T) {
+	for _, p := range shellPaths {
+		t.Run(p, func(t *testing.T) {
+			rec := get(t, p)
+			csp := rec.Header().Get("Content-Security-Policy")
+			for _, want := range []string{"default-src 'self'", "frame-ancestors 'none'"} {
+				if !strings.Contains(csp, want) {
+					t.Errorf("Content-Security-Policy = %q, want it to contain %q", csp, want)
+				}
+			}
+			for _, d := range strings.Split(csp, ";") {
+				d = strings.TrimSpace(d)
+				if (strings.HasPrefix(d, "script-src") || strings.HasPrefix(d, "default-src")) && strings.Contains(d, "'unsafe-inline'") {
+					t.Errorf("directive %q allows inline script", d)
+				}
+			}
+			if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+				t.Errorf("Referrer-Policy = %q, want %q", got, "no-referrer")
+			}
+		})
+	}
+}
+
+func TestEveryWebResponseIsNoSniff(t *testing.T) {
+	for _, p := range append([]string{testAsset}, shellPaths...) {
+		t.Run(p, func(t *testing.T) {
+			if got := get(t, p).Header().Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("X-Content-Type-Options = %q, want %q", got, "nosniff")
+			}
+		})
 	}
 }
