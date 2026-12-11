@@ -7,6 +7,7 @@
 - Known before the audit and left: coverage-floors.yml comments name the 1.27.4 image they were measured on (test:go passed on 1.27.5); the ensure-go.sh comment cites the go.dev listing without the archive size (a wrong hash fails test:smoke).
 - Not checked offline: the go1.27.5 tarball hash and image digests against upstream; CI downloads and checks both on every run.
 - lint:fixture-scope: the Go image change alters the pinned scope fingerprint; the owner's approval on #187 is needed before dev.
+- After the audit: 227a624 moves birdcage's build-stage git pin to the 2.56 series (Go 1.27.5's Alpine image moved to 3.25, failing build:images on !292). Pin bump, comment and inventory row only; reviewed by its author (4 lines): clean. The audit missed it because the new Alpine release only showed in the build.
 - No catch-up from dev needed: dev had no commits missing from batch-b.
 
-Audited-through: 8c6f8696a0fc2d0aa4e30e45ee593589d4776862
+Audited-through: 227a62451d6a082abec7f17d93572b486b70a5ab
