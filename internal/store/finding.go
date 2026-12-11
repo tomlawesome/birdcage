@@ -460,7 +460,7 @@ type AgentScanStatus struct {
 // the same trap 0010_canary_state_periods.sql's own comment and
 // RevokeCanaryTokensSupersededBy warn about.
 func FindingsStaleness(ctx context.Context, database *db.DB, agentID string) (map[string]AgentScanStatus, error) {
-	snapshots, err := ListScanSnapshots(ctx, database)
+	snapshots, err := ListScanSnapshots(ctx, database, 0)
 	if err != nil {
 		return nil, fmt.Errorf("findings staleness: %w", err)
 	}

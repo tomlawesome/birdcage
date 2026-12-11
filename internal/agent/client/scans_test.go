@@ -38,7 +38,7 @@ func TestSendScanStoresOKSnapshot(t *testing.T) {
 			t.Fatalf("SendScan: %v", err)
 		}
 
-		snapshots, err := store.ListScanSnapshots(ctx(), database)
+		snapshots, err := store.ListScanSnapshots(ctx(), database, 0)
 		if err != nil {
 			t.Fatalf("ListScanSnapshots: %v", err)
 		}
@@ -81,7 +81,7 @@ func TestSendScanStoresFailedSnapshotWithNoEngineData(t *testing.T) {
 			t.Fatalf("SendScan: %v", err)
 		}
 
-		snapshots, err := store.ListScanSnapshots(ctx(), database)
+		snapshots, err := store.ListScanSnapshots(ctx(), database, 0)
 		if err != nil {
 			t.Fatalf("ListScanSnapshots: %v", err)
 		}
@@ -117,7 +117,7 @@ func TestSendScanEmptyMaskedPathsSentAsEmptyArray(t *testing.T) {
 			t.Fatalf("SendScan: %v", err)
 		}
 
-		snapshots, err := store.ListScanSnapshots(ctx(), database)
+		snapshots, err := store.ListScanSnapshots(ctx(), database, 0)
 		if err != nil {
 			t.Fatalf("ListScanSnapshots: %v", err)
 		}

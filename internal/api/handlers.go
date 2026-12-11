@@ -179,25 +179,47 @@ func (h *handler) handleCanaries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, canariesResponse{Canaries: out})
 }
 
-// scansResponse is GET /api/scans' body.
+// scansResponse is GET /api/scans' body. Truncated is true when the
+// limit cut the list: more snapshots exist than Scans holds (issue #219).
 type scansResponse struct {
-	Scans []store.ScanSnapshot `json:"scans"`
+	Scans     []store.ScanSnapshot `json:"scans"`
+	Truncated bool                 `json:"truncated"`
 }
 
-// handleScans serves GET /api/scans (#108 slice 1): the minimal
-// read-back of every recorded Nightjar scan receipt, same auth posture
-// as GET /api/alerts (the sign-in gate, issue #8).
-// No filtering or paging -- #109 adds those once there is a findings
-// table worth either over; this slice only has to prove a snapshot
-// landed.
+// scansDefaultLimit and scansMaxLimit bound GET /api/scans' list the
+// same way the findings limits bound GET /api/findings (issue #219,
+// CWE-770).
+const (
+	scansDefaultLimit = 1000
+	scansMaxLimit     = 5000
+)
+
+// handleScans serves GET /api/scans[?limit=] (#108 slice 1): the
+// read-back of recorded Nightjar scan receipts, newest first, same auth
+// posture as GET /api/alerts (the sign-in gate, issue #8). ?limit= caps
+// the list: default scansDefaultLimit, clamped to scansMaxLimit; a
+// non-positive or non-numeric limit is a 400.
 func (h *handler) handleScans(w http.ResponseWriter, r *http.Request) {
-	scans, err := store.ListScanSnapshots(r.Context(), h.db)
+	limit := scansDefaultLimit
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			return
+		}
+		limit = min(n, scansMaxLimit)
+	}
+	scans, err := store.ListScanSnapshots(r.Context(), h.db, limit+1) // one more than shown says whether the list was cut
 	if err != nil {
 		log.Printf("api: list scan snapshots: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	writeJSON(w, http.StatusOK, scansResponse{Scans: scans})
+	truncated := len(scans) > limit
+	if truncated {
+		scans = scans[:limit]
+	}
+	writeJSON(w, http.StatusOK, scansResponse{Scans: scans, Truncated: truncated})
 }
 
 // findingsResponse is GET /api/findings' body. Agents carries one
