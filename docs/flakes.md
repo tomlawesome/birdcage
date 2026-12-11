@@ -395,3 +395,11 @@ the whole account.
 - 2026-12-10 · 400fd16 (pin bump only, !283) · `test:go` on pipeline
   7000 (job 83189) · "receiver_test.go:261: POST .../event: EOF". Passed
   on retry (job 83190) on the same commit.
+
+## check:reflow (frontend/scripts/reflow-check.mjs, test:frontend)
+
+- 2026-12-11 · 41154b1 (changelog and audit record only) · pipeline 7134,
+  job 84615 · "page.waitForSelector: Timeout 8000ms exceeded. waiting for
+  locator('.tiles .tile') to be visible" at reflow-check.mjs:446. Passed on
+  a retry of the same job (84729). The same code passed in !290's pipeline.
+  First sighting.
