@@ -119,10 +119,12 @@ fi
 
 # 5. The copy of latest for the second image prints another digest.
 run_release env FAKE_ALT="${src_b} latest copy" bash -c "RELEASE_TAG='$tag' bash '$script' ${pairs[*]@Q}"
-if [ "$rc" != 0 ] && grep -q "^${src_b} latest " "$work/log"; then
-  ok "copy of latest printing a different digest: non-zero exit"
+if [ "$rc" = 2 ] && grep -qx "${src_b} latest ${dst_b}" "$work/log" \
+   && [ "$(grep -n -x "${src_a} latest ${dst_a}" "$work/log" | cut -d: -f1)" -lt "$(grep -n -x "${src_b} latest ${dst_b}" "$work/log" | cut -d: -f1)" ] \
+   && ! grep -q "^${src_c} latest " "$work/log"; then
+  ok "copy of latest printing a different digest: exit 2, a moved before b, c never attempted"
 else
-  bad "copy of latest printing a different digest: non-zero exit" "exit $rc; out: $out" "log:" "$(log)"
+  bad "copy of latest printing a different digest: exit 2, a moved before b, c never attempted" "exit $rc; out: $out" "log:" "$(log)"
 fi
 
 # 6. No RELEASE_TAG, and no arguments: exit 1, nothing called.
