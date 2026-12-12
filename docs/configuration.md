@@ -572,7 +572,7 @@ and revocation, and the like) are written to the audit log.
 | `BIRDCAGE_AUTH_KEY_FILE` | **yes** | Path to a file of at least 32 bytes that every sign-in store is sealed under. Birdcage will not start without it. |
 | `BIRDCAGE_PUBLIC_URL` | no | The address people type to reach the dashboard, such as `https://birdcage.example.net`. Passkeys and SSO are built from it; without it both stay off. The admin actions on the canary page (run a self-test now, maintenance, delete protected alerts) also need it: they accept only requests from this address, and without it they are refused (birdcage logs a warning at start). |
 | `BIRDCAGE_AUTH_ADMIN_PASSKEY` | no | `required` or `optional`; overrides the admin-passkey rule below. Matched without regard to case and ignoring spaces around it. Any other value is refused, and so is `required` where browsers cannot make a passkey (see below). |
-| `BIRDCAGE_PASSWORD_LIST_UPDATES` | no | `on` (the default) or `off`, matched without regard to case. `off` stops the daily fetch of the common-password list; the list shipped inside the release is still used. Any other value is refused at start-up. See [the common-password list](#the-common-password-list-an-outbound-fetch). |
+| `BIRDCAGE_PASSWORD_LIST_UPDATES` | no | `off` (the default) or `on`, matched without regard to case. `on` starts the daily fetch of the common-password list; unset or `off` uses only the list shipped inside the release. Any other value is refused at start-up. See [the common-password list](#the-common-password-list-an-outbound-fetch). |
 | `BIRDCAGE_GEOIP_IPINFO_TOKEN_FILE` | no | Path to a file holding your IPinfo access token. Turns on country lookup, using IPinfo's free Lite data. Not together with MaxMind: setting both is refused with "choose one country provider". |
 | `BIRDCAGE_GEOIP_MAXMIND_ACCOUNT_ID` and `BIRDCAGE_GEOIP_MAXMIND_LICENCE_KEY_FILE` | no | Your MaxMind account ID, and the path to a file holding its licence key. Turns on country lookup, using MaxMind's free GeoLite2 data. Both or neither, and not together with IPinfo: setting both providers is refused with "choose one country provider". |
 | `BIRDCAGE_OIDC_ISSUER`, `BIRDCAGE_OIDC_CLIENT_ID`, `BIRDCAGE_OIDC_CLIENT_SECRET_FILE` | no | Single sign-on through an OpenID Connect provider you run. All three or none, and `BIRDCAGE_PUBLIC_URL` must be set, because the redirect address is built from it. The secret is a path to a file. If the provider cannot be reached when birdcage starts, birdcage starts without SSO and says so in the log; SSO returns on the next start once the provider answers. Keep one admin with a password. |
@@ -781,12 +781,13 @@ newer one:
 - **Kept in:** `passwords/` beside the database, so a restart starts from
   the newest list it had.
 
-- **Turning it off:** set `BIRDCAGE_PASSWORD_LIST_UPDATES=off` (default
-  `on`, either way matched without regard to case; any other value is
-  refused at start-up). Birdcage then fetches nothing, does not make or
-  read `passwords/`, and logs one line saying so. The list shipped inside
-  the release is still used, so common passwords are still refused. The
-  cost: the list only changes when you upgrade birdcage.
+- **Turning it on:** the fetch is off unless you set
+  `BIRDCAGE_PASSWORD_LIST_UPDATES=on` (default `off`, either way matched
+  without regard to case; any other value is refused at start-up). While
+  it is off, birdcage fetches nothing, does not make or read `passwords/`,
+  and logs one line saying so. The list shipped inside the release is
+  still used, so common passwords are still refused. The cost: the list
+  only changes when you upgrade birdcage.
 
 Birdcage does not use Have I Been Pwned or any other live password
 lookup.

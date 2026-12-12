@@ -8,10 +8,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `BIRDCAGE_PASSWORD_LIST_UPDATES=off` stops the daily fetch of the
-  common-password list (#247). The list shipped inside the release is still
-  used, so it only changes when you upgrade. Default `on`; any other value
-  is refused at start-up.
+- `BIRDCAGE_PASSWORD_LIST_UPDATES` controls the daily fetch of the
+  common-password list (#247). The list shipped inside the release is
+  always used, so it only changes when you upgrade unless the fetch is on.
+  Any value other than `on` or `off` is refused at start-up.
 - Every list route now pages the same way (#220). Send `limit` and
   `cursor`; each answer carries `next_cursor`, a string to send back as
   `cursor` for the next page, or `null` on the last page. This now covers
@@ -32,6 +32,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   ones you do not know (#223).
 
 ### Changed
+
+- Changed: birdcage no longer fetches updates to its common-password list unless BIRDCAGE_PASSWORD_LIST_UPDATES=on is set; unset now means off (#247).
 
 - **Breaking for scripts that call the API.** Every failure under `/api/`
   and `/ingest/` is now an RFC 9457 problem document, sent as
