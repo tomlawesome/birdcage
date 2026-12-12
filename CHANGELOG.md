@@ -59,6 +59,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   (`immutable`), and the page itself is always rechecked (`no-cache`)
   (#218).
 
+### Fixed
+
+- A scan that birdcage refuses as too large (more than 10,000 findings,
+  for example) is no longer sent again every cycle for ever. nightjar now
+  reports it once as a failed scan, whose reason says what birdcage
+  refused (#235).
+- The first-admin setup code is written to the log only once every port
+  birdcage listens on is open. A start that fails because a port is
+  already in use no longer prints a code (#235).
+
 ### Deprecated
 
 These old forms still work in this release and are removed in the next
@@ -82,6 +92,9 @@ minor release. Move to the new form now.
   no inline script), `Referrer-Policy: no-referrer` and `frame-ancestors
   'none'`, so the dashboard cannot be put in another site's frame. Every
   file it serves also carries `X-Content-Type-Options: nosniff` (#218).
+- A stolen scanner token can no longer grow the database through a
+  scan's `reason`, `engine.name` or `engine.version`: over 4096, 64 and 64
+  bytes they are refused with `400` and nothing is stored (#235).
 
 ## [0.2.0] - 2026-12-11
 
