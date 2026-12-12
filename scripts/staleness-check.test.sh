@@ -1315,7 +1315,9 @@ else echo "FAIL staleness-check: no credential on a same-host https -> http redi
 # releases/latest says v1.1.0 (behind), then the tag lookup that finds the
 # release date is answered by the mode under test.
 #   limited403  403, X-RateLimit-Remaining: 0, X-RateLimit-Reset: <reset>
-#   limited429  429, Retry-After: 1, X-RateLimit-Reset: <reset>
+#   limited429  429, Retry-After: 60 (longer than a wait is worth), Reset header
+#   retry429    first tag lookup 429 with Retry-After: 1, then 200 and a date
+#   latest403   releases/latest itself is rate-limited (403, Remaining 0, Reset)
 #   plain403    403 with none of the rate-limit headers
 #   current     releases/latest is the pin itself (no further lookups)
 # ---------------------------------------------------------------------------
@@ -1324,6 +1326,7 @@ cat > "$work/gh.py" <<'PYEOF'
 import http.server, sys, threading
 mode, log, reset = sys.argv[1], sys.argv[2], sys.argv[3]
 lock = threading.Lock()
+tagcalls = [0]
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -1336,15 +1339,25 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         with lock, open(log, "a") as f:
             f.write("REQ " + self.path + "\n")
+        if mode == "latest403" and self.path.endswith("/releases/latest"):
+            return self.reply(403, b'{"message":"API rate limit exceeded"}',
+                              [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)])
         if self.path.endswith("/releases/latest"):
             tag = "v1.0.0" if mode == "current" else "v1.1.0"
             return self.reply(200, ('{"tag_name":"%s"}' % tag).encode())
+        if mode == "retry429":
+            if "/commits/" in self.path:
+                return self.reply(200, b'{"commit":{"committer":{"date":"2026-11-01T00:00:00Z"}}}')
+            tagcalls[0] += 1
+            if tagcalls[0] == 1:
+                return self.reply(429, b'{"message":"secondary rate limit"}', [("Retry-After", "1")])
+            return self.reply(200, b'[{"name":"v1.0.0"},{"name":"v1.1.0"}]')
         if mode == "limited403":
             return self.reply(403, b'{"message":"API rate limit exceeded"}',
                               [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)])
         if mode == "limited429":
             return self.reply(429, b'{"message":"secondary rate limit"}',
-                              [("Retry-After", "1"), ("X-RateLimit-Reset", reset)])
+                              [("Retry-After", "60"), ("X-RateLimit-Reset", reset)])
         if mode == "plain403":
             return self.reply(403, b'{"message":"Forbidden"}')
         self.reply(404, b"{}")
@@ -1417,6 +1430,20 @@ assert len(lookups) == 1, ("retried a spent limit: %r" % lookups)
 assert row.get("date_unknown_reason") == "github-rate-limit", row
 assert row.get("rate_limit_reset_utc") == "17:34", row
 assert row["status"] == "behind", row'
+
+gh_run retry429 ""
+gh_case "#320 Retry-After of 1 s is waited out and retried once: two tag lookups, a dated row" '
+tags = [p for p in lookups if "/tags" in p]
+assert len(tags) == 2, ("want one retry, got %r" % lookups)
+assert row.get("released", "").startswith("2026-11-01"), row
+assert "date_unknown_reason" not in row, row'
+
+gh_run latest403 ""
+gh_case "#320 rate-limited releases/latest: the note says request limit and the reset, no internal marker" '
+n = (row.get("note") or "").lower()
+assert row["status"] == "unverifiable", row
+assert "request limit" in n and "17:34" in n, row
+assert "github-rate-limit reset=" not in n and "1797096840" not in rowtext, row'
 
 gh_run plain403 ""
 gh_case "#320 plain 403 without rate-limit headers: old words, retried, still behind" '
