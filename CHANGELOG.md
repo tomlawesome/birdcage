@@ -31,9 +31,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 - **Breaking for scripts that call the API.** Every failure under `/api/`
   and `/ingest/` is now an RFC 9457 problem document, sent as
-  `application/problem+json`. Before, the dashboard API answered
-  `{"error": "..."}`. Now it answers `type`, `title`, `status` and `detail`,
-  so read `detail` where you read `error`. This includes the plain-text 405
+  `application/problem+json`. Before, the dashboard's read routes answered
+  `{"error": "..."}`. Now they answer `type`, `title`, `status` and
+  `detail`, as the admin routes already did, so read `detail` where you
+  read `error`. This includes the plain-text 405
   for a wrong method, which is now a problem with an `Allow` header, and the
   404 for an unknown path. Sign-in routes (`/api/auth/*`, `/api/tokens`)
   keep their own problem types and `/enrol/*` keeps `{"error": ...}`. See
@@ -42,9 +43,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   returns every scan ever recorded. It returns the newest 1000, or `limit`
   of them up to 5000, and `next_cursor` says whether more remain. A script
   that read the whole list must follow `next_cursor` (#219).
-- **Breaking for scripts that call the API.** `limit` on `/api/alerts` must
-  now be a whole number of 1 or more. A `limit` of 0 or a negative number
-  used to give the default page and is now a 400 (#220).
+- **Breaking for scripts that call the API.** `limit` on `/api/alerts` and
+  `/api/visitors` must now be a whole number of 1 or more. A `limit` of 0
+  or a negative number used to give the default page and is now a 400
+  (#220).
 - `/api/canaries/{id}/runs` used to return a fixed 50 runs; it now returns
   50 unless you ask for another `limit`, and pages with `next_cursor`
   (#220).
@@ -65,8 +67,9 @@ minor release. Move to the new form now.
 - `GET /api/canary?id=<id>`: use `GET /api/canaries/<id>` (#221).
 - `before=` on `/api/alerts` and `/api/visitors`, and the `next_before`
   field they answer with: use `cursor` and `next_cursor` (#220).
-- `truncated` on `/api/findings` and `/api/scans`: it is `true` exactly
-  when `next_cursor` is not `null` (#219, #220).
+- `truncated` on `/api/findings`: it is `true` exactly when `next_cursor`
+  is not `null`, so read `next_cursor`. `/api/scans` answers with it too,
+  for the same one release only (#219, #220).
 - `instance=` on `/api/alerts` and `agent_id=` on `/api/findings`: use
   `canary=`. birdcage logs a warning the first time one is used, and
   sending both names with different values is a 400 (#221).
