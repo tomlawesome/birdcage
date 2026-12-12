@@ -27,16 +27,16 @@ WORKDIR /src
 # git, which this Alpine image lacks, so it is added here -- this stage
 # only (owner, 2026-10-10, on #8, answer 3a). It never reaches the
 # shipped image: the runtime stage copies only /out/birdcage and
-# /var/lib/birdcage from here. Pinned to the 2.54 series, not one
+# /var/lib/birdcage from here. Pinned to the 2.56 series, not one
 # revision: Alpine keeps only the current revision of a package in a
 # release branch, so an exact pin broke this build on Alpine's schedule
 # (#210; owner 33, 2026-11-16). go.sum still pins what git fetches.
 # Upgrade trigger: the base image moves to an Alpine release whose git
-# is not 2.54 (`apk policy git`); the build then fails here, and the
+# is not 2.56 (`apk policy git`); the build then fails here, and the
 # bump is deliberate. scripts/go-fetch-guard.py (lint:ci)
 # refuses a Go build stage without GOPRIVATE, and git anywhere else.
 ENV GOPRIVATE=github.com/tomlawesome/*
-RUN apk add --no-cache git~=2.54
+RUN apk add --no-cache git~=2.56
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .

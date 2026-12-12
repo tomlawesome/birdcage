@@ -110,8 +110,8 @@ alpine-branch:
   build/e2e-dns/Dockerfile: v3.25
   build/e2e-mail/Dockerfile: v3.25
   build/e2e-smbclient/Dockerfile: v3.25
-  # build/birdcage/Dockerfile's apk pin (git~=2.54) is in its
-  # `FROM golang:<ver>-alpine` stage, whose base is Alpine 3.24 (read from
-  # that pinned image's /etc/alpine-release, 3.24.4, 2026-11-17; #215).
+  # build/birdcage/Dockerfile's apk pin (git~=2.56) is in its
+  # `FROM golang:<ver>-alpine` stage, whose base is Alpine 3.25 (read from
+  # that pinned image's /etc/alpine-release, 3.25.0, 2026-12-11; #215).
   # Bump this when the golang image's Alpine moves.
-  build/birdcage/Dockerfile: v3.24
+  build/birdcage/Dockerfile: v3.25
