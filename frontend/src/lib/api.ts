@@ -41,6 +41,8 @@ export class ApiError extends Error {
     public status: number,
     public kind = '',
     public detail = '',
+    /** Problem members beyond type, title, status, detail and instance. */
+    public extra: Record<string, unknown> = {},
   ) {
     super(message)
     this.name = 'ApiError'
@@ -77,23 +79,27 @@ const CSRF_HEADER = { 'X-Requested-With': 'birdcage' }
  * docs/api/errors.md): kind from the text after `#` in `type`, detail from
  * `detail`, or from a legacy `{"error": ...}` body's text; '' for either
  * the body does not carry. */
-async function problemOf(res: Response): Promise<{ kind: string; detail: string }> {
+async function problemOf(res: Response): Promise<{ kind: string; detail: string; extra: Record<string, unknown> }> {
   try {
     const body = (await res.json()) as { type?: unknown; detail?: unknown; error?: unknown }
+    const extra: Record<string, unknown> = {}
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      for (const [k, v] of Object.entries(body)) if (!['type', 'title', 'status', 'detail', 'instance'].includes(k)) extra[k] = v
+    }
     const type = typeof body?.type === 'string' ? body.type : ''
     const hash = type.indexOf('#')
     const detail = typeof body?.detail === 'string' ? body.detail : typeof body?.error === 'string' ? body.error : ''
-    return { kind: hash >= 0 ? type.slice(hash + 1) : '', detail }
+    return { kind: hash >= 0 ? type.slice(hash + 1) : '', detail, extra }
   } catch {
-    return { kind: '', detail: '' }
+    return { kind: '', detail: '', extra: {} }
   }
 }
 
 /** The ApiError for a failed response, shared by getJSON and sendJSON
  * (#217). Reads a clone, so the caller may still read res. */
 async function failureOf(res: Response, label: string): Promise<ApiError> {
-  const { kind, detail } = await problemOf(res.clone())
-  return new ApiError(`${label}: ${res.status}`, res.status, kind, detail)
+  const { kind, detail, extra } = await problemOf(res.clone())
+  return new ApiError(`${label}: ${res.status}`, res.status, kind, detail, extra)
 }
 
 /** Every request that changes something goes through here: the CSRF

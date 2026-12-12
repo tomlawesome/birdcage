@@ -47,6 +47,18 @@ one, or a client certificate that does not match it.
 admin route, an account that is not an admin, or an admin write without the
 dashboard's own headers.
 
+## admin-writes-off
+
+403. An admin write (self-test, maintenance, deleting protected alerts) from
+a signed-in admin, on a server with no `BIRDCAGE_PUBLIC_URL`. Admin writes
+are refused until it is set, because there is no address to check the
+request against.
+
+## wrong-address
+
+403. An admin write from a signed-in admin, made from an address other than
+`BIRDCAGE_PUBLIC_URL`. The `public_url` member is the address to use.
+
 ## not-found
 
 404. Nothing is at this address, or the thing it names (a canary id, say)
@@ -63,6 +75,15 @@ lists the methods it does take.
 was read, or it is set on the host and cannot be changed here. Refusing to
 delete protected alerts adds `missing`, `not_protected` and `too_young`,
 each a `count` and up to 50 `ids`.
+
+## selftest-not-ready
+
+409. A self-test was asked for on a canary that has not been heard from yet,
+so there is nothing to test.
+
+## selftest-no-ports
+
+409. A self-test was asked for on a canary with no ports to test.
 
 ## too-large
 
