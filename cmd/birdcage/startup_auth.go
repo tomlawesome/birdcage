@@ -33,6 +33,9 @@ const (
 	// envAuthAdminPasskey overrides the admin-passkey rule: required or
 	// optional. Optional.
 	envAuthAdminPasskey = "BIRDCAGE_AUTH_ADMIN_PASSKEY"
+	// envPasswordListUpdates is on (default) or off; off stops the daily
+	// fetch of the common-password list. Optional.
+	envPasswordListUpdates = "BIRDCAGE_PASSWORD_LIST_UPDATES"
 
 	// Country lookup: one provider, or none.
 	envGeoIPIPinfoTokenFile       = "BIRDCAGE_GEOIP_IPINFO_TOKEN_FILE"
@@ -145,6 +148,15 @@ func loadAuthConfig(getenv func(string) string, dataDir string, servesTLS bool, 
 	}
 	if cfg.AdminPasskeyOverride != "" {
 		configLog.Info(fmt.Sprintf("%s=%s", envAuthAdminPasskey, cfg.AdminPasskeyOverride))
+	}
+
+	switch raw := getenv(envPasswordListUpdates); strings.ToLower(raw) {
+	case "", "on":
+	case "off":
+		cfg.PasswordListUpdatesOff = true
+		configLog.Info(fmt.Sprintf("%s=off: the built-in common-password list is used and no updates are fetched", envPasswordListUpdates))
+	default:
+		return refuse("%s=%q is not recognised; use on or off, or leave it unset", envPasswordListUpdates, raw)
 	}
 
 	// Country: IPinfo's token file, or MaxMind's account ID with its
