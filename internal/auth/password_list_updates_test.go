@@ -1,0 +1,81 @@
+package auth_test
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/tomlawesome/birdcage/internal/api"
+	"github.com/tomlawesome/birdcage/internal/auth"
+)
+
+// Issue #247: Config.PasswordListUpdatesOff true means no refresher is made:
+// nothing is fetched, the passwords/ folder under DataDir is neither made
+// nor read, and the list built into gauntlet refuses common passwords.
+// No test here builds the layer with DataDir set and updates on: that would
+// fetch from the internet.
+
+const commonPasswordForTest = "password1234"
+
+func TestPasswordListUpdatesOffMakesNoPasswordsFolder(t *testing.T) {
+	database := openDatabase(t)
+	dataDir := t.TempDir()
+	logger, _ := newLogCapture()
+	svc, err := auth.Open(context.Background(), database, auth.Config{
+		Key:                    testKey(7),
+		DataDir:                dataDir,
+		PasswordListUpdatesOff: true,
+	}, logger)
+	if err != nil {
+		t.Fatalf("auth.Open: %v", err)
+	}
+	svc.ReleaseCodes()
+	assertNoPasswordsEntry(t, dataDir, "after Open")
+	svc.Close()
+	assertNoPasswordsEntry(t, dataDir, "after Close")
+}
+
+func assertNoPasswordsEntry(t *testing.T, dir, when string) {
+	t.Helper()
+	if _, err := os.Stat(filepath.Join(dir, "passwords")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s: stat passwords/ = %v, want it not to exist", when, err)
+	}
+}
+
+func TestPasswordListUpdatesOffStillRefusesACommonPassword(t *testing.T) {
+	database := openDatabase(t)
+	dataDir := t.TempDir()
+	logger, capture := newLogCapture()
+	svc, err := auth.Open(context.Background(), database, auth.Config{
+		Key:                    testKey(7),
+		DataDir:                dataDir,
+		PasswordListUpdatesOff: true,
+	}, logger)
+	if err != nil {
+		t.Fatalf("auth.Open: %v", err)
+	}
+	t.Cleanup(svc.Close)
+	svc.ReleaseCodes()
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/", api.NewHandler(database, nil, "test"))
+	server := httptest.NewServer(svc.Wrap(mux))
+	t.Cleanup(server.Close)
+
+	codes := capture.setupCodes()
+	if len(codes) != 1 {
+		t.Fatalf("setup codes in the log = %v, want exactly one", codes)
+	}
+	status, body := post(t, newClient(t), server.URL+"/api/auth/register", map[string]string{
+		"username": testAdminName, "password": commonPasswordForTest, "setupCode": codes[0],
+	})
+	if status < 400 || status >= 500 {
+		t.Errorf("register with common password %q: status %d, want a 4xx refusal; body=%s", commonPasswordForTest, status, body)
+	}
+	assertNoPasswordsEntry(t, dataDir, "after a password was refused")
+}
