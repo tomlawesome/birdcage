@@ -50,6 +50,7 @@ var dashboardPaths = []string{
 	"/api/stats",
 	"/api/canaries",
 	"/api/canary?id=scanner-a",
+	"/api/canaries/scanner-a",
 	"/api/canaries/scanner-a/runs",
 	"/api/scans",
 	"/api/findings",
@@ -59,6 +60,14 @@ var dashboardPaths = []string{
 	"/api/history",
 	"/api/mail",
 	"/api/storage",
+}
+
+// dashboardPathsTestedElsewhere lists the dashboard routes (as internal/api
+// lists them) that dashboardPaths leaves out because other tests cover their
+// sign-in rules, with the test that does. TestDashboardPathsCoverEveryRoute
+// checks this and dashboardPaths against the product's own list.
+var dashboardPathsTestedElsewhere = map[string]string{
+	api.SettingsKeepPath: "admin only: TestTK4_GetKeepIsAdminOnly (settings_keep_test.go) covers no credential -> 401, non-admin session -> 403, admin session -> 200",
 }
 
 // openDatabase opens and migrates a fresh SQLite database.
