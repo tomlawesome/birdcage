@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   // Issue #118: one canary's own page (round 7, direction O -- the line,
   // alone · ledger). Reached from its tile on the cage; keeps the shell
   // App.svelte draws and fills the main area with four blocks: the line
@@ -82,9 +83,20 @@
   let inMaintenance = $derived(!!page.canary.maintenance_until)
   let isAdmin = $derived(role === 'admin')
 
+  // #235: same Page Visibility pause as App.svelte's (#190): nothing is
+  // asked while the tab is hidden; showing it re-runs the effect below.
+  const isTabVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  let tabVisible = $state(isTabVisible())
+  onMount(() => {
+    const onVisibility = () => (tabVisible = isTabVisible())
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  })
+
   $effect(() => {
     const q = queuedFrom
     if (!queued || q === null) return
+    if (!tabVisible) return
     const timer = setInterval(() => onchanged?.(), QUEUE_POLL_MS)
     const ceiling = setTimeout(() => (queuedFrom = null), Math.max(0, q.at + QUEUE_CEILING_MS - Date.now()))
     return () => {

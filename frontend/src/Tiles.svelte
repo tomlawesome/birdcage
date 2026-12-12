@@ -92,7 +92,7 @@
     <div
       class="tile k-{c.lane}"
       class:silent={c.status === 'silent'}
-      class:critical
+      class:critical={critical && status.maintenance === undefined}
       class:conflict={c.status === 'token_conflict' || c.status === 'credential_conflict'}
       class:degraded={c.status === 'rotation_stalled' ||
         c.status === 'renewal_stalled' ||
