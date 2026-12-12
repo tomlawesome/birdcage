@@ -17,8 +17,11 @@ import (
 // These tests need gauntlet v0.4.7 in go.mod; until it is, the package may not
 // compile, which counts as failing for the right reason.
 //
-// Timing uses the shared testIdleLimit (see stream_idle_test.go). Each test
-// counts from `signed`, taken just after sign-in, the session's last real use.
+// Timing uses the shared testIdleLimit (see stream_idle_test.go), measured on
+// a fake clock the test moves (fakeclock_test.go, #291): the clock holds still
+// through sign-in, so `signed` is exactly the session's last real use, and
+// "half the limit" or "just past the limit" is where the test puts the clock,
+// whatever a loaded runner does to real time.
 const backgroundHeader = "X-Birdcage-Background"
 
 var (
@@ -26,30 +29,29 @@ var (
 	unmarked map[string]string
 )
 
-func sleepUntil(t time.Time) { time.Sleep(time.Until(t)) }
-
 // TestMarkedRequestDoesNotMoveTheIdleExpiry: a marked request part-way through
 // the idle limit is answered (the session is still valid) but leaves the
 // expiry where it was, so an unmarked request just past the limit, counted
 // from sign-in, is refused 401.
 func TestMarkedRequestDoesNotMoveTheIdleExpiry(t *testing.T) {
 	auth.SetSessionIdle(t, testIdleLimit)
+	clk := newFakeClock()
 	database := openDatabase(t)
-	sys := startSystem(t, database, testKey('a'))
+	sys := startSystemOnClock(t, database, testKey('a'), clk)
 	admin := sys.signInFirstAdmin(t)
 	base := sys.server.URL
-	signed := time.Now()
+	signed := clk.Now()
 
-	sleepUntil(signed.Add(testIdleLimit / 2))
+	clk.Advance(testIdleLimit / 2)
 	if status, body := call(t, admin, http.MethodGet, base+"/api/stats", nil, marked); status != http.StatusOK {
 		t.Fatalf("marked GET /api/stats at half the idle limit: status %d, want 200; body=%s", status, body)
 	}
 
-	sleepUntil(signed.Add(testIdleLimit + time.Second))
+	clk.Advance(testIdleLimit/2 + time.Second)
 	status, body := call(t, admin, http.MethodGet, base+"/api/stats", nil, unmarked)
 	if status != http.StatusUnauthorized {
-		t.Errorf("unmarked GET /api/stats %s after sign-in, past the %s idle limit, with only a marked request between: status %d, want 401 (a marked request must not extend the session); body=%s",
-			time.Since(signed).Round(time.Millisecond), testIdleLimit, status, body)
+		t.Errorf("unmarked GET /api/stats %s after sign-in on the gate clock, past the %s idle limit, with only a marked request between: status %d, want 401 (a marked request must not extend the session); body=%s",
+			clk.Now().Sub(signed), testIdleLimit, status, body)
 	}
 }
 
@@ -58,22 +60,23 @@ func TestMarkedRequestDoesNotMoveTheIdleExpiry(t *testing.T) {
 // alive past the limit counted from sign-in.
 func TestUnmarkedRequestMovesTheIdleExpiry(t *testing.T) {
 	auth.SetSessionIdle(t, testIdleLimit)
+	clk := newFakeClock()
 	database := openDatabase(t)
-	sys := startSystem(t, database, testKey('a'))
+	sys := startSystemOnClock(t, database, testKey('a'), clk)
 	admin := sys.signInFirstAdmin(t)
 	base := sys.server.URL
-	signed := time.Now()
+	signed := clk.Now()
 
-	sleepUntil(signed.Add(testIdleLimit / 2))
+	clk.Advance(testIdleLimit / 2)
 	if status, body := call(t, admin, http.MethodGet, base+"/api/stats", nil, unmarked); status != http.StatusOK {
 		t.Fatalf("unmarked GET /api/stats at half the idle limit: status %d, want 200; body=%s", status, body)
 	}
 
-	sleepUntil(signed.Add(testIdleLimit + time.Second))
+	clk.Advance(testIdleLimit/2 + time.Second)
 	status, body := call(t, admin, http.MethodGet, base+"/api/stats", nil, unmarked)
 	if status != http.StatusOK {
-		t.Errorf("unmarked GET /api/stats %s after sign-in, %s after the previous unmarked request, inside the %s idle limit: status %d, want 200 (an unmarked request must extend the session); body=%s",
-			time.Since(signed).Round(time.Millisecond), testIdleLimit/2, testIdleLimit, status, body)
+		t.Errorf("unmarked GET /api/stats %s after sign-in on the gate clock, %s after the previous unmarked request, inside the %s idle limit: status %d, want 200 (an unmarked request must extend the session); body=%s",
+			clk.Now().Sub(signed), testIdleLimit/2+time.Second, testIdleLimit, status, body)
 	}
 }
 
@@ -82,32 +85,39 @@ func TestUnmarkedRequestMovesTheIdleExpiry(t *testing.T) {
 // the idle limit, and is answered until then.
 func TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit(t *testing.T) {
 	auth.SetSessionIdle(t, testIdleLimit)
+	clk := newFakeClock()
 	database := openDatabase(t)
-	sys := startSystem(t, database, testKey('a'))
+	sys := startSystemOnClock(t, database, testKey('a'), clk)
 	admin := sys.signInFirstAdmin(t)
 	base := sys.server.URL
-	signed := time.Now()
 
+	// One poll every `every` on the gate clock, from sign-in to well past the
+	// limit; `at` is exactly how long the session has gone without real use.
 	const every = time.Second
-	var refusedAt time.Duration
-	for time.Since(signed) < testIdleLimit+testIdleSlack {
+	refusedAt := time.Duration(-1)
+	for at := time.Duration(0); at <= testIdleLimit+testIdleSlack; at += every {
+		if at > 0 {
+			clk.Advance(every)
+		}
 		status, body := call(t, admin, http.MethodGet, base+"/api/stats", nil, marked)
-		at := time.Since(signed)
 		if status == http.StatusUnauthorized {
 			refusedAt = at
 			break
 		}
 		if status != http.StatusOK {
-			t.Fatalf("marked poll at %s: status %d, want 200 or 401; body=%s", at.Round(time.Millisecond), status, body)
+			t.Fatalf("marked poll at %s: status %d, want 200 or 401; body=%s", at, status, body)
 		}
-		time.Sleep(every)
 	}
-	if refusedAt == 0 {
+	if refusedAt < 0 {
 		t.Fatalf("marked polls every %s for %s past the %s idle limit were never refused, want 401 once the limit passed", every, testIdleSlack, testIdleLimit)
 	}
-	// Not cut short: sign-in happened slightly before `signed`, so allow a second.
-	if refusedAt < testIdleLimit-time.Second {
-		t.Errorf("first refusal at %s, before the %s idle limit: a session in use must not be cut short", refusedAt.Round(time.Millisecond), testIdleLimit)
+	// Not cut short: every poll before the limit was answered.
+	if refusedAt < testIdleLimit {
+		t.Errorf("first refusal at %s on the gate clock, before the %s idle limit: a session in use must not be cut short", refusedAt, testIdleLimit)
+	}
+	// Signed out on the first poll past the limit, not some later one.
+	if refusedAt > testIdleLimit+every {
+		t.Errorf("first refusal at %s on the gate clock, want it on the first poll past the %s idle limit (by %s)", refusedAt, testIdleLimit, testIdleLimit+every)
 	}
 }
 
@@ -119,22 +129,23 @@ func TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit(t *testing.
 // limit, counted from sign-in, is refused 401. (Issue #190 fix 1.)
 func TestStreamReconnectsDoNotMoveTheIdleExpiry(t *testing.T) {
 	auth.SetSessionIdle(t, testIdleLimit)
+	clk := newFakeClock()
 	database := openDatabase(t)
-	sys := startSystem(t, database, testKey('a'))
+	sys := startSystemOnClock(t, database, testKey('a'), clk)
 	admin := sys.signInFirstAdmin(t)
 	base := sys.server.URL
-	signed := time.Now()
+	signed := clk.Now()
 
-	for _, quarter := range []time.Duration{1, 2, 3} {
-		sleepUntil(signed.Add(quarter * testIdleLimit / 4))
+	for range 3 {
+		clk.Advance(testIdleLimit / 4)
 		// No mark; openEventStream fails the test unless the open answers 200.
 		_ = openEventStream(t, admin, base, nil)
 	}
 
-	sleepUntil(signed.Add(testIdleLimit + time.Second))
+	clk.Advance(testIdleLimit/4 + time.Second)
 	status, body := call(t, admin, http.MethodGet, base+"/api/stats", nil, unmarked)
 	if status != http.StatusUnauthorized {
-		t.Errorf("unmarked GET /api/stats %s after sign-in, past the %s idle limit, with only unmarked stream opens between: status %d, want 401 (a stream reconnect must not extend the session); body=%s",
-			time.Since(signed).Round(time.Millisecond), testIdleLimit, status, body)
+		t.Errorf("unmarked GET /api/stats %s after sign-in on the gate clock, past the %s idle limit, with only unmarked stream opens between: status %d, want 401 (a stream reconnect must not extend the session); body=%s",
+			clk.Now().Sub(signed), testIdleLimit, status, body)
 	}
 }
