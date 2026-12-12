@@ -171,7 +171,9 @@ From the release after 0.2.0, birdcage also rewrites all its sign-in data
 (the `accounts`, `tokens` and `signins` rows) in a newer sealed format when
 it starts, and logs a `re-sealed` line for each one it rewrites. Older
 releases cannot read that format, so going back to one needs a copy of the
-database taken before the upgrade.
+database taken before the upgrade. The rewrite happens early in start-up, so
+even a start that is then refused (for example by the sign-in continuity
+check) may already have rewritten some of it.
 
 ### Sign-in accounts after a restore
 
