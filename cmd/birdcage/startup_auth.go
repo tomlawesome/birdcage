@@ -151,10 +151,10 @@ func loadAuthConfig(getenv func(string) string, dataDir string, servesTLS bool, 
 	}
 
 	switch raw := getenv(envPasswordListUpdates); strings.ToLower(raw) {
-	case "", "on":
-	case "off":
-		cfg.PasswordListUpdatesOff = true
-		configLog.Info(fmt.Sprintf("%s=off: the built-in common-password list is used and no updates are fetched", envPasswordListUpdates))
+	case "on":
+		cfg.PasswordListUpdates = true
+	case "", "off":
+		configLog.Info(fmt.Sprintf("%s is off: the built-in common-password list is used and no updates are fetched; set %s=on to fetch updates", envPasswordListUpdates, envPasswordListUpdates))
 	default:
 		return refuse("%s=%q is not recognised; use on or off, or leave it unset", envPasswordListUpdates, raw)
 	}

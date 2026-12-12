@@ -113,10 +113,10 @@ type Config struct {
 	// turns the refresher off (the list built into gauntlet is used) and
 	// is refused when a country provider is configured.
 	DataDir string
-	// PasswordListUpdatesOff turns the common-password list refresher off:
-	// nothing is fetched, DataDir/passwords is neither made nor read, and the
-	// list built into gauntlet is used.
-	PasswordListUpdatesOff bool
+	// PasswordListUpdates turns the common-password list refresher on. False
+	// (the default): nothing is fetched, DataDir/passwords is neither made nor
+	// read, and the list built into gauntlet is used.
+	PasswordListUpdates bool
 
 	// Country lookup runs only when a provider is configured: an IPinfo
 	// token, or a MaxMind account ID with its licence key. The values are
@@ -188,7 +188,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 	// the list built into gauntlet is used and nothing is fetched.
 	var refresher *blocklist.Refresher
 	var passwordList gauntlet.PasswordList
-	if cfg.DataDir != "" && !cfg.PasswordListUpdatesOff {
+	if cfg.DataDir != "" && cfg.PasswordListUpdates {
 		r, err := blocklist.NewRefresher(blocklist.RefreshConfig{
 			Dir: filepath.Join(cfg.DataDir, "passwords"),
 			Log: log,
