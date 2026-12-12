@@ -33,6 +33,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Four new problem kinds for scripts that call the API:
+  `admin-writes-off` and `wrong-address` (403, the second with a
+  `public_url` member), `selftest-not-ready` and `selftest-no-ports`
+  (409). See `docs/api/errors.md` (#235).
 - birdcage no longer fetches updates to its common-password list unless
   `BIRDCAGE_PASSWORD_LIST_UPDATES=on` is set. Before, it fetched them
   whenever it had a data folder (#247).
@@ -68,6 +72,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A refused admin change on the canary page now says why: changes are
+  off until `BIRDCAGE_PUBLIC_URL` is set, or birdcage must be opened at
+  that address. Before, it said "Not allowed with this account." (#235)
+- A self-test on a canary that has not been heard from yet, or has no
+  ports, now says so; other refusals no longer suggest trying again
+  (#235).
 - The weekly staleness check no longer makes a pinned version wait out
   the 3-day quiet period when a newer release fixes a known advisory
   against it (#308).
