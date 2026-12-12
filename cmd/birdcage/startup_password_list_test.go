@@ -10,7 +10,7 @@ import (
 )
 
 // Issue #247: BIRDCAGE_PASSWORD_LIST_UPDATES is on or off, matched without
-// regard to case; unset means on; anything else refuses to start.
+// regard to case; unset means off; anything else refuses to start.
 
 const testEnvPasswordListUpdates = "BIRDCAGE_PASSWORD_LIST_UPDATES"
 
@@ -28,16 +28,16 @@ func TestPasswordListUpdatesSetting(t *testing.T) {
 		name    string
 		value   string
 		set     bool
-		wantOff bool
+		wantOn  bool
 		wantErr bool
 	}{
 		{"unset", "", false, false, false},
-		{"on", "on", true, false, false},
-		{"On", "On", true, false, false},
-		{"ON", "ON", true, false, false},
-		{"off", "off", true, true, false},
-		{"OFF", "OFF", true, true, false},
-		{"Off", "Off", true, true, false},
+		{"on", "on", true, true, false},
+		{"On", "On", true, true, false},
+		{"ON", "ON", true, true, false},
+		{"off", "off", true, false, false},
+		{"OFF", "OFF", true, false, false},
+		{"Off", "Off", true, false, false},
 		{"no", "no", true, false, true},
 		{"zero", "0", true, false, true},
 		{"false", "false", true, false, true},
@@ -61,27 +61,44 @@ func TestPasswordListUpdatesSetting(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s=%q: error %v, want none", testEnvPasswordListUpdates, tc.value, err)
 			}
-			if cfg.PasswordListUpdatesOff != tc.wantOff {
-				t.Errorf("PasswordListUpdatesOff = %v, want %v", cfg.PasswordListUpdatesOff, tc.wantOff)
+			if cfg.PasswordListUpdates != tc.wantOn {
+				t.Errorf("PasswordListUpdates = %v, want %v", cfg.PasswordListUpdates, tc.wantOn)
 			}
 		})
 	}
 }
 
 func TestPasswordListUpdatesOffLogsOneLine(t *testing.T) {
-	var buf bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	if _, err := loadAuthConfig(passwordListEnv(t, "off", true), t.TempDir(), false, "", false, log); err != nil {
-		t.Fatalf("loadAuthConfig: %v", err)
+	cases := []struct {
+		name  string
+		value string
+		set   bool
+		want  int
+	}{
+		{"off", "off", true, 1},
+		{"unset", "", false, 1},
+		{"on", "on", true, 0},
 	}
-	n := 0
-	for _, line := range strings.Split(buf.String(), "\n") {
-		if strings.Contains(line, testEnvPasswordListUpdates) {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("log lines naming %s = %d, want exactly 1; log:\n%s", testEnvPasswordListUpdates, n, buf.String())
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			if _, err := loadAuthConfig(passwordListEnv(t, tc.value, tc.set), t.TempDir(), false, "", false, log); err != nil {
+				t.Fatalf("loadAuthConfig: %v", err)
+			}
+			n := 0
+			for _, line := range strings.Split(buf.String(), "\n") {
+				if strings.Contains(line, testEnvPasswordListUpdates) {
+					n++
+					if tc.want == 1 && !strings.Contains(line, "built-in") {
+						t.Errorf("log line %q does not say the built-in list is used", line)
+					}
+				}
+			}
+			if n != tc.want {
+				t.Errorf("log lines naming %s = %d, want %d; log:\n%s", testEnvPasswordListUpdates, n, tc.want, buf.String())
+			}
+		})
 	}
 }
 
@@ -96,6 +113,16 @@ func TestPasswordListUpdatesDocumented(t *testing.T) {
 	if !strings.Contains(doc, "\n| `"+testEnvPasswordListUpdates+"`") {
 		t.Errorf("docs/configuration.md has no table row starting with | `%s`", testEnvPasswordListUpdates)
 	}
+	for _, line := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(line, "| `"+testEnvPasswordListUpdates+"`") {
+			if !strings.Contains(line, "`off` (the default)") {
+				t.Errorf("table row does not give `off` as the default: %s", line)
+			}
+			if strings.Contains(line, "`on` (the default)") {
+				t.Errorf("table row still gives `on` as the default: %s", line)
+			}
+		}
+	}
 	const heading = "### The common-password list: an outbound fetch"
 	_, rest, ok := strings.Cut(doc, heading)
 	if !ok {
@@ -104,5 +131,8 @@ func TestPasswordListUpdatesDocumented(t *testing.T) {
 	section, _, _ := strings.Cut(rest, "\n### ")
 	if !strings.Contains(section, testEnvPasswordListUpdates) {
 		t.Errorf("the outbound-fetch section does not mention %s", testEnvPasswordListUpdates)
+	}
+	if !strings.Contains(section, testEnvPasswordListUpdates+"=on") {
+		t.Errorf("the outbound-fetch section does not say how to turn the fetch on (%s=on)", testEnvPasswordListUpdates)
 	}
 }
