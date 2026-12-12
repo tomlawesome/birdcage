@@ -20,8 +20,8 @@ shell_n="$(ceil_of shellcheck)"
 
 copy="$work/repo"
 mkdir -p "$copy/scripts" "$copy/supply-chain" "$work/bin"
-cp -r "$here/static-scan.sh" "$here/scan-ceiling.py" "$copy/scripts/"
-cp -r "$here/scan-fixtures" "$copy/scripts/"
+cp -R "$here/static-scan.sh" "$here/scan-ceiling.py" "$copy/scripts/"
+cp -R "$here/scan-fixtures" "$copy/scripts/"
 cp "$repo_root/supply-chain/scan-ceilings.yml" "$copy/supply-chain/"
 
 # One stub, installed under four names. Self-test calls name a path under
