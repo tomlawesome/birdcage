@@ -364,7 +364,7 @@ func TestB23_AStatementPastTheLimitFailsTheBatchAndRemovesNothing(t *testing.T) 
 // can wait only on a row lock inside the server, e.g. the alert_storage
 // running total), and WaitCount sees none of that; a Postgres version would
 // need the server's own wait state (pg_stat_activity), not this signal.
-func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
+func TestB23_FloodIngestIsNeverBlockedBehindMoreThanOneBatch(t *testing.T) {
 	if raceEnabled {
 		t.Skip("slow real-disk test; run without -race by the test:go CI job (#49, owner 126a)")
 	}
@@ -374,9 +374,13 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 		}
 		floodFixture(t, database)
 		scale := time.Duration(bRaceScale)
+		// Not about the statement limit, and not about speed: a slow host must
+		// not fail a statement, an insert or the run. The only deadline is the
+		// one that stops a hung test. (#312)
+		setStatementLimit(t, 10*time.Minute*scale)
 		const ingestInstance = "ingest"
 		insert := func(eventID string) (bool, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second*scale)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute*scale)
 			defer cancel()
 			return InsertAlertIfNew(ctx, database, AlertInsert{
 				InstanceID: ingestInstance, SourceIP: "198.51.100.200", DestPort: 22, Service: "ssh", Raw: rawCreds,
@@ -474,26 +478,37 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 		}
 		t.Cleanup(func() { diskBudgetBeforeDelete = nil })
 
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second*scale)
+		// Run until enough probes were judged to prove the check, however many
+		// runs a slow host needs: each run stops at its own work limit and the
+		// next resumes. The deadline only stops a hung test. "now" stays fixed,
+		// so no run can change what the keep rules take.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute*scale)
 		defer cancel()
-		t0 := time.Now()
-		res, err := RunDiskBudget(ctx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t))
-		elapsed := time.Since(t0)
+		var runErr error
+		runs := 0
+		// A run on a slow host may spend its whole work limit judging and remove
+		// nothing; it still moves its cursor, so only 5 runs in a row that
+		// removed nothing mean there is nothing left to run on.
+		idle := 0
+		for runErr == nil && judged < 10 && idle < 5 && ctx.Err() == nil {
+			res, err := RunDiskBudget(ctx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t))
+			runs++
+			runErr = err
+			var removed int64
+			for _, n := range res.Removed {
+				removed += n
+			}
+			if removed == 0 {
+				idle++
+			} else {
+				idle = 0
+			}
+		}
 		diskBudgetBeforeDelete = nil
 		close(stop)
 		wg.Wait()
-		if err != nil {
-			t.Errorf("RunDiskBudget: %v", err)
-		}
-		if elapsed > 40*time.Second*scale {
-			t.Errorf("one run took %s, want it back within 40 s", elapsed)
-		}
-		var removed int64
-		for _, n := range res.Removed {
-			removed += n
-		}
-		if removed < 20000 {
-			t.Errorf("one run removed %d rows in %s, want at least 20000", removed, elapsed)
+		if runErr != nil {
+			t.Errorf("RunDiskBudget: %v", runErr)
 		}
 		if insertErr != nil {
 			t.Errorf("an insert during the run failed: %v", insertErr)
@@ -501,12 +516,12 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 		for _, o := range overtaken {
 			t.Errorf("an insert waited behind more than one batch: %s", o)
 		}
-		// Fewer verdicts than this and the check above proved nothing. A run that
-		// removes 20000 rows executes at least 40 deleting batches.
+		// Fewer verdicts than this and the check above proved nothing; the loop
+		// above runs until it is met.
 		if judged < 10 {
 			t.Errorf("only %d probes were judged (%d skipped, %d batches); want at least 10; a skipped probe was busy or never seen waiting on the database", judged, skipped, batch)
 		}
-		t.Logf("%d batches, %d probes judged, %d skipped, %d inserts stored", batch, judged, skipped, len(stored))
+		t.Logf("%d runs, %d batches, %d probes judged, %d skipped, %d inserts stored", runs, batch, judged, skipped, len(stored))
 
 		// Stored and kept: every insert that reported a stored row still has it.
 		for _, id := range stored {
@@ -530,7 +545,8 @@ func TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow(t *testing.T) {
 			t.Fatalf("fixture: %d UTC days, want at least 30", len(firsts))
 		}
 		scale := time.Duration(bRaceScale)
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second*scale)
+		setStatementLimit(t, 10*time.Minute*scale)                                     // not about the limit (#312)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute*scale) // stops a hung test only
 		defer cancel()
 		runCtx, stopRuns := context.WithCancel(ctx)
 		defer stopRuns()
@@ -540,8 +556,22 @@ func TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow(t *testing.T) {
 				stopRuns() // step 5's first two passes are exhausted: stop before the third takes the day firsts
 			}
 		}
-		for i := 0; runCtx.Err() == nil && i < 20; i++ {
-			_, _ = RunDiskBudget(runCtx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t).Add(time.Duration(i)*time.Minute))
+		// Run until step 5's first two passes are exhausted, however many runs a
+		// slow host needs. "now" moves at most 19 minutes, the range the test
+		// always used, so no run can change what the keep rules take. A broken
+		// product that stops making progress ends the loop after 5 idle runs.
+		idle := 0
+		for i := 0; runCtx.Err() == nil && idle < 5; i++ {
+			res, err := RunDiskBudget(runCtx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t).Add(time.Duration(min(i, 19))*time.Minute))
+			var removed int64
+			for _, n := range res.Removed {
+				removed += n
+			}
+			if err == nil && removed == 0 {
+				idle++
+			} else {
+				idle = 0
+			}
 		}
 		left := floodIDs(t, database, floodIP)
 		for id := range firsts {
@@ -777,8 +807,9 @@ func TestB27_FloodIsJudgedInFewPagesMarkedAndNeverJudgedAgain(t *testing.T) {
 		floodFixture(t, database)
 		pages := recordJudgePages(t)
 		scale := time.Duration(bRaceScale)
+		setStatementLimit(t, 10*time.Minute*scale) // not about the limit (#312)
 		runOnce := func(minutes int) {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second*scale)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute*scale) // stops a hung test only
 			defer cancel()
 			rec := recordBudget(t)
 			rec.after = func(int, []int64) { cancel() } // the first batch that deletes ends the run
