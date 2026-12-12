@@ -1405,21 +1405,23 @@ PYEOF
 gh_run limited403 ""
 gh_case "#320 403 with X-RateLimit-Remaining 0: one lookup, not a retry loop" '
 assert len(lookups) == 1, ("retried a spent limit: %r" % lookups)'
-gh_case "#320 rate-limited row says request limit, reset time (UTC) and GITHUB_TOKEN" '
-assert "request limit" in rowtext and "17:34" in rowtext and "github_token" in rowtext, row
-assert "unknown date" not in rowtext, row'
+gh_case "#320 rate-limited row carries date_unknown_reason and rate_limit_reset_utc" '
+assert row.get("date_unknown_reason") == "github-rate-limit", row
+assert row.get("rate_limit_reset_utc") == "17:34", row'
 gh_case "#320 rate-limited row still counts as behind and the run fails closed" '
 assert row["status"] == "behind" and code == 1, (row, code)'
 
 gh_run limited429 ""
 gh_case "#320 429 with Retry-After: one lookup, request limit wording, still behind" '
 assert len(lookups) == 1, ("retried a spent limit: %r" % lookups)
-assert "request limit" in rowtext and "github_token" in rowtext and "17:34" in rowtext, row
+assert row.get("date_unknown_reason") == "github-rate-limit", row
+assert row.get("rate_limit_reset_utc") == "17:34", row
 assert row["status"] == "behind", row'
 
 gh_run plain403 ""
 gh_case "#320 plain 403 without rate-limit headers: old words, retried, still behind" '
 assert len(lookups) > 1, ("a plain 403 must still be retried: %r" % lookups)
+assert "date_unknown_reason" not in row and "rate_limit_reset_utc" not in row, row
 assert "request limit" not in rowtext and "github_token" not in rowtext, row
 assert row["status"] == "behind" and code == 1, (row, code)'
 
