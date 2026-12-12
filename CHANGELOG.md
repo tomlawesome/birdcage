@@ -72,6 +72,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Release mirroring copies every image's version and attestation tags
+  and checks every `latest` before it moves any public `latest`, so a
+  failure part-way no longer leaves the public registry with a mix of old
+  and new `latest` tags (#235).
 - A refused admin change on the canary page now says why: changes are
   off until `BIRDCAGE_PUBLIC_URL` is set, or birdcage must be opened at
   that address. Before, it said "Not allowed with this account." (#235)
