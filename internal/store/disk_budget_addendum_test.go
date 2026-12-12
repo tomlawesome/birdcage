@@ -487,22 +487,14 @@ func TestB23_FloodIngestIsNeverBlockedBehindMoreThanOneBatch(t *testing.T) {
 		var runErr error
 		runs := 0
 		// A run on a slow host may spend its whole work limit judging and remove
-		// nothing; it still moves its cursor, so only 5 runs in a row that
-		// removed nothing mean there is nothing left to run on.
-		idle := 0
-		for runErr == nil && judged < 10 && idle < 5 && ctx.Err() == nil {
-			res, err := RunDiskBudget(ctx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t))
+		// nothing, so no count of such runs ends the loop. It ends when enough
+		// probes were judged, when the flood is used up (no flood row is left,
+		// read from the database), on an error, or at the deadline.
+		for runErr == nil && judged < 10 && ctx.Err() == nil &&
+			count(t, database, `SELECT COUNT(*) FROM alerts WHERE source_ip = ?`, floodIP) > 0 {
+			_, err := RunDiskBudget(ctx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t))
 			runs++
 			runErr = err
-			var removed int64
-			for _, n := range res.Removed {
-				removed += n
-			}
-			if removed == 0 {
-				idle++
-			} else {
-				idle = 0
-			}
 		}
 		diskBudgetBeforeDelete = nil
 		close(stop)
@@ -557,20 +549,15 @@ func TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow(t *testing.T) {
 			}
 		}
 		// Run until step 5's first two passes are exhausted, however many runs a
-		// slow host needs. "now" moves at most 19 minutes, the range the test
-		// always used, so no run can change what the keep rules take. A broken
-		// product that stops making progress ends the loop after 5 idle runs.
-		idle := 0
-		for i := 0; runCtx.Err() == nil && idle < 5; i++ {
-			res, err := RunDiskBudget(runCtx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t).Add(time.Duration(min(i, 19))*time.Minute))
-			var removed int64
-			for _, n := range res.Removed {
-				removed += n
-			}
-			if err == nil && removed == 0 {
-				idle++
-			} else {
-				idle = 0
+		// slow host needs; no count of slow runs ends the loop. It ends when the
+		// hook stops it, when no flood row is left (used up), or at the deadline.
+		// "now" moves at most 19 minutes, the range the test always used, so no
+		// run can change what the keep rules take. The only expected error is the
+		// cancel from the hook; any other fails the test at once.
+		for i := 0; runCtx.Err() == nil &&
+			count(t, database, `SELECT COUNT(*) FROM alerts WHERE source_ip = ?`, floodIP) > 0; i++ {
+			if _, err := RunDiskBudget(runCtx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t).Add(time.Duration(min(i, 19))*time.Minute)); err != nil && runCtx.Err() == nil {
+				t.Fatalf("RunDiskBudget: %v", err)
 			}
 		}
 		left := floodIDs(t, database, floodIP)
