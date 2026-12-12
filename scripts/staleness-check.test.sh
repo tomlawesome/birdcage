@@ -1308,5 +1308,132 @@ PYEOF
 then echo "ok   staleness-check: no credential on a same-host https -> http redirect"; pass=$((pass + 1))
 else echo "FAIL staleness-check: no credential on a same-host https -> http redirect"; fail=$((fail + 1)); fi
 
+# ---------------------------------------------------------------------------
+# #320: a rate-limited GitHub answer is told apart from a real unknown date.
+# A local server plays api.github.com (the run's urlopen is pointed at it, so
+# nothing leaves this host). The tool row tool:cosign is pinned at v1.0.0;
+# releases/latest says v1.1.0 (behind), then the tag lookup that finds the
+# release date is answered by the mode under test.
+#   limited403  403, X-RateLimit-Remaining: 0, X-RateLimit-Reset: <reset>
+#   limited429  429, Retry-After: 1, X-RateLimit-Reset: <reset>
+#   plain403    403 with none of the rate-limit headers
+#   current     releases/latest is the pin itself (no further lookups)
+# ---------------------------------------------------------------------------
+gh_reset_epoch=1797096840   # 2026-12-12 17:34:00 UTC
+cat > "$work/gh.py" <<'PYEOF'
+import http.server, sys, threading
+mode, log, reset = sys.argv[1], sys.argv[2], sys.argv[3]
+lock = threading.Lock()
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def reply(self, code, body=b"", headers=()):
+        self.send_response(code)
+        for k, v in headers:
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        with lock, open(log, "a") as f:
+            f.write("REQ " + self.path + "\n")
+        if self.path.endswith("/releases/latest"):
+            tag = "v1.0.0" if mode == "current" else "v1.1.0"
+            return self.reply(200, ('{"tag_name":"%s"}' % tag).encode())
+        if mode == "limited403":
+            return self.reply(403, b'{"message":"API rate limit exceeded"}',
+                              [("X-RateLimit-Remaining", "0"), ("X-RateLimit-Reset", reset)])
+        if mode == "limited429":
+            return self.reply(429, b'{"message":"secondary rate limit"}',
+                              [("Retry-After", "1"), ("X-RateLimit-Reset", reset)])
+        if mode == "plain403":
+            return self.reply(403, b'{"message":"Forbidden"}')
+        self.reply(404, b"{}")
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+print(srv.server_address[1], flush=True)
+srv.serve_forever()
+PYEOF
+cat > "$work/gh_run.py" <<'PYEOF'
+# argv: check port root json-out. Runs main() with api.github.com redirected
+# to the local server; prints main's output; exits with main's code.
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("staleness_check", sys.argv[1])
+sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
+port = sys.argv[2]
+real = sc.urlopen
+def local(req, timeout):
+    import urllib.request
+    url = req.full_url.replace("https://api.github.com", "http://127.0.0.1:" + port)
+    assert "127.0.0.1" in url, "a request left this host: " + req.full_url
+    return real(urllib.request.Request(url, headers=dict(req.header_items()), method=req.get_method()), timeout)
+sc.urlopen = local
+sys.exit(sc.main(["staleness-check", "--root", sys.argv[3], "--json", sys.argv[4],
+                  "--today", "2026-12-12", "--deadline", "6"]))
+PYEOF
+gh_root="$work/gh-repo"
+mkdir -p "$gh_root/scripts" "$gh_root/supply-chain"
+printf 'COSIGN_VERSION="v1.0.0"\n' > "$gh_root/scripts/ensure-cosign.sh"
+printf 'accepted: []\nunchecked: []\nalpine-branch: {}\n' > "$gh_root/supply-chain/staleness.yml"
+
+# gh_run <mode> <token or empty> -> $gh_out, $gh_code, $work/gh-rows.json, $gh_log
+gh_run() {
+  local mode="$1" token="$2" portfile="$work/ghport.$RANDOM"
+  gh_log="$work/gh-$mode.log"; : > "$gh_log"
+  python3 -I "$work/gh.py" "$mode" "$gh_log" "$gh_reset_epoch" > "$portfile" &
+  srv_pids+=($!)
+  for _ in $(seq 50); do [ -s "$portfile" ] && break; sleep 0.1; done
+  rm -f "$work/gh-rows.json"
+  gh_code=0
+  gh_out="$(env -u GITHUB_TOKEN ${token:+GITHUB_TOKEN="$token"} python3 -I "$work/gh_run.py" \
+    "$check" "$(head -n1 "$portfile")" "$gh_root" "$work/gh-rows.json" 2>&1)" || gh_code=$?
+}
+# gh_case <name> <python-assertions>: sees out, code, log (list of paths), row, rowtext
+gh_case() {
+  local name="$1" body="$2"
+  if python3 -I - "$gh_out" "$gh_code" "$gh_log" "$work/gh-rows.json" "$body" <<'PYEOF'
+import json, sys
+out, code, logpath, rowsp, body = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
+log = [l[4:] for l in open(logpath).read().splitlines() if l.startswith("REQ ")]
+lookups = [p for p in log if not p.endswith("/releases/latest")]
+row = {r["id"]: r for r in json.load(open(rowsp))["rows"]}["tool:cosign"]
+rowtext = json.dumps(row).lower()
+exec(body)
+PYEOF
+  then echo "ok   $name"; pass=$((pass + 1))
+  else echo "FAIL $name"; echo "$gh_out" | sed 's/^/       /'; fail=$((fail + 1)); fi
+}
+
+gh_run limited403 ""
+gh_case "#320 403 with X-RateLimit-Remaining 0: one lookup, not a retry loop" '
+assert len(lookups) == 1, ("retried a spent limit: %r" % lookups)'
+gh_case "#320 rate-limited row says request limit, reset time (UTC) and GITHUB_TOKEN" '
+assert "request limit" in rowtext and "17:34" in rowtext and "github_token" in rowtext, row
+assert "unknown date" not in rowtext, row'
+gh_case "#320 rate-limited row still counts as behind and the run fails closed" '
+assert row["status"] == "behind" and code == 1, (row, code)'
+
+gh_run limited429 ""
+gh_case "#320 429 with Retry-After: one lookup, request limit wording, still behind" '
+assert len(lookups) == 1, ("retried a spent limit: %r" % lookups)
+assert "request limit" in rowtext and "github_token" in rowtext and "17:34" in rowtext, row
+assert row["status"] == "behind", row'
+
+gh_run plain403 ""
+gh_case "#320 plain 403 without rate-limit headers: old words, retried, still behind" '
+assert len(lookups) > 1, ("a plain 403 must still be retried: %r" % lookups)
+assert "request limit" not in rowtext and "github_token" not in rowtext, row
+assert row["status"] == "behind" and code == 1, (row, code)'
+
+gh_run current "fake-token-not-real"
+gh_case "#320 run with GITHUB_TOKEN says once it is logged in, never the token" '
+lines = [l for l in out.lower().splitlines() if "logged in" in l]
+assert len(lines) == 1 and "anonymous" not in out.lower(), out
+assert "fake-token-not-real" not in out, "token value printed"
+assert "fake-token-not-real" not in open(sys.argv[4]).read(), "token value in --json"'
+
+gh_run current ""
+gh_case "#320 run without GITHUB_TOKEN says once it is anonymous" '
+lines = [l for l in out.lower().splitlines() if "anonymous" in l]
+assert len(lines) == 1 and "logged in" not in out.lower(), out'
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
