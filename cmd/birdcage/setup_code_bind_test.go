@@ -15,15 +15,11 @@ import (
 // Issue #235 (finding A-R1): the one-time setup code must reach the log only
 // once every listener has bound. These tests run the real binary (the
 // start-up sequence is inline in main, so the smallest boundary that reaches
-// listener binding is the process itself) with the dashboard address either
-// taken by another socket or free, and read the combined output.
-//
-// Seam the code needs: ReleaseCodes must run after the dashboard, ingest and
-// enrolment listeners are bound, not before serveAll starts them.
+// listener binding is the process itself) with one listen address taken by
+// another socket, or all free, and read the combined output. The code must
+// be released only after the dashboard, ingest and enrolment listeners have
+// bound; the old order printed it before any of them did.
 
-// runStartup starts the binary with httpAddr as the dashboard address and
-// returns its combined output. When wantServing, it waits until the dashboard
-// logs the setup-code line, then stops the process; otherwise it waits for exit.
 // lockedBuffer is a bytes.Buffer safe to read while the child process writes.
 type lockedBuffer struct {
 	mu sync.Mutex
@@ -42,7 +38,12 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-func runStartup(t *testing.T, httpAddr string, wantServing bool) (output string, exited bool) {
+// runStartup starts the binary with the given dashboard, ingest and
+// enrolment addresses and returns its combined output. When wantServing, it
+// waits until the setup-code line is logged, then stops the process;
+// otherwise it waits for exit (exited is false if it was still running at
+// the 20 second limit).
+func runStartup(t *testing.T, httpAddr, ingestAddr, enrolAddr string, wantServing bool) (output string, exited bool) {
 	t.Helper()
 	bin := usageBinary(t)
 	tmp := t.TempDir()
@@ -60,8 +61,8 @@ func runStartup(t *testing.T, httpAddr string, wantServing bool) (output string,
 	cmd.Dir = tmp
 	cmd.Env = append(os.Environ(),
 		envHTTPAddr+"="+httpAddr,
-		envIngestAddr+"="+usageFreeAddr(t),
-		envEnrolAddr+"="+usageFreeAddr(t),
+		envIngestAddr+"="+ingestAddr,
+		envEnrolAddr+"="+enrolAddr,
 		envCADir+"="+caDir,
 		"BIRDCAGE_AUTH_KEY_FILE="+keyFile,
 		envDBPath+"="+filepath.Join(tmp, "birdcage.db"),
@@ -89,24 +90,36 @@ func runStartup(t *testing.T, httpAddr string, wantServing bool) (output string,
 	}
 }
 
+// Each case takes one of the three listen addresses; the other two are free.
+// On the old order the code line is printed before any bind, so every case
+// would fail on the final assertion.
 func TestNoSetupCodeLoggedWhenListenerCannotBind(t *testing.T) {
-	occupier, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("occupying the dashboard address: %v", err)
-	}
-	defer occupier.Close()
+	for _, busy := range []string{"dashboard", "ingest", "enrolment"} {
+		t.Run(busy, func(t *testing.T) {
+			occupier, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("occupying the %s address: %v", busy, err)
+			}
+			defer occupier.Close()
 
-	output, exited := runStartup(t, occupier.Addr().String(), false)
-	if !exited {
-		t.Fatalf("birdcage kept running although the dashboard address was taken; output:\n%s", output)
-	}
-	if authSetupCodeLine.MatchString(output) {
-		t.Errorf("setup code was logged although a listener could not bind; output:\n%s", output)
+			addrs := map[string]string{
+				"dashboard": usageFreeAddr(t), "ingest": usageFreeAddr(t), "enrolment": usageFreeAddr(t),
+			}
+			addrs[busy] = occupier.Addr().String()
+
+			output, exited := runStartup(t, addrs["dashboard"], addrs["ingest"], addrs["enrolment"], false)
+			if !exited {
+				t.Fatalf("birdcage kept running although the %s address was taken; output:\n%s", busy, output)
+			}
+			if authSetupCodeLine.MatchString(output) {
+				t.Errorf("setup code was logged although the %s listener could not bind; output:\n%s", busy, output)
+			}
+		})
 	}
 }
 
 func TestSetupCodeLoggedWhenEveryListenerBinds(t *testing.T) {
-	output, _ := runStartup(t, usageFreeAddr(t), true)
+	output, _ := runStartup(t, usageFreeAddr(t), usageFreeAddr(t), usageFreeAddr(t), true)
 	if got := authSetupCodeLine.FindAllString(output, -1); len(got) != 1 {
 		t.Errorf("setup code lines after a normal start = %d, want 1; output:\n%s", len(got), output)
 	}
