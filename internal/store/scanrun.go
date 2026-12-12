@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"sort"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/db"
@@ -371,11 +372,18 @@ func masksComplete(reported []string) bool {
 	return true
 }
 
+// truncateReason cuts s to at most runReasonMaxLen bytes, stepping back
+// to the start of a character so the result stays valid UTF-8: Postgres
+// refuses a text value that is not.
 func truncateReason(s string) string {
 	if len(s) <= runReasonMaxLen {
 		return s
 	}
-	return s[:runReasonMaxLen]
+	cut := runReasonMaxLen
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // StageResult is what AdvanceRunStage did.

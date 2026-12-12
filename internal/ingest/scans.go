@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tomlawesome/birdcage/internal/store"
 )
@@ -455,10 +456,15 @@ func checkFindingBounds(f ingestScanFinding) (reason string, ok bool) {
 	return "", true
 }
 
-// truncate cuts s to at most n bytes.
+// truncate cuts s to at most n bytes, stepping back to the start of a
+// character so the result stays valid UTF-8, as truncateRaw does
+// (batch.go): Postgres refuses a text value that is not.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n]
 }
