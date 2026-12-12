@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tomlawesome/birdcage/internal/api"
@@ -76,6 +77,11 @@ func TestPasswordListUpdatesOffStillRefusesACommonPassword(t *testing.T) {
 	})
 	if status < 400 || status >= 500 {
 		t.Errorf("register with common password %q: status %d, want a 4xx refusal; body=%s", commonPasswordForTest, status, body)
+	}
+	// The reply must give the list as the reason, so a refusal for any
+	// other cause (a bad code, a short password) cannot pass this test.
+	if !strings.Contains(string(body), "common or breached") {
+		t.Errorf("refusal does not name the common-password list; body=%s", body)
 	}
 	assertNoPasswordsEntry(t, dataDir, "after a password was refused")
 }
