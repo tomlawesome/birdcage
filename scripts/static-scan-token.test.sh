@@ -66,7 +66,10 @@ run_scan() {
   shift
   rm -rf "$copy/static-scan-reports" "$work/log"; mkdir -p "$work/log"
   : > "$work/log/seen"; : > "$work/log/zizmor-args"
-  out="$(cd "$copy" && env -u GH_TOKEN -u GITHUB_TOKEN "$@" PATH="$work/bin:$PATH" \
+  # The copy is not a git repository: unset the MR target so the script's
+  # ceiling comparison does not try to fetch one (lint:scripts runs in an MR).
+  out="$(cd "$copy" && env -u GH_TOKEN -u GITHUB_TOKEN -u CI_MERGE_REQUEST_TARGET_BRANCH_NAME \
+    "$@" PATH="$work/bin:$PATH" \
     STUB_LOG="$work/log" STUB_RUFF="$ruff_n" STUB_SHELL="$shell_n" \
     bash scripts/static-scan.sh 2>&1)" || got=$?
   rc="$got"; scan_name="$name"
