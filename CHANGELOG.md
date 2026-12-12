@@ -8,10 +8,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `BIRDCAGE_PASSWORD_LIST_UPDATES` controls the daily fetch of the
-  common-password list (#247). The list shipped inside the release is
-  always used, so it only changes when you upgrade unless the fetch is on.
-  Any value other than `on` or `off` is refused at start-up.
+- `BIRDCAGE_PASSWORD_LIST_UPDATES=on` turns on a daily fetch of updates
+  to the common-password list (#247). Off, the list shipped inside the
+  release is used, and it changes only when you upgrade. Any value other
+  than `on` or `off` is refused at start-up.
 - Every list route now pages the same way (#220). Send `limit` and
   `cursor`; each answer carries `next_cursor`, a string to send back as
   `cursor` for the next page, or `null` on the last page. This now covers
@@ -33,8 +33,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Changed: birdcage no longer fetches updates to its common-password list unless BIRDCAGE_PASSWORD_LIST_UPDATES=on is set; unset now means off (#247).
-
+- birdcage no longer fetches updates to its common-password list unless
+  `BIRDCAGE_PASSWORD_LIST_UPDATES=on` is set. Before, it fetched them
+  whenever it had a data folder (#247).
 - **Breaking for scripts that call the API.** Every failure under `/api/`
   and `/ingest/` is now an RFC 9457 problem document, sent as
   `application/problem+json`. Before, the dashboard's read routes answered
@@ -67,6 +68,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The weekly staleness check no longer makes a pinned version wait out
+  the 3-day quiet period when a newer release fixes a known advisory
+  against it (#308).
 - CI: the ceiling check compares a branch with where it left its
   target, so a ceiling the target lowered since no longer fails a branch
   that left it alone; the tool download scripts set connect, total-time
