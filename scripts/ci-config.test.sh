@@ -2155,7 +2155,9 @@ def raw(name):
 def anchors(name):
     m = re.search(r"(?m)^\s+<<:\s*(.*)$", raw(name))
     return m.group(1).strip() if m else None
-say("job-anchors", anchors("private-details") is not None and anchors("private-details") == anchors("lint:gitleaks"))
+pda = anchors("private-details")
+pdt = re.findall(r"\*[A-Za-z_][A-Za-z0-9_]*", pda) if pda is not None else []
+say("job-anchors", pda is not None and "*fast_gate" in pdt and "*git_safe" not in pdt)
 say("job-tags", j.get("tags") == ["light"])
 say("job-needs", j.get("needs") == [])
 say("job-timeout", str(j.get("timeout")) == "5m")
@@ -2186,7 +2188,7 @@ pdchk job-exists "a top-level job named private-details exists"
 pdchk job-stage "private-details is in the lint stage"
 pdchk job-extends "private-details extends what lint:gitleaks extends"
 pdchk job-rules "private-details has the same rules as lint:gitleaks"
-pdchk job-anchors "private-details merges the same gate anchors as lint:gitleaks"
+pdchk job-anchors "private-details merges *fast_gate and not *git_safe (which would add a before_script)"
 pdchk job-tags "private-details has tags: [light]"
 pdchk job-needs "private-details has needs: []"
 pdchk job-timeout "private-details has timeout: 5m"
