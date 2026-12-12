@@ -72,6 +72,11 @@ compare_ceilings() {
       "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" \
       || { fail "could not fetch the target branch to compare ceilings"; return; }
     ref="origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+    # Raised only against the merge base, so a target that lowered its ceiling
+    # since the branch point does not fail an untouched branch. No merge base
+    # (shallow fetch): fall back to the target tip.
+    local mb
+    mb="$(git merge-base HEAD "$ref" 2>/dev/null)" && [ -n "$mb" ] && ref="$mb"
   elif git rev-parse --verify --quiet HEAD~1 >/dev/null; then
     ref="HEAD~1"
   fi

@@ -57,7 +57,7 @@ sha256_of() {
 # file:// override is not enough for some future test.
 fetch() {
   local url="$1" dest="$2"
-  curl -fsSL "$url" -o "$dest"
+  curl -fsSL --connect-timeout 20 --max-time 600 --max-filesize 300000000 "$url" -o "$dest"
 }
 
 # install_dir='' | resolved from $1, else $COSIGN_INSTALL_DIR, else
