@@ -221,7 +221,10 @@ def check(profile_path, floors_path):
             continue
         floor = floors[pkg]
         if got[pkg] < floor:
-            problems.append(f"{pkg}: got {got[pkg]:.1f}%, floor {floor}%")
+            # Cut to two places, never rounded: a figure just under its
+            # floor must not print as the floor (#294: 81.98 read "82.0").
+            shown = math.floor(got[pkg] * 100) / 100
+            problems.append(f"{pkg}: got {shown:.2f}%, floor {floor}%")
         elif got[pkg] > floor + RATCHET_SLACK:
             raise_to = math.floor(got[pkg])
             problems.append(
