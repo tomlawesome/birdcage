@@ -6,6 +6,80 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Every list route now pages the same way (#220). Send `limit` and
+  `cursor`; each answer carries `next_cursor`, a string to send back as
+  `cursor` for the next page, or `null` on the last page. This now covers
+  `/api/alerts`, `/api/visitors`, `/api/findings`, `/api/scans` and
+  `/api/canaries/{id}/runs`, which had four different styles before. A
+  `limit` above the route's largest is cut down to it. The defaults are 100
+  (largest 1000) for alerts and visitors, 1000 (largest 5000) for findings
+  and scans, and 50 (largest 500) for scan runs. Rows that share a time no
+  longer get skipped or shown twice between pages. See `docs/api/paging.md`.
+- One canary's page is now `GET /api/canaries/{id}`, with the same body
+  `GET /api/canary?id=` gave (#221).
+- `since` and `until` on `/api/alerts` now accept times with fractional
+  seconds, such as `2026-01-02T15:04:05.123456789Z` (#220).
+- `docs/architecture.md` now says what the API promises to keep stable:
+  `/api/` has no version in its path, a minor release only adds things, and
+  a removal is announced in this file one minor release ahead. If you read
+  the API with a read token, pin the field names you use and ignore the
+  ones you do not know (#223).
+
+### Changed
+
+- **Breaking for scripts that call the API.** Every failure under `/api/`
+  and `/ingest/` is now an RFC 9457 problem document, sent as
+  `application/problem+json`. Before, the dashboard API answered
+  `{"error": "..."}`. Now it answers `type`, `title`, `status` and `detail`,
+  so read `detail` where you read `error`. This includes the plain-text 405
+  for a wrong method, which is now a problem with an `Allow` header, and the
+  404 for an unknown path. Sign-in routes (`/api/auth/*`, `/api/tokens`)
+  keep their own problem types and `/enrol/*` keeps `{"error": ...}`. See
+  `docs/api/errors.md` (#217).
+- **Breaking for scripts that call the API.** `GET /api/scans` no longer
+  returns every scan ever recorded. It returns the newest 1000, or `limit`
+  of them up to 5000, and `next_cursor` says whether more remain. A script
+  that read the whole list must follow `next_cursor` (#219).
+- **Breaking for scripts that call the API.** `limit` on `/api/alerts` must
+  now be a whole number of 1 or more. A `limit` of 0 or a negative number
+  used to give the default page and is now a 400 (#220).
+- `/api/canaries/{id}/runs` used to return a fixed 50 runs; it now returns
+  50 unless you ask for another `limit`, and pages with `next_cursor`
+  (#220).
+- A canary is now named `canary` in query strings: `/api/alerts?canary=`
+  and `/api/findings?canary=`. The old names still work for one more
+  release (see Deprecated) (#221).
+- Dashboard JSON answers now carry `Cache-Control: no-store` and
+  `X-Content-Type-Options: nosniff`, so a browser or proxy does not keep
+  private data. The app's own files under `/assets/` are cached for a year
+  (`immutable`), and the page itself is always rechecked (`no-cache`)
+  (#218).
+
+### Deprecated
+
+These old forms still work in this release and are removed in the next
+minor release. Move to the new form now.
+
+- `GET /api/canary?id=<id>`: use `GET /api/canaries/<id>` (#221).
+- `before=` on `/api/alerts` and `/api/visitors`, and the `next_before`
+  field they answer with: use `cursor` and `next_cursor` (#220).
+- `truncated` on `/api/findings` and `/api/scans`: it is `true` exactly
+  when `next_cursor` is not `null` (#219, #220).
+- `instance=` on `/api/alerts` and `agent_id=` on `/api/findings`: use
+  `canary=`. birdcage logs a warning the first time one is used, and
+  sending both names with different values is a 400 (#221).
+- The `error` member on `/ingest/` failures, kept so agents one release
+  behind still read it: read `detail` instead (#217).
+
+### Security
+
+- The app shell now sends a Content-Security-Policy (`default-src 'self'`,
+  no inline script), `Referrer-Policy: no-referrer` and `frame-ancestors
+  'none'`, so the dashboard cannot be put in another site's frame. Every
+  file it serves also carries `X-Content-Type-Options: nosniff` (#218).
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
