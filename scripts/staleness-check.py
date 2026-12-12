@@ -91,6 +91,21 @@ release newer than the pin; if that is under 3 days before the run day
 (and not after it) the row becomes `waiting`. A lookup that fails leaves
 the date out, and the readiness check counts a missing date as old.
 
+A security fix skips that wait (#308). Before a row becomes `waiting`, one
+POST to https://api.osv.dev/v1/querybatch asks about the pinned version and
+the newest one (the Go toolchain: `stdlib` and `toolchain`, each at both;
+Go module versions without the leading `v`; ecosystems `Go`, `npm`, `PyPI`).
+Only package names and versions are sent. An advisory in the pinned
+version's answer and not in the newest's means the newer release fixes it:
+the row stays `behind`, its note reads `fixes ID, ID, ID (+N more), per OSV;
+no wait`, and --json adds `advisories` (all the ids). A lookup that fails --
+no answer, not HTTP 200, not JSON, a wrong result count, a `next_page_token`
+-- also leaves the row `behind`, and the note says so. Rows with no advisory
+database behind them (tools, actions) are not looked up and wait as before,
+their note saying so. Rows that are current or already old enough to be
+`behind` cost no request. The advisory data is read at run time and never
+committed (OSV: CC-BY 4.0; the id and "per OSV" are the attribution).
+
 `apk add` pins may be exact (`name=ver`) or fuzzy (`name~=ver`, shown
 pinned as `~=ver`): a fuzzy pin is current when the index version starts
 with `ver` at a version-component boundary.
@@ -103,7 +118,8 @@ URL touched to either a response body (a string), `{"status": N}` for a
 non-200 response, or `{"error": "..."}` for a transport failure. A URL
 this script would touch but that is missing from the fixture is itself an
 error -- so the fixture doubles as a list of everything the check reaches
-out to. Without --upstream, every fetch is real. A fixture entry
+out to (that includes the OSV POST, keyed `POST <url> <body>` with the body
+as JSON, sorted keys, no spaces). Without --upstream, every fetch is real. A fixture entry
 `{"delay": SECONDS, "body": ...}` answers after that delay (the body is
 optional; without one it is an HTTP 200 with `{}`), so a test can drive
 --deadline.
@@ -247,7 +263,7 @@ def _call_timeout():
     return max(0.1, min(_LIMITS["timeout"], left))
 
 
-def _fetch_with_retry(url, headers, attempts=8):
+def _fetch_with_retry(url, headers, attempts=8, data=None):
     """GET url for real, retrying a 403/429 with backoff.
 
     Docker Hub's own web API sits behind bot-detection that occasionally
@@ -274,7 +290,8 @@ def _fetch_with_retry(url, headers, attempts=8):
         except DeadlineReached:
             return (False, None, "deadline reached")
         try:
-            req = urllib.request.Request(url, headers=headers)
+            req = urllib.request.Request(url, data=data, headers=headers,
+                                         method="POST" if data is not None else "GET")
             with urlopen(req, timeout=timeout) as resp:
                 return (True, _read_capped(resp), None)
         except urllib.error.HTTPError as e:
@@ -316,15 +333,33 @@ class Fetcher:
         self._cache[url] = result
         return result
 
-    def _get_uncached(self, url, headers):
+    def post_json(self, url, payload, headers=None):
+        """POST `payload` as JSON; return (ok, body_bytes_or_None, error).
+
+        Same cache, retry and deadline as get(). Under --upstream the
+        fixture key is `POST <url> <body>`, the body being the JSON with
+        sorted keys and no spaces, so a fixture names the exact question.
+        """
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        key = f"POST {url} {body}"
+        if key in self._cache:
+            return self._cache[key]
+        hdrs = dict(headers or {})
+        hdrs.setdefault("Content-Type", "application/json")
+        result = self._get_uncached(url, hdrs, key=key, data=body.encode("utf-8"))
+        self._cache[key] = result
+        return result
+
+    def _get_uncached(self, url, headers, key=None, data=None):
         if self.fixture is not None:
+            fixture_key = key or url
             try:
                 _call_timeout()
             except DeadlineReached:
                 return (False, None, "deadline reached")
-            if url not in self.fixture:
-                return (False, None, f"not in --upstream fixture: {url}")
-            entry = self.fixture[url]
+            if fixture_key not in self.fixture:
+                return (False, None, f"not in --upstream fixture: {fixture_key}")
+            entry = self.fixture[fixture_key]
             if isinstance(entry, dict) and "delay" in entry:
                 import time
                 left = _remaining()
@@ -340,7 +375,7 @@ class Fetcher:
                 return (False, None, f"HTTP {entry['status']}")
             body = entry if isinstance(entry, str) else json.dumps(entry)
             return (True, body.encode("utf-8"), None)
-        return _fetch_with_retry(url, headers)
+        return _fetch_with_retry(url, headers, data=data)
 
     def head_digest(self, url, headers=None):
         """HEAD url and return (ok, digest_header_or_None, error).
@@ -457,6 +492,7 @@ class Row:
         self.file = None
         self.credential_missing = False
         self.hold = None
+        self.advisories = []    # #308: ids a newer release fixes, per OSV
 
     def as_json(self):
         out = {"id": self.id, "pinned": self.pinned, "latest": self.latest,
@@ -469,6 +505,8 @@ class Row:
             out["credential_missing"] = True
         if self.hold:
             out["hold"] = self.hold
+        if self.advisories:
+            out["advisories"] = list(self.advisories)
         return out
 
 
@@ -1986,20 +2024,106 @@ def add_release_dates(rows, fetcher):
             row.released = release_date(fetcher, row.date_hint)
 
 
-def mark_waiting(rows, today):
+OSV_QUERYBATCH = "https://api.osv.dev/v1/querybatch"
+ADVISORY_NAMED = 3
+
+
+def osv_queries(row):
+    """The OSV (ecosystem, name, version) queries for a row, pinned version
+    first and then the newest, or None when no advisory database sits behind
+    this kind of row. The Go toolchain is asked about as stdlib and as
+    toolchain (#308)."""
+    pinned, latest = row.pinned, row.latest
+    if row.id.startswith("go:"):
+        return [("Go", name, v) for name in ("stdlib", "toolchain")
+                for v in (pinned, latest)]
+    if row.id.startswith("gomod:"):
+        name = row.id[len("gomod:"):]
+        return [("Go", name, v.lstrip("v")) for v in (pinned, latest)]
+    if row.id.startswith("npm:"):
+        return [("npm", row.id[len("npm:"):], v) for v in (pinned, latest)]
+    if row.id.startswith("pypi:"):
+        return [("PyPI", row.id[len("pypi:"):], v) for v in (pinned, latest)]
+    return None
+
+
+def fixed_advisories(fetcher, queries):
+    """(ids, error): advisory ids in a pinned version's answer and not in
+    the newest version's, in the pinned answer's order. Any doubt about the
+    answer is an error, never an empty list."""
+    payload = {"queries": [{"package": {"ecosystem": e, "name": n}, "version": v}
+                           for e, n, v in queries]}
+    ok, body, err = fetcher.post_json(OSV_QUERYBATCH, payload)
+    if not ok:
+        return None, err
+    try:
+        results = json.loads(body).get("results")
+    except Exception as e:  # noqa: BLE001
+        return None, f"bad JSON from {OSV_QUERYBATCH}: {e}"
+    if not isinstance(results, list) or len(results) != len(queries):
+        return None, f"expected {len(queries)} result(s) from {OSV_QUERYBATCH}"
+    ids = {}
+    for pos, res in enumerate(results):
+        if not isinstance(res, dict):
+            return None, f"unexpected result from {OSV_QUERYBATCH}"
+        if res.get("next_page_token"):
+            return None, f"{OSV_QUERYBATCH} answered in pages (next_page_token)"
+        vulns = res.get("vulns") or []
+        if not isinstance(vulns, list) or not all(
+                isinstance(v, dict) and isinstance(v.get("id"), str) for v in vulns):
+            return None, f"unexpected vulns from {OSV_QUERYBATCH}"
+        ids[pos] = [v["id"] for v in vulns]
+    fixed = []
+    # Queries come in (pinned, newest) pairs.
+    for pos in range(0, len(queries), 2):
+        for adv in ids[pos]:
+            if adv not in ids[pos + 1] and adv not in fixed:
+                fixed.append(adv)
+    return fixed, None
+
+
+def mark_waiting(rows, today, fetcher=None):
     """A behind row whose oldest newer release is under WAIT_DAYS old on
     `today` becomes `waiting`. Runs after the date lookup: no date (image
     rows, a failed lookup) leaves the row behind -- not knowing buys no time.
     Nor does a date after `today`: a tag's date is whatever its author set,
     so a future one is not evidence the release is young. The report's note
-    carries the date, since the table has no column for it."""
+    carries the date, since the table has no column for it.
+
+    #308: before a row waits, OSV is asked whether the newer release fixes
+    an advisory the pinned version carries; if so the row stays behind with
+    no wait. A lookup that fails leaves it behind too."""
     for row in rows:
         day = _utc_date(row.released) if row.status == "behind" and row.released else None
-        if day is not None and 0 <= (today - day).days < WAIT_DAYS:
-            row.status = "waiting"
-            if not row.note:
-                due = day + datetime.timedelta(days=WAIT_DAYS)
-                row.note = f"released {day.isoformat()}; behind from {due.isoformat()}"
+        if day is None or not 0 <= (today - day).days < WAIT_DAYS:
+            continue
+        queries = osv_queries(row)
+        extra = ""
+        if queries is None:
+            extra = "no advisory lookup exists for this kind of row"
+        elif fetcher is not None:
+            fixed, err = fixed_advisories(fetcher, queries)
+            if fixed is None:
+                add = f"advisory lookup failed: {err}; no wait"
+                row.note = f"{row.note}; {add}" if row.note else add
+                continue
+            if fixed:
+                row.advisories = fixed
+                named = ", ".join(fixed[:ADVISORY_NAMED])
+                more = len(fixed) - ADVISORY_NAMED
+                if more > 0:
+                    named += f" (+{more} more)"
+                add = f"fixes {named}, per OSV; no wait"
+                row.note = f"{row.note}; {add}" if row.note else add
+                continue
+        row.status = "waiting"
+        if not row.note:
+            due = day + datetime.timedelta(days=WAIT_DAYS)
+            row.note = f"released {day.isoformat()}; behind from {due.isoformat()}"
+            if extra:
+                row.note += f"; {extra}"
+        elif extra:
+            row.note += f"; {extra}"
 
 
 # ---------------------------------------------------------------------------
@@ -2065,7 +2189,7 @@ def main(argv):
     rows += check_registry_fixture(root, fetcher)
 
     add_release_dates(rows, fetcher)
-    mark_waiting(rows, today)
+    mark_waiting(rows, today, fetcher)
     ok = apply_config(rows, config, today)
 
     table = render_table(rows)
