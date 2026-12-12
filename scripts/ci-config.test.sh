@@ -2198,5 +2198,57 @@ pdchk job-no-banned-vars "private-details sets none of the template-owned variab
 pdchk docs-row "docs/ci-hops.md has a private-details row beside lint:gitleaks"
 pdchk docs-prose "every paragraph of docs/ci-hops.md naming lint:gitleaks also names private-details"
 
+# #299: test:frontend caches npm's download cache (.npm/), not node_modules/,
+# which `npm ci` deletes before it installs. The install line points npm at
+# that cache and prefers it over the network.
+npm299="$(python3 -I - "$ci" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]).read(), Loader=L)
+def say(k, v):
+    print("%s=%s" % (k, "yes" if v else "no"))
+def caches(job):
+    c = job.get("cache") if isinstance(job, dict) else None
+    if isinstance(c, dict):
+        return [c]
+    if isinstance(c, list):
+        return [x for x in c if isinstance(x, dict)]
+    return []
+j = doc.get("test:frontend")
+j = j if isinstance(j, dict) else {}
+cs = caches(j)
+say("paths", len(cs) == 1 and cs[0].get("paths") == [".npm/"])
+bad = False
+for name, job in doc.items():
+    for c in caches(job):
+        for p in (c.get("paths") or []):
+            if str(p) in ("frontend/node_modules", "frontend/node_modules/"):
+                bad = True
+say("no-node-modules", not bad)
+script = [str(s) for s in (j.get("script") or []) if isinstance(s, str)]
+ci_lines = [s for s in script if s.split()[:2] == ["npm", "ci"]]
+good = [s for s in ci_lines
+        if ('--cache "$CI_PROJECT_DIR/.npm"' in s or "--cache $CI_PROJECT_DIR/.npm" in s)
+        and "--prefer-offline" in s]
+bare = [s for s in ci_lines if "--cache" not in s]
+say("install", len(good) >= 1 and not bare)
+key = cs[0].get("key") if len(cs) == 1 else None
+key = key if isinstance(key, dict) else {}
+pre = str(key.get("prefix", ""))
+say("prefix", pre.startswith("npm-") and "$CI_COMMIT_REF_PROTECTED" in pre)
+say("files", key.get("files") == ["frontend/package-lock.json"])
+PY
+)" || { echo "FAIL could not read $ci for #299"; exit 1; }
+npmchk() { # key, description
+  check "#299: $2" "$(tf grep -qx "$1=yes" <<< "$npm299")" "not met ($1)"
+}
+npmchk paths "test:frontend caches exactly .npm/"
+npmchk no-node-modules "no job caches frontend/node_modules"
+npmchk install "test:frontend installs with npm ci --cache \$CI_PROJECT_DIR/.npm --prefer-offline and has no bare npm ci"
+npmchk prefix "the test:frontend cache key prefix starts with npm- and carries \$CI_COMMIT_REF_PROTECTED"
+npmchk files "the test:frontend cache key follows exactly frontend/package-lock.json"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

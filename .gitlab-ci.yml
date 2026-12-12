@@ -1242,16 +1242,22 @@ test:frontend:
   # why quoting a figure from a single run is a mistake. The dependency
   # was simply never real.
   needs: [{job: release_readiness, optional: true}]
+  # The cache holds npm's downloads, not the installed tree (#299): `npm ci`
+  # deletes node_modules before it installs, so a cached node_modules was
+  # restored, thrown away and uploaded again on every run. `npm ci` reads
+  # its download cache instead, and --prefer-offline takes a package from
+  # there without asking the registry. The `npm-` prefix keeps a run from
+  # restoring an older archive that still holds node_modules.
   cache:
     key:
-      prefix: $CI_COMMIT_REF_PROTECTED
+      prefix: npm-$CI_COMMIT_REF_PROTECTED
       files:
         - frontend/package-lock.json
     paths:
-      - frontend/node_modules/
+      - .npm/
   script:
     - cd frontend
-    - npm ci
+    - npm ci --cache "$CI_PROJECT_DIR/.npm" --prefer-offline
     # Licence gate for the npm tree (#92). It lives here, rather than in
     # lint:licences with its Go counterpart, because it needs an
     # installed node_modules and this is the only job that has one --
