@@ -53,11 +53,15 @@ for i in "${!srcs[@]}"; do
     die "${src}: ${alias_tag} is ${r}, want ${RELEASE_TAG}'s ${digs[$i]}; no public ${alias_tag} was moved"
 done
 
-# Pass 3: switch.
+# Pass 3: switch. A fault here stops at once; the message names the
+# images already moved, and a re-run finishes the rest (every copy is
+# idempotent and passes 1 and 2 check again first).
+moved="none"
 for i in "${!srcs[@]}"; do
   src="${srcs[$i]}"; dst="${dsts[$i]}"
   r="$("$mirror" "$src" "$alias_tag" "$dst")" ||
-    die "${src}: could not copy ${alias_tag} to ${dst}"
+    die "${src}: could not copy ${alias_tag} to ${dst}; already moved: ${moved}; re-run to finish"
   [ "$r" = "${digs[$i]}" ] ||
-    die "${src}: ${dst}:${alias_tag} is ${r}, want ${RELEASE_TAG}'s ${digs[$i]}"
+    die "${src}: ${dst}:${alias_tag} is ${r}, want ${RELEASE_TAG}'s ${digs[$i]}; already moved: ${moved}; re-run to finish"
+  if [ "$moved" = "none" ]; then moved="$dst"; else moved="${moved}, ${dst}"; fi
 done
