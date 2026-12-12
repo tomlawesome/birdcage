@@ -368,10 +368,10 @@ policy:promotion-hop:
 # Every other job of a promotion pipeline waits on it through
 # `needs: [{job: release_readiness, optional: true}]`. Optional: on any
 # pipeline without this job (MRs into dev or a batch, pushes, the push that
-# lands on dev) the need is ignored, so nothing else slows. Only four cheap
+# lands on dev) the need is ignored, so nothing else slows. Only five cheap
 # jobs start beside it: policy:promotion-hop, policy:release-record,
-# lint:gitleaks and lint:flake-check (#215 D6). scripts/release-readiness.test.sh
-# fails if any other job gains `needs: []`.
+# lint:gitleaks, private-details (#314) and lint:flake-check (#215 D6).
+# scripts/release-readiness.test.sh fails if any other job gains `needs: []`.
 #
 # Exit 3 (something unchecked) fails the job like 1: CI never leaves a
 # check unchecked. BIRDCAGE_READ_TOKEN (Reporter, read_api only; masked and
