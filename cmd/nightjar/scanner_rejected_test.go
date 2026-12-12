@@ -222,3 +222,59 @@ func TestRunScanOnceLaterCadenceDoesNotRepostRefusedSnapshot(t *testing.T) {
 		t.Errorf("third reason = %q, want no carried-over refusal", r)
 	}
 }
+
+// postMountFailure runs one cycle whose mount check fails with msg and
+// returns the POSTed failed snapshot's reason.
+func postMountFailure(t *testing.T, msg string) string {
+	t.Helper()
+	rec := &scanPostRecorder{status: func(int) int { return http.StatusOK }}
+	ts := httptest.NewTLSServer(rec.handler(t))
+	defer ts.Close()
+	cli := newTestClient(t, ts)
+
+	deps, _ := testDeps(fixedNow(time.Now()),
+		func() error { return errors.New(msg) },
+		func(context.Context) (scan.Result, error) { return okResult() })
+	runScanOnce(context.Background(), cli, "tok", deps, rejectedTestLog(), "")
+
+	bodies := rec.get()
+	if len(bodies) != 1 {
+		t.Fatalf("POSTs = %d, want 1", len(bodies))
+	}
+	if bodies[0]["status"] != "failed" {
+		t.Fatalf("status = %v, want failed", bodies[0]["status"])
+	}
+	reason, _ := bodies[0]["reason"].(string)
+	return reason
+}
+
+// TestMountCheckReasonIsCutToTheReasonLimit proves a ~6,000-byte mount
+// error is cut like Grype's own error text (scan.CutReason): no longer
+// than that allows, under the server's 4096-byte refusal, and still
+// starting with the uncut error.
+func TestMountCheckReasonIsCutToTheReasonLimit(t *testing.T) {
+	long := "host mount /" + strings.Repeat("deep/", 1200) + " is not covered"
+	if len(long) < 5900 {
+		t.Fatalf("test setup: error is %d bytes", len(long))
+	}
+	reason := postMountFailure(t, long)
+
+	if max := len(scan.CutReason(long)); len(reason) > max {
+		t.Errorf("len(reason) = %d, want <= %d", len(reason), max)
+	}
+	if len(reason) >= 4096 {
+		t.Errorf("len(reason) = %d, want < 4096", len(reason))
+	}
+	if !strings.HasPrefix(reason, long[:100]) {
+		t.Errorf("reason does not start with the mount error's first 100 bytes")
+	}
+}
+
+// TestMountCheckShortReasonIsSentUnchanged proves a short mount error
+// is not altered.
+func TestMountCheckShortReasonIsSentUnchanged(t *testing.T) {
+	const msg = "host mount /root is not covered"
+	if got := postMountFailure(t, msg); got != msg {
+		t.Errorf("reason = %q, want %q", got, msg)
+	}
+}
