@@ -146,12 +146,6 @@ the whole account.
   "not in squawk-report/*.json"; the other 35 checks in the suite passed.
   Passed on retry (job 71856) against the same commit.
 
-## test:release-scripts -- ci-ensure-image.test.sh, "a missing local tag with a recorded digest is pulled, retagged, and logged"
-
-- 2026-11-29 · 7d703d9 (!234, docs only) · pipeline 5916 job 71990 · the
-  stubbed `docker login` failed: "could not log in to registry.example"; the
-  other 8 checks passed. Passed 3 of 3 locally on the same commit.
-
 ## CanaryPage.admin: "mark as maintenance · 24 h failing with 500 says the generic text" (test:frontend)
 
 - 2026-12-01 · 88a4c5a (!242, design pages only) · pipeline 6108 job 73930 ·

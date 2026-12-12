@@ -26,6 +26,10 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$CALL_LOG"
 case "$1" in
   login)
+    # Read the password to the end, as the real `docker login
+    # --password-stdin` does. A fake that exits without reading lets the
+    # script's `echo ... |` die of a broken pipe now and then (#317).
+    cat >/dev/null
     [ "${LOGIN_SHOULD_FAIL:-0}" = 1 ] && exit 1
     exit 0 ;;
   image)
