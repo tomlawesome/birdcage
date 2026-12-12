@@ -180,8 +180,11 @@ func buildSnapshot(ctx context.Context, deps scanCycleDeps, runID string) client
 			TakenAt:      takenAt,
 			AgentVersion: deps.version,
 			Status:       scan.StatusFailed,
-			Reason:       err.Error(),
-			MaskedPaths:  maskedPaths,
+			// The error carries a host mount path in full, which can
+			// be thousands of bytes; birdcage refuses a reason over
+			// its own limit (#235), so cut it like any other reason.
+			Reason:      scan.CutReason(err.Error()),
+			MaskedPaths: maskedPaths,
 		}
 	}
 	if ordered {
@@ -206,7 +209,7 @@ func buildSnapshot(ctx context.Context, deps scanCycleDeps, runID string) client
 			TakenAt:      takenAt,
 			AgentVersion: deps.version,
 			Status:       scan.StatusFailed,
-			Reason:       err.Error(),
+			Reason:       scan.CutReason(err.Error()),
 			MaskedPaths:  maskedPaths,
 			Engine:       client.Engine{DBRefreshedAt: refreshedAt, DBRefreshError: refreshErrText},
 		}
