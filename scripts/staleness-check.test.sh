@@ -716,6 +716,21 @@ wait_run() { # npm-time-json pypi-releases-json; sets wcode, wout
   wait_exec
 }
 wait_exec() {
+  # #308: a young newer release only waits when OSV knows no advisory fixed
+  # in it, so every young row here gets an empty answer (one {} per query:
+  # pinned, newest). Entries for rows that are not young are never asked.
+  python3 -I - "$work/dated.json" <<'PYEOF'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p))
+def post(eco, name, pin, newest):
+    body = json.dumps({"queries": [
+        {"package": {"ecosystem": eco, "name": name}, "version": v} for v in (pin, newest)]},
+        sort_keys=True, separators=(",", ":"))
+    m["POST https://api.osv.dev/v1/querybatch " + body] = json.dumps({"results": [{}, {}]})
+post("npm", "widget", "1.0.0", json.loads(m["https://registry.npmjs.org/widget/latest"])["version"])
+post("PyPI", "gadget", "2.0.0", json.loads(m["https://pypi.org/pypi/gadget/json"])["info"]["version"])
+json.dump(m, open(p, "w"))
+PYEOF
   wcode=0
   wout="$(python3 "$check" --root "$cd_root" --upstream "$work/dated.json" --today "$WT" \
     --json "$work/rows.json" 2>&1)" || wcode=$?
