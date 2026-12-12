@@ -16,9 +16,10 @@ RUFF_VERSION="0.17.7"
 # SHA-256 of ruff-x86_64-unknown-linux-musl.tar.gz, copied from the
 # release's own per-asset checksum file:
 #   https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-musl.tar.gz.sha256
-# fetched 2026-12-12, and matched against a local sha256sum of the
-# downloaded archive. The GitHub release API "digest" field and attestations
-# were not re-read for this version.
+# fetched 2026-12-12. Cross-checked the same day against the SHA-256 GitHub
+# records for the asset (release API "digest" field) and by hashing a
+# separate local download -- the published value and the GitHub digest
+# matched the local hash. Attestations were not re-read for this version.
 # Not installed with pip.
 RUFF_ARCHIVE_SHA256="f1be1196d663ca7cb4809fdb9fa1739987e6b4bde5a34b3b699d489199cdc212"
 # SHA-256 of the `ruff` binary extracted from that same archive, computed
