@@ -21,6 +21,9 @@
 # Needs the tools on PATH (scripts/ensure-<tool>.sh installs them). Offline
 # apart from that: no token, and zizmor runs with --offline.
 set -uo pipefail
+# The project's GITHUB_TOKEN (release_readiness's S1, docs/releasing.md)
+# reaches every protected job; drop it and GH_TOKEN so no scanner sees one (#323).
+unset GH_TOKEN GITHUB_TOKEN
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -162,9 +165,6 @@ run_all() {
 
   # zizmor, offline, no token. Online-only audits are off (--offline); action
   # pins are checked by scripts/action-pins-check.py. High and above blocks.
-  if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
-    fail "zizmor must run without a GitHub token in the environment"
-  fi
   selftest zizmor "template-injection" \
     zizmor --offline --no-online-audits "$fixtures/zizmor/bad.yml"
   zizmor --offline --no-online-audits --no-exit-codes --format json-v1 .github/workflows/ \
