@@ -135,6 +135,16 @@ include:
   - project: ai/agent-infra
     ref: 1dca70057bd93f68ded22c6b159f315c987c1663  # dev-landing/v1
     file: scripts/dev-landing/ci-template.yml
+  # private-details: the shared scan for personal details in the full commit
+  # history (ai/agent-infra). `sha` must equal `ref`, and both move together
+  # when the tag moves. `since` is the commit the history is scanned from:
+  # older commits hold findings that cannot be rewritten.
+  - project: ai/agent-infra
+    ref: 0f873ed021bef05bb7cdbce3e11ce90a39da27e7  # private-details/v6
+    file: scripts/private-details/ci-template.yml
+    inputs:
+      sha: 0f873ed021bef05bb7cdbce3e11ce90a39da27e7
+      since: cfb58d965176f5ff6408689b9caf4c5c513d7556
 
 # Which pipelines are created. Before the batch snippets there was no
 # `workflow:`, so GitLab's default applied: a pipeline for every source (push,
@@ -873,6 +883,19 @@ lint:gitleaks:
   script:
     - scripts/gitleaks-scan.test.sh
     - scripts/gitleaks-scan.sh .
+
+# private-details (#314): the job body comes from the include above; this only
+# sets where it runs, the same pipelines as lint:gitleaks. Nothing the template
+# owns (script, image, its variables) is set here. No *git_safe, unlike
+# lint:gitleaks: that anchor adds a before_script, and the template's image
+# needs no safe-directory step (the sibling projects run it without one).
+private-details:
+  stage: lint
+  extends: .dev-landing-check
+  <<: *fast_gate
+  tags: [light]
+  needs: []
+  timeout: 5m
 
 # Code scanning, slice 1 of #199: actionlint and zizmor over the workflow
 # files, ruff (security rules only, ruff.toml) over the tracked Python, and
