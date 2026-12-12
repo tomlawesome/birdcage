@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,7 +23,25 @@ import (
 
 // runStartup starts the binary with httpAddr as the dashboard address and
 // returns its combined output. When wantServing, it waits until the dashboard
-// accepts connections, then stops the process; otherwise it waits for exit.
+// logs the setup-code line, then stops the process; otherwise it waits for exit.
+// lockedBuffer is a bytes.Buffer safe to read while the child process writes.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 func runStartup(t *testing.T, httpAddr string, wantServing bool) (output string, exited bool) {
 	t.Helper()
 	bin := usageBinary(t)
@@ -47,7 +66,7 @@ func runStartup(t *testing.T, httpAddr string, wantServing bool) (output string,
 		"BIRDCAGE_AUTH_KEY_FILE="+keyFile,
 		envDBPath+"="+filepath.Join(tmp, "birdcage.db"),
 	)
-	var out bytes.Buffer
+	var out lockedBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting birdcage: %v", err)
@@ -61,7 +80,7 @@ func runStartup(t *testing.T, httpAddr string, wantServing bool) (output string,
 		case <-done:
 			return out.String(), ctx.Err() == nil
 		case <-tick.C:
-			if wantServing && usageAccepting(httpAddr) {
+			if wantServing && authSetupCodeLine.MatchString(out.String()) {
 				cancel()
 				<-done
 				return out.String(), false
