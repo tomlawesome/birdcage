@@ -210,6 +210,11 @@ func failureReason(stderr []byte, exitCode int) string {
 	if msg == "" {
 		return fmt.Sprintf("grype exited with status %d and no error output", exitCode)
 	}
+	return CutReason(msg)
+}
+
+// CutReason bounds a reason to the limit Result.Reason uses.
+func CutReason(msg string) string {
 	if len(msg) > maxReasonLen {
 		msg = msg[:maxReasonLen] + "…"
 	}

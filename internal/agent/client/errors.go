@@ -1,6 +1,9 @@
 package client
 
-import "errors"
+import (
+	"errors"
+	"unicode/utf8"
+)
 
 // ErrUnauthorized is returned when birdcage answers 401: the presented
 // token is missing, unknown or revoked, and #32 makes those three
@@ -50,4 +53,31 @@ func IsRetryable(err error) bool {
 // IsUnauthorized reports whether err is ErrUnauthorized.
 func IsUnauthorized(err error) bool {
 	return errors.Is(err, ErrUnauthorized)
+}
+
+// maxRejectedMessageLen bounds RejectedError.Message: the server's text is
+// data from the wire, and it is quoted back in a log line and a reason.
+const maxRejectedMessageLen = 512
+
+// RejectedError is a permanent refusal: birdcage answered 400 to a
+// snapshot and stored nothing. The same body will be refused again, so
+// unlike *RetryableError the caller reports it once and does not re-post.
+type RejectedError struct {
+	// Message is the server's message, cut to at most 512 bytes.
+	Message string
+}
+
+func (e *RejectedError) Error() string { return "client: rejected: " + e.Message }
+
+// rejected builds a *RejectedError from the server's message, cut to
+// maxRejectedMessageLen bytes on a character boundary.
+func rejected(msg string) error {
+	if len(msg) > maxRejectedMessageLen {
+		cut := maxRejectedMessageLen
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut]
+	}
+	return &RejectedError{Message: msg}
 }

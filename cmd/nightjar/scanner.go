@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -111,10 +112,38 @@ func realScan(ctx context.Context) (scan.Result, error) {
 // is no code path here that skips posting anything.
 func runScanOnce(ctx context.Context, cli *client.Client, token string, deps scanCycleDeps, log *slog.Logger, runID string) {
 	snapshot := buildSnapshot(ctx, deps, runID)
-	if err := cli.SendScan(ctx, token, snapshot); err != nil {
+	err := cli.SendScan(ctx, token, snapshot)
+	var rej *client.RejectedError
+	if errors.As(err, &rej) && snapshot.Status == scan.StatusOK {
+		// A permanent refusal: re-posting the same body would be refused
+		// for ever. Report it once, as a failed snapshot, so the
+		// operator sees why (#235). Exactly one more POST, never a loop.
+		log.Warn(fmt.Sprintf("send scan: birdcage refused the snapshot: %s", rej.Message))
+		snapshot.Status = scan.StatusFailed
+		snapshot.Reason = scan.CutReason("birdcage refused the snapshot: " + rej.Message)
+		snapshot.Findings = nil
+		err = cli.SendScan(ctx, token, snapshot)
+		if errors.As(err, &rej) {
+			log.Warn(fmt.Sprintf("send scan: birdcage refused the failed snapshot too: %s", rej.Message))
+			clearRun(deps, runID)
+			return
+		}
+	} else if rej != nil {
+		log.Warn(fmt.Sprintf("send scan: birdcage refused the snapshot: %s", rej.Message))
+		clearRun(deps, runID)
+		return
+	}
+	if err != nil {
 		log.Warn(fmt.Sprintf("send scan: %s", safeErr(err)))
 		return
 	}
+	clearRun(deps, runID)
+	log.Info(fmt.Sprintf("scan posted: run_id=%s status=%s findings=%d", snapshot.RunID, snapshot.Status, len(snapshot.Findings)))
+}
+
+// clearRun clears the run tracker for an ordered run once it is
+// answered or permanently refused.
+func clearRun(deps scanCycleDeps, runID string) {
 	if runID != "" && deps.runTracker != nil {
 		// Answered -- birdcage now has the snapshot. The ordinary
 		// heartbeat loop stops repeating this run's stage from here
@@ -123,7 +152,6 @@ func runScanOnce(ctx context.Context, cli *client.Client, token string, deps sca
 		// reporting the last stage reached until a retry succeeds.
 		deps.runTracker.clear()
 	}
-	log.Info(fmt.Sprintf("scan posted: run_id=%s status=%s findings=%d", snapshot.RunID, snapshot.Status, len(snapshot.Findings)))
 }
 
 // buildSnapshot runs checkMounts and, if it holds, refreshDB and then
