@@ -1344,6 +1344,7 @@ func TestB19_OneCallReturnsTheStateTheTotalsAndBothSettings(t *testing.T) {
 
 func TestB20_AFailureInTheSecondBatchLeavesNoHalfBatchAndTheNextRunResumes(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		setStatementLimit(t, 10*time.Minute) // not about the limit: a slow host must not fail the read (#312)
 		bSeedMany(t, database, 1200, "syn", keepAgo(t, 10, 0), true)
 		rec := recordBudget(t)
 		var remove func()

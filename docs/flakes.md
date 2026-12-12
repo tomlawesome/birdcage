@@ -358,16 +358,6 @@ the whole account.
   ledger after the kill = map[], want step 1 = 500". The same empty-ledger
   symptom as TestB30's second sighting above; the two may share a cause.
 
-## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite (internal/store) -- rows left when the 45-second budget runs out
-
-- 2026-12-09 · 1b82fab (catch-up only, !280) · `test:go` on pipeline
-  6978 (job 82881) · "disk_budget_addendum_test.go:554: 13530 rows left,
-  want only the 31 day firsts", after 50.8s against the test's 45s
-  deadline. Passed on retry (job 82996) on the same commit.
-- 2026-12-10 · 06d5ef7 (catch-up merge, !285) · `test:go` on pipeline
-  7016 (job 83404) · "54524 rows left, want only the 31 day firsts".
-  Passed on retry (job 83545) on the same commit.
-
 ## TestDownstreamTooSlow (internal/agent/receiver) -- the test's own POST gets EOF
 
 - 2026-12-10 · 400fd16 (pin bump only, !283) · `test:go` on pipeline
@@ -385,26 +375,3 @@ the whole account.
   the same timeout at reflow-check.mjs:446 waiting for '.tiles .tile'.
   Not retried: the branch was pushed again for another failure, and the
   new pipeline ran test:frontend afresh. Second sighting.
-
-## Disk-budget flood tests, SQLite: TestB20, TestB23, TestB24 (internal/store, test:go) (host) -- #312
-
-- 2026-12-11 · 259251a (git pin and staleness config only) · pipeline 7170,
-  job 85036 · "one run removed 14996 rows in 27.2s, want at least 20000"
-  (TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite)
-  at disk_budget_addendum_test.go:496. The runner was crowded: internal/api
-  took 647s in the same job. Passed on a retry of the same job (85133).
-  First sighting.
-- 2026-12-11 · c4548ab (batch-b into dev) · pipeline 7189, job 85231 ·
-  TestB20_AFailureInTheSecondBatchLeavesNoHalfBatchAndTheNextRunResumes/sqlite:
-  "read alerts: scan alert: context deadline exceeded" at
-  disk_budget_test.go:1383. Retried as job 85342. Second sighting.
-- 2026-12-11 · c4548ab · pipeline 7189, job 85342 ·
-  TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite: "37026 rows
-  left, want only the 31 day firsts" at disk_budget_addendum_test.go:554.
-  Runner load average about 25. Third sighting: #312 filed.
-- 2026-12-12 · a265fd2 (staleness script and its test only, !298) ·
-  pipeline 7274, job 86247 ·
-  TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite: "72021 rows
-  left, want only the 31 day firsts" at disk_budget_addendum_test.go:554.
-  The same commit passed `test:go` on pipeline 7273 (job 86227) eighteen
-  minutes earlier. Retried as job 86317. Fourth sighting.
