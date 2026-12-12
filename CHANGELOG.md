@@ -65,6 +65,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The self-test and the canary page use the SNMP port the agent actually
+  bound, so a listener moved with `MOCKINGBIRD_SNMP_LISTEN` no longer
+  fails its self-test; an SNMP listener that failed to bind or stopped
+  shows as not answering. Upgrade birdcage before its agents: an older
+  birdcage refuses heartbeats carrying the new `snmp_port` field (#235).
 - An event row no longer names one port when the visitor touched
   several services or canaries; it names the services and the canary
   count instead (#245).

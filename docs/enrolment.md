@@ -918,6 +918,12 @@ birdcage itself (issue #54). This is not the same problem revoking and
 re-enrolling solves above: nothing is wrong with this canary's
 credential, its containers are just running old images.
 
+**Upgrade birdcage before its agents.** A newer agent can send
+heartbeat fields an older birdcage does not know, and an older birdcage
+refuses those heartbeats, so the canary goes stale. Upgrade birdcage
+first, then its agents. Rolling birdcage back means rolling its agents
+back too.
+
 **Getting the command.** The canary page shows the command to run on
 the birdcage host; it prints the agent's upgrade command:
 
