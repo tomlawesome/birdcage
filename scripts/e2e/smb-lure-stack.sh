@@ -29,6 +29,7 @@ set -eu
 }
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$REPO_ROOT/scripts/e2e/delivered-conf.sh"
 
 # The lure image under test. E2E_SMB_LURE_IMAGE is how CI points this at
 # the tag build:images already built, so the journey exercises the bytes
@@ -43,7 +44,10 @@ LURE_IMAGE_BUILT=0
 HOLDER_IMAGE="${E2E_HOLDER_IMAGE:-${E2E_PREFIX}-holder-image}"
 HOLDER_IMAGE_BUILT=0
 
-CLIENT_IMAGE="${E2E_PREFIX}-smbclient-image"
+# E2E_SMB_CLIENT_IMAGE: a ready-made client (live-check.sh, on a host with no
+# route to an Alpine mirror, supplies one built from local layers). Unset, it is
+# built from build/e2e-smbclient as always.
+CLIENT_IMAGE="${E2E_SMB_CLIENT_IMAGE:-${E2E_PREFIX}-smbclient-image}"
 LURE="${E2E_PREFIX}-lure"
 # Scoped like every sibling stack's own holder (poisoner-stack.sh's
 # "poisoner-holder", smb-stack.sh's "smb-holder"): the unscoped name here
@@ -107,9 +111,9 @@ build_client_image() {
     return 0
   fi
   log "building $CLIENT_IMAGE from build/e2e-smbclient/Dockerfile"
-  # --build-arg BASE_IMAGE: CI's dependency-proxy pin (refs #128,
+  # --build-arg BASE_IMAGE: CI's image pin (refs #128,
   # .gitlab-ci.yml) when set, the Dockerfile's own default on a workstation.
-  docker build --build-arg BASE_IMAGE="${ALPINE_IMAGE:-alpine:3.24}" \
+  docker build --build-arg BASE_IMAGE="${ALPINE_IMAGE:-alpine:3.25}" \
     --file "$REPO_ROOT/build/e2e-smbclient/Dockerfile" --tag "$CLIENT_IMAGE" "$REPO_ROOT" >/dev/null \
     || die "building $CLIENT_IMAGE failed"
 }
@@ -156,7 +160,7 @@ enrol_lure_canary() {
     || die "could not read the image $E2E_CANARY is running"
 
   output="$(docker exec --env "MOCKINGBIRD_IMAGE=$image" --env "OPENCANARY_IMAGE=$E2E_OPENCANARY_IMAGE_REF" "$E2E_BIRDCAGE" \
-    /birdcage canary enrol --name "$LURE_CANARY_NAME" --lane "$LURE_CANARY_LANE")" \
+    /birdcage canary enrol --address 192.0.2.20 --name "$LURE_CANARY_NAME" --lane "$LURE_CANARY_LANE")" \
     || die "birdcage canary enrol (lure canary) failed"
 
   printf '%s\n' "$output" | "$E2E_STACK" write-work lure-enrol-output.txt \
@@ -238,13 +242,18 @@ run_lure_canary() {
 # already substituted above).
 run_lure_opencanary() {
   local command
+  # #141: the delivered conf is written first, and its printed mount run.
+  helper() { "$E2E_STACK" helper "$@"; }
+  delivered_conf_extract lure-enrol-output.txt "opencanary-$LURE_OPENCANARY.conf"
   command="$("$E2E_STACK" helper "sed -n '/^docker run -d --name opencanary /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work/lure-enrol-output.txt")" \
     || die "could not read the lure canary's printed OpenCanary command"
 
   command="$(printf '%s\n' "$command" | sed \
     -e "s|--name opencanary |--name $LURE_OPENCANARY |" \
     -e "s|-v mockingbird-log:|-v $LURE_CANARY_LOG_VOL:|" \
-    -e "s|--network container:holder|--network container:$HOLDER|")"
+    -e "s|--network container:holder|--network container:$HOLDER|" \
+    -e "$(delivered_conf_mount_sed "$E2E_PREFIX-work" "opencanary-$LURE_OPENCANARY.conf")")"
+  delivered_conf_check "$command"
 
   case "$command" in
     docker\ run\ *"$LURE_OPENCANARY"*"$E2E_OPENCANARY_IMAGE_REF"*) ;;
@@ -322,9 +331,9 @@ smbclient() {
 # the same view the canary agent has. Used only when something failed.
 audit_log() {
   echo "--- $AUDIT_VOL /audit/smb.log ---"
-  # ${ALPINE_IMAGE:-alpine:3.24}: CI's dependency-proxy pin (refs #128,
+  # ${ALPINE_IMAGE:-alpine:3.25}: CI's image pin (refs #128,
   # .gitlab-ci.yml) when set, the plain Docker Hub tag on a workstation.
-  docker run --rm --volume "$AUDIT_VOL:/audit:ro" "${ALPINE_IMAGE:-alpine:3.24}" cat /audit/smb.log 2>/dev/null || true
+  docker run --rm --volume "$AUDIT_VOL:/audit:ro" "${ALPINE_IMAGE:-alpine:3.25}" cat /audit/smb.log 2>/dev/null || true
 }
 
 wait_for_lure_canary() {
@@ -423,7 +432,7 @@ audit_survives_extended_outage() {
   log "both the canary and the lure are stopped; waiting ${outage_seconds}s"
   sleep "$outage_seconds"
   local content
-  content="$(docker run --rm --volume "$AUDIT_VOL:/audit:ro" "${ALPINE_IMAGE:-alpine:3.24}" cat /audit/smb.log 2>/dev/null)" \
+  content="$(docker run --rm --volume "$AUDIT_VOL:/audit:ro" "${ALPINE_IMAGE:-alpine:3.25}" cat /audit/smb.log 2>/dev/null)" \
     || die "could not read the audit file while both containers were down"
   case "$content" in
     *"$LURE_BAIT_ONE"*) log "the audit file still names $LURE_BAIT_ONE after a ${outage_seconds}s outage" ;;

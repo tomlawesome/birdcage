@@ -125,6 +125,12 @@ func (h *handler) handleStats(w http.ResponseWriter, r *http.Request) {
 type canaryWithSelfTest struct {
 	store.Canary
 	SelfTest []store.SelfTestServiceResult `json:"self_test,omitempty"`
+	// EnrolledAt (#257, ADR-0020 amendment): when the canary was enrolled,
+	// the same value and wire shape GET /api/canary already returns
+	// (canaryFacts.EnrolledAt). store.Canary keeps its own field out of
+	// JSON; this outer field shadows it, so the list carries it read-only.
+	// The visitors page hatches the days before the earliest of these.
+	EnrolledAt time.Time `json:"enrolled_at"`
 }
 
 // canariesResponse is GET /api/canaries' body.
@@ -151,7 +157,7 @@ func (h *handler) handleCanaries(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]canaryWithSelfTest, len(canaries))
 	for i, c := range canaries {
-		out[i] = canaryWithSelfTest{Canary: c}
+		out[i] = canaryWithSelfTest{Canary: c, EnrolledAt: c.EnrolledAt}
 		// One lookup per canary, the same shape ListCanaries' own
 		// applySelfTestState call already makes per canary for the
 		// run-level summary -- fleets this build targets are small
@@ -159,8 +165,12 @@ func (h *handler) handleCanaries(w http.ResponseWriter, r *http.Request) {
 		// costs nothing worth a join.
 		results, ok, err := store.SelfTestServiceResults(r.Context(), h.db, c.ID)
 		if err != nil {
+			// A failed lookup is a store fault, not an absent self-test:
+			// answering 200 without self_test would look like "never
+			// ran" to the page (#224). Fail the whole response instead.
 			log.Printf("api: self-test service results for %s: %v", c.ID, err)
-			continue // the run-level summary above still renders; per-service detail is best-effort
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
 		}
 		if ok {
 			out[i].SelfTest = results
@@ -176,7 +186,7 @@ type scansResponse struct {
 
 // handleScans serves GET /api/scans (#108 slice 1): the minimal
 // read-back of every recorded Nightjar scan receipt, same auth posture
-// as GET /api/alerts (issue #8's requireAuth seam, not yet filled in).
+// as GET /api/alerts (the sign-in gate, issue #8).
 // No filtering or paging -- #109 adds those once there is a findings
 // table worth either over; this slice only has to prove a snapshot
 // landed.
@@ -188,6 +198,88 @@ func (h *handler) handleScans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, scansResponse{Scans: scans})
+}
+
+// findingsResponse is GET /api/findings' body. Agents carries one
+// store.AgentScanStatus per agent represented (keyed by agent id) --
+// issue #109's "marked stale" bullet: a dropped or failed scan leaves
+// the previous snapshot (and every finding under it) in place, but with
+// nothing fresher standing behind it. Unfiltered, every agent that has
+// ever posted a scan appears here, not only ones with open findings
+// right now, since staleness is a fact about the agent's last attempt,
+// not about any one finding.
+//
+// Truncated is true when the limit cut the list: more findings matched
+// than Findings holds (issue #213).
+type findingsResponse struct {
+	Findings  []store.Finding                  `json:"findings"`
+	Agents    map[string]store.AgentScanStatus `json:"agents"`
+	Truncated bool                             `json:"truncated"`
+}
+
+// findingsDefaultLimit and findingsMaxLimit bound GET /api/findings'
+// list (issue #213, CWE-770). A ?limit= above the maximum is clamped,
+// not refused, and the response says it was cut.
+const (
+	findingsDefaultLimit = 1000
+	findingsMaxLimit     = 5000
+)
+
+// handleFindings serves GET /api/findings[?agent_id=], issue #109's
+// read-back of the findings store -- the filter-and-page-over
+// scan_snapshots' own handleScans comment named as its own follow-up.
+// Read-only, same auth posture as every other dashboard route (the
+// sign-in gate, #8); there is no write route here --
+// acceptance is the store method and CLI `birdcage findings accept`
+// (cmd/birdcage/finding.go), not an API call, per the dashboard's
+// read-only rule (dashboardRouteSpecs' own comment).
+//
+// ?state= picks which findings (issue #213): unset, the standing ones
+// (open and accepted, what ADR-0010 decision 4 says the table is for);
+// "fixed" only resolved ones; "all" every state. ?limit= caps the list,
+// newest last_seen first: default findingsDefaultLimit, clamped to
+// findingsMaxLimit.
+func (h *handler) handleFindings(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	agentID := q.Get("agent_id")
+	filter := store.FindingFilter{AgentID: agentID, Limit: findingsDefaultLimit}
+	switch q.Get("state") {
+	case "":
+		filter.States = []store.FindingState{store.FindingOpen, store.FindingAccepted}
+	case "fixed":
+		filter.States = []store.FindingState{store.FindingFixed}
+	case "all":
+	default:
+		writeError(w, http.StatusBadRequest, `state must be "fixed" or "all"`)
+		return
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			return
+		}
+		filter.Limit = min(n, findingsMaxLimit)
+	}
+	limit := filter.Limit
+	filter.Limit++ // one more than shown says whether the list was cut
+	findings, err := store.ListFindings(r.Context(), h.db, filter)
+	if err != nil {
+		log.Printf("api: list findings: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	agents, err := store.FindingsStaleness(r.Context(), h.db, agentID)
+	if err != nil {
+		log.Printf("api: findings staleness: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	truncated := len(findings) > limit
+	if truncated {
+		findings = findings[:limit]
+	}
+	writeJSON(w, http.StatusOK, findingsResponse{Findings: findings, Agents: agents, Truncated: truncated})
 }
 
 // visitorsResponse is GET /api/visitors' body. NextBefore mirrors

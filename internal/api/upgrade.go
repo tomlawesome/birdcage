@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"fmt"
+	"github.com/tomlawesome/birdcage/build/opencanary/personas"
+	"github.com/tomlawesome/birdcage/internal/persona"
 	"slices"
 	"strings"
 
@@ -60,7 +62,8 @@ func (c UpgradeConfig) Usable() bool {
 // The page carries no command itself (issue #54, ADR-0012's B4
 // amendment): every command carries a freshly minted single-use token,
 // and minting is a state change the dashboard API cannot make while it
-// is read-only (owner, 2026-09-26, until #8's login). `birdcage agent
+// is read-only (owner, 2026-09-26: sign-in, #8, does not change that,
+// since a read API token is answered by the same handler). `birdcage agent
 // upgrade-command <id>` on the birdcage host mints it and prints the
 // command.
 func (h *handler) upgradeAvailable(c store.Canary) bool {
@@ -93,6 +96,15 @@ func UpgradeInputFor(ctx context.Context, database *db.DB, cfg UpgradeConfig, ca
 		SMBLureImage:    cfg.SMBLureImage,
 		SMBLure:         facts.SMBLure,
 		SMBWorkgroup:    facts.SMBWorkgroup,
+	}
+	// #141: the lure conf for this canary's own persona, hostname and
+	// address, so an upgrade does not fall back to the baked conf.
+	if facts.Kind == agentkind.Honeypot && facts.LureHostname != "" && facts.LureAddress != "" {
+		conf, err := persona.Render(personas.FS, facts.Persona, facts.LureHostname, facts.LureAddress)
+		if err != nil {
+			return runcmd.UpgradeInput{}, fmt.Errorf("render persona conf: %w", err)
+		}
+		in.OpenCanaryConf = conf
 	}
 	if facts.SMBShares != "" {
 		in.SMBShares = strings.Split(facts.SMBShares, ",")

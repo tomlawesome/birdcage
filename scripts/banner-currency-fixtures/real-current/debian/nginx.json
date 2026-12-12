@@ -1,0 +1,28 @@
+{
+ "package": "nginx",
+ "path": "nginx",
+ "type": "package",
+ "versions": [
+  {
+   "version": "1.22.1-9+deb12u2",
+   "area": "main",
+   "suites": [
+    "bookworm"
+   ]
+  },
+  {
+   "version": "1.26.3-3+deb13u9",
+   "area": "main",
+   "suites": [
+    "trixie"
+   ]
+  },
+  {
+   "version": "1.26.3-3+deb13u10",
+   "area": "main",
+   "suites": [
+    "trixie-security"
+   ]
+  }
+ ]
+}

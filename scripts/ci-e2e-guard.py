@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Refuse a .gitlab-ci.yml that lets the live checks be skipped.
 
-AGENTS.md says every piece of the security infrastructure is live
-tested on every change that affects it. A rule in a document is a note
+docs/testing.md ("Live testing is not optional") says every piece of the
+security infrastructure is live tested on every change that affects it. A rule in a document is a note
 to whoever reads it; this is the same rule as a red job.
 
 What it refuses, and why each one matters:
@@ -28,6 +28,13 @@ What it refuses, and why each one matters:
 
 Weakening the live checks is then a visible change to this file rather
 than a quiet line in a job definition.
+
+One exception, named here so it stays visible (#187, owner decision
+103a): `e2e:poisoner`, real Responder on the dedicated isolated runner, is
+an on-demand job -- manual, allowed to fail, offered only in protected
+pipelines. It is exempt from the rules above only while its synthetic
+stand-in, `e2e:poisoner-synthetic`, is in the `e2e` stage on the `.gate`
+rules, so the same journey still runs on every merge request.
 
 A second, unrelated rule lives in this same file because it is the
 mirror image of the first one (#139): an `audit:`-prefixed job (the
@@ -62,6 +69,21 @@ import sys
 
 STAGE = "e2e"
 
+# On-demand e2e job -> the stand-in that must run at the `.gate` hop in its
+# place (#187, decision 103a). See the module docstring.
+ON_DEMAND = {"e2e:poisoner": "e2e:poisoner-synthetic"}
+
+
+def _loader(yaml):
+    """A SafeLoader that accepts GitLab's `!reference [job, key]` tag, kept
+    as a one-key mapping so a rules list that uses it still compares equal to
+    the anchor it came from."""
+    class Loader(yaml.SafeLoader):
+        pass
+    Loader.add_constructor(
+        "!reference", lambda l, n: {"!reference": l.construct_sequence(n)})
+    return Loader
+
 
 def load(path):
     try:
@@ -73,7 +95,7 @@ def load(path):
         raise SystemExit(2)
     try:
         with open(path) as f:
-            doc = yaml.safe_load(f)
+            doc = yaml.load(f, Loader=_loader(yaml))
     except (OSError, yaml.YAMLError) as err:
         print(f"ci-e2e-guard: cannot read {path}: {err}", file=sys.stderr)
         raise SystemExit(2)
@@ -179,7 +201,7 @@ def check(path):
     if not isinstance(stages, list) or STAGE not in stages:
         problems.append(
             f"`{STAGE}` is missing from `stages:`. The live checks in "
-            f"AGENTS.md ('Live testing is not optional') have nowhere "
+            f"docs/testing.md ('Live testing is not optional') have nowhere "
             f"to run, and every pipeline would still pass.")
         jobs = {}
     else:
@@ -189,6 +211,9 @@ def check(path):
                 f"the `{STAGE}` stage exists but no job is in it. A "
                 f"stage with nothing in it passes silently, which is "
                 f"the failure this guard exists to catch.")
+
+    on_demand = {n: b for n, b in jobs.items() if n in ON_DEMAND}
+    jobs = {n: b for n, b in jobs.items() if n not in ON_DEMAND}
 
     for name, body in sorted(jobs.items()):
         if body.get("allow_failure") is True:
@@ -235,6 +260,14 @@ def check(path):
                 f"no `{STAGE}` job is at the `.higher_bar` hop, so "
                 f"`preview` would carry the same bar as `dev`.")
 
+    for name in sorted(on_demand):
+        stand_in = ON_DEMAND[name]
+        if stand_in not in jobs or gate_rules is None or jobs[stand_in].get("rules") != gate_rules:
+            problems.append(
+                f"{name}: it is on demand only because {stand_in} runs "
+                f"in its place at the `.gate` hop, and {stand_in} is not "
+                f"in the `{STAGE}` stage on the `.gate` rules.")
+
     for name, body in sorted(audit_jobs(doc).items()):
         if body.get("stage") == STAGE:
             problems.append(
@@ -252,7 +285,7 @@ def check(path):
               file=sys.stderr)
         for p in problems:
             print(f"  - {p}", file=sys.stderr)
-        print("\nSee AGENTS.md, 'Live testing is not optional', and "
+        print("\nSee docs/testing.md, 'Live testing is not optional', and "
               "issue #78. If a check genuinely has to change, change "
               "this guard deliberately and say why.", file=sys.stderr)
         return 1

@@ -36,7 +36,7 @@ func (e Engine) String() string {
 // $2, ..." style first when Engine is Postgres -- every query in this
 // codebase is written with "?", the SQLite convention, and modernc's
 // SQLite driver accepts "$1"-style just as well (verified empirically
-// rather than assumed, per AGENTS.md), so a single rebind at this one
+// rather than assumed), so a single rebind at this one
 // seam is enough to make every caller's SQL portable without a
 // per-query dialect branch.
 type DB struct {
@@ -112,6 +112,18 @@ func (t *Tx) QueryRowContext(ctx context.Context, query string, args ...any) *sq
 // transaction).
 func (t *Tx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	return t.Tx.QueryContext(ctx, t.rebind(query), args...)
+}
+
+// LockKey takes a transaction-level advisory lock on key, held until the
+// transaction ends. It waits for another holder; a cancelled context ends
+// the wait. Postgres only; on SQLite it does nothing (one connection
+// already serialises transactions).
+func (t *Tx) LockKey(ctx context.Context, key int64) error {
+	if t.engine != Postgres {
+		return nil
+	}
+	_, err := t.Tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, key)
+	return err
 }
 
 func (t *Tx) rebind(query string) string {

@@ -23,6 +23,8 @@ scripts/licence-check-python.sh
 scripts/licence-check-python.py
 supply-chain/licence-policy.yml
 scripts/agent-deps-check.sh
+scripts/action-pins-check.py
+supply-chain/action-pins.json
 supply-chain/policy-files.txt
 
 # The release path (#90). Everything below decides whether a built artefact
@@ -40,3 +42,18 @@ scripts/verify-validation-evidence.sh
 scripts/publish-image.sh
 scripts/publish-channel.sh
 scripts/promote-release.sh
+scripts/quarantine.txt
+scripts/ci/quarantine-pattern.sh
+scripts/ci/flake-check.sh
+scripts/release-candidate.sh
+
+# Code scanning (#199, slice 1): the scanner configs and the ceiling ratchet
+# decide whether a change may merge, so editing them moves the digest.
+scripts/scan-ceiling.py
+scripts/static-scan.sh
+supply-chain/scan-ceilings.yml
+.golangci.yml
+ruff.toml
+ci/knip/package.json
+ci/squawk/package.json
+frontend/knip.jsonc

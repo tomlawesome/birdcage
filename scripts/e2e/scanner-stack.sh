@@ -92,9 +92,9 @@ build_image() {
 # container refuses to start -- docs/enrolment.md's own trap).
 write_fixture_file() { # write_fixture_file <path-under-/host> [mode]
   local path="$1" mode="${2:-644}"
-  # ${ALPINE_IMAGE:-alpine:3.24}: CI's dependency-proxy pin (refs #128,
+  # ${ALPINE_IMAGE:-alpine:3.25}: CI's image pin (refs #128,
   # .gitlab-ci.yml) when set, the plain Docker Hub tag on a workstation.
-  docker run --rm --interactive --volume "$FIXTURE_VOL:/host" "${ALPINE_IMAGE:-alpine:3.24}" sh -c "
+  docker run --rm --interactive --volume "$FIXTURE_VOL:/host" "${ALPINE_IMAGE:-alpine:3.25}" sh -c "
 set -eu
 mkdir -p \"\$(dirname \"/host$path\")\"
 cat > \"/host$path\"
@@ -197,10 +197,10 @@ EOF
 
 down() {
   local n
-  # scanner.sh runs four legs (leg 4, #108 slice 1's mirror-unreachable
-  # case), not three -- this loop used to stop at 3, leaving leg 4's
-  # container and state volume behind on every run.
-  for n in 1 2 3 4; do
+  # scanner.sh runs five legs (leg 5, issue #109's findings-store rescan
+  # and resolution proof), not four -- this loop used to stop at 3,
+  # leaving leg 4's container and state volume behind on every run.
+  for n in 1 2 3 4 5; do
     docker rm --force "${E2E_PREFIX}-scanner-leg$n" >/dev/null 2>&1 || true
     docker volume rm --force "${E2E_PREFIX}-scanner-state-leg$n" >/dev/null 2>&1 || true
   done

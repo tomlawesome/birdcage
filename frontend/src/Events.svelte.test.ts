@@ -6,6 +6,7 @@
 import { render, screen } from '@testing-library/svelte'
 import { describe, expect, it } from 'vitest'
 import Events from './Events.svelte'
+import { canaryHref } from './lib/route'
 import type { Canary, TraceResponse, Visitor } from './lib/types'
 
 const trace: TraceResponse = { now: '2026-09-12T22:04:00Z', range: '24h', canaries: [], last_hit: null }
@@ -32,6 +33,8 @@ function visitor(overrides: Partial<Visitor> & { kind: Visitor['kind'] }): Visit
     canaries: [{ id: 'canary-lan', hits: 1 }],
     services: ['ssh'],
     tried: ['administrator / hunter2'],
+    clients: [],
+    latest_client: '',
     still_arriving: false,
     ...overrides,
   }
@@ -96,6 +99,14 @@ describe('Events.svelte: a who-segment renders as bold, coloured, or plain', () 
     // whoSentence bolds the last tried path for 'inside'.
     expect(who?.querySelector('b')?.textContent).toBe('/admin')
   })
+
+  it('.client span has title equal to its text (#143)', () => {
+    const v = visitor({ kind: 'inside', tried: ['/', '/admin'], clients: ['curl/8.5.0'], latest_client: 'curl/8.5.0' })
+    const { container } = render(Events, { canaries: [canary()], visitors: [v], trace, range: '24h' })
+    const client = container.querySelector('.who .client')
+    expect(client?.textContent).toBe('curl/8.5.0')
+    expect(client?.getAttribute('title')).toBe('curl/8.5.0')
+  })
 })
 
 describe('Events.svelte: an action pill can read quiet or not', () => {
@@ -107,11 +118,40 @@ describe('Events.svelte: an action pill can read quiet or not', () => {
     expect(pill?.classList.contains('quiet')).toBe(true)
   })
 
-  it('a sweep visitor\'s action pills are not quiet', () => {
-    const v = visitor({ kind: 'sweep' })
-    const { container } = render(Events, { canaries: [canary()], visitors: [v], trace, range: '24h' })
+  it('a dropped-out row\'s action pills are not quiet', () => {
+    const { container } = render(Events, {
+      canaries: [canary({ status: 'silent', last_heartbeat_at: '2026-09-12T20:00:00Z' })],
+      visitors: [],
+      trace,
+      range: '24h',
+    })
     const pills = Array.from(container.querySelectorAll('.pill'))
     expect(pills.length).toBeGreaterThan(0)
     expect(pills.every((p) => !p.classList.contains('quiet'))).toBe(true)
+  })
+})
+
+describe('Events.svelte: inert pills hidden, open pill is a link (#229)', () => {
+  it('a dropped-out row\'s open pill is a real link to the canary page', () => {
+    const { container } = render(Events, {
+      canaries: [canary({ status: 'silent', last_heartbeat_at: '2026-09-12T20:00:00Z' })],
+      visitors: [],
+      trace,
+      range: '24h',
+    })
+    const a = container.querySelector('.row.k-off .acts a.pill')
+    expect(a?.textContent).toBe('open canary-lan ▸')
+    expect(a?.getAttribute('href')).toBe(canaryHref('canary-lan'))
+  })
+
+  it('no row renders a mikroview lookback pill while the links are off (raw lines is S4)', () => {
+    const { container } = render(Events, {
+      canaries: [canary({ status: 'silent', last_heartbeat_at: '2026-09-12T20:00:00Z' }), canary({ id: 'c2', name: 'c2' })],
+      visitors: [visitor({ kind: 'sweep' })],
+      trace,
+      range: '24h',
+    })
+    const text = [...container.querySelectorAll('.acts .pill')].map((p) => p.textContent ?? '').join('|')
+    expect(text).not.toMatch(/mikroview/)
   })
 })

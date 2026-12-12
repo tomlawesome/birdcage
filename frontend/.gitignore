@@ -18,3 +18,19 @@ scripts/.out
 # canary-compare.mjs's screenshots (issue #118) -- same, regenerate with
 # `npm run compare:canary`.
 .canary-compare
+
+# door-compare.mjs's screenshots (issue #8) -- same, regenerate with
+# `npm run compare:door`.
+.door-compare
+
+# visitors-compare.mjs's screenshots (issue #257) -- same, regenerate with
+# `npm run compare:visitors`.
+.visitors-compare
+
+# account-compare.mjs's screenshots (#276) -- same, regenerate with
+# `npm run compare:account`.
+.account-compare
+
+# repeat-line-compare.mjs's screenshots (issue #49) -- same, regenerate with
+# `npm run compare:repeat-line`.
+.repeat-line-compare

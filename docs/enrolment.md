@@ -44,10 +44,12 @@ On the machine running birdcage, name the canary and the lane it belongs
 to -- both are required:
 
 ```
-birdcage agent enrol --name office-nas --lane front-door
+birdcage agent enrol --name office-nas --lane front-door \
+  --persona nas --address 192.0.2.30
 ```
 
-This prints a `docker run` command and one line underneath it saying how
+`--address` is the address the lure's banners show (the FTP banner prints
+it); `--persona` is `nas` (the default) or `server`. This prints a `docker run` command and one line underneath it saying how
 long the token is valid. Since issue #132, OpenCanary is always its own
 container, so there are always at least three blocks: the address holder
 first (see ["The address holder"](#the-address-holder) below for what it
@@ -106,8 +108,10 @@ token valid for 5 minutes (until 2026-09-19T06:58:08Z); single use
 `--cap-add NET_RAW` is what lets the canary notice being scanned: the
 agent opens one raw socket inside the container's own network namespace
 (the holder's -- every honeypot canary joins it now, issue #132) to see
-connection attempts aimed at ports none of its emulated services answer
-on, which is the only way it can report a port sweep (OpenCanary's own
+connection attempts aimed at closed ports -- a port counts as closed only
+if nothing on the canary is listening on it, emulated service or not; answers to the canary's own bait lookups are not counted -- which
+is the only way it can report a port sweep (5 different closed ports from one
+address within 30 s) (OpenCanary's own
 port-scan module needs firewall rules and a root process, and this
 container has neither). Leave the flag off and everything else still
 works -- every hit on an emulated service is still reported -- but a
@@ -171,6 +175,15 @@ mTLS client key -- in either direction. It joins the address holder's
 network namespace exactly the way the agent does, and its own log volume
 is the only thing it shares with the agent.
 
+Which product the lure imitates is chosen at enrol (#141, ADR-0019):
+`--persona nas` (the default) or `--persona server`, with `--hostname`
+(default: `--name`) and `--address` (required for a honeypot: the FTP
+banner prints it). The enrol output writes the conf rendered for that
+persona, hostname and address to `opencanary.conf` in the directory you
+paste it in, and the OpenCanary command mounts it read-only over
+`/etc/opencanaryd/opencanary.conf`. The canary registers that persona's
+ports (a `server` canary adds 6379, so redis is self-tested).
+
 Restarting OpenCanary alone -- `docker restart opencanary` -- leaves the
 agent's heartbeat and the SMB lure (if deployed) running and reporting,
 the same guarantee the holder already gives the canary and the lure
@@ -181,7 +194,9 @@ exit (#69's own mechanism, superseded). Instead the agent dials
 OpenCanary's own configured ports once per heartbeat and reports what it
 finds; a dead OpenCanary shows up on the canary's tile within one
 heartbeat interval as `opencanary_down`, and clears on the next heartbeat
-that finds it answering again.
+that finds it answering again. It is not raised while the canary is still
+pending (before its first self-test passes), when OpenCanary is normally
+still starting.
 
 `build/opencanary/README.md` has the per-flag hardening evidence, the
 same way `build/smb-lure/README.md` has it for the lure below.
@@ -239,7 +254,7 @@ docker run -d --name smb-lure --restart unless-stopped \
   smb-lure:latest
 ```
 
-Port 445 then sits on the canary's own address beside telnet, ssh and
+Port 445 then sits on the canary's own address beside ftp, ssh and
 http: one enrolment, one address, and a machine offering all four *is* a
 small NAS. The lure publishes no port of its own.
 
@@ -454,7 +469,7 @@ quiet one unless something proves the chain works.
 
 So birdcage proves it once, automatically, the moment the agent's new
 credential is first used for anything: it mints a self-test run for that
-canary -- the same round trip [issue #46](https://gitlab.tomlawson.io/-/issues/46)
+canary -- the same round trip issue #46
 runs daily thereafter -- regardless of whether the operator has the daily
 self-test schedule turned on. The agent picks the command up on its
 ordinary poll and probes its own services. Most targets answer with a
@@ -467,6 +482,20 @@ corroborates the claim independently before treating it the same as a
 marked hit. Only once every target answers -- marked or claimed -- does
 the canary flip from **pending** to registered; from then on it's an
 ordinary canary, subject to the daily schedule like any other.
+
+The SMB lure and SNMP are on that list too, once the agent's heartbeat
+reports them (#243): SNMP is not in the persona port list, and 445 is there
+only as the SMB lure, which is checked separately. SNMP is marked: the
+marker rides in the community string. SMB
+is a reachability check: the agent sends one SMB2 NEGOTIATE to the lure
+on 445, needs a reply starting `\xfeSMB`, and reports "reachable" itself;
+a lure that does not answer reports nothing, so the run fails and the
+failed-services list names `smb`. The heartbeat's own check is a bare
+TCP connect, which the lure does not log. Each flag is sent only while
+that listener is configured on (the SNMP road not switched off,
+`MOCKINGBIRD_SMB_AUDIT_PATH` set), so a lure you turn off leaves the
+self-test, and the canary page's listening row names `snmp 161` and
+`smb 445` only while they answer.
 
 If that first run times out unanswered, the canary stays pending -- and
 also shows self-test failed -- and birdcage mints another run every ten
@@ -659,7 +688,7 @@ itself still shows those three failures.
 Once registered, nothing re-proves a scanner on its own -- there is no
 daily self-test the way a honeypot gets one. An admin-ordered scan from
 the canary page, behind a fresh sign-in, is planned
-([#129](https://gitlab.tomlawson.io/ai/birdcage/-/issues/129)); it will
+(#129); it will
 run the same proof again without touching pending.
 
 ### The database refresh is loud, not just late
@@ -697,7 +726,7 @@ All three are optional. Set them the same way as the variables in the
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `MOCKINGBIRD_PORTSCAN` | on | Set to `0` to turn port-scan detection off entirely. Any other value, including unset, leaves it on. |
-| `MOCKINGBIRD_PORTSCAN_IGNORE_PORTS` | empty | Comma-separated extra ports to treat as yours, on top of the ones OpenCanary is configured to answer on. For something else sharing the container's network, or a monitoring probe that would otherwise look like a sweep. |
+| `MOCKINGBIRD_PORTSCAN_IGNORE_PORTS` | empty | Comma-separated extra ports to treat as yours, on top of the ones OpenCanary is configured to answer on. Ports with a listening socket on the canary are never counted anyway; this list also covers the case where the canary cannot read its socket table. For something else sharing the container's network, or a monitoring probe that would otherwise look like a sweep. |
 | `MOCKINGBIRD_OPENCANARY_CONF` | `/etc/opencanaryd/opencanary.conf` | Where to read OpenCanary's configuration from. Only change this if you bind-mount your own configuration somewhere else. |
 
 The agent reads the OpenCanary configuration once at startup to work out
@@ -790,7 +819,7 @@ into the trap the attacker set.
 
 ```
 birdcage agent enrol --name fs-lon-04 --lane prod \
-  --bait-names old-fs-01,printer-7 --segment-profile linux
+  --address 192.0.2.31 --bait-names old-fs-01,printer-7 --segment-profile linux
 ```
 
 A name must be 1 to 15 characters of letters, digits and hyphens, and
@@ -836,7 +865,11 @@ one burst shortly after it starts up.
 The floor and ceiling defaults above are **provisional guesses**, not
 measured values. They will be replaced with real numbers taken from a
 packet capture (issue #121). Meanwhile you can change them yourself
-with the two variables above.
+with the two variables above. Neither may be
+below `1s`, because a canary that fast would broadcast continuously. If
+you set one lower, the canary logs a warning and uses the default
+instead. If a lower value is pushed as a setting later (see below), the
+canary logs a warning and keeps the value it already has.
 
 ### Changing these later
 
@@ -891,6 +924,18 @@ the birdcage host; it prints the agent's upgrade command:
 ```
 birdcage agent upgrade-command <agent-id>
 ```
+
+A canary enrolled before lure personas has no lure hostname and address
+recorded, and the command refuses until you give them, the name and
+address its lure should show:
+
+```
+birdcage agent upgrade-command <agent-id> --hostname office-nas --address 192.0.2.30
+```
+
+They are recorded only when the command succeeds (and only if none are
+recorded yet), so after a failed run you can run it again with corrected
+values. A canary enrolled since needs neither flag.
 
 Run it the way you run `birdcage agent enrol` (with `docker exec` into
 the birdcage container). It prints one block: copy all of it, and paste

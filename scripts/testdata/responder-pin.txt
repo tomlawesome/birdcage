@@ -1,0 +1,46 @@
+# The pinned Responder invocation for e2e:poisoner (#187, constraint 7).
+# scripts/responder-constraints.test.sh compares the journey's real
+# `docker create` for the fixture, and the config it ends up with, against
+# this file. Any difference fails CI. Changing this file widens or narrows
+# what the tool does: it is a scope change and needs a project Owner's
+# `Approve responder scope <fingerprint>` line on #187 (constraints 8, 97a).
+#
+# [command]: the argument vector after `docker`, one line. @NAME@ is the
+# container name, @NET@ the network it joins, @IMAGE@ the fixture image
+# reference. The container is created, the image's own Responder.conf is
+# copied out, the keys below are changed in it, it is copied back in, and
+# only then is the container started. No host path is mounted.
+# [config]: the only keys that change, in the image's own file; every other
+# key stays as the image has it. @HOLDER_IP@ is the Docker-assigned address
+# of the canary's holder on the sealed network, read with `docker inspect`
+# after the holder starts and before the fixture does; only SMB and HTTP are
+# on, and RespondTo is that address alone.
+# [image]: the digest the pulled fixture image must carry (a RepoDigest of the
+# local image). The CI job does not set it and no CI variable can change it:
+# poisoner-stack.sh refuses to create the container on any other digest.
+[image]
+digest = sha256:d57449276d70bd1209888c43d8bac274c7b50563fc8d85ad5498ed90ea7c7033
+[command]
+create --name @NAME@ --network @NET@ --init --memory 512m --cpus 1.0 --entrypoint sh @IMAGE@ -c cd /opt/responder && exec python3 -u ./Responder.py -I eth0 -v
+[config]
+[Responder Core]
+SQL = Off
+SMB = On
+RDP = Off
+Kerberos = Off
+FTP = Off
+POP = Off
+SMTP = Off
+IMAP = Off
+HTTP = On
+HTTPS = Off
+DNS = Off
+LDAP = Off
+DCERPC = Off
+WINRM = Off
+SNMP = Off
+MQTT = Off
+RespondTo = @HOLDER_IP@
+RespondToName =
+DontRespondTo =
+DontRespondToName =

@@ -115,7 +115,7 @@ eval "$lure_env"
 # of its own (verified directly against this Docker version). A harness
 # that checked the lure container's own name would pass while the design
 # was broken; checking the holder's is what proves the address is shared.
-docker run --rm --network "$E2E_NET" "$SMB_LURE_CLIENT_IMAGE" -L "//$SMB_LURE_HOLDER" -N 2>/dev/null | grep -q "$SMB_LURE_SHARE"
+docker run --rm --network "$E2E_NET" "$SMB_LURE_CLIENT_IMAGE" -L "//$SMB_LURE_HOLDER" -N 2>/dev/null | grep "$SMB_LURE_SHARE" >/dev/null
 check "$?" "0" "the lure answers a real smbclient -L on the canary's own (the holder's) address"
 
 # Neither the lure nor the canary publishes a port of its own any more --
@@ -129,10 +129,10 @@ check "$canary_ip" "" "the canary has no address of its own either -- it joins t
 
 # The canary mounts the audit volume read-only. If that ever became
 # read-write, a compromised smbd could reach the canary's own filesystem.
-docker inspect --format '{{range .Mounts}}{{if eq .Destination "/audit"}}{{.RW}}{{end}}{{end}}' "$SMB_LURE_CANARY" 2>/dev/null | grep -qx false
+docker inspect --format '{{range .Mounts}}{{if eq .Destination "/audit"}}{{.RW}}{{end}}{{end}}' "$SMB_LURE_CANARY" 2>/dev/null | grep -x false >/dev/null
 check "$?" "0" "the canary's /audit mount is read-only"
 
-docker exec "$E2E_BIRDCAGE" /birdcage canary enrol --status 2>/dev/null | grep -q "canary=$SMB_LURE_CANARY_ID"
+docker exec "$E2E_BIRDCAGE" /birdcage canary enrol --status 2>/dev/null | grep "canary=$SMB_LURE_CANARY_ID" >/dev/null
 check "$?" "0" "the canary is provisioned and known to birdcage"
 
 echo "== restart-canary restarts the canary ALONE, and the lure is left alone (#126) =="
@@ -145,7 +145,7 @@ lure_start_before="$(docker inspect --format '{{.State.StartedAt}}' "$SMB_LURE")
 check "$?" "0" "restart-canary exits 0"
 lure_start_after="$(docker inspect --format '{{.State.StartedAt}}' "$SMB_LURE")"
 check "$lure_start_after" "$lure_start_before" "the lure was never restarted by restart-canary"
-docker run --rm --network "$E2E_NET" "$SMB_LURE_CLIENT_IMAGE" -L "//$SMB_LURE_HOLDER" -N 2>/dev/null | grep -q "$SMB_LURE_SHARE"
+docker run --rm --network "$E2E_NET" "$SMB_LURE_CLIENT_IMAGE" -L "//$SMB_LURE_HOLDER" -N 2>/dev/null | grep "$SMB_LURE_SHARE" >/dev/null
 check "$?" "0" "the lure answers again after the canary restarted alone"
 
 echo "== restart-lure restarts the lure ALONE, and the canary is left alone =="

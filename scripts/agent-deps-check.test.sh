@@ -38,12 +38,12 @@ fi
 # the other kind's own package (ADR-0009 decision 6, "internal/opencanary
 # must NOT be in the scanner's allowed set").
 module="$(awk '/^module /{print $2; exit}' go.mod)"
-if go list -deps ./cmd/mockingbird | grep -qxF "$module/internal/scan"; then
+if go list -deps ./cmd/mockingbird | grep -xF "$module/internal/scan" >/dev/null; then
   bad "mockingbird does not import internal/scan" "it does"
 else
   ok "mockingbird does not import internal/scan"
 fi
-if go list -deps ./cmd/nightjar | grep -qxF "$module/internal/opencanary"; then
+if go list -deps ./cmd/nightjar | grep -xF "$module/internal/opencanary" >/dev/null; then
   bad "nightjar does not import internal/opencanary" "it does"
 else
   ok "nightjar does not import internal/opencanary"

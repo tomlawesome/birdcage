@@ -17,12 +17,14 @@ import (
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/api"
+	"github.com/tomlawesome/birdcage/internal/auth"
 	"github.com/tomlawesome/birdcage/internal/db"
 	"github.com/tomlawesome/birdcage/internal/driftsched"
 	"github.com/tomlawesome/birdcage/internal/history"
 	"github.com/tomlawesome/birdcage/internal/logging"
 	"github.com/tomlawesome/birdcage/internal/mail"
 	"github.com/tomlawesome/birdcage/internal/mailbox"
+	"github.com/tomlawesome/birdcage/internal/retentionsched"
 	"github.com/tomlawesome/birdcage/internal/selftestsched"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
@@ -77,7 +79,7 @@ const (
 	envInternalRanges = "BIRDCAGE_INTERNAL_RANGES"
 	// envIngestAddr configures issue #32's HTTPS ingest listener -- a
 	// canary's agent (#48) posts event batches here, authenticated by
-	// its own bearer token, never the dashboard's requireAuth seam.
+	// its own bearer token, never the dashboard's sign-in.
 	// Since #47 slice 1, the listener's serving certificate is minted by
 	// birdcage's own CA (internal/ca, envCADir below) rather than a
 	// cert/key pair an operator supplied by hand, so envIngestAddr alone
@@ -129,6 +131,16 @@ const (
 	// deployment can never quietly outlive the real 7-day rule it is
 	// meant to shorten, not lengthen.
 	envTestClientCertTTL = "BIRDCAGE_TEST_CLIENT_CERT_TTL"
+	// envFindingsRetentionDays is how many days fixed findings and scan
+	// snapshots are kept (issue #213, owner question 39): default
+	// ingest.DefaultFindingsRetentionDays, 0 keeps them for good, and a
+	// negative or non-number value refuses to start.
+	envFindingsRetentionDays = "BIRDCAGE_FINDINGS_RETENTION_DAYS"
+	// Issue #49 slice 1: keep periods in whole days, validated like
+	// envFindingsRetentionDays.
+	envAlertsKeepDays  = "BIRDCAGE_ALERTS_KEEP_DAYS"
+	envMailKeepDays    = "BIRDCAGE_MAIL_KEEP_DAYS"
+	envHistoryKeepDays = "BIRDCAGE_HISTORY_KEEP_DAYS"
 	// maxTestClientCertTTL bounds envTestClientCertTTL: it can only ever
 	// shorten ADR-0012 B2's 7-day certificate life, never extend it.
 	maxTestClientCertTTL = 7 * 24 * time.Hour
@@ -247,6 +259,12 @@ func main() {
 	approvalLog := logging.New("approval")
 	mailboxConfig, mailboxEnabled := loadMailboxConfig(approvalLog)
 
+	// ADR-0014: the CrowdSec connection is validated here so a bad
+	// configuration refuses at startup, not at the first `birdcage
+	// crowdsec add`. Nothing in the server uses it yet (no automatic
+	// trigger until #6), so the result is only logged.
+	loadCrowdsecConfig(logging.New("crowdsec"))
+
 	// DATABASE_URL picks the engine (Postgres) when set; unset,
 	// cfg.dbPath passes through as a bare path, which db.Open treats
 	// as SQLite.
@@ -274,12 +292,42 @@ func main() {
 		}
 	}()
 
+	// Issue #8: sign-in for the dashboard (ADR-0016). Opening it after the
+	// database means a key that cannot open the stored accounts, or any
+	// other refusal, stops start-up here; the one-time setup code is
+	// held here when there is no account yet and logged by ReleaseCodes
+	// once the later refusing steps have passed. Only the server-start
+	// path opens it: the CLI subcommands above open the database alone,
+	// announce no code, and never touch the sign-in stores. The deferred
+	// Close runs before the database's, so the sign-in history is saved
+	// while the database is still open.
+	authLog := logging.New("auth")
+	authService, err := auth.Open(ctx, database, cfg.auth, authLog)
+	if err != nil {
+		authLog.Error(err.Error())
+		os.Exit(1)
+	}
+	defer authService.Close()
+	// os.Exit skips defers, so each refusal below goes through refuse, which
+	// closes the auth handle first and saves the sign-in history.
+	refuse := func() {
+		authService.Close()
+		os.Exit(1)
+	}
+
 	// checkStartupCAContinuity needs the database open (issue #149), so
 	// the CA block below runs here rather than in its more obvious spot
 	// right after checkStartupFiles.
 	if err := checkStartupCAContinuity(ctx, cfg, database, caLog); err != nil {
 		logStartupError(err)
-		os.Exit(1)
+		refuse()
+	}
+	// Issue #164: no account on a database already in use is a botched
+	// restore until `birdcage auth reset` says otherwise. Before
+	// ReleaseCodes, so a refused start prints no setup code.
+	if err := checkStartupAuthContinuity(ctx, cfg, database, authLog); err != nil {
+		logStartupError(err)
+		refuse()
 	}
 	if cfg.caNeeded {
 		configLog.Info(fmt.Sprintf("%s=%s", envCADir, cfg.caDir))
@@ -287,7 +335,7 @@ func main() {
 	birdcageCA, err := loadStartupCA(cfg, caLog)
 	if err != nil {
 		caLog.Error(err.Error())
-		os.Exit(1)
+		refuse()
 	}
 
 	// Issue #56's canary state recorder starts once the schema is in
@@ -321,6 +369,29 @@ func main() {
 	driftScheduler := driftsched.New(database, mailSender, version, time.Now, driftLog)
 	go driftScheduler.Run(ctx, driftTickInterval)
 
+	// Issue #49: keep periods, enforced in-process -- once shortly after
+	// start, then hourly.
+	retentionLog := logging.New("retention")
+	// A period the host did not set may be saved from the settings screen; the
+	// scheduler reads the saved value on every run (store.ResolveKeep).
+	retentionPolicy := store.RetentionPolicy{
+		AlertsDays: cfg.alertsKeepDays, MailDays: cfg.mailKeepDays, HistoryDays: cfg.historyKeepDays,
+		AlertsFromHost: cfg.alertsKeepFromHost, MailFromHost: cfg.mailKeepFromHost, HistoryFromHost: cfg.historyKeepFromHost,
+		InternalRanges: cfg.internalRanges,
+	}
+	retentionScheduler := retentionsched.New(database, retentionPolicy, time.Now, retentionLog)
+	go retentionScheduler.Run(ctx, retentionsched.StartupDelay, retentionsched.Interval)
+
+	// Issue #49 slice 3b: the alert disk budget, checked once a minute. It does
+	// nothing until the first run above has recounted the running total it
+	// reads (B34). That run comes about 5 minutes after start (StartupDelay), so
+	// the budget first acts at about 6 minutes, on the next minute's check.
+	retentionScheduler.SetDiskBudget(store.DiskBudgetPolicy{
+		MaxBytes: cfg.alertsMaxBytes, ProtectedMaxBytes: cfg.alertsProtectedMaxBytes,
+		InternalRanges: cfg.internalRanges,
+	})
+	go retentionScheduler.RunBudget(ctx, retentionsched.BudgetInterval, retentionsched.BudgetInterval)
+
 	// Started only when the mailbox is configured; there is no
 	// nil-safe no-op tick to run otherwise.
 	if mailboxEnabled {
@@ -342,23 +413,44 @@ func main() {
 	if cfg.internalRangesEnv != "" {
 		configLog.Info(fmt.Sprintf("%s=%s", envInternalRanges, cfg.internalRangesEnv))
 	}
-	apiHandler := api.NewHandlerWithHub(database, cfg.internalRanges, hub, mailEnabled, version, startupUpgradeConfig(cfg, birdcageCA, os.Getenv))
+	// Issue #49 slice 3c: GET /api/storage reports the budget settings and
+	// the alert keep period in force, as GET /api/mail reports mailEnabled;
+	// GET /api/settings/keep (admin only) and the admin save route read the
+	// same settings.
+	storageConfig := api.StorageConfig{MaxBytes: cfg.alertsMaxBytes, ProtectedMaxBytes: cfg.alertsProtectedMaxBytes, Retention: retentionPolicy}
+	apiHandler := api.NewHandlerWithStorage(database, cfg.internalRanges, hub, mailEnabled, version, startupUpgradeConfig(cfg, birdcageCA, os.Getenv),
+		storageConfig)
 
 	dashboardServer, unixPath, err := buildDashboardServer(cfg, birdcageCA, apiHandler, configLog, httpLog)
 	if err != nil {
 		httpLog.Error(err.Error())
-		os.Exit(1)
+		refuse()
 	}
+
+	// Issue #8: everything under /api/ needs a session or a read API
+	// token from here on; the frontend still loads without one, so the
+	// sign-in screen can. The canary listeners below never pass through
+	// it. Wrapped here, after buildDashboardServer has built the mux, and
+	// before anything serves. The admin write routes (#227: run a
+	// self-test now, set and clear maintenance, delete protected alerts,
+	// save a keep period) are mounted beside it, on the session side only,
+	// with the real scheduler as their runner.
+	adminHandler := api.NewAdminHandlerWithKeep(database, time.Now, selfTestScheduler, authService.StepUp, storageConfig)
+	dashboardServer.Handler = authService.WrapWithAdmin(dashboardServer.Handler, adminHandler)
 
 	ingestServer, enrolServer, err := buildIngestServers(cfg, database, birdcageCA, hub, selfTestIndex, selfTestScheduler, configLog, ingestLog, enrolLog)
 	if err != nil {
 		ingestLog.Error(err.Error())
-		os.Exit(1)
+		refuse()
 	}
+
+	// Every start-up step that can refuse has passed: only now may the
+	// setup and unlock codes reach the log.
+	authService.ReleaseCodes()
 
 	mainLog := logging.New("birdcage")
 	if err := serveAll(ctx, stop, dashboardServer, cfg.httpSelection.Mode, unixPath, ingestServer, enrolServer, httpLog, ingestLog, enrolLog, mainLog); err != nil {
-		os.Exit(1)
+		refuse()
 	}
 }
 

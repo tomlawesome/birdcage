@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/agent/poisoner"
+	"github.com/tomlawesome/birdcage/internal/agent/portscan"
 )
 
 // Environment variables the poisoner road reads (issue #86). All
@@ -149,7 +150,7 @@ func poisonerSettings() (poisoner.Config, []string) {
 		}
 	}
 
-	if gap, ok := poisonerDuration(envPoisonerFloor, 0, &warnings); ok {
+	if gap, ok := poisonerDuration(envPoisonerFloor, poisoner.MinCeilingGap, &warnings); ok {
 		cfg.Pace.FloorGap = gap
 	}
 	if gap, ok := poisonerDuration(envPoisonerCeiling, poisoner.MinCeilingGap, &warnings); ok {
@@ -171,10 +172,9 @@ func poisonerSettings() (poisoner.Config, []string) {
 
 // poisonerDuration reads one duration variable, reporting an unusable
 // value rather than failing startup over it. min, when positive, is an
-// extra floor beyond "positive at all" -- envPoisonerCeiling's own
+// extra floor beyond "positive at all" -- both variables pass
 // poisoner.MinCeilingGap, refused below it by name and value so a typo
-// like 30ms never reaches cfg.Pace.CeilingGap; envPoisonerFloor passes 0,
-// which never rejects anything a positive duration wouldn't already.
+// like 30ms never reaches cfg.Pace.
 func poisonerDuration(name string, min time.Duration, warnings *[]string) (time.Duration, bool) {
 	raw := os.Getenv(name)
 	if raw == "" {
@@ -216,11 +216,20 @@ func plural(n int, one, many string) string {
 // environment-variable defaults can never disagree about the starting
 // point.
 func newPoisonerRoad(in *Intake, log *slog.Logger) (*poisoner.Detector, poisonerInventory, poisoner.Config) {
+	return newPoisonerRoadWith(in, log, nil)
+}
+
+// newPoisonerRoadWith is newPoisonerRoad telling own the port of each query
+// socket (issue #240); nil means nothing is recorded.
+func newPoisonerRoadWith(in *Intake, log *slog.Logger, own *portscan.OwnPorts) (*poisoner.Detector, poisonerInventory, poisoner.Config) {
 	if !poisonerEnabled() {
 		return nil, poisonerInventory{Active: false}, poisoner.Config{}
 	}
 
 	cfg, warnings := poisonerSettings()
+	if own != nil {
+		cfg.OwnPorts = own
+	}
 	detector, more := poisoner.New(cfg, in.SubmitPoisonerEvent, log)
 	for _, w := range append(warnings, more...) {
 		log.Warn(w)

@@ -13,33 +13,18 @@
 # ---------------------------------------------------------------------
 # Versions, and how they were chosen
 #
-# alpine:3.24 is the base build/e2e-mail already uses. unbound is pinned
-# to the exact version in that release's `main` repository on 2026-09-25
-# (read with `apk policy`), BSD-3-Clause: owner, 2026-09-25, on #80 --
-# "the test DNS server is unbound (Alpine main, BSD-3-Clause)". No other
-# apk package is added.
+# alpine:3.25 is the base build/e2e-mail and build/e2e-smbclient use (CI's
+# ALPINE_IMAGE). unbound is pinned to the exact version in that release's
+# `main` repository, read with `apk policy unbound` in alpine:3.25 on
+# 2026-12-08 (#204), BSD-3-Clause: owner, 2026-09-25, on #80 -- "the test
+# DNS server is unbound (Alpine main, BSD-3-Clause)". No other apk package
+# is added.
 #
-# 1.25.2-r2 is deliberately behind upstream's 1.26.1. Alpine backports
-# two of 1.26.1's nine fixes into -r2 (CVE-2026-82717, CVE-2026-81642);
-# the other seven are open in this version and unreachable here because
-# of how unbound.conf runs it -- the advisory recheck is on #80:
-#
-#   CVE-2026-81634  DNSSEC canonicalisation  validator module off
-#                                            (module-config: "iterator")
-#   CVE-2026-77955  ZONEMD verification      no auth-zone
-#   CVE-2026-78227  DNS-over-QUIC            no QUIC listener
-#   CVE-2026-82720  DNS-over-HTTPS           no HTTPS listener
-#   CVE-2026-80225  TCP/DoT degradation      no DoT listener; the TCP
-#                                            side is a slowdown only,
-#                                            from inside the job's own
-#                                            network
-#   CVE-2026-85501  recursion complexity     no recursion: local data
-#                                            only, everything else refused
-#   CVE-2026-77860  serve-expired            serve-expired off
-#
-# Upgrade trigger: `apk policy unbound` on alpine:3.24 shows 1.26.1 or
-# later. The pin fails this build loudly once 1.25.2-r2 leaves the
-# repository, which forces that bump -- a deliberate, visible change.
+# 1.26.2 is past upstream's 1.26.1, so it carries all nine of 1.26.1's
+# fixes, including the seven that 3.24's 1.25.2-r2 left open (the
+# advisory recheck is on #80). The pin fails this build loudly once
+# 1.26.2-r0 leaves the repository, which forces the bump -- a deliberate,
+# visible change.
 #
 # The signer is built from this repository's own source with the Go
 # toolchain image and only github.com/emersion/go-msgauth (approved, #54)
@@ -47,19 +32,25 @@
 #
 # BASE_IMAGE and GO_IMAGE default to the plain Docker Hub tags for a
 # workstation build; scripts/e2e/mail-stack.sh passes CI's
-# dependency-proxy pins (refs #128, .gitlab-ci.yml's ALPINE_IMAGE and
+# image pins (refs #128, .gitlab-ci.yml's ALPINE_IMAGE and
 # GOLANG_IMAGE) as build args.
-ARG BASE_IMAGE=alpine:3.24
-ARG GO_IMAGE=golang:1.27
+ARG BASE_IMAGE=alpine:3.25
+ARG GO_IMAGE=golang:1.27.5@sha256:136941523eae697a27517a6ecc060bdb3638096779dc6159a0760eb4f784a0cd
 FROM ${GO_IMAGE} AS signer
 WORKDIR /src
+# GOPRIVATE keeps the owner's modules (github.com/tomlawesome/gauntlet)
+# off proxy.golang.org and sum.golang.org, as in every Go build stage
+# here (ADR-0016 decision 1; scripts/go-fetch-guard.py, lint:ci). The
+# signer never links gauntlet, and only `go build` fetches, so only what
+# it uses is fetched.
+ENV GOPRIVATE=github.com/tomlawesome/*
 COPY go.mod go.sum ./
 COPY cmd/e2e-dkim-sign/ ./cmd/e2e-dkim-sign/
 RUN CGO_ENABLED=0 go build -trimpath -o /out/e2e-dkim-sign ./cmd/e2e-dkim-sign
 
 FROM ${BASE_IMAGE}
 
-RUN apk add --no-cache unbound=1.25.2-r2
+RUN apk add --no-cache unbound=1.26.3-r0
 
 COPY build/e2e-dns/unbound.conf /etc/unbound/unbound.conf
 COPY build/e2e-dns/entrypoint.sh /entrypoint.sh

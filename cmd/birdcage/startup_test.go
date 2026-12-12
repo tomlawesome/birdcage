@@ -182,7 +182,7 @@ func TestRunSubcommand(t *testing.T) {
 // --- loadStartupConfig ------------------------------------------------
 
 func TestLoadStartupConfigDefaults(t *testing.T) {
-	cfg, err := loadStartupConfig(envMap(nil), discardLog(), discardLog(), discardLog(), discardLog())
+	cfg, err := loadStartupConfig(startupEnv(t, nil), discardLog(), discardLog(), discardLog(), discardLog())
 	if err != nil {
 		t.Fatalf("loadStartupConfig: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestLoadStartupConfigDefaults(t *testing.T) {
 }
 
 func TestLoadStartupConfigHTTPAddrUnparseable(t *testing.T) {
-	_, err := loadStartupConfig(envMap(map[string]string{envHTTPAddr: "127.0.0.1"}), discardLog(), discardLog(), discardLog(), discardLog())
+	_, err := loadStartupConfig(startupEnv(t, map[string]string{envHTTPAddr: "127.0.0.1"}), discardLog(), discardLog(), discardLog(), discardLog())
 	if err == nil {
 		t.Fatal("loadStartupConfig with an unparseable BIRDCAGE_HTTP_ADDR = nil error, want a refusal")
 	}
@@ -220,7 +220,7 @@ func TestLoadStartupConfigHTTPAddrUnparseable(t *testing.T) {
 }
 
 func TestLoadStartupConfigCertWithoutKey(t *testing.T) {
-	_, err := loadStartupConfig(envMap(map[string]string{envHTTPTLSCert: "/etc/birdcage/cert.pem"}), discardLog(), discardLog(), discardLog(), discardLog())
+	_, err := loadStartupConfig(startupEnv(t, map[string]string{envHTTPTLSCert: "/etc/birdcage/cert.pem"}), discardLog(), discardLog(), discardLog(), discardLog())
 	if err == nil {
 		t.Fatal("loadStartupConfig with cert but no key = nil error, want a refusal")
 	}
@@ -230,7 +230,7 @@ func TestLoadStartupConfigCertWithoutKey(t *testing.T) {
 }
 
 func TestLoadStartupConfigBadInternalRanges(t *testing.T) {
-	_, err := loadStartupConfig(envMap(map[string]string{envInternalRanges: "not-a-cidr"}), discardLog(), discardLog(), discardLog(), discardLog())
+	_, err := loadStartupConfig(startupEnv(t, map[string]string{envInternalRanges: "not-a-cidr"}), discardLog(), discardLog(), discardLog(), discardLog())
 	if err == nil {
 		t.Fatal("loadStartupConfig with a bad BIRDCAGE_INTERNAL_RANGES = nil error, want a refusal")
 	}
@@ -240,7 +240,7 @@ func TestLoadStartupConfigBadInternalRanges(t *testing.T) {
 }
 
 func TestLoadStartupConfigBadIngestAddrWithAdvertiseHost(t *testing.T) {
-	_, err := loadStartupConfig(envMap(map[string]string{
+	_, err := loadStartupConfig(startupEnv(t, map[string]string{
 		envIngestAddr:    "bad",
 		envAdvertiseHost: "canary.example.net",
 	}), discardLog(), discardLog(), discardLog(), discardLog())
@@ -253,7 +253,7 @@ func TestLoadStartupConfigBadIngestAddrWithAdvertiseHost(t *testing.T) {
 }
 
 func TestLoadStartupConfigIngestURL(t *testing.T) {
-	cfg, err := loadStartupConfig(envMap(map[string]string{
+	cfg, err := loadStartupConfig(startupEnv(t, map[string]string{
 		envIngestAddr:    ":8443",
 		envAdvertiseHost: "canary.example.net",
 	}), discardLog(), discardLog(), discardLog(), discardLog())
@@ -270,7 +270,7 @@ func TestLoadStartupConfigIngestURL(t *testing.T) {
 // BIRDCAGE_TEST_CLIENT_CERT_TTL is unset, matching every other cfg
 // field's plain-default behavior in TestLoadStartupConfigDefaults.
 func TestLoadStartupConfigTestClientCertTTLUnsetIsZero(t *testing.T) {
-	cfg, err := loadStartupConfig(envMap(nil), discardLog(), discardLog(), discardLog(), discardLog())
+	cfg, err := loadStartupConfig(startupEnv(t, nil), discardLog(), discardLog(), discardLog(), discardLog())
 	if err != nil {
 		t.Fatalf("loadStartupConfig: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestLoadStartupConfigTestClientCertTTLUnsetIsZero(t *testing.T) {
 // clearly-test-only value (minutes, the live-journey case #130 names)
 // parses through to cfg.testClientCertTTL untouched.
 func TestLoadStartupConfigTestClientCertTTLAccepted(t *testing.T) {
-	cfg, err := loadStartupConfig(envMap(map[string]string{
+	cfg, err := loadStartupConfig(startupEnv(t, map[string]string{
 		envTestClientCertTTL: "5m",
 	}), discardLog(), discardLog(), discardLog(), discardLog())
 	if err != nil {
@@ -298,7 +298,7 @@ func TestLoadStartupConfigTestClientCertTTLAccepted(t *testing.T) {
 // malformed value refuses startup rather than silently falling back to
 // the normal 7-day TTL.
 func TestLoadStartupConfigTestClientCertTTLRefusesUnparseable(t *testing.T) {
-	_, err := loadStartupConfig(envMap(map[string]string{
+	_, err := loadStartupConfig(startupEnv(t, map[string]string{
 		envTestClientCertTTL: "not-a-duration",
 	}), discardLog(), discardLog(), discardLog(), discardLog())
 	if err == nil {
@@ -315,7 +315,7 @@ func TestLoadStartupConfigTestClientCertTTLRefusesUnparseable(t *testing.T) {
 // of quietly becoming a longer-lived certificate than production ever
 // issues.
 func TestLoadStartupConfigTestClientCertTTLRefusesLongerThanSevenDays(t *testing.T) {
-	_, err := loadStartupConfig(envMap(map[string]string{
+	_, err := loadStartupConfig(startupEnv(t, map[string]string{
 		envTestClientCertTTL: "169h", // 7 days + 1 hour
 	}), discardLog(), discardLog(), discardLog(), discardLog())
 	if err == nil {
@@ -333,7 +333,7 @@ func TestLoadStartupConfigTestClientCertTTLRefusesLongerThanSevenDays(t *testing
 // much as a warning would hide that mistake.
 func TestLoadStartupConfigTestClientCertTTLRefusesZeroAndNegative(t *testing.T) {
 	for _, raw := range []string{"0m", "-5m"} {
-		_, err := loadStartupConfig(envMap(map[string]string{
+		_, err := loadStartupConfig(startupEnv(t, map[string]string{
 			envTestClientCertTTL: raw,
 		}), discardLog(), discardLog(), discardLog(), discardLog())
 		if err == nil {
@@ -426,9 +426,9 @@ func TestLoadStartupCAUnwritableDir(t *testing.T) {
 
 // --- checkStartupCAContinuity ---------------------------------------------
 //
-// insertTestCanary (canary_test.go) gives checkStartupCAContinuity's
-// "state exists" signal (store.AnyCanariesEnrolled) a row to find --
-// it only needs one registered canary, not a real enrolment round trip.
+// insertTestClientCert gives checkStartupCAContinuity's "state exists"
+// signal (store.AnyClientCertsIssued) a row to find -- it only needs one
+// issued certificate, not a real enrolment round trip.
 
 // TestCheckStartupCAContinuityNotNeeded proves the check is a no-op when
 // no CA is needed at all (operator certificate, ingest off) -- there is
@@ -459,6 +459,7 @@ func TestCheckStartupCAContinuityFreshInstall(t *testing.T) {
 func TestCheckStartupCAContinuityRefusesWhenStateExists(t *testing.T) {
 	database := openTestDB(t)
 	insertTestCanary(t, database, "canary-ca-continuity-test")
+	insertTestClientCert(t, database, "canary-ca-continuity-test")
 
 	caDir := filepath.Join(t.TempDir(), "ca")
 	cfg := startupConfig{caNeeded: true, caDir: caDir}
@@ -471,6 +472,30 @@ func TestCheckStartupCAContinuityRefusesWhenStateExists(t *testing.T) {
 	}
 	if _, statErr := os.Stat(caDir); !os.IsNotExist(statErr) {
 		t.Errorf("checkStartupCAContinuity created %s, want it to leave a missing CA directory untouched", caDir)
+	}
+}
+
+// insertTestClientCert records a client_certs row, the CA-signed state
+// checkStartupCAContinuity looks for (#213, PS2-S1).
+func insertTestClientCert(t *testing.T, database *db.DB, agentID string) {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := database.Exec(`INSERT INTO client_certs (agent_id, serial, fingerprint_sha256, not_before, not_after)
+		VALUES (?, ?, ?, ?, ?)`, agentID, "01", "fp-"+agentID, now, now); err != nil {
+		t.Fatalf("insertTestClientCert(%s): %v", agentID, err)
+	}
+}
+
+// TestCheckStartupCAContinuityAllowsAgentWithoutCert is #213's PS2-S1:
+// `agent add` before the first start leaves an agents row but no signed
+// certificate, so a missing CA is not a refusal and a new one may be made.
+func TestCheckStartupCAContinuityAllowsAgentWithoutCert(t *testing.T) {
+	database := openTestDB(t)
+	insertTestCanary(t, database, "canary-no-cert")
+
+	cfg := startupConfig{caNeeded: true, caDir: filepath.Join(t.TempDir(), "ca")}
+	if err := checkStartupCAContinuity(context.Background(), cfg, database, discardLog()); err != nil {
+		t.Fatalf("checkStartupCAContinuity with an agents row but no client_certs row = %v, want nil", err)
 	}
 }
 
@@ -885,4 +910,40 @@ func (w *syncWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return w.buf.Write(p)
+}
+
+// TestOpenStartupDatabaseClampsLegacyPaceSettings proves start-up runs
+// the one-off fix-up (#213) after the migrations: a stored sub-1s
+// pace_floor, written by v0.1.0, is raised to 1s when the database is
+// next opened through openStartupDatabase.
+func TestOpenStartupDatabaseClampsLegacyPaceSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "birdcage.db")
+	seed, err := db.Open(path)
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	if err := db.Migrate(context.Background(), seed); err != nil {
+		t.Fatalf("db.Migrate: %v", err)
+	}
+	if _, err := seed.Exec(`INSERT INTO canary_settings (agent_id, key, value, version, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		"canary-a", "pace_floor", "300ms", 1, "2026-01-01T00:00:00Z"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := seed.Close(); err != nil {
+		t.Fatalf("close seed: %v", err)
+	}
+
+	database, err := openStartupDatabase(context.Background(), startupConfig{databaseURL: path}, discardLog())
+	if err != nil {
+		t.Fatalf("openStartupDatabase: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	var value string
+	var version int
+	if err := database.QueryRow(`SELECT value, version FROM canary_settings WHERE agent_id = ? AND key = ?`, "canary-a", "pace_floor").Scan(&value, &version); err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if value != "1s" || version != 2 {
+		t.Errorf("after start-up pace_floor = (%q, v%d), want (\"1s\", v2)", value, version)
+	}
 }

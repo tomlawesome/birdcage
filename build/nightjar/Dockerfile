@@ -32,9 +32,9 @@
 # into this image -- it is a runtime feed (ADR-0010 decision 2), fetched
 # by grype itself into GRYPE_DB_CACHE_DIR below, on the operator's own
 # device.
-FROM alpine:3.24 AS grype
-ARG GRYPE_VERSION=0.119.0
-ARG GRYPE_SHA256=3fa2dc4b924621ab65404cf08d0b8438d896d80ab949c9d5a4ca283c36004c9b
+FROM alpine:3.25 AS grype
+ARG GRYPE_VERSION=0.122.1
+ARG GRYPE_SHA256=f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
 WORKDIR /grype
 RUN apk add --no-cache curl \
     && curl -fsSL -o grype.tar.gz \
@@ -48,10 +48,16 @@ RUN apk add --no-cache curl \
 # CI job lint:agent-deps, run once per agent kind since #108): no server
 # package, and no other kind's own package (internal/opencanary), can be
 # linked in here.
-FROM golang:1.27.1-alpine AS agent
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS agent
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
+# No `go mod download` layer: that fetches every module in go.mod,
+# github.com/tomlawesome/gauntlet included, which this binary never
+# links (only cmd/birdcage does). `go build` fetches just what it uses.
+# GOPRIVATE keeps the owner's modules off proxy.golang.org and
+# sum.golang.org (ADR-0016 decision 1); with no git in this image, a
+# future need for one of them fails this build rather than going via
+# the public proxy. scripts/go-fetch-guard.py (lint:ci) holds this.
+ENV GOPRIVATE=github.com/tomlawesome/*
 COPY . .
 ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/nightjar ./cmd/nightjar

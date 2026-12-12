@@ -7,6 +7,14 @@
 # for real over everything else: reference validation (including the
 # digest-only rule), signing-key resolution, and predicate construction.
 set -euo pipefail
+# The policy reads $CI_REGISTRY, so pin a test registry here rather than
+# inherit the job's.
+export CI_REGISTRY=registry.example.test
+# main() fetches cosign through ensure-cosign.sh unless BIRDCAGE_COSIGN
+# names one. run_cosign_attest is replaced below, so cosign never runs; name
+# a stand-in so the tests do not download the real binary (#295: that
+# download took four minutes of a five-minute job).
+export BIRDCAGE_COSIGN=/nonexistent/cosign-not-run-in-tests
 
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/attest-tested-image.sh"
@@ -19,14 +27,19 @@ bad() { echo "FAIL $1"; shift; [ $# -gt 0 ] && printf '%s\n' "$*" | sed 's/^/   
 
 # shellcheck source=/dev/null
 source "$script"
+# Sourcing replaced the suite's EXIT trap with the script's own (#302), and the
+# script's temp files made in a subshell outlive it: put them under $work and
+# restore the suite's trap.
+export TMPDIR="$work"
+trap 'rm -rf "$work"' EXIT
 
 digest="sha256:$(printf 'a%.0s' $(seq 64))"
 commit="$(printf 'b%.0s' $(seq 40))"
 ref_ok="preview"
 pipeline_id="42"
-pipeline_url="https://gitlab.tomlawson.io/ai/birdcage/-/pipelines/42"
+pipeline_url="https://gitlab.example.test/ai/birdcage/-/pipelines/42"
 policy="$(printf 'c%.0s' $(seq 64))"
-digest_ref="registry.tomlawson.io/ai/birdcage/birdcage@${digest}"
+digest_ref="registry.example.test/ai/birdcage/birdcage@${digest}"
 
 # A valid signing key and password, fixture-only: never a real cosign key.
 key_dir="$work/signing"
@@ -101,7 +114,7 @@ case "$recorded_at" in
 esac
 
 # --- the digest-only rule: a tag reference is refused -------------------
-result="$(run "registry.tomlawson.io/ai/birdcage/birdcage:preview" "$digest")"
+result="$(run "registry.example.test/ai/birdcage/birdcage:preview" "$digest")"
 got="${result%%$'\x1f'*}"; out="${result#*$'\x1f'}"
 if [ "$got" != 0 ]; then
   ok "a tag reference (no @digest) is refused"
@@ -109,7 +122,7 @@ else
   bad "a tag reference (no @digest) is refused" "exit $got: $out"
 fi
 
-result="$(run "registry.tomlawson.io/ai/birdcage/birdcage@sha256:not-hex" "sha256:not-hex")"
+result="$(run "registry.example.test/ai/birdcage/birdcage@sha256:not-hex" "sha256:not-hex")"
 got="${result%%$'\x1f'*}"; out="${result#*$'\x1f'}"
 if [ "$got" != 0 ]; then
   ok "a malformed digest is refused"
@@ -117,7 +130,7 @@ else
   bad "a malformed digest is refused" "exit $got: $out"
 fi
 
-result="$(run "registry.tomlawson.io/ai/birdcage/birdcage@${digest}" "sha256:$(printf 'f%.0s' $(seq 64))")"
+result="$(run "registry.example.test/ai/birdcage/birdcage@${digest}" "sha256:$(printf 'f%.0s' $(seq 64))")"
 got="${result%%$'\x1f'*}"; out="${result#*$'\x1f'}"
 if [ "$got" != 0 ]; then
   ok "a reference whose @digest does not match the given digest argument is refused"
@@ -131,7 +144,7 @@ fi
 # (no ":" allowed in a path segment) catches this one. Isolates that check
 # from the suffix-agreement check, which a looser mutation could otherwise
 # hide behind.
-result="$(run "registry.tomlawson.io/ai/birdcage/birdcage:preview@${digest}" "$digest")"
+result="$(run "registry.example.test/ai/birdcage/birdcage:preview@${digest}" "$digest")"
 got="${result%%$'\x1f'*}"; out="${result#*$'\x1f'}"
 if [ "$got" != 0 ]; then
   ok "a reference carrying both a tag and a digest is refused (not a plain digest reference)"

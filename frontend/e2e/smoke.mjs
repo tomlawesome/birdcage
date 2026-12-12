@@ -17,7 +17,7 @@
 //
 // The binary itself is not built here (it needs frontend/dist copied into
 // web/dist first, which is a whole build step of its own -- see the
-// README's "run the frontend" section): point BIRDCAGE_BIN at an
+// docs/development.md's "Run the frontend" section): point BIRDCAGE_BIN at an
 // already-built one, default ../birdcage (repo root, where the CI go job
 // builds it).
 //
@@ -26,11 +26,22 @@
 //
 // Browser: resolved once, by ./browser.mjs (issue #83) -- BIRDCAGE_BROWSER
 // selects it, default firefox.
+//
+// Sign-in (issue #8, ADR-0016 and ADR-0017): the dashboard API answers
+// nothing without a signed-in session. birdcage gets a fresh sign-in key
+// file in this run's temporary directory; once it is up, ./signin.mjs
+// checks the API refuses everything before the first admin exists, then
+// the browser reaches the dashboard through the sign-in screens: first
+// run with the setup code from birdcage's log, the authenticator app,
+// the recovery codes, enter; then it signs out from the name menu and
+// signs in again with the password and an authenticator code. Anything
+// printed on a failure goes through signin.mjs's redactSecrets first.
 import { launchBrowser, resolveBrowserName } from './browser.mjs'
+import { getFreePorts } from './ports.mjs'
+import { checkBeforeFirstAdmin, firstAdminThroughScreens, hide, redactCodes, redactSecrets, removeOnExit, setupCodeFrom, signInAgain, writeAuthKeyFile } from './signin.mjs'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { createServer } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -57,17 +68,6 @@ function step(name) {
 }
 function ok(msg) {
   console.log(`  ok   ${msg}`)
-}
-
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = createServer()
-    srv.on('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address()
-      srv.close(() => resolve(port))
-    })
-  })
 }
 
 function waitForServer(url, timeoutMs = 15000) {
@@ -112,6 +112,10 @@ function parseEnrolOutput(output) {
 
 async function main() {
   const workDir = mkdtempSync(join(tmpdir(), 'birdcage-smoke-'))
+  // The sign-in key lands in workDir, so it goes on every way out: the
+  // early process.exit refusals below, a throw caught by main().catch,
+  // and Ctrl-C or a CI cancel's SIGTERM -- not only the finally below.
+  const removeWorkDir = removeOnExit(workDir)
   const caDir = join(workDir, 'ca')
 
   // Postgres (issue #81) when DATABASE_URL is set -- must already carry
@@ -147,9 +151,7 @@ async function main() {
   }
   ok('seeded')
 
-  const httpPort = await getFreePort()
-  const enrolPort = await getFreePort()
-  const ingestPort = await getFreePort()
+  const [httpPort, enrolPort, ingestPort] = await getFreePorts(3)
 
   // Shared by every CLI step below and by the server itself -- one CA
   // directory, one advertise host, one enrolment address, so `birdcage
@@ -172,9 +174,12 @@ async function main() {
   // nothing here is a real address anything gets sent to.
   runCLI('settings set admin_approval_address', BIRDCAGE_BIN, ['settings', 'set', 'admin_approval_address', 'ops@example.test'], sharedEnv)
   runCLI('settings set release_address', BIRDCAGE_BIN, ['settings', 'set', 'release_address', 'ops@example.test'], sharedEnv)
-  const enrolOutput = runCLI('canary enrol', BIRDCAGE_BIN, ['canary', 'enrol', '--name', 'smoke-live', '--lane', 'lan'], sharedEnv)
+  const enrolOutput = runCLI('canary enrol', BIRDCAGE_BIN, ['canary', 'enrol', '--address', '192.0.2.20', '--name', 'smoke-live', '--lane', 'lan'], sharedEnv)
   const { pin, token } = parseEnrolOutput(enrolOutput)
   ok(`minted a deploy token, pin=${pin.slice(0, 8)}...`)
+
+  // 32 fresh random bytes, mode 0400, removed with workDir on the way out.
+  const authKeyFile = writeAuthKeyFile(workDir)
 
   console.log(`\nstarting ${BIRDCAGE_BIN} on 127.0.0.1:${httpPort}...`)
   const birdcage = spawn(BIRDCAGE_BIN, [], {
@@ -183,6 +188,7 @@ async function main() {
       ...sharedEnv,
       BIRDCAGE_HTTP_ADDR: `127.0.0.1:${httpPort}`,
       BIRDCAGE_INGEST_ADDR: `127.0.0.1:${ingestPort}`,
+      BIRDCAGE_AUTH_KEY_FILE: authKeyFile,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -197,7 +203,20 @@ async function main() {
   let failure = null
   let browser = null
   try {
-    await waitForServer(`http://127.0.0.1:${httpPort}/`)
+    const base = `http://127.0.0.1:${httpPort}`
+    await waitForServer(`${base}/`)
+
+    step('before the first admin: the API answers 503 setup required and refuses a wrong setup code (issue #8)')
+    // birdcage writes the code once its sign-in layer has opened, which
+    // is before the listener the wait above just reached.
+    let setupCode = null
+    for (let i = 0; i < 50 && !setupCode; i++) {
+      setupCode = setupCodeFrom(birdcageLog)
+      if (!setupCode) await new Promise((r) => setTimeout(r, 200))
+    }
+    if (!setupCode) throw new Error('birdcage never logged a setup code for the first admin')
+    hide(setupCode)
+    await checkBeforeFirstAdmin(base, ok)
 
     console.log(`launching ${resolveBrowserName()}...`)
     browser = await launchBrowser()
@@ -207,7 +226,8 @@ async function main() {
     // together near the right edge on every run -- exactly the crowding
     // the label-collapse assertion below needs to be a real check rather
     // than a check that happens to have nothing to catch.
-    const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } })
+    const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } })
+    const page = await context.newPage()
 
     // Captured for the whole test, but only *enforced* up to the
     // deliberate-failure journey at the end: killing birdcage on purpose
@@ -218,8 +238,21 @@ async function main() {
     })
     page.on('pageerror', (e) => consoleErrors.push(String(e)))
 
+    step('signing in through the screens: first run, authenticator app, recovery codes, enter (issue #8)')
+    await page.goto(`${base}/`)
+    const account = await firstAdminThroughScreens(page, setupCode, ok)
+    const { username } = account
+    const who = (await page.locator('.status .who').textContent({ timeout: 10000 }))?.trim()
+    if (who !== `${username} (admin)`) throw new Error(`name chip: expected ${JSON.stringify(`${username} (admin)`)}, got ${JSON.stringify(who)}`)
+    ok(`name chip: ${who}`)
+
+    step('signing out from the name menu, then in again with the password and an authenticator code (issue #8)')
+    await signInAgain(page, account, ok)
+    const whoAgain = (await page.locator('.status .who').textContent({ timeout: 10000 }))?.trim()
+    if (whoAgain !== `${username} (admin)`) throw new Error(`name chip after signing in again: got ${JSON.stringify(whoAgain)}`)
+    ok(`name chip: ${whoAgain}`)
+
     step('every top-level view renders against the live API with no console error')
-    await page.goto(`http://127.0.0.1:${httpPort}/`)
     await page.waitForSelector('.hero', { timeout: 10000 })
     const hero = (await page.textContent('.hero'))?.trim()
     const tileCount = await page.locator('.tile').count()
@@ -240,7 +273,7 @@ async function main() {
     // has no dedicated element to measure, so this reads it off the page
     // itself -- nothing the trace draws may reach above where the sub
     // sentence ends, and specifically never over the hero sentence or the
-    // admin pill, which is what the fix (frontend/src/lib/band/placement.ts)
+    // name chip, which is what the fix (frontend/src/lib/band/placement.ts)
     // is meant to guarantee under any data.
     const chartFloor = await page.evaluate(() => document.querySelector('.sub').getBoundingClientRect().bottom)
     const [heroBox, whoBox, labelBoxes] = await Promise.all([
@@ -263,7 +296,7 @@ async function main() {
         throw new Error(`trace label ${JSON.stringify(box.text)} overlaps the hero sentence`)
       }
       if (rectOverlaps(box, whoBox)) {
-        throw new Error(`trace label ${JSON.stringify(box.text)} overlaps the "tom (admin)" pill`)
+        throw new Error(`trace label ${JSON.stringify(box.text)} overlaps the name chip`)
       }
     }
     for (let i = 0; i < labelBoxes.length; i++) {
@@ -273,7 +306,7 @@ async function main() {
         }
       }
     }
-    ok(`${labelBoxes.length} trace labels, all within the chart box, clear of the hero sentence and the admin pill`)
+    ok(`${labelBoxes.length} trace labels, all within the chart box, clear of the hero sentence and the name chip`)
     const historyCount = await page.locator('.history').count()
     if (historyCount !== 1) throw new Error('the state history section did not render')
     ok('state history rendered')
@@ -281,21 +314,26 @@ async function main() {
     if (eventRows === 0) throw new Error('the events section rendered no rows for a story with visitors')
     ok(`events: ${eventRows} rows`)
 
-    // The tabs and the sideways deck (App.svelte's TABS/DECK) are chrome
-    // only today -- clicking them moves the active button but nothing in
-    // <main> is conditioned on either state, so there is exactly one
-    // top-level view to check against a console error, not several. This
-    // still exercises every click the operator can make.
-    for (const tab of await page.locator('.tabs button').all()) {
-      await tab.click()
+    // The sideways deck (App.svelte's nav.deck, #168): the cage, then one
+    // link per canary. Each is a hash link; <main>'s aria-label names the
+    // page it routed to, so every click must land there (#258: the old
+    // '.tabs button' / '.deck button' loop matched nothing and still
+    // passed). End back on the cage, which the next steps read.
+    let deckLinks = 0
+    for (const link of await page.locator('.deck a').all()) {
+      // textContent, not innerText: CSS uppercases the rendered link text (#260)
+      const name = (await link.textContent() || '').trim()
+      await link.click()
+      await page.locator(`main[aria-label="${name}"]`).waitFor({ timeout: 10000 })
+      deckLinks++
     }
-    for (const item of await page.locator('.deck button').all()) {
-      await item.click()
-    }
+    if (deckLinks === 0) throw new Error('the deck rendered no links to click')
+    await page.locator('.deck a', { hasText: 'the cage' }).click()
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
     if (consoleErrors.length > 0) {
       throw new Error(`browser console errors: ${consoleErrors.join(' | ')}`)
     }
-    ok('every tab/deck control clicked with no console error')
+    ok(`every deck link (${deckLinks}) clicked and routed, no console error`)
 
     step('the range picker re-queries and re-renders, not just repaints')
     const before = await page.locator('.tiles').innerText()
@@ -326,6 +364,34 @@ async function main() {
     // is genuinely what the story implies, not a fixture standing in for it.
     if (!/mail off/.test(statusText)) throw new Error(`status strip did not report "mail off": ${statusText}`)
     ok(`status strip: ${statusText}`)
+
+    step('the Visitors page (#257): in from the status strip and the rail, range kept, raw lines match last_at')
+    await page.goto(`${base}/`)
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
+    await page.locator('.ranges button', { hasText: '90 d' }).click()
+    const visitorsReads = []
+    page.on('request', (r) => {
+      if (r.url().includes('/api/visitors')) visitorsReads.push(r.url())
+    })
+    await page.locator('.status a', { hasText: /\d+ visitors/ }).click()
+    await page.locator('main[aria-label="visitors"]').waitFor({ timeout: 10000 })
+    if (!new URL(page.url()).hash.startsWith('#/visitors')) throw new Error(`strip link went to ${page.url()}`)
+    if (!visitorsReads.some((u) => u.includes('range=90d'))) throw new Error(`visitors page did not ask for range=90d: ${visitorsReads.join(' ')}`)
+    const heading = (await page.locator('main[aria-label="visitors"] h2, main[aria-label="visitors"] h3').first().innerText()).trim()
+    if (!heading.includes('203.0.113.42') && !/\d+\.\d+\.\d+\.\d+/.test(heading)) throw new Error(`dossier heading is not an address: ${heading}`)
+    await page.goBack()
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
+    visitorsReads.length = 0
+    await page.locator('.deck a', { hasText: 'VISITORS' }).click()
+    await page.locator('main[aria-label="visitors"]').waitFor({ timeout: 10000 })
+    if (!visitorsReads.some((u) => u.includes('range=90d'))) throw new Error(`rail entry lost the range: ${visitorsReads.join(' ')}`)
+    await page.locator('main[aria-label="visitors"] button', { hasText: /^raw lines/ }).first().click()
+    const firstLine = (await page.locator('main[aria-label="visitors"] .raw .l').first().innerText()).replace(/\s+/g, ' ')
+    const lastSeen = (await page.locator('main[aria-label="visitors"]').innerText()).match(/last seen\s+(?:\w+ \d+ \w+ )?(\d\d:\d\d:\d\d)/i)?.[1]
+    if (!lastSeen || !firstLine.includes(lastSeen)) throw new Error(`first raw line "${firstLine}" is not last seen ${lastSeen}`)
+    ok(`visitors page: both ways in, range=90d kept, first raw line ${firstLine}`)
+    await page.goto(`${base}/`)
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
 
     step('a live event over the real ingest path reaches an already-open dashboard via SSE')
     // internal/stream.Hub.PublishAlert is called from exactly one place,
@@ -389,18 +455,20 @@ async function main() {
   } finally {
     if (browser) await browser.close()
     birdcage.kill()
-    rmSync(workDir, { recursive: true, force: true })
+    removeWorkDir()
   }
 
   if (!ok_) {
-    console.error('\nbirdcage log:\n' + birdcageLog)
-    console.error(`\nsmoke: FAILED -- ${failure?.stack ?? failure}`)
+    // The one-time setup and unlock codes are blanked: either one hands
+    // whoever reads the log an admin account.
+    console.error(redactSecrets('\nbirdcage log:\n' + redactCodes(birdcageLog)))
+    console.error(redactSecrets(`\nsmoke: FAILED -- ${failure?.stack ?? failure}`))
     process.exit(1)
   }
   console.log('\nsmoke: ok')
 }
 
 main().catch((err) => {
-  console.error(err)
+  console.error(redactSecrets(err?.stack ?? err))
   process.exit(1)
 })

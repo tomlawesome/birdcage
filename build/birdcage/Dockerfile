@@ -17,8 +17,26 @@ COPY frontend/ ./
 RUN npm run build
 
 # --- backend build ----------------------------------------------------------
-FROM golang:1.27.1-alpine AS backend
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS backend
 WORKDIR /src
+# github.com/tomlawesome/gauntlet (sign-in, #8) is fetched from its Git
+# host, never through proxy.golang.org or sum.golang.org: the first
+# lookup there records a version for good, which is publishing it
+# (ADR-0016 decision 1). GOPRIVATE turns both off for the owner's
+# modules; go.sum still pins the exact content. Fetching direct needs
+# git, which this Alpine image lacks, so it is added here -- this stage
+# only (owner, 2026-10-10, on #8, answer 3a). It never reaches the
+# shipped image: the runtime stage copies only /out/birdcage and
+# /var/lib/birdcage from here. Pinned to the 2.56 series, not one
+# revision: Alpine keeps only the current revision of a package in a
+# release branch, so an exact pin broke this build on Alpine's schedule
+# (#210; owner 33, 2026-11-16). go.sum still pins what git fetches.
+# Upgrade trigger: the base image moves to an Alpine release whose git
+# is not 2.56 (`apk policy git`); the build then fails here, and the
+# bump is deliberate. scripts/go-fetch-guard.py (lint:ci)
+# refuses a Go build stage without GOPRIVATE, and git anywhere else.
+ENV GOPRIVATE=github.com/tomlawesome/*
+RUN apk add --no-cache git~=2.56
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .

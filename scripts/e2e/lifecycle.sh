@@ -35,15 +35,15 @@ step "GET /api/canaries shows the canary ok with a recent heartbeat, once its fi
 # instant: pipeline 1521 read "pending" 29 s after the mint. Three
 # minutes is the bound; a canary still pending after that has a
 # self-test target that never matched, and the failure prints which.
-poll 180 helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq -e --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id) | .status == \"ok\"'" \
-  || fail "canary $E2E_CANARY_ID never became ok within 180 s of its first self-test (self_test names the target that did not answer): $(helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq -c --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id)'")" "$E2E_BIRDCAGE"
-canary_json="$(helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq -c --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id)'")" \
+poll 180 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq -e --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id) | .status == \"ok\"'" \
+  || fail "canary $E2E_CANARY_ID never became ok within 180 s of its first self-test (self_test names the target that did not answer): $(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq -c --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id)'")" "$E2E_BIRDCAGE"
+canary_json="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq -c --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id)'")" \
   || fail "GET /api/canaries did not run" "$E2E_BIRDCAGE"
 case "$canary_json" in
   *'"status":"ok"'*) ;;
   *) fail "canary $E2E_CANARY_ID is not ok: $canary_json" "$E2E_BIRDCAGE" ;;
 esac
-recent="$(helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq -r --arg id '$E2E_CANARY_ID' '(.canaries[] | select(.id == \$id) | .last_heartbeat_at) as \$hb | if \$hb == null then \"absent\" elif (\$hb | test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\")) then \"present\" else \"malformed\" end'")" \
+recent="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq -r --arg id '$E2E_CANARY_ID' '(.canaries[] | select(.id == \$id) | .last_heartbeat_at) as \$hb | if \$hb == null then \"absent\" elif (\$hb | test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\")) then \"present\" else \"malformed\" end'")" \
   || fail "could not read last_heartbeat_at" "$E2E_BIRDCAGE"
 case "$recent" in
   present) ;;
@@ -57,24 +57,31 @@ esac
 # heartbeat_interval_s, so a stale beat would already have read silent.
 ok "canary $E2E_CANARY_ID: $canary_json (status ok with a real, non-null last_heartbeat_at)"
 
-step "the self-test that just passed exercised rdp, tftp, sip, redis and mssql, and each stored alert carries the field triedFor reads (issue #142)"
-# The self-test that just made the canary "ok" already probed every
-# service build/opencanary/opencanary.conf enables for it, rdp/tftp/sip/
-# redis/mssql included (internal/agent/probe/carrier.go's carriers table,
-# unchanged by #142 -- only what the dashboard *displayed* from the
-# result was missing). This can't assert through GET /api/visitors: that
-# endpoint deliberately excludes synthetic alerts (store.alertsInRange's
-# own "a self-test's own traffic must never appear there"), so a
-# self-test hit is invisible there by design, permanently. Instead this
-# reads the stored raw event straight from the table -- the same one
-# triedFor (internal/store/visitor.go) parses -- and checks for the exact
-# field each carrier plants, proving the real OpenCanary module, the real
-# probe and the real ingest path agree on that field's shape. triedFor's
-# own formatting of it is covered by the unit tests added for #142
-# (internal/store/visitor_test.go), against fixtures verified the same
-# way, against the pinned opencanary==0.9.10 wheel.
+step "the self-test that just passed exercised ssh, ftp and http, and each stored alert carries the field triedFor reads (issues #142, #141)"
+# The self-test that just made the canary "ok" probed every service the
+# canary's persona serves. The stack's canary runs the baked nas persona
+# (build/opencanary/personas/nas.json: ftp, ssh, http, plus the SMB lure
+# and poisoner), so rdp, tftp, sip, redis and mssql no longer listen and
+# are no longer self-tested (the #141 persona work; neither persona
+# enables rdp/tftp/sip/mssql). This step used to assert those five and
+# failed with "no rdp alert stored". Its purpose is unchanged: prove the
+# real OpenCanary module, the real probe and the real ingest path agree
+# on the field triedFor (internal/store/visitor.go) reads, now for the
+# services that exist: ssh, ftp and http (probeSSH, probeFTP, probeHTTP
+# in internal/agent/probe/). triedFor's formatting of the other services'
+# fields stays covered by the unit tests in internal/store/visitor_test.go.
+# This can't assert through GET /api/visitors: it deliberately excludes
+# synthetic alerts (store.alertsInRange), so the stored raw event is read
+# straight from the table.
+# Only a raw carrying the credential field is taken: an ssh connection
+# also stores a version-exchange event (4001) with no USERNAME.
+# The SQL must hold no double quote: stack.sh query's sqlite path wraps it
+# in double quotes inside `sh -c`, which strips any embedded ones (the
+# pattern became '%USERNAME: %' and matched nothing, on sqlite only;
+# postgres passes the SQL as one argument). require_field below checks
+# the exact `"USERNAME": "` spelling.
 latest_alert_raw() {
-  "$E2E_STACK" query "select raw from alerts where instance_id = '$E2E_CANARY_ID' and service = '$1' order by id desc limit 1"
+  "$E2E_STACK" query "select raw from alerts where instance_id = '$E2E_CANARY_ID' and service = '$1' and raw like '%USERNAME%' order by id desc limit 1"
 }
 require_field() {
   # $1 = raw, $2 = the "KEY": "value pattern (up to and including the
@@ -87,49 +94,18 @@ require_field() {
   esac
 }
 
-rdp_raw="$(latest_alert_raw rdp)" || fail "could not query the rdp self-test alert"
-[ -n "$rdp_raw" ] || fail "no rdp alert stored despite the self-test passing"
-require_field "$rdp_raw" '"USERNAME": "' rdp "a non-empty USERNAME (rdp.py's mstshash cookie, probeRDP.go)"
-ok "rdp: $rdp_raw"
 
-tftp_raw="$(latest_alert_raw tftp)" || fail "could not query the tftp self-test alert"
-[ -n "$tftp_raw" ] || fail "no tftp alert stored despite the self-test passing"
-require_field "$tftp_raw" '"FILENAME": "' tftp "a non-empty FILENAME (probeTFTP plants the marker there)"
-case "$tftp_raw" in
-  *'"OPCODE": "READ"'*) ;;
-  *) fail "tftp alert's OPCODE is not READ (probeTFTP always sends an RRQ): $tftp_raw" ;;
+for svc in ssh ftp http; do
+  raw="$(latest_alert_raw "$svc")" || fail "could not query the $svc self-test alert"
+  [ -n "$raw" ] || fail "no $svc alert with a USERNAME stored despite the self-test passing"
+  require_field "$raw" '"USERNAME": "' "$svc" "a non-empty USERNAME (the self-test's marker, triedFor's credential field)"
+  require_field "$raw" '"PASSWORD": "' "$svc" "a PASSWORD (the self-test's fixed password)"
+  ok "$svc: $raw"
+done
+case "$raw" in
+  *'"PATH": "/index.html"'*) ;;
+  *) fail "http alert has no PATH /index.html (probeHTTP posts the login form there; triedFor reads PATH): $raw" ;;
 esac
-case "$tftp_raw" in
-  *'"MODE": "octet"'*) ;;
-  *) fail "tftp alert's MODE is not octet (probeTFTP's own fixed transfer mode): $tftp_raw" ;;
-esac
-ok "tftp: $tftp_raw"
-
-sip_raw="$(latest_alert_raw sip)" || fail "could not query the sip self-test alert"
-[ -n "$sip_raw" ] || fail "no sip alert stored despite the self-test passing"
-case "$sip_raw" in
-  *'"from": ["<sip:'*) ;;
-  *) fail "sip alert's HEADERS has no from header carrying a sip: URI (probeSIP plants the marker in it): $sip_raw" ;;
-esac
-ok "sip: $sip_raw"
-
-redis_raw="$(latest_alert_raw redis)" || fail "could not query the redis self-test alert"
-[ -n "$redis_raw" ] || fail "no redis alert stored despite the self-test passing"
-case "$redis_raw" in
-  *'"CMD": "AUTH"'*) ;;
-  *) fail "redis alert's CMD is not AUTH (probeRedis always sends AUTH): $redis_raw" ;;
-esac
-require_field "$redis_raw" '"ARGS": "' redis "a non-empty ARGS (probeRedis plants the marker as the AUTH password)"
-ok "redis: $redis_raw"
-
-mssql_raw="$(latest_alert_raw mssql)" || fail "could not query the mssql self-test alert"
-[ -n "$mssql_raw" ] || fail "no mssql alert stored despite the self-test passing"
-case "$mssql_raw" in
-  *'"AppName": "birdcage-selftest"'*) ;;
-  *) fail "mssql alert's AppName is not birdcage-selftest (buildLogin7's own fixed value): $mssql_raw" ;;
-esac
-require_field "$mssql_raw" '"UserName": "' mssql "a non-empty UserName (probeMSSQL plants the marker there, mixed case)"
-ok "mssql: $mssql_raw"
 
 step "POST /api/heartbeat no longer exists on the dashboard listener (issue #135)"
 # That route used to let anyone who could reach the dashboard mark any
@@ -138,13 +114,13 @@ step "POST /api/heartbeat no longer exists on the dashboard listener (issue #135
 # over the ingest listener's own POST /ingest/heartbeat (mTLS + token),
 # which is exactly what the step above already proved is landing for
 # $E2E_CANARY_ID.
-removed="$(helper "curl -sS -o /dev/null -w 'http=%{http_code}' --cacert /tls/dashboard-ca.pem -X POST '$BIRDCAGE_URL/api/heartbeat' -d '{\"canary\":\"$E2E_CANARY_ID\"}'")" \
+removed="$(helper "curl -sS -o /dev/null -w 'http=%{http_code}' --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH -X POST '$BIRDCAGE_URL/api/heartbeat' -d '{\"canary\":\"$E2E_CANARY_ID\"}'")" \
   || fail "POST /api/heartbeat did not run" "$E2E_BIRDCAGE"
 case "$removed" in
   http=404|http=405) ;;
   *) fail "POST /api/heartbeat = $removed, want http=404 or http=405 (the route must not exist)" "$E2E_BIRDCAGE" ;;
 esac
-still_recent="$(helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq -r --arg id '$E2E_CANARY_ID' '(.canaries[] | select(.id == \$id) | .last_heartbeat_at) as \$hb | if \$hb == null then \"absent\" elif (\$hb | test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\")) then \"present\" else \"malformed\" end'")" \
+still_recent="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq -r --arg id '$E2E_CANARY_ID' '(.canaries[] | select(.id == \$id) | .last_heartbeat_at) as \$hb | if \$hb == null then \"absent\" elif (\$hb | test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\")) then \"present\" else \"malformed\" end'")" \
   || fail "could not read last_heartbeat_at" "$E2E_BIRDCAGE"
 [ "$still_recent" = "present" ] \
   || fail "last_heartbeat_at is $still_recent after the dashboard route was probed -- the real agent's heartbeat must keep landing over /ingest/heartbeat" "$E2E_BIRDCAGE"
@@ -155,7 +131,7 @@ ok "POST /api/heartbeat: $removed (route removed), and $E2E_CANARY_ID's last_hea
 # changed by comparing against these.
 sessions_before="$("$E2E_STACK" birdcage canary enrol --status | grep -Fc "$(printf '\tname=%s\tlane=' "$E2E_CANARY_NAME")")" \
   || fail "could not count enrolment sessions named $E2E_CANARY_NAME"
-canaries_before="$(helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq '.canaries | length'")" \
+canaries_before="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq '.canaries | length'")" \
   || fail "could not count canaries"
 serial_before="$(helper 'openssl x509 -in /state/client.pem -noout -serial')" \
   || fail "could not read the client certificate serial" "$E2E_CANARY"
@@ -197,11 +173,11 @@ set_heartbeat_interval() {
 set_heartbeat_interval 1 || fail "could not shorten the canary's heartbeat interval"
 
 docker stop "$E2E_CANARY" >/dev/null || fail "could not stop $E2E_CANARY" "$E2E_CANARY"
-poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq -e --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id) | .status == \"silent\"'" \
+poll 30 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq -e --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id) | .status == \"silent\"'" \
   || fail "the canary never read silent after $((3 * 1))s of silence (30 attempts)" "$E2E_BIRDCAGE"
 
 docker start "$E2E_CANARY" >/dev/null || fail "could not start $E2E_CANARY again" "$E2E_CANARY"
-poll 60 helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq -e --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id) | .status == \"ok\"'" \
+poll 60 helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq -e --arg id '$E2E_CANARY_ID' '.canaries[] | select(.id == \$id) | .status == \"ok\"'" \
   || fail "the canary never returned to ok after restarting" "$E2E_BIRDCAGE" "$E2E_CANARY"
 ok "silent while stopped, ok again once restarted"
 
@@ -220,7 +196,7 @@ sessions_after="$("$E2E_STACK" birdcage canary enrol --status | grep -Fc "$(prin
   || fail "could not count enrolment sessions named $E2E_CANARY_NAME after restart"
 [ "$sessions_after" = "$sessions_before" ] \
   || fail "the number of enrolment sessions named $E2E_CANARY_NAME changed ($sessions_before -> $sessions_after): a new session was minted" "$E2E_BIRDCAGE"
-canaries_after="$(helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/canaries' | jq '.canaries | length'")" \
+canaries_after="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/canaries' | jq '.canaries | length'")" \
   || fail "could not count canaries after restart" "$E2E_BIRDCAGE"
 [ "$canaries_after" = "$canaries_before" ] \
   || fail "the number of canaries changed ($canaries_before -> $canaries_after): a new canary was registered" "$E2E_BIRDCAGE"
@@ -240,8 +216,10 @@ docker stop "$E2E_BIRDCAGE" >/dev/null || fail "could not stop $E2E_BIRDCAGE" "$
 helper "{ printf 'USER x\\r\\nPASS y\\r\\nQUIT\\r\\n'; sleep 2; } | nc -w 5 $E2E_CANARY 21" >/dev/null \
   || fail "the FTP login attempt could not be sent to $E2E_CANARY:21 while birdcage was down" "$E2E_CANARY"
 docker start "$E2E_BIRDCAGE" >/dev/null || fail "could not start $E2E_BIRDCAGE again" "$E2E_BIRDCAGE"
-poll 60 helper "curl -sS --cacert /tls/dashboard-ca.pem '$BIRDCAGE_URL/api/alerts?service=ftp'" \
-  || fail "the dashboard never answered GET /api/alerts again after restarting birdcage" "$E2E_BIRDCAGE"
+# "Back" means 200: a bare curl exits 0 for a 401 or a 503 too, which
+# would count a birdcage that answers but refuses this session as back.
+poll 60 helper "curl -sS -o /dev/null -w '%{http_code}' --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=ftp' | grep -qx 200" \
+  || fail "the dashboard never answered GET /api/alerts with 200 again after restarting birdcage" "$E2E_BIRDCAGE"
 # A plain poll (journey.sh) only checks exit status, and `stack.sh query`
 # exits 0 for any successful SELECT regardless of the count it returns --
 # this needs the count itself, so it polls by hand instead.
@@ -317,7 +295,7 @@ step "revocation: birdcage canary revoke refuses the token's next request, and i
 # itself (ADR-0012 B1 -- the agent makes its own key, so provisioning it
 # by hand means acting like one), then POST /enrol/provision, which now
 # hands back the token and certificate together in one response.
-"$E2E_STACK" birdcage canary enrol --name "$E2E_CANARY_NAME-revoke" --lane "$E2E_CANARY_LANE" \
+"$E2E_STACK" birdcage canary enrol --address 192.0.2.20 --name "$E2E_CANARY_NAME-revoke" --lane "$E2E_CANARY_LANE" \
   | "$E2E_STACK" write-work revoke-enrol.txt \
   || fail "minting a throwaway enrolment session for the revocation step failed"
 

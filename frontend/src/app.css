@@ -23,6 +23,10 @@
   --ok: #37b364;
   --alarm: #ff5470;
   --now: #e8b05a;
+  /* A signal birdcage stopped, on the sign-in door's bars only
+     (ADR-0017 decision 5): never an error colour, never text. The bars
+     draw on a canvas, so door/bars.ts carries the same value as RED. */
+  --caught: #ec4850;
 
   /* Lane colours identify canaries (one per network); kind colours
      identify visitors (sweep, repeat, from inside, one touch). Fixed
@@ -59,8 +63,6 @@
 html,
 body {
   margin: 0;
-  height: 100%;
-  overflow: hidden;
 }
 
 body {
@@ -74,10 +76,6 @@ body {
     var(--void);
 }
 
-#app {
-  height: 100vh;
-  overflow: hidden;
-}
 
 button {
   font-family: inherit;
@@ -108,3 +106,8 @@ select {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* ADR-0018: below 1600x1000 the page is a fluid column and the window
+   scrolls. At 1600x1000 and above the blocks keep the coordinates they were
+   drawn at (absolute within .scene), and the window still scrolls: the
+   footer comes after the events instead of over them. */

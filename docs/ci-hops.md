@@ -77,6 +77,14 @@ compared like for like, or per-job queue time tracked over time -- not a
 before-and-after pair. Do not quote a saving from one pipeline; that is
 the mistake this paragraph exists to prevent.
 
+## Where the unit tests run (#272)
+
+The unit tests (`test:go` and `test:frontend`, with their coverage checks)
+run on the merge request into a batch branch (`batch-a` or `batch-b`), as
+well as on every later hop. A failing unit test refuses the batch merge.
+A catch-up merge request into a batch skips them. The end-to-end, smoke and
+image jobs still wait for the batch -> `dev` merge request.
+
 ## Hop 1 -- every merge request, and `dev`
 
 The baseline gate, in `.gitlab-ci.yml` as the `gate` anchor. Every lint
@@ -85,16 +93,24 @@ of it by this issue.
 
 | check | why it is here |
 | --- | --- |
-| `lint:go` | Go source changes on nearly every branch. |
+| `lint:go` | Go source changes on nearly every branch. Also runs gosec (#199; a high count above its ceiling fails the job) and dupl (#200; duplicated blocks of 150 tokens or more, test files excluded; blocks: a count above the go-dupl ceiling (0) in supply-chain/scan-ceilings.yml fails the job). |
 | `lint:licences` | A dependency can arrive on any branch; a licence found late is found after it shipped. |
 | `lint:ci` | Guards this arrangement. Cheapest job in the pipeline. |
 | `lint:agent-deps` | ADR-0008 decision 4 -- no server package may reach the agent image. Broken by an ordinary import. |
 | `lint:scripts` | Every `scripts/*.test.sh`. Ten of them ran nowhere until #100; they test the release path, which has the least other coverage. |
+| `lint:flake-check` | #196: the flake log must have an issue and a quarantine entry for any flake with three sightings, and no malformed sighting. A text check on one file, so it costs seconds. |
 | `lint:govulncheck` | #51: a known-vulnerable dependency or stdlib CVE can land on any branch and stay until someone reads an advisory by hand; catching it at the same hop as every other lint job is what makes that not happen. |
 | `lint:gitleaks` | #28: a secret can arrive in a commit any way other than this host's own pre-commit gate (a different machine, a direct push with the hook bypassed on a workstation without it). Full-history, every merge request and `dev`, same reasoning as the other lint jobs -- a gap found late is found after it shipped. |
-| `test:frontend` | Unit tests and the two pixel gates. Head of the longest chain, so it starts immediately. |
-| `test:go` | The unit suite, against SQLite and a real Postgres. |
-| `test:smoke` | The real binary driven by a browser, in Firefox (#83) -- the owner's browser, so it is the bar every change has to clear. #81 widened its journeys past the hero sentence and four tiles: every section rendering with no console error, the range picker actually re-querying, a live event over the real ingest path reaching the page by SSE, the status strip including the mail item, and a killed birdcage read as a message rather than a blank page. |
+| `lint:static-scan` | #199: code scanning. actionlint and zizmor over the workflow files, ruff (security rules) over the tracked Python, shellcheck over the tracked shell scripts; gosec runs inside `lint:go`. Each tool runs first on a planted defect and must fail, then on the tree; a finding count above its ceiling in `supply-chain/scan-ceilings.yml` fails, as does a reasonless suppression. Merge requests, `dev`, `preview` and `main`, like the other static checks. Not a fast check: it does not run on the push that lands on `dev`. Reports are kept as artifacts for 30 days. |
+| `lint:squawk` | #199: a Postgres migration that takes a long lock or rewrites a table is found when it is written, not when it runs against a live database. squawk over `internal/db/migrations/postgres/*.sql` (the sqlite set is not Postgres), blocks on squawk findings in any migration not listed, with a matching sha256, in `ci/squawk/grandfathered.sha256` (the baseline of migrations that predate the gate). Installed apart from `frontend/` in `ci/squawk`, with no install scripts. The report is kept as an artifact for 30 days. |
+| `lint:semgrep` | #199: a Go or TypeScript code pattern the Semgrep CE rule sets flag (p/golang, p/typescript) can arrive on any branch. Blocking on an ERROR-severity finding (#200); the full JSON report is kept 30 days; runs from the official image pinned by digest, logged out with `--metrics=off`, rules fetched at run time. |
+| `lint:trivy-config` | #199: Dockerfile misconfiguration (HIGH and CRITICAL) can arrive on any branch that touches `build/`. Blocks on a finding; JSON report kept 30 days; Trivy is installed by `scripts/ensure-trivy.sh` (cosign-verified release). |
+| `lint:trivy-fs` | #199: a vulnerable or licence-restricted npm or Go dependency can arrive in any lockfile change. Blocks on a finding; JSON report kept 30 days; the vulnerability database comes from a GitLab cache. |
+| `test:frontend` | Unit tests and the pixel gates (band, below the band, canary page, sign-in door, visitors page, account sheets and settings sections, repeat line). Head of the longest chain, so it starts immediately. |
+| `test:go` | The unit suite, against SQLite and a real Postgres; a second step runs the real-disk budget tests (`TestB23`, `TestB24`, `TestRealSpace`) without `-race` (#49). |
+| `test:go:quarantine` | #196: the tests in `scripts/quarantine.txt`, kept out of `test:go` after a third flake sighting. Does not block (`allow_failure`); not an e2e job. |
+| `test:smoke` | The real binary driven by a browser, in Firefox (#83) -- the owner's browser, so it is the bar every change has to clear. It signs in through the door's screens first (#8): first run with the logged setup code, an authenticator app, the recovery codes, enter. #81 widened its journeys past the hero sentence and four tiles: every section rendering with no console error, the range picker actually re-querying, a live event over the real ingest path reaching the page by SSE, the status strip including the mail item, and a killed birdcage read as a message rather than a blank page. |
+| `scan:trivy-images` | #199: a HIGH or CRITICAL vulnerability in the six images `build:images` pushes (birdcage, mockingbird, nightjar, smb-lure, holder, opencanary), operating-system packages only and only where a fixed version exists. Needs `build:images` and reads the pushed digests from the registry with the job token, passed through a private `DOCKER_CONFIG` scoped to `$CI_REGISTRY` (never `TRIVY_USERNAME`/`TRIVY_PASSWORD`, which reach the DB registries too). Blocking: every image is scanned, then the job fails if any had a finding. JSON reports kept 30 days. |
 | `test:image:birdcage` | Proves the shipped image starts and answers. |
 | `test:image:mockingbird` | Proves nothing in the agent image runs as root. |
 | `test:image:opencanary` | Issue #132's own split of what this job used to prove about the combined image: OpenCanary starts as uid 65532 under its shipped hardening and answers a real FTP client. |
@@ -111,6 +127,7 @@ of it by this issue.
 | `e2e:poisoner` | #86: the real Responder fixture answering a real canary's real bait lookups, proving a poisoner alert reaches birdcage and the canary never connects to the address it was offered. #124 widens the same job rather than adding a second one: it also pushes a live settings change (the segment profile, via `birdcage agent settings set`) and proves it reaches the already-running canary within one heartbeat -- no container restart, and the bait lookups actually stop -- since that push has nothing to prove without this job's already-baiting canary and fixture. |
 | `e2e:postgres-requires-tls` | #84's refusal, watched fire against the real binary. Needs no Postgres server, so it is cheap enough for every merge request. |
 | `e2e:scanner` | Nightjar's own host-mount covering (#108) is enforced by the agent, not only by the printed command -- a regression there is a real exposure, not a cosmetic one. |
+| `e2e:crowdsec` | ADR-0014 (#4): the real `birdcage crowdsec add` against a real CrowdSec Local API (the official image, pinned by digest, over TLS), and CrowdSec itself asked what it holds afterwards. This is the one check that can disagree with our reading of the LAPI's API; the unit tests run against a fake we wrote. It also proves every refusal -- the never-block floor, CrowdSec's own allowlist, a wrong CA, an `http://` URL, a wrong password -- leaves nothing on the LAPI, which is what makes birdcage safe to hand a credential that could, on the CrowdSec side, do more than add. |
 
 ## Hop 2 -- entering and sitting on `preview` and `main`
 
@@ -126,6 +143,7 @@ only for `enrol-and-hit`.
 | `e2e:dashboard-own-ca:postgres` | As above. |
 | `e2e:mail:postgres` | More than "as above", for the reason `e2e:smb-lure:postgres` gives: every assertion reads `mail_outbox` -- sent or not, attempts, the scrubbed error, what is still owed -- and the fleet-wide hourly cap counts those rows with an engine-specific time comparison. |
 | `e2e:scanner:postgres` | As above -- migration 0014's `scan_snapshots` table has a Postgres variant, and the difference worth catching is in how the receipt is written, not in how Nightjar scans. |
+| `e2e:crowdsec:postgres` | As above -- every assertion about what birdcage did is a read of `audit_log`, so the engine is in the path being tested, not beside it. |
 | `test:smoke:safari` | Browser coverage widens here (#83): Safari (WebKit in Playwright) is worth a release pipeline and not worth every branch. `test:smoke` itself stays at hop 1 too -- this adds to it, nothing moved off Firefox. |
 | `test:smoke:edge` | As above, Edge (Chromium with the `msedge` channel). |
 | `test:smoke:postgres` | #81: the same seeded story, the same journeys, against Postgres instead of a fresh SQLite file -- the same "storage engine, not detection" reasoning as the `e2e:*:postgres` rows above. Firefox stays the bar; this widens the database, not the browser. |
@@ -149,6 +167,22 @@ cut from `preview` and carries one fix that cannot wait for an audit of
 everything newer on `dev` (#89, owner 2026-10-02); after the slash its
 name may use only letters, digits, `.`, `_` and `-`. Back-merge
 `preview` into `dev` afterwards as usual.
+
+`release_readiness` (#215) runs first on every merge request into
+`preview` or `main`: the release-readiness check in
+[releasing.md](releasing.md#the-readiness-check) -- version, change log,
+review issues closed, pins, the release record and, on the `main` leg,
+published images with evidence that still has a day left. Every other job
+of those pipelines waits on it through an optional `needs`, so nothing
+expensive starts on a promotion that cannot ship; on pipelines without the
+job the optional need is dropped and nothing waits. Only
+`policy:promotion-hop`, `policy:release-record`, `lint:gitleaks` and
+`lint:flake-check` start beside it, being seconds each.
+
+`policy:release-record` is the fence on the one `release/vX.Y.Z` merge
+request per release that may go straight into `dev`: it fails unless the
+target is `dev`, the name matches `VERSION`, and only `CHANGELOG.md` and
+`docs/releases/v<VERSION>.md` change.
 
 ## Hop 3 -- publishing, on `preview` and on a `v*` tag
 
@@ -270,7 +304,10 @@ enforces the hop shape above.
 Reading the result: the job's `staleness-report.md` artifact (kept 90
 days) is a Markdown table, one row per pin, each with its pinned value,
 the latest one found upstream, a status (`current`, `behind`,
-`floating`, `accepted` or `unverifiable`), and a note. `behind` and
+`floating`, `waiting`, `accepted` or `unverifiable`), and a note. `waiting`
+means the oldest release newer than the pin is under 3 days old on the day
+of the run (minimum release age before adoption): it does not fail the job,
+and its note gives the release date unless the row already had a note. `behind` and
 `unverifiable` both fail the job -- a pin the check could not reach is
 not a pass by default, because a check that cannot check must not pass.
 

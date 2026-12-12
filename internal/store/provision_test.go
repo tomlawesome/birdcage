@@ -78,10 +78,6 @@ func TestProvisionHappyPath(t *testing.T) {
 		// and its kind's provisioning profile -- the single source for
 		// the port list now that there is no second mirror constant to
 		// compare against (issue #105).
-		honeypotProfile, ok := agentkind.Lookup(agentkind.Honeypot)
-		if !ok {
-			t.Fatal("agentkind.Lookup(Honeypot) ok = false")
-		}
 		var name, lane, kind, ports string
 		row := database.QueryRow(`SELECT name, lane, kind, ports FROM agents WHERE id = ?`, result.CanaryID)
 		if err := row.Scan(&name, &lane, &kind, &ports); err != nil {
@@ -93,8 +89,10 @@ func TestProvisionHappyPath(t *testing.T) {
 		if kind != string(agentkind.Honeypot) {
 			t.Errorf("canaries kind = %q, want %q", kind, agentkind.Honeypot)
 		}
-		if ports != honeypotProfile.Ports {
-			t.Errorf("canaries ports = %q, want %q", ports, honeypotProfile.Ports)
+		// #141: the registered ports are the persona's list (nas by
+		// default), not the kind profile's fixed one.
+		if want := personaPortsString(t, "nas"); ports != want {
+			t.Errorf("canaries ports = %q, want the nas persona's list %q", ports, want)
 		}
 
 		// The token is active and resolves to the new canary.

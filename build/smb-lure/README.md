@@ -33,9 +33,9 @@ passwords says they are held elsewhere.
 docker build -f build/smb-lure/Dockerfile -t smb-lure .
 ```
 
-Base `alpine:3.24` (3.24.2, the current stable release), `samba-server`
-pinned to `4.23.8-r0`, the exact version in that release's `main`
-repository on 2026-09-23. The pin is exact so that a rebuild is a
+Base `alpine:3.25` (3.25.0, the current stable release), `samba-server`
+pinned to `4.23.14-r0`, the exact version in that release's `main`
+repository on 2026-12-12. The pin is exact so that a rebuild is a
 deliberate act naming the version it moved to. **Rebuild on every Alpine
 security update to samba** — that is the trigger, and a pin that has aged
 out of the repository fails the build loudly, which is the intended
@@ -43,7 +43,7 @@ behaviour rather than a nuisance.
 
 Samba is GPL-3.0-or-later. It ships here unmodified, in its own image,
 linked into nothing of ours — the same shape as `grype` in the scanner
-image (AGENTS.md, "Shipped as a binary in an agent image").
+image (`supply-chain/dependency-inventory.md`, the ledger's "Shipped as a binary in an agent image" entry).
 
 ## Run it beside the canary
 
@@ -225,7 +225,7 @@ syslog's ident and we do not use that parser (`docs/opencanary.md`). One
 line per audited operation, captured from this image:
 
 ```
-[2026/09/23 22:25:19.041076,  1]   root|172.21.0.3|shared|close|ok|/srv/shares/public/IT/vpn-setup.pdf
+[2026/09/23 22:25:19.041076,  1]   root|203.0.113.3|shared|close|ok|/srv/shares/public/IT/vpn-setup.pdf
 ```
 
 `close`, not `open`: on SMB2 an open arrives as `openat`, whose message

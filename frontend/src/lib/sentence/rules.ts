@@ -16,10 +16,13 @@ import { agoWords } from './duration'
 import { formatClock, formatClockShort } from './time'
 import { canariesPhrase, minutesPhrase, rangeNoun, servicesNarrative, triedNarrative } from './narrative'
 import { buildQuietStory, computeQuietDays } from './quietStory'
+import { groupThousands } from './numbers'
+import { portForService } from './ports'
 import { wordOrNumber } from './words'
 import { shortVersion } from './version'
 import { stageLabel } from './stage'
 import type { Segment } from './types'
+import { MIKROVIEW_LINKS_LIVE } from '../writeActions'
 
 export interface SentenceResult {
   rule: 1 | 2 | 3 | 4
@@ -53,9 +56,9 @@ function rule1(visitor: Visitor, canaries: Canary[], visitors: Visitor[], range:
       { text: `${services}, ${tried}` },
       { text: ' — and is still arriving. ' },
       { text: `${capitalize(wordOrNumber(more))} more visitor${more === 1 ? '' : 's'} in the ${rangeNoun(range)}. ` },
-      { text: 'Nothing here blocks: ' },
-      { text: 'lookback in mikroview ▸', bold: true },
-      { text: ' to act.' },
+      ...(MIKROVIEW_LINKS_LIVE
+        ? [{ text: 'Nothing here blocks: ' }, { text: 'lookback in mikroview ▸', bold: true }, { text: ' to act.' }]
+        : [{ text: 'Nothing here blocks.' }]),
     ],
   }
 }
@@ -113,7 +116,8 @@ function rule2(silent: Canary, canaries: Canary[], now: string, lastHit: LastHit
 // bold state clause; sub = the concrete fact first (with its duration
 // bold, as rule 2 bolds the heartbeat clock), what it means in plain
 // words, the operator's next step in bold (as rule 1 bolds "lookback in
-// mikroview ▸"), then othersFine when it is true. Each keeps to what
+// mikroview ▸" once MIKROVIEW_LINKS_LIVE, #229), then othersFine when it
+// is true. Each keeps to what
 // birdcage actually knows -- health.go's comments draw the lines
 // (throttled is delay, not loss; not-delivering is the agent's own
 // log-read report; rotation-stalled has two triggers the frontend
@@ -480,11 +484,21 @@ function rule3(visitors: Visitor[], canaries: Canary[], range: Range): SentenceR
     const v = matches.reduce((a, b) => (new Date(b.last_at) > new Date(a.last_at) ? b : a))
     const canary = byId.get(v.canaries[0]?.id ?? '')
     const canaryName = canary?.name ?? v.canaries[0]?.id ?? 'a canary'
-    const port = canary ? (canary.ports.match(new RegExp(`${v.services[0]}\\s+(\\S+)`)) ?? [])[1] : undefined
+    // Exact name compare, never a pattern built from canary data (S-F1, #279).
+    const port = canary && v.services[0] ? (portForService(canary.ports, v.services[0]) ?? undefined) : undefined
     if (kind === 'sweep') {
       lines.push(`One address swept ${canariesPhrase(v.canaries.length, canaries.length)} on ${weekday(v.last_at)}.`)
     } else if (kind === 'repeat') {
-      lines.push(`${v.source_ip} keeps knocking on ${canaryName}${port ? ` :${port}` : ''}.`)
+      if (v.burst && v.hits === v.burst.hits) {
+        // One burst and nothing else (#49 R17): name where the burst was.
+        const bc = byId.get(v.burst.canary)
+        const bPort = bc ? (portForService(bc.ports, v.burst.service) ?? undefined) : undefined
+        lines.push(
+          `${v.source_ip} knocked on ${bc?.name ?? v.burst.canary}${bPort ? ` :${bPort}` : ''} ${groupThousands(v.burst.hits)} times in one minute.`,
+        )
+      } else {
+        lines.push(`${v.source_ip} keeps knocking on ${canaryName}${port ? ` :${port}` : ''}.`)
+      }
     } else if (kind === 'inside') {
       lines.push(`${v.source_ip} browsed ${canaryName}${port ? ` :${port}` : ''} from inside.`)
     } else {

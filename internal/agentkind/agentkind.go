@@ -55,13 +55,17 @@ type Profile struct {
 	// Ports is the fixed, comma-separated, ascending port list this
 	// kind's image serves -- written into a provisioned node's canaries
 	// row (store.Provision) since a node is never asked for its own
-	// ports. For Honeypot this must match every `"*.enabled": true`
-	// module's `.port` entry in build/opencanary/opencanary.conf
-	// exactly: ftp(21), ssh(22), telnet(23), tftp(69), http(80),
-	// mssql(1433), mysql(3306), rdp(3389), sip(5060), redis(6379). A
-	// change to that file must update this literal -- it is now the one
-	// place this invariant is recorded; there is no longer a second
-	// mirror to forget.
+	// ports. For Honeypot it is the default (nas) persona's OpenCanary
+	// ports: ftp(21), ssh(22), http(80). The authority for what a lure
+	// serves is the persona files under build/opencanary/personas/ (the
+	// "ports" list of base.json plus the persona's own, which also holds
+	// 445 for the SMB lure and, for server, 6379 redis); a server canary
+	// registers its own list at enrol. The baked
+	// build/opencanary/opencanary.conf is only the image's fallback, not
+	// the source of this list. A change to the nas persona's OpenCanary
+	// ports must update this literal; the self-test of a canary
+	// registered before personas reads its ports through its persona
+	// (store.PersonaServesPort), so the stored list is never rewritten.
 	Ports string
 
 	// DefaultImage and ImageEnv are `birdcage canary enrol`'s image
@@ -80,7 +84,7 @@ type Profile struct {
 // kind at a time.
 var profiles = map[Kind]Profile{
 	Honeypot: {
-		Ports:        "21,22,23,69,80,1433,3306,3389,5060,6379",
+		Ports:        "21,22,80",
 		DefaultImage: "mockingbird:latest",
 		ImageEnv:     "MOCKINGBIRD_IMAGE",
 	},

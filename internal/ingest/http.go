@@ -10,6 +10,7 @@ package ingest
 import (
 	"encoding/json"
 	"log"
+	"net"
 	"net/http"
 	"time"
 
@@ -34,6 +35,7 @@ type ingestHandler struct {
 	hub           *stream.Hub
 	now           func() time.Time
 	limiters      *limiterRegistry
+	scanLimiters  *scanLimiters
 	coalescer     *auditCoalescer
 	selfTestIndex *store.SelfTestIndex
 	rotationHook  SelfTestRotationHook
@@ -44,6 +46,19 @@ type ingestHandler struct {
 	signer  *ca.CA
 	certTTL time.Duration
 	dualUse *dualUseTracker
+
+	// fold is issue #49 slice 2's per-handler repeat tracker (fold.go);
+	// memory only, so a new handler starts empty.
+	fold *foldTracker
+
+	// findingsRetentionDays is issue #213's age window for fixed
+	// findings and scan snapshots (WithFindingsRetentionDays); 0 keeps
+	// them for good.
+	findingsRetentionDays int
+
+	// internalRanges (issue #49, WithInternalRanges) are the parsed
+	// BIRDCAGE_INTERNAL_RANGES the protected mark's "inside" test uses.
+	internalRanges []*net.IPNet
 
 	// afterRotateCertRead, when set, runs inside handleRotate's
 	// transaction between reading the canary's current certificate and
@@ -56,7 +71,7 @@ type ingestHandler struct {
 // POST /ingest/events, and nothing else. It is never mounted alongside,
 // or reachable from, internal/api's dashboard mux -- issue #32: "on its
 // own submux, structurally unreachable from the dashboard routes and
-// from the requireAuth seam (#8)" -- so cmd/birdcage/main.go serves it
+// from the dashboard's sign-in (#8)" -- so cmd/birdcage/main.go serves it
 // from its own *http.Server (see NewTLSServer), a separate listener
 // entirely, not merely a separate path prefix on the dashboard's.
 //
@@ -133,8 +148,8 @@ func ingestRoutes(h *ingestHandler) []ingestRoute {
 // to cross in a handful of calls rather than thousands -- mirroring
 // internal/api's own newHandler/NewHandler split.
 func newHandler(database *db.DB, hub *stream.Hub, now func() time.Time, limits limiterLimits, idx *store.SelfTestIndex, hook SelfTestRotationHook, opts ...Option) http.Handler {
-	h := &ingestHandler{db: database, hub: hub, now: now, limiters: newLimiterRegistry(limits), coalescer: newAuditCoalescer(), selfTestIndex: idx, rotationHook: hook,
-		certTTL: DefaultClientCertTTL, dualUse: newDualUseTracker()}
+	h := &ingestHandler{db: database, hub: hub, now: now, limiters: newLimiterRegistry(limits), scanLimiters: newScanLimiters(), coalescer: newAuditCoalescer(), selfTestIndex: idx, rotationHook: hook,
+		certTTL: DefaultClientCertTTL, dualUse: newDualUseTracker(), fold: newFoldTracker(), findingsRetentionDays: DefaultFindingsRetentionDays}
 	for _, opt := range opts {
 		opt(h)
 	}

@@ -3,7 +3,7 @@
 ## Storage: `DATABASE_URL`
 
 Birdcage supports two database engines, per
-[issue #7](https://gitlab.tomlawson.io/ai/birdcage/-/issues/7) -- both are
+issue #7 -- both are
 mandatory in v1, not SQLite-with-Postgres-as-an-option: every migration and
 every query in `internal/db` and `internal/store` runs on both, and CI tests
 both on every change.
@@ -26,7 +26,7 @@ beyond having an empty database and a user with permission to create tables
 in it.
 
 **A Postgres `DATABASE_URL` must set `sslmode=verify-full`, or birdcage
-refuses to start** ([issue #84](https://gitlab.tomlawson.io/ai/birdcage/-/issues/84)).
+refuses to start** (issue #84).
 That database holds every canary's bearer-token hash, the CA, enrolment
 sessions and the whole alert history, so a connection to it that could run
 unencrypted -- or encrypt without checking which server it actually reached
@@ -52,6 +52,18 @@ redacts the userinfo portion before writing a line that mentions it, but
 don't rely on that as the only safeguard).
 
 ## Backup and restore
+
+Alongside the database, back up the sign-in key file
+(`BIRDCAGE_AUTH_KEY_FILE`) **separately** from it, and the CA directory
+(below). Losing the key file loses every account -- see
+[Sign-in](#sign-in).
+
+The full records of folded repeat events are not in the database, so they are
+not in a backup either; only their count and the time of the last one are.
+
+A restore brings back only what had not yet expired when the backup was
+taken. Protected alerts are never removed by age, so a restore keeps them; see
+[Keeping old alerts, mail and history](#keeping-old-alerts-mail-and-history).
 
 ### SQLite
 
@@ -104,14 +116,30 @@ psql "postgres://user:pass@host:5432/dbname" -c 'select current_database();'
 
 Stop birdcage before restoring so it isn't writing to the database mid-restore.
 
+The totals of what alerts take are recounted a few minutes after each start, so a restore needs nothing extra.
+
 ### CA directory
 
 Back up `BIRDCAGE_CA_DIR` (default `/var/lib/birdcage/ca`) alongside the
 database, whichever engine is in use, and restore it before starting
 birdcage on the restored data -- every enrolled canary's client
 certificate and the dashboard's own certificate chain to the CA key in
-that directory, so a restore that omits it starts birdcage with a fresh,
-unrelated CA and the whole fleet must be re-enrolled.
+that directory, so a restore that omits it cannot be used as it stands:
+once any client certificate has been issued, birdcage refuses to start
+without the CA rather than mint a new, unrelated one.
+
+If the CA is lost and no backup of it exists, `birdcage ca reset` is the
+deliberate way back. It refuses while the CA is present, and on a fresh
+install with no certificate issued. Otherwise it backs up the
+database first (SQLite: a consistent copy beside the database file, named
+after it plus the time; Postgres: take your own backup with `pg_dump`
+above, then pass `--backup-taken`). It prints how many enrolled agents
+will need to enrol again and waits for you to type `reset`; anything
+else changes nothing. Then it removes every issued client certificate and
+records the reset in the audit log, keeping agents, findings and event
+history. The next start mints a new CA. Enrol each agent again, and
+re-trust the dashboard's new pin if the dashboard uses the minted
+certificate.
 
 Birdcage refuses to start unless the restored directory is owned by the
 uid the container runs as (1000 in the shipped image) and has mode
@@ -126,6 +154,243 @@ chmod 0700 /var/lib/birdcage/ca
 chmod 0600 /var/lib/birdcage/ca/ca-key.pem
 chmod 0644 /var/lib/birdcage/ca/ca.pem
 ```
+
+### Rolling back after an upgrade
+
+Birdcage's sign-in library (gauntlet, v0.4.9 in this release) rewrites the accounts document
+from version 10 to version 11 on the first save after the upgrade (any
+sign-in). Older builds refuse version 11. **After this upgrade, going back
+to an earlier birdcage image locks every account out unless the accounts
+document from before the upgrade is restored.** The accounts document is the
+`accounts` row of the `auth_documents` table in the database (`BIRDCAGE_DB_PATH`
+for SQLite, or the `DATABASE_URL` database for Postgres). Back the database up
+before upgrading; to roll back, restore that backup (or that row) as well as
+running the earlier image.
+
+### Sign-in accounts after a restore
+
+The accounts live in the database's `auth_documents` table, sealed under
+the key file, so restore the whole database and the key file it was
+sealed under.
+
+**An unexpected first run is a warning sign.** If birdcage asks for a
+setup code on an install that already had accounts, the database is the
+wrong file, its path (`BIRDCAGE_DB_PATH` or `DATABASE_URL`) is wrong, or
+the restore missed the `auth_documents` table. Stop, put the right
+database back, and do not create a new admin: whoever types a setup code
+becomes an admin over all the data.
+
+Birdcage checks this itself. When the first admin registers, it writes an
+`accounts_initialised` marker to the `settings` table (not to
+`auth_documents`, so a restore that loses the accounts keeps it), beside
+the `user.register` audit row. When a start finds no account but either of
+those, an account has existed before: birdcage refuses to start, says
+which it found, and logs no setup code. Put the right database back and
+start again. Agents, findings, failed sign-ins and other history do not
+count, so a fresh install that enrols agents or sees sign-in attempts
+before its first admin still starts and logs a setup code. The check is
+against mistakes, not against someone who can write to the database.
+
+Only if the accounts are lost for good and you mean to create a new first
+admin over the existing data, run `birdcage auth reset` (with the same
+`BIRDCAGE_AUTH_KEY_FILE` and database settings as the server). It refuses
+while any account exists, and when no account has existed ("nothing to
+reset"). It says what it found and waits for you to type `reset`; anything
+else changes nothing. Then it records the reset in the audit log and lets
+the next start log a setup code. It deletes nothing: agents, findings and
+history are kept. It prints no setup code itself. The reset is used up
+once an account exists, so if the accounts go missing again later,
+birdcage refuses again. There is no setting that turns the check off.
+
+## Keeping old findings: `BIRDCAGE_FINDINGS_RETENTION_DAYS`
+
+A scanner agent posts its current vulnerability findings with every scan.
+A finding that stops being reported is marked fixed and kept for a while,
+so you can see what was there. `BIRDCAGE_FINDINGS_RETENTION_DAYS` says for
+how long.
+
+| Value | What happens |
+| --- | --- |
+| unset or empty | 90 days. |
+| a whole number, such as `30` | Fixed findings last seen more than that many days ago are removed, and so are scan records received more than that many days ago. Write digits only. |
+| `0` | Nothing is removed by age: fixed findings and scan records are kept for good. |
+| over `366000` (about 1,000 years) | Treated like `0`: everything is kept. |
+| anything else (negative, signed such as `+30`, a fraction, `90d`, text) | Birdcage refuses to start and names the setting. |
+
+The removal happens each time an agent posts a scan, for that agent only.
+
+- Open and accepted findings are never removed by age, however old.
+- The agent's newest scan record, and its newest successful one, are
+  always kept, even when older than the window, so the dashboard can
+  still say whether its last scan worked and when one last did.
+- A scan record whose time cannot be read is left in place and named in
+  the log; it never stops a scan from being stored.
+- Each scan that removes something writes one audit log entry giving how
+  many fixed findings and scan records went, not one per finding.
+- Whatever this is set to, including `0`, no agent keeps more than 50,000
+  fixed findings: past that, the oldest fixed ones are removed.
+
+## Keeping old alerts, mail and history
+
+Birdcage removes expired data itself, in the server process, once within ten
+minutes of starting and then hourly. Three settings say how long to keep it:
+
+| Setting | Data | Default |
+| --- | --- | --- |
+| `BIRDCAGE_ALERTS_KEEP_DAYS` | alerts (not protected ones, below) | 180 |
+| `BIRDCAGE_MAIL_KEEP_DAYS` | sent mail | 30 |
+| `BIRDCAGE_HISTORY_KEEP_DAYS` | finished state periods, self-test runs and their targets, revoked tokens, finished enrolments, expired client certificates | 365 |
+
+Values are read like `BIRDCAGE_FINDINGS_RETENTION_DAYS` above: unset or empty
+gives the default, digits only, `0` keeps that data for good, and over `366000`
+counts as `0`, however many digits it has (the findings setting refuses to
+start on a number too long to fit). Anything else makes birdcage refuse to
+start and name the setting. Unset them unless you need a different period.
+
+An admin can also change each period on the dashboard's Settings page. A
+saved period is stored in the database and used from the next hourly run,
+with no restart. A setting above, when present and not empty, wins over the
+saved value: the page then shows the period as set on the host, and it
+cannot be changed there. Remove the setting and restart to bring the saved
+value back. Shortening a period, or giving a number after "for good", asks
+for the admin's password and second step again.
+
+- Age is counted from `received_at` (alerts), `sent_at` (mail), `ended_at`
+  (state periods), `completed_at` or else `deadline_at` (self-test runs; each
+  agent's newest run and its latest completed run are kept), `revoked_at` (tokens), `burned_at` or else the
+  last passed deadline (enrolments in a final state), and `not_after` (client
+  certificates that have already expired; a revoked certificate that has not
+  expired stays).
+- Unsent mail, open state periods, active tokens, live enrolments and
+  unexpired certificates are never removed.
+- **Protected alerts are never removed by age**, whatever the setting. An
+  alert is protected when it is not a self-test probe and either comes from
+  the poisoner, or comes from inside your network (private and link-local
+  addresses, plus `BIRDCAGE_INTERNAL_RANGES`) and either carries something
+  the visitor tried (a credential, path, share, file, caller or command) or
+  has a raw record that is not readable OpenCanary data. The mark is set when
+  the alert arrives and never changes: removing a range later does not
+  unprotect it. Alerts stored before this version are marked once, before the
+  first removal; if that fails, no alert is removed until it succeeds.
+  Internet sources are never protected.
+- **Only an admin removes protected alerts**, with `DELETE
+  /api/admin/alerts/protected` from a signed-in browser session (there is no
+  screen for it yet). The request gives `ids` (1 to 1,000 alert ids) or
+  `before` (a time at least 24 hours ago), and the admin's password and a
+  second step: an authenticator or recovery code, or a passkey. Alerts
+  received less than 24 hours ago are refused. A request by `ids` is all or
+  nothing: if any id is missing, not protected or too young, nothing is
+  deleted and the answer lists them (for each of the three groups, the first
+  50 ids and a count of all of them). It deletes oldest first, 500 at a time,
+  and never touches unprotected alerts. Each request writes one
+  `alerts.protected_deleted` audit row with the number of rows deleted (a
+  folded row counts once), the ids or the cutoff, the oldest and newest
+  alert, and the admin's name. If it stops part-way, the rows already gone
+  stay gone and the row says `incomplete`. A large delete also writes a
+  start record (`alerts.protected_delete_started`) with its first batch. A
+  start record with no closing record after it means a delete began and did
+  not finish.
+- **Repeated alerts are folded.** When one source keeps hitting the same
+  service and port on one canary, birdcage stores the first 5 alerts of that
+  kind in a minute whole, and counts the rest into the 5th row instead of
+  storing them. A row then carries `repeats` (how many events it stands for)
+  and `last_received_at` (when the newest of them arrived). What is kept: who,
+  what, when and how many, and the full record of the first 5 each minute.
+  What is not kept: the full record of the rest. Alerts that are protected
+  (above) are counted apart from unprotected ones, and self-test, poisoner and
+  source-less alerts are never folded. Totals count events, not rows. An
+  event the agent sends again after a lost acknowledgement is counted once:
+  birdcage remembers the ids of the events it has counted for 10 minutes.
+  That memory is not kept across a restart and holds 200,000 ids, so a batch
+  sent again after a restart, more than 10 minutes late, or during a very
+  large flood can be counted twice; each such resend can make a count read
+  high by up to one batch (100 events). The counting state is held in
+  memory, so after a restart the next alert of each kind is stored whole.
+- Removal is done 500 rows at a time, each batch committed on its own, so
+  a stop part way leaves only whole batches and the next run finishes the
+  rest. A row whose time cannot be read is left in place and named in the log.
+- Each run that removes something writes one audit log entry per kind
+  (`alerts.retention_pruned`, `mail.retention_pruned`,
+  `history.retention_pruned`) with the count, the cutoff and the setting name,
+  and one INFO log line. A kind that fails logs an ERROR naming it and does not
+  stop the others.
+
+## Keeping the alerts under a disk budget
+
+Besides the keep periods above, birdcage keeps the unprotected alerts under a
+size budget, so a flood cannot fill the disk. Once a minute it reads the
+running total of what unprotected alerts take (400 bytes a row plus the length
+of the detail line). If that is over the budget it removes alerts, least
+valuable first, until the total is at 90% of the budget. Two settings:
+
+| Setting | Meaning | Default |
+| --- | --- | --- |
+| `BIRDCAGE_ALERTS_MAX_BYTES` | the budget for unprotected alerts | SQLite: a quarter of the disk the database file is on, measured at start-up, at least 512 MB. Postgres: none; the budget is off until you set it. |
+| `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES` | the size protected alerts are warned about, measured against (see below) | a tenth of the budget, at least 128 MB. With no budget (`BIRDCAGE_ALERTS_MAX_BYTES` is 0, the Postgres default), 0: no protected-store warnings and no band, unless you set it. |
+
+A value is whole bytes in digits, or digits followed by `MB` or `GB` with no
+space (1,024-based): `536870912`, `512MB`, `10GB`. `0` turns that budget (or
+those warnings) off. Unset or empty gives the default. Anything else makes
+birdcage refuse to start and name the setting. On Postgres there is no default:
+the server cannot see the size of the database server's disk, so the budget is
+off until you set `BIRDCAGE_ALERTS_MAX_BYTES`. At start-up birdcage logs the
+budget in force and whether it was set, measured or the 512 MB floor (used too
+when the disk cannot be measured, with a warning). When the budget is 0 the line
+says it is off and why (`set to 0`, or `no default on Postgres`). The disk size
+on Linux is the number of blocks times the fragment size the filesystem reports.
+
+What goes, in this order, oldest first within a step; a step is used up before
+the next starts, and the run stops as soon as the total is at 90% of the budget:
+
+| Step | What goes | What is still there afterwards |
+| --- | --- | --- |
+| 1 | Self-test traffic | the self-test record itself |
+| 2 | Rows of one-off outside addresses where nothing was tried (port scans, bare connects), except each address's first row of each UTC day and rows that carry a count | first sight of every address every day; every attempt; every count |
+| 3 | The same, where something was tried | who, when and how many, for every address |
+| 4 | What steps 2 and 3 left of one-off outside addresses | sweeps, repeats, inside addresses |
+| 5 | Rows of outside addresses that swept (two canaries within 15 minutes) or repeated (one canary on three UTC days), in the same three passes | inside addresses |
+| 6 | Every other unprotected row: inside addresses, anything earlier steps passed over | protected alerts |
+
+The dashboard's storage band names what is still kept at the step clean-up has
+reached, and a band hidden at one step comes back when a later step is reached.
+
+- Nothing received in the last 24 hours is touched, and protected alerts never
+  are, whatever the step says.
+- An address that only floods (one canary, one day) is a one-off visitor. An
+  address that earns the sweep or repeat mark keeps it, even after the rows that
+  earned it are removed.
+- From step 4 the keep period is no longer being held. If every step is used up
+  and the total is still over the budget, nothing more is removed, writing
+  continues, and the state reads `over budget`.
+- The check does nothing until this process has recounted the running total
+  once (the first hourly retention run, retried each hour with an ERROR line if
+  it fails). That first run comes about 5 minutes after start-up, so the budget
+  first acts at about 6 minutes, on the next minute's check.
+- A run removes in batches of 500 rows, each committed on its own, and stops
+  after 20 seconds of work (it always finishes the batch it has begun); the
+  next minute carries on from where it stopped. Every statement runs under a
+  5-second limit, so ingest is never held for long: a statement that passes it
+  is cancelled and the run fails with an ERROR naming the step. A run that
+  removed anything writes one `alerts.size_pruned` audit row (rows removed per
+  step, the size before and after, the budget, the last step it executed and
+  whether it got to 90%). The count of rows removed is kept in the database
+  with each batch until an audit row reports it, so a failure or a kill loses
+  no count: the row is then written by the closing attempt of the failed run, or
+  by the next minute's check, marked `"incomplete": true`. Going over budget with nothing left to remove
+  writes one `alerts.budget_exceeded` audit row and one WARN log line, repeated
+  once a day while it lasts.
+- Protected alerts are counted apart. When they reach 80% of
+  `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES`, and again at 100%, birdcage writes one
+  WARN log line and one `alerts.protected_store_warning` audit row, repeated once
+  a day while it holds. Nothing is removed.
+
+The budget counts data held, not the size of the database file. On SQLite the
+file settles at its peak: removing rows leaves free space inside the file, which
+later alerts reuse, but the file does not shrink on its own. On Postgres the
+space of removed rows is reused once (auto)vacuum has processed the table; the
+files do not shrink without `VACUUM FULL`. The clean-up also relies on a new
+index, `idx_alerts_source_day`, which adds about 40 bytes a row that the counted
+size does not include.
 
 ## Dashboard TLS
 
@@ -190,7 +455,7 @@ plaintext listener reachable off loopback, and there is no fifth mode.
 
    ```
    docker run \
-     -e BIRDCAGE_DASHBOARD_HOST=birdcage.lan,192.168.11.30 \
+     -e BIRDCAGE_DASHBOARD_HOST=birdcage.lan,192.0.2.30 \
      -p 8080:8080 \
      birdcage
    ```
@@ -217,6 +482,11 @@ plaintext listener reachable off loopback, and there is no fifth mode.
    and a listener that can't be reached off the box or outside a shared
    volume is already on the right side of that line.
 
+In modes 1 and 2, an `http://` visit to the dashboard's port is
+redirected to `https://` on the port the browser used, but only for a
+name the certificate covers; any other name gets a bare `400`. Nothing else is
+ever served over plain HTTP there (#212).
+
 ACME (automatic certificate issuance/renewal) was considered and ruled
 out (owner decision, 2026-09-20): it would need a third-party Go module
 this project has not approved, for a convenience (external TLS
@@ -226,6 +496,313 @@ nothing birdcage doesn't already build for itself.
 
 An address that isn't valid at all -- no port, or a `unix://` path that
 isn't absolute -- refuses to start rather than guessing what was meant.
+
+## Sign-in
+
+The dashboard needs a sign-in
+(issue #8,
+ADR-0016). Everything under `/api/` answers `401` without a signed-in
+session or a read API token; the dashboard's own files load without one,
+so the sign-in screen can. The canary listeners (enrolment and ingest) are
+separate and never use it: canaries keep their own credentials.
+
+Accounts, API tokens and the sign-in history are kept in your birdcage
+database (the `auth_documents` table), on SQLite or Postgres alike, and
+sealed with a key that is **not** in the database. The first time birdcage
+starts with no accounts it writes a one-time setup code to its log
+(`docker logs`, or the journal under systemd), on the line containing
+`with setup code`; creating the first admin needs that code, and the
+first account is always an admin. The code is printed whatever
+`BIRDCAGE_LOG_LEVEL` is set to, and goes nowhere else: no file, no web
+page, no audit row. Each start of a fresh install logs a new code, and
+the code from an earlier start stops working. Five wrong codes within a
+minute from one address are answered with `429` for a while. Until the
+first admin exists, SSO and every dashboard route answer `503`.
+
+**An unexpected first run is a warning sign.** If birdcage asks for a
+setup code on an install that already had accounts, see
+[Sign-in accounts after a restore](#sign-in-accounts-after-a-restore):
+put the right database back, and do not create a new admin. Birdcage
+refuses to start in that case when it can tell an account existed.
+
+Accounts that use a password must also
+add a second factor (an authenticator app or a passkey) before they can
+reach anything. A restart signs everyone out.
+
+Each person manages their own account from the name at the top right of
+the dashboard: change their password, set up or turn off an authenticator
+app, make new recovery codes, and add or remove passkeys. A new passkey
+can be added only when `BIRDCAGE_PUBLIC_URL` is set to an address browsers
+can make a passkey for (an `https://` address on a domain name, or
+`http://localhost`; see [Admin passkeys](#admin-passkeys)). Otherwise the
+menu has no `Passkeys` item, unless the account already holds passkeys:
+then the item lists them and can remove them, but not add one. An account
+that signs in only through SSO has no local password, so its menu has
+only `Sign out`.
+
+Admins also get `SETTINGS`, the last entry in the dashboard's left rail.
+There they let people in, make or stop admins, reset a password (the
+one-time code is shown once, to hand to the person), clear someone's
+second steps, and remove people; and make and revoke read-only API keys,
+each lasting a year or never expiring, and shown once when made. Anyone
+else has no `SETTINGS` and is refused the page.
+
+After 5 failed sign-ins within a minute, from one client address or
+against one account, further tries are answered with `429` for a while.
+Repeated lockouts grow longer, up to an hour.
+
+After 50 failed sign-ins in a row an account's password sign-in is
+disabled. Another admin can lift it with
+`POST /api/auth/users/{id}/unlock` (the dashboard has no screen for it
+yet). If no admin can,
+restart birdcage: when it opens with the only admin disabled it logs
+`lift the disable with unlock code <code>`, naming the account, whatever
+`BIRDCAGE_LOG_LEVEL` is set to. Send that
+code with the admin's username as JSON to `POST /api/auth/unlock`
+(`{"username": "...", "unlockCode": "..."}`; the dashboard has no screen
+for it). The admin then signs in with their usual password and second
+factor. The code lasts until the disable is lifted or birdcage restarts,
+and the disable lifts itself 24 hours after it began.
+
+Sign-in and account events (sign-ins, failed sign-ins, API token creation
+and revocation, and the like) are written to the audit log.
+
+| Setting | Needed | What it does |
+| --- | --- | --- |
+| `BIRDCAGE_AUTH_KEY_FILE` | **yes** | Path to a file of at least 32 bytes that every sign-in store is sealed under. Birdcage will not start without it. |
+| `BIRDCAGE_PUBLIC_URL` | no | The address people type to reach the dashboard, such as `https://birdcage.example.net`. Passkeys and SSO are built from it; without it both stay off. The admin actions on the canary page (run a self-test now, maintenance, delete protected alerts) also need it: they accept only requests from this address, and without it they are refused (birdcage logs a warning at start). |
+| `BIRDCAGE_AUTH_ADMIN_PASSKEY` | no | `required` or `optional`; overrides the admin-passkey rule below. Matched without regard to case and ignoring spaces around it. Any other value is refused, and so is `required` where browsers cannot make a passkey (see below). |
+| `BIRDCAGE_GEOIP_IPINFO_TOKEN_FILE` | no | Path to a file holding your IPinfo access token. Turns on country lookup, using IPinfo's free Lite data. Not together with MaxMind: setting both is refused with "choose one country provider". |
+| `BIRDCAGE_GEOIP_MAXMIND_ACCOUNT_ID` and `BIRDCAGE_GEOIP_MAXMIND_LICENCE_KEY_FILE` | no | Your MaxMind account ID, and the path to a file holding its licence key. Turns on country lookup, using MaxMind's free GeoLite2 data. Both or neither, and not together with IPinfo: setting both providers is refused with "choose one country provider". |
+| `BIRDCAGE_OIDC_ISSUER`, `BIRDCAGE_OIDC_CLIENT_ID`, `BIRDCAGE_OIDC_CLIENT_SECRET_FILE` | no | Single sign-on through an OpenID Connect provider you run. All three or none, and `BIRDCAGE_PUBLIC_URL` must be set, because the redirect address is built from it. The secret is a path to a file. If the provider cannot be reached when birdcage starts, birdcage starts without SSO and says so in the log; SSO returns on the next start once the provider answers. Keep one admin with a password. |
+| `BIRDCAGE_TRUSTED_PROXIES` | no | The reverse proxies whose forwarding header is believed. Empty by default. Set it only when the dashboard is reachable solely through the proxy. See [Running behind a reverse proxy](#running-behind-a-reverse-proxy). |
+| `BIRDCAGE_CLIENT_IP_HEADER` | no | The header read for a trusted proxy. Defaults to `X-Forwarded-For`. |
+
+Secrets are only ever given as the path to a file, never as a value, so
+they stay out of process listings and environment dumps. Mount the files
+read-only. Surrounding whitespace (a trailing newline) is ignored in the
+token, licence-key and client-secret files; the key file is used exactly as
+it is. None of them is ever logged.
+
+### Running behind a reverse proxy
+
+Trust a proxy only when the dashboard is reachable solely through it. A
+trusted peer may name any client address, so a client that reaches the
+dashboard directly from a trusted range can forge its own:
+
+- **Same host:** use mode 3 (`BIRDCAGE_HTTP_ADDR=127.0.0.1:8080` or a unix
+  socket) and trust `127.0.0.1` or `unix`.
+- **Compose:** do not publish birdcage's port; trust the proxy's address.
+- Never set `BIRDCAGE_TRUSTED_PROXIES` while also browsing the dashboard
+  directly.
+
+Birdcage cannot check this. It logs a warning at start-up when
+`BIRDCAGE_TRUSTED_PROXIES` is set and the dashboard listens on a TCP
+address that is not loopback. When it is empty and the dashboard listens on
+a unix socket, it warns that every visitor will share one sign-in limit and
+audit address until the setting names the proxy (`unix` for a socket); on
+loopback TCP it logs the same sentence at info level.
+
+Birdcage rate-limits failed sign-ins per client address as well as per
+account, and records that address in the sign-in history. Behind a reverse
+proxy every request arrives carrying the *proxy's* address, so without
+configuration all your users share one limit and one attacker's failed
+attempts lock everybody out.
+
+`BIRDCAGE_TRUSTED_PROXIES` tells birdcage which peers it may believe a
+forwarding header from:
+
+```
+BIRDCAGE_TRUSTED_PROXIES=private          # or 10.0.0.0/8,172.20.0.5
+BIRDCAGE_CLIENT_IP_HEADER=X-Forwarded-For # the default
+```
+
+- **`BIRDCAGE_TRUSTED_PROXIES`**: comma-separated bare IPs, CIDRs, or the
+  shorthand `private` (loopback, RFC 1918, CGNAT `100.64.0.0/10`,
+  link-local and IPv6 ULA `fc00::/7`, which is where a proxy sharing your
+  LAN or a Docker network lands). **Empty by default, and empty means
+  forwarding headers are ignored entirely.** That is deliberate: a header
+  is only text the client sent, so believing one unconditionally would let
+  anyone get a fresh, empty limit for every request by varying it, which
+  deletes the limiter. List only proxies you actually operate.
+- **`unix`**: an entry for when birdcage listens on a unix socket
+  (`BIRDCAGE_HTTP_ADDR=unix://...`) and the proxy connects through that
+  socket. A unix-socket connection has no IP address, so no IP or CIDR entry
+  can match it; without `unix` every visitor behind such a proxy still shares
+  one limit. List it alongside any addresses (`unix,10.0.0.0/8`). It trusts
+  only connections over the socket, never a TCP peer. Birdcage creates the
+  socket file mode 0660, so only processes allowed to open that file (its
+  owner and group) can connect; keep the socket's group to the proxy and
+  birdcage.
+- **`BIRDCAGE_CLIENT_IP_HEADER`**: the header to read, only for a peer in
+  the list. Defaults to `X-Forwarded-For`, which nginx, Caddy, Traefik,
+  HAProxy, Cloudflare and the cloud load balancers all set. Use
+  `X-Real-IP` or `CF-Connecting-IP` for a proxy that sets another; a
+  header holding one address works unchanged.
+
+The header is read **right to left**, skipping entries that are themselves
+trusted proxies listed by address or CIDR, and the first untrusted address
+is the client. The
+direction matters: each hop appends the address it saw, so the right-most
+entries were written by your own proxies, while anything further left could
+have been forged by the client before the request arrived. If every entry
+is a trusted proxy, the left-most is used. If an entry is not an address,
+or the header is missing, or the connecting peer is not in the list,
+birdcage uses the connecting peer's own address rather than anything the
+client chose.
+
+`private` believes the header from a proxy on a private address, but never
+skips private entries in the chain: the right-most address that proxy wrote
+is the client. Its ranges hold your LAN and Tailscale users too, and one of
+them could otherwise write any address in front of its own and have its own
+entry skipped. So with two proxies on private addresses (say, a LAN proxy in
+front of a container one) list the inner one by address or CIDR as well
+(`private,` then the inner proxy's address). The same reasoning applies to any CIDR you list: a
+CIDR that contains your users lets them pick their own address, so list the
+proxy's address, not its subnet.
+
+A bad entry in the list stops birdcage starting, naming the setting; it is
+never skipped, because a skipped entry would leave you believing forwarded
+addresses were being honoured when they were not.
+
+### The session cookie is Secure on https
+
+The session cookie carries the `Secure` attribute, and the `__Host-`
+prefix with it, whenever birdcage serves TLS itself (the minted or your
+own certificate) **or** `BIRDCAGE_PUBLIC_URL` is an `https://` address. The
+second case is the usual one behind a TLS-terminating proxy: birdcage
+listens on plain HTTP, and the browser still talks https to the proxy. With
+a plain listener and no `https://` public URL the cookie is not Secure, and
+a browser would refuse a Secure cookie over plain http anyway. So behind a
+proxy, set `BIRDCAGE_PUBLIC_URL` to the https address people type.
+
+### The key file: back it up
+
+Make a key in a volume of its own and mount it read-only:
+
+```
+docker run --rm -v birdcage-key:/key alpine:3.25 sh -c \
+  'set -eu; umask 077; head -c 32 /dev/urandom > /key/auth.key; chown 1000:1000 /key/auth.key; chmod 400 /key/auth.key'
+docker run ... -v birdcage-key:/run/secrets/birdcage:ro \
+  -e BIRDCAGE_AUTH_KEY_FILE=/run/secrets/birdcage/auth.key ...
+```
+
+If you mount a file from the host instead, it must be owned by uid 1000,
+the user the container runs as, with mode 0400. Never make it readable by
+group or others.
+
+**Losing this file loses every account.** The accounts are sealed under it
+and cannot be opened without it, so they cannot be recovered. Back it up
+**separately from the database**: a backup that holds both together gives
+whoever reads it everything. Changing the file to a different one has the
+same effect as losing it: birdcage refuses to start rather than treat the
+existing accounts as empty and offer a new setup code.
+
+To take a copy, and to put a copy back into the volume with the same
+owner and mode:
+
+```
+(umask 077; docker run --rm -v birdcage-key:/key:ro alpine:3.25 cat /key/auth.key > birdcage-auth.key)
+docker run --rm -i -v birdcage-key:/key alpine:3.25 sh -c \
+  'set -eu; umask 077; cat > /key/auth.key; chown 1000:1000 /key/auth.key; chmod 400 /key/auth.key' < birdcage-auth.key
+```
+
+To start again without the old key, stop birdcage, back up the database,
+and delete the three rows of the `auth_documents` table (`accounts`,
+`tokens` and `signins`). That permanently removes every account, API token
+and the sign-in history. The next start is a first run and logs a new setup
+code (see [Sign-in](#sign-in)), once you have run `birdcage auth reset`:
+an account existed, so without it birdcage refuses to start (see
+[Sign-in accounts after a restore](#sign-in-accounts-after-a-restore)).
+Restoring the original key file instead (see [The key file](#the-key-file-back-it-up)) keeps everything.
+
+### Admin passkeys
+
+Whether every admin must hold a passkey (a hardware-backed sign-in kept on
+a phone, laptop or security key) follows the address:
+
+- **Required** when `BIRDCAGE_PUBLIC_URL` is an `https://` address on a
+  domain name. An admin without a passkey is held at a screen that lets
+  them register one, and nothing else, until they do. An authenticator app
+  alone does not lift it.
+- **Optional** otherwise: an IP address, plain `http://`, or no public URL
+  (passkeys are then off), because browsers cannot make a passkey in those
+  cases and the block could never lift.
+
+`BIRDCAGE_AUTH_ADMIN_PASSKEY` overrides this. The value is matched exactly
+as follows: surrounding spaces are ignored, and case does not matter
+(`Required` and ` REQUIRED ` both mean `required`). Empty, or only spaces,
+means the setting is not set and the default above applies. Anything other
+than `required` or `optional` (`true`, `yes`, `1`) is refused at start-up.
+
+- `optional` waives the rule on an https domain.
+- `required` makes every admin hold a passkey. It is refused at start-up,
+  with an error naming `BIRDCAGE_AUTH_ADMIN_PASSKEY` and
+  `BIRDCAGE_PUBLIC_URL`, unless browsers can make a passkey for the public
+  address: an `https://` address on a domain name, or `http://localhost`.
+  So it is refused when `BIRDCAGE_PUBLIC_URL` is not set, is an IP address
+  (`127.0.0.1` included), or is plain `http://` on any other name, because
+  no admin could meet it.
+
+Users and viewers are never affected.
+
+### Country lookup
+
+With no country provider configured, nothing is looked up and birdcage
+starts as usual. With one, each sign-in is recorded with its country. The
+lookup happens in a file kept on your server: no address is ever sent to
+the provider. The only request out is a daily check for a new file, to
+IPinfo (`ipinfo.io`) or MaxMind (`download.maxmind.com`), carrying your
+token or licence key. The file is kept in `geoip/` beside the database;
+it is the provider's public data, downloaded again on demand, so **leave it
+out of backups**. Both providers ask that their data is credited wherever
+a country is shown; the sign-in history page will carry that credit.
+
+### The common-password list: an outbound fetch
+
+When someone sets a password, birdcage refuses the most common ones. The
+list built into gauntlet is used from the start; birdcage also fetches a
+newer one:
+
+- **What:** a signed list of the 10,000 most common passwords (stored as
+  hashes), with its checksum and its signature: three files.
+- **From where:** `https://github.com/tomlawesome/gauntlet/releases/download/pwned-top10k-current/`
+  (HTTPS only; redirects must also be HTTPS).
+- **How often:** once at start-up, then about once a day.
+- **What is checked:** the list is used only if its checksum matches and
+  its signature verifies against a key built into birdcage, and it is newer
+  than the one in use. Anything else is ignored and logged as a warning; a
+  failed fetch just leaves the list as it was.
+- **What is sent:** nothing beyond an ordinary request, so GitHub sees your
+  server's address. No account, password or setting leaves birdcage.
+- **Kept in:** `passwords/` beside the database, so a restart starts from
+  the newest list it had.
+
+Birdcage does not use Have I Been Pwned or any other live password
+lookup.
+
+### What lives where
+
+| Thing | Where | Back it up? |
+| --- | --- | --- |
+| Accounts, tokens, sign-in history | `auth_documents` table in the database, sealed | Yes, with the database |
+| The key they are sealed under | `BIRDCAGE_AUTH_KEY_FILE` | Yes, **apart from the database** |
+| Country data | `geoip/` beside the database | No |
+| Common-password list | `passwords/` beside the database | No |
+
+"Beside the database" means the directory that holds `BIRDCAGE_DB_PATH`
+(the working directory when it is left at its default), which must be
+writable, as for the database itself.
+
+### Commands that only touch the database
+
+`birdcage agent`, `settings`, `findings`, `approval` and the other
+one-shot commands open the database and nothing else. They do not read the
+key file, open the sign-in stores, or write a setup code.
+
+`birdcage auth reset` is the exception: it reads `BIRDCAGE_AUTH_KEY_FILE`
+to count the accounts, but changes none and writes no setup code (see
+[Sign-in accounts after a restore](#sign-in-accounts-after-a-restore)).
 
 ## Running as a different user
 
@@ -539,10 +1116,145 @@ domain is trusted -- the reply must still come from the administrator
 address and the signature must still cover it. Nothing sets this for
 you, and changing it is an ordinary settings change.
 
+## CrowdSec
+
+birdcage can place a permanent ban on one address in your CrowdSec
+Local API (LAPI), on your request and never on its own: `birdcage
+crowdsec add <ip> --reason "<why>"`, run on the birdcage host. It is
+the same thing `cscli decisions add` does, with every add written to
+`audit_log` first-class, and with birdcage's own never-block floor and
+CrowdSec's own allowlist both asked before anything is posted. There
+is no remove: a ban is removed with `cscli` on the CrowdSec host, not
+through birdcage. The design and the research behind it are
+[ADR-0014](adr/0014-crowdsec-permanent-ban-publisher.md).
+
+It is off unless you configure it, and nothing else about birdcage
+changes if you leave it off.
+
+| Variable | Required | What it is |
+| --- | --- | --- |
+| `BIRDCAGE_CROWDSEC_LAPI_URL` | yes | The LAPI, `https://` only, e.g. `https://crowdsec.lan:8080`. |
+| `BIRDCAGE_CROWDSEC_MACHINE_ID` | yes | The machine you registered for birdcage (below). |
+| `BIRDCAGE_CROWDSEC_PASSWORD_FILE` | yes | Path to a file containing that machine's password. There is no plain-variable form. |
+| `BIRDCAGE_CROWDSEC_CA_FILE` | no | A PEM bundle to verify the LAPI's certificate against, for a private CA. Unset, the system roots are used. |
+
+### Register a machine for birdcage
+
+On the CrowdSec host, give birdcage a machine of its own -- never the
+LAPI's local one, so the credential can be revoked alone:
+
+```sh
+cscli machines add birdcage --password "$(cat /path/to/birdcage-crowdsec-password)" -f /dev/null
+```
+
+The password file is the one you then mount into birdcage. The LAPI
+needs at least CrowdSec 1.6.6 (the first release with the allowlist
+routes birdcage asks before posting); run 1.8.0 or later, which fixes
+every advisory ADR-0014 lists.
+
+### All of them, or none of them
+
+Set none and CrowdSec is off. Set any one and every required one must
+be set and valid, or birdcage refuses to start and names the variable
+you need to fix -- the same rule, for the same reason, as ["Outbound
+mail"](#outbound-mail) above. The command checks the same things again
+before it contacts anything.
+
+The URL must be `https://`. There is no plaintext mode and no way to
+skip certificate verification: the machine password crosses the wire
+on every login, and the official image's `http://0.0.0.0:8080` default
+is exactly the shape this refuses. Put the LAPI behind TLS
+(`api.server.tls` in its `config.yaml`, or `USE_TLS=true` with
+`LAPI_CERT_FILE`/`LAPI_KEY_FILE` on the official image) and, if the
+certificate is from a private CA, hand birdcage that CA with
+`BIRDCAGE_CROWDSEC_CA_FILE`.
+
+This holds on a private Docker network too. Birdcage cannot see who
+else shares that network, and any other container on it could pick up
+the password in transit.
+
+### The password file
+
+The password is read only from a file, for the reason given under
+["Prefer the password file"](#prefer-the-password-file) above -- and
+more so here, because this credential can also *delete* decisions on
+the CrowdSec side (below). In Docker Compose:
+
+```yaml
+services:
+  birdcage:
+    environment:
+      BIRDCAGE_CROWDSEC_LAPI_URL: https://crowdsec.lan:8080
+      BIRDCAGE_CROWDSEC_MACHINE_ID: birdcage
+      BIRDCAGE_CROWDSEC_PASSWORD_FILE: /run/secrets/birdcage_crowdsec_password
+      BIRDCAGE_CROWDSEC_CA_FILE: /run/secrets/crowdsec_ca
+    secrets:
+      - birdcage_crowdsec_password
+      - crowdsec_ca
+
+secrets:
+  birdcage_crowdsec_password:
+    file: ./secrets/crowdsec-password
+  crowdsec_ca:
+    file: ./secrets/crowdsec-ca.pem
+```
+
+The file must be readable by the user birdcage runs as and must not be
+empty; either way birdcage refuses to start. An unreadable file is
+reported with its path and this process's uid and gid; an empty one
+with its path alone. One trailing newline is trimmed. The password is
+never logged, never printed and never written to `audit_log`.
+
+### What birdcage can do with this credential, and what it cannot
+
+birdcage adds and never removes: there is no remove command, no remove
+route and no code that deletes. But CrowdSec has no machine credential
+that can only add -- the same credential can delete decisions through
+the LAPI. So add-only is a property of birdcage, not of CrowdSec, and
+someone who steals the password file (not merely birdcage's commands)
+could delete with it. Two things narrow that, both yours to do:
+
+- give birdcage its own machine, as above, so revoking it touches
+  nothing else (`cscli machines delete birdcage`);
+- if the LAPI sits behind a reverse proxy, allow birdcage's address
+  only `POST /v1/watchers/login`, `POST /v1/alerts`, `GET /v1/alerts`
+  and `GET /v1/allowlists/check/`, which is everything it uses.
+
+### What a ban looks like on the CrowdSec side
+
+`cscli decisions list` shows it with origin `cscli` (so CrowdSec treats
+it as a manual decision and does not report it to CrowdSec's central
+API unless you have turned `share_manual_decisions` on), type `ban`,
+scope `ip`, the reason you gave prefixed `birdcage: `, and an expiry a
+hundred years out -- CrowdSec requires a duration, and that is as near
+to "never" as it can express. The LAPI's own alert flush leaves an
+alert alone while it still carries a live decision, so the ban is not
+swept away with old alerts.
+
+Adding the same address twice posts nothing the second time: birdcage
+looks for its own live ban first and reports it instead.
+
+### Checking it works
+
+```sh
+birdcage crowdsec add 203.0.113.9 --reason "probing the SSH canary all night"
+```
+
+prints `added: permanent ban on 203.0.113.9 (LAPI alert N, duration
+876000h); recorded in audit_log as crowdsec.block_added`. On the
+CrowdSec host, `cscli decisions list` shows it. Every outcome -- added,
+already there, refused by the floor or the allowlist, or failed -- is a
+row in `audit_log` with the address as its target. Input refused before
+any of that (an address that is not a bare IP, or a missing or unusable
+reason) writes no row.
+
 ## Other environment variables
 
 See ["Outbound mail"](#outbound-mail) above for the `BIRDCAGE_MAIL_*`
-variables, ["Dashboard TLS"](#dashboard-tls) above for `BIRDCAGE_HTTP_ADDR`,
+variables, ["CrowdSec"](#crowdsec) above for the `BIRDCAGE_CROWDSEC_*`
+variables, ["Sign-in"](#sign-in) above for `BIRDCAGE_AUTH_KEY_FILE`,
+`BIRDCAGE_PUBLIC_URL`, `BIRDCAGE_AUTH_ADMIN_PASSKEY`, `BIRDCAGE_TRUSTED_PROXIES`,
+`BIRDCAGE_CLIENT_IP_HEADER`, `BIRDCAGE_GEOIP_*` and `BIRDCAGE_OIDC_*`, ["Dashboard TLS"](#dashboard-tls) above for `BIRDCAGE_HTTP_ADDR`,
 `BIRDCAGE_HTTP_TLS_CERT`, `BIRDCAGE_HTTP_TLS_KEY` and
 `BIRDCAGE_DASHBOARD_HOST`, and
 [SECURITY.md](../SECURITY.md#network-exposure) for `BIRDCAGE_INGEST_ADDR`
@@ -739,6 +1451,10 @@ Unset (the common case) adds nothing beyond the built-in defaults. An
 invalid entry stops birdcage at startup with an error naming the bad CIDR,
 rather than silently ignoring it.
 
+The ranges in force when an alert arrives also decide whether it is
+protected from expiry; see
+[Keeping old alerts, mail and history](#keeping-old-alerts-mail-and-history).
+
 ### `BIRDCAGE_LOG_LEVEL` / `MOCKINGBIRD_LOG_LEVEL`
 
 Each binary reads its own leveled-logging threshold from its own
@@ -750,6 +1466,11 @@ environment variable, case-insensitively:
 | `info` | Normal operation (the default -- unset or an unrecognized value both fall back to this). |
 | `warn` | Only failures and degraded conditions. |
 | `error` | Only failures that stop a subsystem. |
+
+Whatever the level, birdcage always prints the one-time setup code
+(`with setup code`), unlock code (`with unlock code`) and escape code
+(`with escape code`) lines: its log is the only place they appear, so a
+raised threshold must not hide them.
 
 birdcage (`BIRDCAGE_LOG_LEVEL`) prints a startup banner and a boot
 inventory (what was configured, what was skipped and why) ahead of its

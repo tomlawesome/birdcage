@@ -11,14 +11,17 @@ import { durationExact } from './duration'
 import { canariesPhrase, minutesPhrase, rangeLong, servicesNarrative, triedNarrative } from './narrative'
 import { portForService } from './ports'
 import { wordOrNumber } from './words'
+import { groupThousands } from './numbers'
 import type { Segment } from './types'
+import { MIKROVIEW_LINKS_LIVE } from '../writeActions'
+import { canaryHref } from '../route'
 
-export interface EventTime {
+interface EventTime {
   primary: string
   small: string
 }
 
-export interface EventKind {
+interface EventKind {
   symbol: string
   label: string
   small: string
@@ -27,6 +30,11 @@ export interface EventKind {
 export interface EventAction {
   label: string
   quiet?: boolean
+  /** Where the pill goes, when it goes anywhere (#229): rendered as a
+   * link; without one the pill is a plain label. */
+  href?: string
+  /** The burst's mark (#49): mono, weight 500, as the round-25 mock-up draws it. */
+  cnt?: boolean
 }
 
 export interface EventRow {
@@ -47,14 +55,6 @@ const KIND_LABEL: Record<VisitorKind, string> = {
   touch: 'ONE TOUCH',
 }
 
-/** The newest visitor's `last_at` stands in for "now" -- Events reads only
- * /api/visitors (issue #38), and a still-arriving visitor's last hit is
- * effectively the current time anyway. */
-export function deriveNow(visitors: Visitor[]): string | null {
-  if (visitors.length === 0) return null
-  return visitors.reduce((max, v) => (v.last_at > max ? v.last_at : max), visitors[0].last_at)
-}
-
 function elapsedSmall(at: string, now: string): string {
   const ms = Math.max(0, Date.parse(now) - Date.parse(at))
   const hours = Math.round(ms / 3_600_000)
@@ -71,6 +71,9 @@ function timeColumn(v: Visitor, now: string): EventTime {
     const minutes = Math.max(0, Math.round((Date.parse(v.last_at) - Date.parse(v.first_at)) / 60_000))
     return { primary: formatClock(v.last_at), small: `${minutes} m · still arriving` }
   }
+  if (v.kind === 'repeat' && v.burst) {
+    return { primary: formatClock(v.last_at), small: v.burst.until === v.last_at ? '1 min burst' : elapsedSmall(v.last_at, now) }
+  }
   if (v.kind === 'repeat') {
     const nights = calendarDaysBetween(v.first_at, v.last_at) + 1
     return { primary: formatClock(v.last_at), small: `${nights} nights · on schedule` }
@@ -79,16 +82,11 @@ function timeColumn(v: Visitor, now: string): EventTime {
 }
 
 function defaultActions(v: Visitor): EventAction[] {
-  switch (v.kind) {
-    case 'sweep':
-      return [{ label: 'lookback in mikroview ▸' }, { label: 'raw lines ▸' }]
-    case 'repeat':
-      return [{ label: 'already blocked', quiet: true }]
-    case 'inside':
-      return [{ label: 'which device? ▸' }]
-    case 'touch':
-      return [{ label: 'clear with a note', quiet: true }]
-  }
+  // "raw lines" is drawn by Events.svelte (it expands in place); "which
+  // device?" and "clear with a note" were unwired and are gone (#168 S4).
+  const mikroview = MIKROVIEW_LINKS_LIVE && v.kind === 'sweep' ? [{ label: 'lookback in mikroview ▸' }] : []
+  const mark: EventAction[] = v.burst ? [{ label: `×${groupThousands(v.burst.hits)} in 60 s`, quiet: true, cnt: true }] : []
+  return v.kind === 'repeat' && !v.burst ? [...mikroview, { label: 'already blocked', quiet: true }] : [...mikroview, ...mark]
 }
 
 /** The poisoner sentence (#86 slice D). Its own branch rather than a variant
@@ -112,6 +110,19 @@ function poisonerSentence(v: Visitor): Segment[] {
   ]
 }
 
+// appendClientClause adds "Said it was <client>." using v.latest_client, the
+// newest client (#143, #213), to every non-poisoner whoSentence branch -- a poisoner
+// did not send an http/ssh hit, so poisonerSentence never calls this. No
+// clause at all when there is no client to report, rather than an empty
+// sentence fragment.
+function appendClientClause(segments: Segment[], v: Visitor): Segment[] {
+  const client = v.latest_client
+  if (client) {
+    segments.push({ text: ' Said it was ' }, { text: client, cls: 'client', title: client }, { text: '.' })
+  }
+  return segments
+}
+
 function whoSentence(v: Visitor, canaries: Canary[]): Segment[] {
   if (v.poisoner) return poisonerSentence(v)
   const total = canaries.length
@@ -121,37 +132,62 @@ function whoSentence(v: Visitor, canaries: Canary[]): Segment[] {
   if (v.kind === 'sweep') {
     const minutes = Math.max(0, Math.round((Date.parse(v.last_at) - Date.parse(v.first_at)) / 60_000))
     const startedToday = isSameUTCDate(v.first_at, v.last_at)
-    return [
-      { text: v.source_ip, cls: 'ip' },
-      { text: ' walked ' },
-      { text: `${canariesPhrase(v.canaries.length, total)} in ${minutesPhrase(minutes)}`, bold: true },
-      { text: ` — ${servicesNarrative(v.services)}, ${triedNarrative(v.tried)}.` },
-      { text: v.still_arriving && startedToday ? ' Never seen before tonight.' : '' },
-    ]
+    return appendClientClause(
+      [
+        { text: v.source_ip, cls: 'ip' },
+        { text: ' walked ' },
+        { text: `${canariesPhrase(v.canaries.length, total)} in ${minutesPhrase(minutes)}`, bold: true },
+        { text: ` — ${servicesNarrative(v.services)}, ${triedNarrative(v.tried)}.` },
+        { text: v.still_arriving && startedToday ? ' Never seen before tonight.' : '' },
+      ],
+      v,
+    )
+  }
+  if (v.kind === 'repeat' && v.burst) {
+    const b = v.burst
+    const name = canaries.find((c) => c.id === b.canary)?.name ?? b.canary
+    return appendClientClause(
+      [
+        { text: v.source_ip, cls: 'ip' },
+        { text: ` tried ${b.service} on ` },
+        { text: name, bold: true },
+        { text: ` ${groupThousands(b.hits)} times in one minute.` },
+      ],
+      v,
+    )
   }
   if (v.kind === 'repeat') {
     const spanMinutes = Math.max(1, Math.round((Date.parse(v.last_at) - Date.parse(v.first_at)) / 60_000))
     const interval = Math.max(1, Math.round(spanMinutes / Math.max(1, v.hits - 1)))
     const nights = calendarDaysBetween(v.first_at, v.last_at) + 1
-    return [
-      { text: v.source_ip, cls: 'ip' },
-      { text: ` knocks on ${canaryPort} every ~${interval} minutes through the night, ${wordOrNumber(nights)} nights running.` },
-    ]
+    return appendClientClause(
+      [
+        { text: v.source_ip, cls: 'ip' },
+        { text: ` knocks on ${canaryPort} every ~${interval} minutes through the night, ${wordOrNumber(nights)} nights running.` },
+      ],
+      v,
+    )
   }
   if (v.kind === 'inside') {
     const last = v.tried[v.tried.length - 1] ?? ''
-    return [
-      { text: v.source_ip, cls: 'ip' },
-      { text: ` browsed ${canaryPort} and tried ` },
-      { text: last, bold: true },
-      { text: '.' },
-    ]
+    return appendClientClause(
+      [
+        { text: v.source_ip, cls: 'ip' },
+        { text: ` browsed ${canaryPort} and tried ` },
+        { text: last, bold: true },
+        { text: '.' },
+      ],
+      v,
+    )
   }
   const cred = (v.tried[0] ?? '').split(' / ')[0]
-  return [
-    { text: v.source_ip, cls: 'ip' },
-    { text: ` logged in to ${canaryPort} as ${cred}, once, and left.` },
-  ]
+  return appendClientClause(
+    [
+      { text: v.source_ip, cls: 'ip' },
+      { text: ` logged in to ${canaryPort} as ${cred}, once, and left.` },
+    ],
+    v,
+  )
 }
 
 export function computeEventRow(v: Visitor, canaries: Canary[], now: string): EventRow {
@@ -170,7 +206,7 @@ export function computeEventRow(v: Visitor, canaries: Canary[], now: string): Ev
     kind: {
       symbol: KIND_SYMBOL[v.kind],
       label,
-      small: `${v.hits}× · ${v.canaries.length} of ${canaries.length}`,
+      small: `${groupThousands(v.hits)}× · ${v.canaries.length} of ${canaries.length}`,
     },
     who: whoSentence(v, canaries),
     actions: defaultActions(v),
@@ -190,9 +226,8 @@ export function computeDroppedOutRow(canary: Canary): EventRow {
       },
     ],
     actions: [
-      { label: `open ${canary.name} ▸` },
-      { label: 'lookback in mikroview ▸' },
-      { label: 'mark as maintenance', quiet: true },
+      { label: `open ${canary.name} ▸`, href: canaryHref(canary.id) },
+      ...(MIKROVIEW_LINKS_LIVE ? [{ label: 'lookback in mikroview ▸' }] : []),
     ],
   }
 }

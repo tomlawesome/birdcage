@@ -1,6 +1,9 @@
 package agentkind
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestHoneypotIsValid(t *testing.T) {
 	if !Valid(Honeypot) {
@@ -22,8 +25,12 @@ func TestLookupHoneypot(t *testing.T) {
 	if !ok {
 		t.Fatal("Lookup(Honeypot) ok = false, want true")
 	}
-	if p.Ports != "21,22,23,69,80,1433,3306,3389,5060,6379" {
-		t.Errorf("Ports = %q, want the fixed mockingbird port list", p.Ports)
+	// #141 slice 4: the six switched-off lures are not in the list.
+	for _, port := range strings.Split(p.Ports, ",") {
+		switch port {
+		case "23", "69", "1433", "3306", "3389", "5060":
+			t.Errorf("Ports = %q still carries switched-off lure port %s", p.Ports, port)
+		}
 	}
 	if p.DefaultImage != "mockingbird:latest" {
 		t.Errorf("DefaultImage = %q, want %q", p.DefaultImage, "mockingbird:latest")

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/store"
@@ -16,13 +17,13 @@ import (
 // display, which is the frontend's job.
 //
 // One fact the round-7 mockup shows is deliberately missing: who
-// enrolled the canary. birdcage has no operator identity yet (issue #8's
-// requireAuth is still a placeholder), and the audit log's triggered_by
-// for an enrolment is "cli" or "enrolment", never a person -- so the
-// field is absent rather than filled with something that only looks like
-// an answer.
+// enrolled the canary. Sign-in (issue #8) now says who is reading this
+// page, but the audit log's triggered_by for an enrolment is still "cli"
+// or "enrolment", never a person's account -- so the field is absent
+// rather than filled with something that only looks like an answer.
 type canaryFacts struct {
 	Kind               string  `json:"kind"`
+	Persona            string  `json:"persona"`
 	Lane               string  `json:"lane"`
 	Ports              string  `json:"ports"`
 	Address            *string `json:"address,omitempty"`
@@ -154,13 +155,17 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := canaryPageCanary{canaryWithSelfTest: canaryWithSelfTest{Canary: *found}}
+	out := canaryPageCanary{canaryWithSelfTest: canaryWithSelfTest{Canary: *found, EnrolledAt: found.EnrolledAt}}
 	results, ok, err := store.SelfTestServiceResults(r.Context(), h.db, found.ID)
 	if err != nil {
-		// Best-effort, exactly as handleCanaries treats it: the
-		// run-level summary on the canary still renders.
+		// A failed lookup is a store fault, not an absent self-test:
+		// answering 200 without self_test would look like "never ran"
+		// to the page, exactly as handleCanaries refuses to (#224).
 		log.Printf("api: self-test service results for %s: %v", found.ID, err)
-	} else if ok {
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if ok {
 		out.SelfTest = results
 	}
 
@@ -197,6 +202,7 @@ func (h *handler) handleCanary(w http.ResponseWriter, r *http.Request) {
 func (h *handler) canaryFacts(r *http.Request, c store.Canary, now time.Time) (canaryFacts, error) {
 	facts := canaryFacts{
 		Kind:               string(c.Kind),
+		Persona:            c.Persona,
 		Lane:               c.Lane,
 		Ports:              c.Ports,
 		Address:            c.LastSeenAddr,
@@ -205,6 +211,20 @@ func (h *handler) canaryFacts(r *http.Request, c store.Canary, now time.Time) (c
 		RegisteredAt:       c.RegisteredAt,
 		AgentVersion:       c.AgentVersion,
 		PoisonerNames:      c.PoisonerNames,
+	}
+
+	// #243: the SNMP and SMB listeners are not in the profile port list;
+	// the agent's own heartbeat flags add them, in the same "service port"
+	// form, only when answering.
+	if c.AgentSNMPUp != nil && *c.AgentSNMPUp {
+		facts.Ports = joinListening(facts.Ports, "snmp 161")
+	}
+	// A persona's own port list names 445 (#141), but smb is listening only
+	// while the lure answers: drop it from the registered list, then add it
+	// back from the heartbeat flag.
+	facts.Ports = dropListening(facts.Ports, "smb 445")
+	if c.AgentSMBLureUp != nil && *c.AgentSMBLureUp {
+		facts.Ports = joinListening(facts.Ports, "smb 445")
 	}
 
 	enabled, err := store.GetSetting(r.Context(), h.db, store.SettingSelfTestEnabled)
@@ -323,4 +343,24 @@ func (h *handler) handleCanaryRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, canaryRunsResponse{Runs: runs})
+}
+
+// joinListening appends one "service port" entry to the listening row,
+// using the " · " separator store.portsDisplay puts between entries.
+func joinListening(ports, entry string) string {
+	if ports == "" {
+		return entry
+	}
+	return ports + " · " + entry
+}
+
+// dropListening removes one "service port" entry from a display list.
+func dropListening(ports, entry string) string {
+	var kept []string
+	for _, p := range strings.Split(ports, " · ") {
+		if p != entry && p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, " · ")
 }

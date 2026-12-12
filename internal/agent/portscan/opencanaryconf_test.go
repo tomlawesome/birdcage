@@ -26,7 +26,7 @@ func TestReadsTheShippedOpenCanaryConf(t *testing.T) {
 
 	// Every port the image's own EXPOSE line names must be treated as
 	// listening, or the canary alerts on its own honeypot traffic.
-	for _, port := range []uint16{21, 22, 23, 69, 80, 1433, 3306, 3389, 5060, 6379} {
+	for _, port := range []uint16{21, 22, 80} {
 		if _, ok := conf.Ports[port]; !ok {
 			t.Errorf("port %d is enabled in the shipped config but was not read as listening", port)
 		}
@@ -34,7 +34,10 @@ func TestReadsTheShippedOpenCanaryConf(t *testing.T) {
 
 	// Disabled modules must not be: a SYN to 443, which nothing answers,
 	// is a scan hit like any other.
-	for _, port := range []uint16{443, 161, 123, 5000, 8080, 9418, 5355, 8001} {
+	for _, port := range []uint16{443, 161, 123, 5000, 8080, 9418, 5355, 8001,
+		// The six lures switched off in every persona (#141 slice 4) and
+		// the nas persona's redis: a SYN to any of these is a scan hit.
+		23, 69, 1433, 3306, 3389, 5060, 6379} {
 		if _, ok := conf.Ports[port]; ok {
 			t.Errorf("port %d belongs to a disabled module but was read as listening", port)
 		}

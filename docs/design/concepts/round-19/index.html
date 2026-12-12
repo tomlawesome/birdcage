@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Birdcage · design round 19</title>
+<style>
+  body { margin: 0; padding: 40px; background: #06080e; color: #e9eefb; font: 15px/1.5 system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 6px; } h1 span { color: #9db8e8; }
+  h2.calls { font-size: 15px; margin: 28px 0 6px; color: #97a4c4; }
+  p { color: #97a4c4; max-width: 80ch; }
+  ol { color: #97a4c4; max-width: 80ch; padding-left: 22px; } ol b { color: #e9eefb; }
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 28px; margin-top: 28px; }
+  .dir h2 { font-size: 16px; margin: 0 0 4px; } .dir h2 small { color: #55628a; font-weight: 400; font-family: ui-monospace, monospace; font-size: 12px; margin-left: 8px; }
+  .dir p { font-size: 13.5px; margin: 0 0 12px; }
+  .dir img { width: 100%; display: block; margin-bottom: 12px; border-bottom: 1px solid rgba(160,185,230,.26); }
+  .dir a { display: block; color: #9db8e8; text-decoration: none; font: 13px ui-monospace, monospace; padding: 3px 0; }
+  .dir .one { font-weight: 600; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<h1>Birdcage <span>· design round 19 · the unfinished dashboard (#168)</span></h1>
+<p>The built dashboard is a 1600 × 1000 poster that clips in a smaller window, says nothing on an empty install, offers three pages that do not exist, and has pills that do nothing. The shell (ADR-0004) and the canary page (round 7) are not restyled. Two directions answer the two contested calls; three calls have one proposal both share.</p>
+<h2 class="calls">The five calls</h2>
+<ol>
+  <li><b>Small windows.</b> Scale the poster to fit, or reflow it and scroll. Recommended: reflow — the words keep their size, only the band gets narrower.</li>
+  <li><b>Rail and tabs.</b> Build Visitors, Audit log and Settings now, or take them out of the chrome until their APIs exist. Recommended: take them out this round; Visitors comes back first, with its own round.</li>
+  <li><b>The empty install.</b> Shared: axis and brink drawn, three numbered steps with their commands, "empty, not quiet".</li>
+  <li><b>Inert pills.</b> Shared: self-test and maintenance are real and stay; raw lines expands in place; mikroview stays behind its flag; the others are not drawn until wired; (i) opens an about sheet with the version.</li>
+  <li><b>Naming.</b> Shared: "the cage" everywhere, no THE TRACE; the ◎ glyph is dropped.</li>
+</ol>
+<div class="grid">
+  <div class="dir">
+    <h2>Scale to fit · the full cage<small>AO</small></h2>
+    <p>The poster is kept and scaled as one piece to the window, so nothing clips or scrolls. Every word on the rail and tabs is a page: Visitors, Audit log and Settings are built. Four tabs, four deck words, the same words.</p>
+    <img src="shots/ao-night-1280.png" alt="Scale to fit: the sweep night in a 1280 by 800 window">
+    <a class="one" href="direction-ao-scale-full-cage.html">direction-ao-scale-full-cage.html ▸</a>
+    <a href="direction-ao-scale-full-cage.html#ao-empty">scene 1 · the empty install</a>
+    <a href="direction-ao-scale-full-cage.html#ao-night-1280">scene 2 · the sweep night · 1280 × 800</a>
+    <a href="direction-ao-scale-full-cage.html#ao-iot-1280">scene 3 · canary-iot, deaf on telnet · 1280 × 800</a>
+    <a href="direction-ao-scale-full-cage.html#ao-visitors">scene 4 · visitors</a>
+    <a href="direction-ao-scale-full-cage.html#ao-audit">scene 5 · audit log</a>
+    <a href="direction-ao-scale-full-cage.html#ao-settings">scene 6 · settings</a>
+    <a href="direction-ao-scale-full-cage.html#ao-about">scene 7 · the (i) button</a>
+  </div>
+  <div class="dir">
+    <h2>Reflow · the cage pruned<small>AP</small></h2>
+    <p>The page becomes a fluid column: the band redrawn at the window's width with its words at full size, tiles in two columns, sections in flow, the window scrolls. No tab row; the deck lists the cage and its canaries. Visitors, Audit log and Settings leave the chrome until their APIs exist; the about sheet says where each lives today.</p>
+    <img src="shots/ap-night-1280.png" alt="Reflow: the sweep night at 1280 wide, the window's bottom edge marked">
+    <a class="one" href="direction-ap-reflow-pruned.html">direction-ap-reflow-pruned.html ▸</a>
+    <a href="direction-ap-reflow-pruned.html#ap-empty">scene 1 · the empty install</a>
+    <a href="direction-ap-reflow-pruned.html#ap-night-1280">scene 2 · the sweep night · 1280 wide, scrolling</a>
+    <a href="direction-ap-reflow-pruned.html#ap-iot-1280">scene 3 · canary-iot, deaf on telnet · 1280 wide</a>
+    <a href="direction-ap-reflow-pruned.html#ap-about">scene 4 · the (i) button · where the rest lives</a>
+  </div>
+</div>
+</body>
+</html>

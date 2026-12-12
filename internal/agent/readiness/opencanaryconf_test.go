@@ -1,9 +1,13 @@
 package readiness
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/tomlawesome/birdcage/internal/persona"
 )
 
 // shippedConf is the configuration the OpenCanary image actually
@@ -21,9 +25,13 @@ func TestModulePortsReadsTheShippedOpenCanaryConf(t *testing.T) {
 		t.Fatalf("ModulePorts: %v", err)
 	}
 
-	want := map[string]int{
-		"ftp": 21, "ssh": 22, "telnet": 23, "tftp": 69, "http": 80,
-		"mssql": 1433, "mysql": 3306, "rdp": 3389, "sip": 5060, "redis": 6379,
+	// The baked conf is the nas persona (#141, ADR-0019): ftp, ssh and
+	// http only. Telnet, mysql, mssql, rdp, sip and tftp are switched off,
+	// so the readiness dial must no longer expect 23, 1433, 3306, 3389
+	// (nor sip's 5060 or tftp's 69); redis is the server persona's.
+	want := map[string]int{"ftp": 21, "ssh": 22, "http": 80}
+	if len(ports) != len(want) {
+		t.Errorf("ModulePorts read %v, want exactly %v", ports, want)
 	}
 	for module, port := range want {
 		got, ok := ports[module]
@@ -37,7 +45,7 @@ func TestModulePortsReadsTheShippedOpenCanaryConf(t *testing.T) {
 	}
 
 	// Disabled modules must not appear at all.
-	for _, module := range []string{"https", "snmp", "ntp", "smb", "httpproxy", "git", "llmnr", "vnc", "tcpbanner", "tcpbanner_1"} {
+	for _, module := range []string{"telnet", "mysql", "mssql", "rdp", "sip", "tftp", "redis", "https", "snmp", "ntp", "smb", "httpproxy", "git", "llmnr", "vnc", "tcpbanner", "tcpbanner_1"} {
 		if _, ok := ports[module]; ok {
 			t.Errorf("module %q is disabled in the shipped config but was read as enabled", module)
 		}
@@ -85,5 +93,68 @@ func TestModulePortsSurvivesAMissingFile(t *testing.T) {
 	_, err := ModulePorts(filepath.Join(t.TempDir(), "absent.conf"))
 	if err == nil {
 		t.Fatal("expected an error for a missing config file")
+	}
+}
+
+// TestShippedConfLogsHEADOptionsAndRedirects pins issue #141's two OpenCanary
+// http flags: without them a HEAD or OPTIONS probe (logtype 3002) and a
+// redirected request (logtype 3003) leave no log line at all.
+func TestShippedConfLogsHEADOptionsAndRedirects(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(shippedConf)
+	if err != nil {
+		t.Fatalf("read %s: %v", shippedConf, err)
+	}
+	var conf map[string]any
+	if err := json.Unmarshal(data, &conf); err != nil {
+		t.Fatalf("parse %s: %v", shippedConf, err)
+	}
+	for _, key := range []string{"http.log_unimplemented_method_requests", "http.log_redirect_request"} {
+		if got, ok := conf[key].(bool); !ok || !got {
+			t.Errorf("%s = %v, want true", key, conf[key])
+		}
+	}
+}
+
+func TestModulePortsRejectsMalformedJSON(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "bad.conf")
+	if err := os.WriteFile(path, []byte(`{"ssh.enabled": true, "ssh.port": 22`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ports, err := ModulePorts(path)
+	if err == nil || ports != nil {
+		t.Fatalf("ModulePorts = %v, %v, want nil and a parse error", ports, err)
+	}
+}
+
+// TestModulePortsReadsEveryRenderedPersona: what the readiness dial
+// expects of a canary is what its persona serves, and nothing of the six
+// switched-off lures (#141 slice 4). The server persona adds redis.
+func TestModulePortsReadsEveryRenderedPersona(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]map[string]int{
+		"nas":    {"ftp": 21, "ssh": 22, "http": 80},
+		"server": {"ftp": 21, "ssh": 22, "http": 80, "redis": 6379},
+	}
+	for name, modules := range want {
+		raw, err := persona.Render(os.DirFS("../../../build/opencanary/personas"), name, "office-nas", "192.0.2.10")
+		if err != nil {
+			t.Fatalf("Render(%s): %v", name, err)
+		}
+		path := filepath.Join(t.TempDir(), "opencanary.conf")
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ports, err := ModulePorts(path)
+		if err != nil {
+			t.Fatalf("ModulePorts(%s): %v", name, err)
+		}
+		if !reflect.DeepEqual(ports, modules) {
+			t.Errorf("%s: ModulePorts = %v, want %v", name, ports, modules)
+		}
 	}
 }

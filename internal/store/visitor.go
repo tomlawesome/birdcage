@@ -3,8 +3,8 @@
 // and summarized with what it tried against which canaries. Kind
 // classification and "tried" extraction are both pure Go functions (see
 // classifyKind and triedFor) with their own table tests -- SQL's only job
-// here is fetching rows (alertsInRange, store.go), per AGENTS.md's
-// "reuse the mechanism, don't invent a second one" and the issue's own
+// here is fetching rows (alertsInRange, store.go), reusing
+// the existing mechanism rather than inventing a second one, and the issue's own
 // "kind classification is in Go, not SQL" rule.
 package store
 
@@ -16,8 +16,10 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/term"
 )
 
 // VisitorKind is which of the four ADR-0004 rise colours a visitor gets.
@@ -60,19 +62,36 @@ type VisitorPoisoner struct {
 	MAC string `json:"mac"`
 }
 
+// VisitorBurst is a visitor's largest folded burst (issue #49): Hits is the
+// fold row's repeats plus FoldWhole-1, Until when the last of them arrived.
+type VisitorBurst struct {
+	Hits    int64     `json:"hits"`
+	Canary  string    `json:"canary"`
+	Service string    `json:"service"`
+	Until   time.Time `json:"until"`
+}
+
 // Visitor is one source_ip's whole history within the requested range,
 // GET /api/visitors' per-entry shape. Field names and JSON shape match
 // frontend/src/lib/types.ts's Visitor exactly.
 type Visitor struct {
-	SourceIP      string              `json:"source_ip"`
-	Kind          VisitorKind         `json:"kind"`
-	FirstAt       time.Time           `json:"first_at"`
-	LastAt        time.Time           `json:"last_at"`
-	Hits          int64               `json:"hits"`
-	Canaries      []VisitorCanaryHits `json:"canaries"`
-	Services      []string            `json:"services"`
-	Tried         []string            `json:"tried"`
-	StillArriving bool                `json:"still_arriving"`
+	SourceIP string              `json:"source_ip"`
+	Kind     VisitorKind         `json:"kind"`
+	FirstAt  time.Time           `json:"first_at"`
+	LastAt   time.Time           `json:"last_at"`
+	Hits     int64               `json:"hits"`
+	Canaries []VisitorCanaryHits `json:"canaries"`
+	Services []string            `json:"services"`
+	Tried    []string            `json:"tried"`
+	Clients  []string            `json:"clients"`
+	// LatestClient is the clientFor result of the newest hit with a
+	// non-empty client; "" if none. Clients is capped at the first four,
+	// so its last entry is not the newest (#213).
+	LatestClient  string `json:"latest_client"`
+	StillArriving bool   `json:"still_arriving"`
+
+	// Burst is the largest burst in range, absent when there is none.
+	Burst *VisitorBurst `json:"burst,omitempty"`
 
 	// Poisoner is present only for a visitor with a poisoner hit (#86
 	// slice D) -- absent, not zeroed, for every other visitor, so the
@@ -103,6 +122,9 @@ type hitPoint struct {
 	// rule (#86 slice D) -- the only rule that looks at what a hit was
 	// rather than when or where it landed.
 	Service string
+
+	// Folded is true for a fold row (repeats above 1): a burst.
+	Folded bool
 }
 
 // ParseInternalRanges parses BIRDCAGE_INTERNAL_RANGES (issue #35): a
@@ -197,6 +219,16 @@ func isRepeat(hits []hitPoint) bool {
 	return false
 }
 
+// isFolded reports whether any hit is a fold row, a burst (issue #49).
+func isFolded(hits []hitPoint) bool {
+	for _, h := range hits {
+		if h.Folded {
+			return true
+		}
+	}
+	return false
+}
+
 // isPoisoner reports whether any of these hits is a poisoner hit -- #86's
 // detector catching something that answered a name nobody should answer.
 func isPoisoner(hits []hitPoint) bool {
@@ -246,7 +278,7 @@ func classifyKind(sourceIP string, hits []hitPoint, internalRanges []*net.IPNet)
 	if isSweep(hits) {
 		return KindSweep
 	}
-	if isRepeat(hits) {
+	if isRepeat(hits) || isFolded(hits) {
 		return KindRepeat
 	}
 	return KindTouch
@@ -347,29 +379,38 @@ func logHeader(logdata map[string]json.RawMessage, key string) (string, bool) {
 // never redacted further and never less: this is a honeypot summarizing
 // what an attacker themselves sent, not a secret birdcage is holding.
 func triedFor(service, raw string) string {
+	tried, _ := triedForFound(service, raw)
+	return tried
+}
+
+// triedForFound is triedFor plus whether the text came from a real value in
+// the hit's logdata (true) or is the bare-service fallback (false). Issue
+// #49's protected mark needs the boolean: comparing the text with the
+// service name would misread a share or user named like the service.
+func triedForFound(service, raw string) (string, bool) {
 	logdata := extractLogData(raw)
 	switch service {
 	case "ssh", "telnet", "ftp", "mysql":
 		if username, ok := logString(logdata, "USERNAME"); ok {
 			password, _ := logString(logdata, "PASSWORD")
-			return username + " / " + displayCred(password)
+			return username + " / " + displayCred(password), true
 		}
-		return service
+		return service, false
 	case "http":
 		path, ok := logString(logdata, "PATH")
 		if !ok {
-			return service
+			return service, false
 		}
 		if username, ok := logString(logdata, "USERNAME"); ok {
 			password, _ := logString(logdata, "PASSWORD")
-			return path + " " + username + " / " + displayCred(password)
+			return path + " " + username + " / " + displayCred(password), true
 		}
-		return path
+		return path, true
 	case "smb":
 		if share, ok := logString(logdata, "SHARENAME"); ok && share != "" {
-			return share
+			return share, true
 		}
-		return "smb"
+		return "smb", false
 	case "rdp":
 		// rdp.py:27 logs only a USERNAME, pulled from the X.224 Connection
 		// Request's routing token by regex -- no password field exists to
@@ -378,9 +419,9 @@ func triedFor(service, raw string) string {
 		// (regex matches, captures "") must still show as "(empty)", not
 		// a blank Tried entry.
 		if username, ok := logString(logdata, "USERNAME"); ok {
-			return displayCred(username)
+			return displayCred(username), true
 		}
-		return service
+		return service, false
 	case "tftp":
 		// tftp.py:33 logs FILENAME, OPCODE ("READ"/"WRITE") and MODE
 		// ("octet"/"netascii"); FILENAME is the one field every request
@@ -389,7 +430,7 @@ func triedFor(service, raw string) string {
 		// bailed), so it plays PATH's role here.
 		filename, ok := logString(logdata, "FILENAME")
 		if !ok {
-			return service
+			return service, false
 		}
 		tried := filename
 		if opcode, _ := logString(logdata, "OPCODE"); opcode != "" {
@@ -398,15 +439,15 @@ func triedFor(service, raw string) string {
 		if mode, _ := logString(logdata, "MODE"); mode != "" {
 			tried += " (" + mode + ")"
 		}
-		return tried
+		return tried, true
 	case "sip":
 		// sip.py:17 logs the whole parsed header set; the From header is
 		// the one field that answers "who tried this" -- a caller identity
 		// the request itself supplies, the SIP analogue of a username.
 		if from, ok := logHeader(logdata, "from"); ok && from != "" {
-			return from
+			return from, true
 		}
-		return service
+		return service, false
 	case "redis":
 		// redis.py:698's _logAlert logs the rejected command and its
 		// arguments verbatim (already truncated and UTF-8-sanitized by
@@ -416,9 +457,9 @@ func triedFor(service, raw string) string {
 		// blank credential rather than a new display rule.
 		if cmd, ok := logString(logdata, "CMD"); ok {
 			args, _ := logString(logdata, "ARGS")
-			return cmd + " " + displayCred(args)
+			return cmd + " " + displayCred(args), true
 		}
-		return service
+		return service, false
 	case "mssql":
 		// mssql.py:194's loginData dict is logdata verbatim, mixed case
 		// throughout (UserName, Password, AppName) -- see this function's
@@ -429,14 +470,14 @@ func triedFor(service, raw string) string {
 		// USERNAME/PASSWORD, since it is the same kind of context field.
 		username, ok := logString(logdata, "UserName")
 		if !ok {
-			return service
+			return service, false
 		}
 		password, _ := logString(logdata, "Password")
 		cred := username + " / " + displayCred(password)
 		if appName, _ := logString(logdata, "AppName"); appName != "" {
-			return appName + " " + cred
+			return appName + " " + cred, true
 		}
-		return cred
+		return cred, true
 	case poisonerService:
 		// The protocol, which is what a poisoner rise is labelled with on
 		// the band -- in the place a credential label goes, since that is
@@ -445,12 +486,67 @@ func triedFor(service, raw string) string {
 		// in the events list; see VisitorPoisoner's own comment on why they
 		// are not in this list.
 		if protocol, ok := logString(logdata, "PROTOCOL"); ok && protocol != "" {
-			return protocol
+			return protocol, true
 		}
-		return poisonerService
+		return poisonerService, false
 	default:
-		return service
+		return service, false
 	}
+}
+
+// clientSentinel is OpenCanary's own placeholder for a client field it has
+// nothing to report (http.py:144, :169) -- its words, not the visitor's, so
+// it is treated the same as absent rather than shown.
+const clientSentinel = "<not supplied>"
+
+// maxClientRunes caps how long a stored client string can be: a user agent
+// or an SSH version banner is attacker-controlled and otherwise unbounded.
+const maxClientRunes = 160
+
+// clientFor extracts issue #143's client field for a single hit -- the
+// string that says what kind of client knocked, which triedFor's
+// credentials-and-paths summary has no room for. Only http (USERAGENT) and
+// ssh (REMOTEVERSION, present on OpenCanary logtypes 4001 and 4002) have
+// one; every other service returns "" rather than falling back to the
+// service name the way triedFor does, since an empty client means "say
+// nothing" here, not "say http".
+func clientFor(service, raw string) string {
+	logdata := extractLogData(raw)
+	switch service {
+	case "http":
+		s, _ := logString(logdata, "USERAGENT")
+		return normalizeClient(s)
+	case "ssh":
+		s, _ := logString(logdata, "REMOTEVERSION")
+		return normalizeClient(s)
+	default:
+		return ""
+	}
+}
+
+// normalizeClient applies clientFor's display pipeline to one raw field
+// value, in order: invalid UTF-8 (mail/templates.go:136's displayName
+// pattern) withholds the whole value rather than showing a mangled one;
+// strings.TrimSpace; OpenCanary's own clientSentinel withholds too, since
+// it is OpenCanary's words rather than the visitor's; term.Escape so
+// control bytes and bidi overrides show as literal escapes instead of
+// doing something to the operator's terminal; then a 160-rune cap, with
+// "…" appended when that cuts the string, so one long value can't push a
+// row's layout around the way triedFor's credentials never have to.
+func normalizeClient(s string) string {
+	if !utf8.ValidString(s) {
+		return ""
+	}
+	s = strings.TrimSpace(s)
+	if s == clientSentinel {
+		return ""
+	}
+	s = term.Escape(s)
+	if utf8.RuneCountInString(s) > maxClientRunes {
+		runes := []rune(s)
+		s = string(runes[:maxClientRunes]) + "…"
+	}
+	return s
 }
 
 // poisonerFor builds Visitor.Poisoner from hits (newest first, as
@@ -499,19 +595,66 @@ func triedSummaries(hits []Alert) []string {
 	return out
 }
 
+// clientSummaries builds Visitor.Clients from hits (newest first, as
+// alertsInRange returns them): every hit's clientFor result, skipping the
+// empties (absent, odd, or a non-client service), deduplicated, keeping the
+// first four in time order -- the same shape as triedSummaries, for the
+// same reason: ascending is the order the visitor's own clients actually
+// appeared in, not arrival-into-this-slice order.
+func clientSummaries(hits []Alert) []string {
+	seen := make(map[string]bool, 4)
+	out := make([]string, 0, 4)
+	for i := len(hits) - 1; i >= 0 && len(out) < 4; i-- {
+		a := hits[i]
+		c := clientFor(a.Service, a.Raw)
+		if c == "" || seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	return out
+}
+
+// latestClient returns the clientFor result of the newest hit that has a
+// non-empty client (hits are newest first), or "" if none does.
+func latestClient(hits []Alert) string {
+	for _, a := range hits {
+		if c := clientFor(a.Service, a.Raw); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
 // buildVisitor turns one source_ip's hits (newest first, as
 // alertsInRange/ListVisitors group them) into its Visitor summary.
 func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges []*net.IPNet) Visitor {
 	newest := hits[0].ReceivedAt
+	var burst *VisitorBurst
 	oldest := hits[len(hits)-1].ReceivedAt
 
 	canaryHits := map[string]int64{}
 	serviceSet := map[string]bool{}
 	classifyHits := make([]hitPoint, 0, len(hits))
+	var events int64
 	for _, a := range hits {
-		canaryHits[a.InstanceID]++
+		// A row stands for Repeats events (issue #49 slice 2); a
+		// hand-built Alert with no count stands for one.
+		n := int64(max(a.Repeats, 1))
+		events += n
+		canaryHits[a.InstanceID] += n
 		serviceSet[a.Service] = true
-		classifyHits = append(classifyHits, hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service})
+		classifyHits = append(classifyHits, hitPoint{At: a.ReceivedAt, CanaryID: a.InstanceID, Service: a.Service, Folded: a.Repeats > 1})
+		if end := a.lastAt(); end.After(newest) {
+			newest = end
+		}
+		if a.Repeats > 1 {
+			// hits is newest first, so > keeps the newest of equals (a later, equal burst does not replace it).
+			if h := int64(a.Repeats) + FoldWhole - 1; burst == nil || h > burst.Hits {
+				burst = &VisitorBurst{Hits: h, Canary: a.InstanceID, Service: a.Service, Until: a.lastAt()}
+			}
+		}
 	}
 
 	canaryIDs := make([]string, 0, len(canaryHits))
@@ -535,11 +678,14 @@ func buildVisitor(sourceIP string, hits []Alert, now time.Time, internalRanges [
 		Kind:          classifyKind(sourceIP, classifyHits, internalRanges),
 		FirstAt:       oldest,
 		LastAt:        newest,
-		Hits:          int64(len(hits)),
+		Hits:          events,
 		Canaries:      canaries,
 		Services:      services,
 		Tried:         triedSummaries(hits),
+		Clients:       clientSummaries(hits),
+		LatestClient:  latestClient(hits),
 		StillArriving: !newest.Before(now.Add(-stillArrivingWindow)),
+		Burst:         burst,
 		Poisoner:      poisonerFor(hits),
 	}
 }
@@ -604,10 +750,17 @@ func ListVisitors(ctx context.Context, database *db.DB, now time.Time, filter Vi
 		bySource[a.SourceIP] = append(bySource[a.SourceIP], a)
 	}
 
+	// A fold row's last_at can be later than rows with higher ids, so the
+	// order and the cursor follow LastAt, not the scan order.
+	built := make([]Visitor, 0, len(order))
+	for _, ip := range order {
+		built = append(built, buildVisitor(ip, bySource[ip], now, internalRanges))
+	}
+	sort.SliceStable(built, func(i, j int) bool { return built[i].LastAt.After(built[j].LastAt) })
+
 	limit := NormalizeVisitorLimit(filter.Limit)
 	visitors := make([]Visitor, 0, limit)
-	for _, ip := range order {
-		v := buildVisitor(ip, bySource[ip], now, internalRanges)
+	for _, v := range built {
 		if !filter.Before.IsZero() && !v.LastAt.Before(filter.Before) {
 			continue
 		}

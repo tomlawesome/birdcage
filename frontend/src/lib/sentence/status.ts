@@ -1,5 +1,5 @@
 // The top-right status pill (issue #38): "● LIVE · 4 canaries", "⚑ 1",
-// "◎ 4 visitors"; silent: "○ 3 of 4 phoning home · canary-iot silent 6 m".
+// "4 visitors"; silent: "○ 3 of 4 phoning home · canary-iot silent 6 m".
 // issue #45 folds throttled/not-delivering/token-conflict ('critical')
 // and rotation-stalled ('degraded') into the same precedence slot silent
 // already held -- checked ahead of 'live', by the ranked worst active

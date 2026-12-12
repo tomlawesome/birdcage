@@ -83,12 +83,12 @@ export type RunStage = 'ordered' | 'collected' | 'mounts_checked' | 'db_refreshe
 /** Who asked for the run: 'proof' is the scanner's own first-contact
  * proof or a silent scanner's 30-minute retry; 'manual' is an admin's
  * "scan now" (ADR-0012 decision 7, MR 2, not built by this slice). */
-export type RunTrigger = 'proof' | 'manual'
+type RunTrigger = 'proof' | 'manual'
 
 /** How an ordered run ended (ADR-0012 decision 4): 'pass' settles
  * pending for a proof run, 'fail' is a snapshot that answered but did
  * not pass, 'expired' is the 30-minute cap reached with no answer. */
-export type RunVerdict = 'pass' | 'fail' | 'expired'
+type RunVerdict = 'pass' | 'fail' | 'expired'
 
 /** On a canary (fleet list and canary page), present only while a scan
  * run is open (ADR-0012 decisions 6 and 9). Never carries the run id --
@@ -134,8 +134,18 @@ export interface CredentialConflict {
 export interface Canary {
   id: string
   name: string
+  /** #227: end of an admin-set maintenance window; null or absent when
+   * not in maintenance. A flag over the state, never a replacement for
+   * it: `status` keeps saying what is true. */
+  maintenance_until?: string | null
+  /** #141: the lure persona (nas or server). */
+  persona?: string
   lane: Lane
   ports: string
+  /** #257: when this canary was enrolled (RFC3339, UTC) -- the same value
+   * GET /api/canary's facts carry. The visitors page's "the cage goes up"
+   * is the earliest of these. Absent from fixtures that predate it. */
+  enrolled_at?: string
   status: CanaryStatus
   /** Issue #54: every state currently active on this canary, worst
    * first (internal/store.Canary's ActiveStates -- already on the wire,
@@ -228,7 +238,7 @@ export interface Canary {
  * grades of proof, internal/store/selftest_grade.go). A service the run
  * never probed has no entry at all -- absence is how "untested" is
  * carried, which is why there is no third value here. */
-export type SelfTestGrade = 'marked' | 'challenge_marked' | 'attributed'
+type SelfTestGrade = 'marked' | 'challenge_marked' | 'attributed'
 
 /** One service's outcome in a canary's most recently completed self-test
  * run (GET /api/canaries' and GET /api/canary's `self_test` array). */
@@ -243,7 +253,7 @@ export interface CanariesResponse {
 }
 
 /** One touched canary within a GET /api/visitors entry. */
-export interface VisitorCanaryHits {
+interface VisitorCanaryHits {
   id: string
   hits: number
 }
@@ -258,11 +268,21 @@ export interface Visitor {
   canaries: VisitorCanaryHits[]
   services: string[]
   tried: string[]
+  /** What this visitor's HTTP/SSH hits said they were (#143: USERAGENT /
+   * REMOTEVERSION) -- deduped, empties skipped, first four in time order,
+   * the same shape as tried. Empty for a visitor with no http or ssh hits. */
+  clients: string[]
+  /** The newest hit's client; "" if none. Unlike clients, not capped. */
+  latest_client: string
   /** Present only for a visitor with a poisoner hit (#86 slice D): what it
    * claimed to be, over which of the three bait protocols, and its hardware
    * address if the canary's neighbour table had one. Absent for every other
    * visitor, so test presence rather than comparing empty strings. */
   poisoner?: { name: string; protocol: string; mac: string }
+  /** Present only for a visitor with a folded burst in range (#49): its
+   * largest, as the canary and service it hit, how many events it was, and
+   * when the last of them arrived. */
+  burst?: { hits: number; canary: string; service: string; until: string }
   still_arriving: boolean
 }
 
@@ -279,6 +299,13 @@ export interface TraceHit {
   kind: VisitorKind
   service: string
   tried: string
+  /** What this one hit said it was (#143: USERAGENT / REMOTEVERSION), or
+   * "" for a service with no client field, or an absent/odd/sentinel value. */
+  client: string
+  /** How many events this row stands for (#49); absent counts as 1. */
+  repeats?: number
+  /** When the last event this row stands for arrived; only with repeats above 1. */
+  last_received_at?: string
 }
 
 /** GET /api/trace's per-canary shape (issue #35). */
@@ -338,7 +365,7 @@ export type HistoryState =
 
 /** Why a period ended: the state cleared, a quiet period covered it, or
  * birdcage stopped watching. null while the period is still open. */
-export type HistoryEndReason = 'cleared' | 'quiet_period' | 'unobserved'
+type HistoryEndReason = 'cleared' | 'quiet_period' | 'unobserved'
 
 /** One unbroken run of a state (issue #56). `ended_at` null means the
  * period is still open and runs to the response's `until`; flap_count
@@ -398,8 +425,10 @@ export interface HistoryResponse {
  * fleet read carries. Who enrolled it is deliberately not here: birdcage
  * has no operator identity yet (issue #8), so the API does not claim
  * one. */
-export interface CanaryFacts {
+interface CanaryFacts {
   kind: string
+  /** #141: the lure persona chosen at enrol (nas or server). */
+  persona?: string
   lane: string
   ports: string
   /** The peer address the canary's heartbeats arrive from, absent until
@@ -433,7 +462,7 @@ export interface CanaryFacts {
  * settings hash covering every row, not a per-key acknowledgement, so it
  * reads true only when the agent's most recently reported hash matches
  * every row shown here, this one included. */
-export interface CanarySettingFact {
+interface CanarySettingFact {
   key: string
   value: string
   version: number
@@ -477,4 +506,24 @@ export interface RunRecord {
 /** GET /api/canaries/{id}/runs, newest first. */
 export interface RunsResponse {
   runs: RunRecord[]
+}
+
+/** GET /api/storage (#49 slice 3c-1): the one state the top-bar item and
+ * the band draw (`show`, null draws nothing), the two it is chosen from,
+ * and the figures their words need. `removed`, `removed_since` and
+ * `removed_step` are null while no clean-up episode is open. `removed_step`
+ * is the highest clean-up step (1 to 6) reached in the open episode; the
+ * keep-broken band words what is still kept from it (P-F4, #292). */
+export interface StorageStatus {
+  show: 'close' | 'removed' | 'keep-broken' | 'over' | 'protected' | 'protected-full' | null
+  storage: 'room' | 'close' | 'removed' | 'keep-broken' | 'over' | 'no-limit'
+  protected: 'ok' | 'protected' | 'protected-full'
+  used_bytes: number
+  limit_bytes: number
+  protected_used_bytes: number
+  protected_limit_bytes: number
+  keep_days: number
+  removed: number | null
+  removed_since: string | null
+  removed_step: number | null
 }

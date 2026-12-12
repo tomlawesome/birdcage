@@ -45,10 +45,16 @@
 # --- agent ------------------------------------------------------------------
 # The agent's dependency closure is fenced (scripts/agent-deps-check.sh,
 # CI job lint:agent-deps): no server package can be linked in here.
-FROM golang:1.27.1-alpine AS agent
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS agent
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
+# No `go mod download` layer: that fetches every module in go.mod,
+# github.com/tomlawesome/gauntlet included, which this binary never
+# links (only cmd/birdcage does). `go build` fetches just what it uses.
+# GOPRIVATE keeps the owner's modules off proxy.golang.org and
+# sum.golang.org (ADR-0016 decision 1); with no git in this image, a
+# future need for one of them fails this build rather than going via
+# the public proxy. scripts/go-fetch-guard.py (lint:ci) holds this.
+ENV GOPRIVATE=github.com/tomlawesome/*
 COPY . .
 ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/mockingbird ./cmd/mockingbird

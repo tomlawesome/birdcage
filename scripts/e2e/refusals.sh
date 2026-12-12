@@ -72,7 +72,7 @@ step "a client certificate naming a different canary is refused"
 #
 # Its printed output carries a live deploy token, so it goes straight
 # into the work volume without passing through a terminal.
-"$E2E_STACK" birdcage canary enrol --name "$E2E_CANARY_NAME-other" --lane "$E2E_CANARY_LANE" \
+"$E2E_STACK" birdcage canary enrol --address 192.0.2.20 --name "$E2E_CANARY_NAME-other" --lane "$E2E_CANARY_LANE" \
   | "$E2E_STACK" write-work other-enrol.txt \
   || fail "minting a second enrolment session failed"
 

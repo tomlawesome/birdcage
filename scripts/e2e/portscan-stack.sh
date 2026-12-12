@@ -78,6 +78,7 @@ set -eu
 }
 
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+. "$REPO_ROOT/scripts/e2e/delivered-conf.sh"
 
 POS_CANARY="${E2E_PREFIX}-portscan-pos"
 POS_STATE_VOL="${E2E_PREFIX}-portscan-pos-state"
@@ -132,7 +133,7 @@ enrol() { # enrol <name> <lane> <work-file>
     || die "could not read the image $E2E_CANARY is running"
 
   output="$(docker exec --env "MOCKINGBIRD_IMAGE=$image" --env "OPENCANARY_IMAGE=$E2E_OPENCANARY_IMAGE_REF" "$E2E_BIRDCAGE" \
-    /birdcage canary enrol --name "$name" --lane "$lane")" \
+    /birdcage canary enrol --address 192.0.2.20 --name "$name" --lane "$lane")" \
     || die "birdcage canary enrol ($name) failed"
 
   printf '%s\n' "$output" | "$E2E_STACK" write-work "$work_file" \
@@ -229,13 +230,18 @@ run() { # run <work-file> <container> <holder> <state-vol> <log-vol> <cap-flags>
 run_opencanary() { # run_opencanary <work-file> <container> <holder> <log-vol>
   local work_file="$1" container="$2" holder="$3" log_vol="$4"
   local command
+  # #141: write the conf enrol delivered, then run the printed command with
+  # its mount of it (read from the work volume), as an operator would.
+  delivered_conf_extract "$work_file" "opencanary-$container.conf"
   command="$(helper "sed -n '/^docker run -d --name opencanary /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work/$work_file")" \
     || die "could not read OpenCanary's printed docker run command for $container"
 
   command="$(printf '%s\n' "$command" | sed \
     -e "s|--name opencanary |--name $container |" \
     -e "s|--network container:holder|--network container:$holder|" \
-    -e "s|-v mockingbird-log:|-v $log_vol:|")"
+    -e "s|-v mockingbird-log:|-v $log_vol:|" \
+    -e "$(delivered_conf_mount_sed "$E2E_PREFIX-work" "opencanary-$container.conf")")"
+  delivered_conf_check "$command"
 
   case "$command" in
     docker\ run\ *"$container"*"$E2E_OPENCANARY_IMAGE_REF"*) ;;
@@ -334,11 +340,11 @@ up() {
   NEG_CANARY_ID="$(wait_for_provision "$NEG_NAME" "$NEG_CANARY")"
   wait_for_line "$NEG_CANARY" "port-scan detection is OFF"
 
-  # ${ALPINE_IMAGE:-alpine:3.24}: CI's dependency-proxy pin (refs #128,
+  # ${ALPINE_IMAGE:-alpine:3.25}: CI's image pin (refs #128,
   # .gitlab-ci.yml) when set, the plain Docker Hub tag on a workstation.
   docker run --detach --name "$SWEEPER" --network "$E2E_NET" --init \
     --pids-limit 32 --memory 64m --cpus 0.25 \
-    "${ALPINE_IMAGE:-alpine:3.24}" sleep 3600 >/dev/null || die "starting $SWEEPER failed"
+    "${ALPINE_IMAGE:-alpine:3.25}" sleep 3600 >/dev/null || die "starting $SWEEPER failed"
 
   cat <<EOF
 export PORTSCAN_POS_CANARY=$POS_CANARY

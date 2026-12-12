@@ -9,7 +9,7 @@
 // count (mikroview's own web/embed.go carries the same trick, and the
 // same reasoning against ever committing a real build in its place).
 // Running `npm run build` in frontend/ and copying its output here
-// (see the README's "run the frontend" section) fills the directory
+// (see docs/development.md) fills the directory
 // with the real UI before the final `go build`.
 package web
 
@@ -62,7 +62,7 @@ func Handler() (http.Handler, error) {
 	}
 	fileServer := http.FileServer(http.FS(dist))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		clean := path.Clean(strings.TrimPrefix(r.URL.Path, "/"))
+		clean := path.Clean(strings.TrimPrefix(r.URL.Path, "/")) // nosemgrep: go.lang.security.filepath-clean-misuse.filepath-clean-misuse -- lookup in the read-only embedded fs.FS, which rejects .. paths (#199)
 		if clean == "." || clean == "" {
 			clean = "index.html"
 		}
