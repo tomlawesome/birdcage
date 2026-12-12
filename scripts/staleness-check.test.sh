@@ -1131,6 +1131,160 @@ PYEOF
   else echo "FAIL staleness reads $tvar from scripts/ensure-$tname.sh"; fail=$((fail + 1)); fi
 done
 
+# Tag lookup for the release date (#315): the Git host lists tags in name
+# order, not newest first, so the oldest newer tag can sit past the first
+# page of 100 (astral-sh/ruff: 0.17.x behind hundreds of old v0.x.y).
+# Offline: a fake fetcher serves the tag list (100 a page, `&page=N`) and
+# git/matching-refs/tags/<prefix>, and counts the requests one lookup makes.
+tagcase() {  # tagcase <name> <scenario>
+  if python3 -I - "$check" "$2" <<'PYEOF'
+import importlib.util, json, re, sys, urllib.parse
+spec = importlib.util.spec_from_file_location("sc", sys.argv[1])
+sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
+scen = sys.argv[2]
+class F:
+    def __init__(self, names, fail_page=None, fail_refs=False):
+        self.names, self.fail_page, self.fail_refs, self.calls = names, fail_page, fail_refs, []
+    def get(self, url, headers=None):
+        self.calls.append(url)
+        base = "https://api.github.com/repos/o/r/"
+        if not url.startswith(base):
+            return False, None, "HTTP 404"
+        rest = url[len(base):]
+        if rest.startswith("git/matching-refs/tags/"):
+            if self.fail_refs:
+                return False, None, "HTTP 500"
+            pre = urllib.parse.unquote(rest[len("git/matching-refs/tags/"):].split("?")[0])
+            return True, json.dumps([{"ref": "refs/tags/" + n} for n in self.names if n.startswith(pre)]).encode(), None
+        if rest.startswith("tags?"):
+            q = urllib.parse.parse_qs(rest[5:])
+            page = int(q.get("page", ["1"])[0])
+            if self.fail_page == page:
+                return False, None, "HTTP 500"
+            chunk = self.names[(page - 1) * 100: page * 100]
+            return True, json.dumps([{"name": n} for n in chunk]).encode(), None
+        return False, None, "HTTP 404"
+old = [f"v0.{i // 100}.{i % 100}" for i in range(250)]
+# Too many to page inside the request ceiling: only the prefix route can
+# answer past these.
+many = [f"v0.{100 + i // 100}.{i % 100}" for i in range(2000)]
+def look(names, pre, pinned, latest, fail_page=None, fail_refs=False):
+    f = F(names, fail_page, fail_refs)
+    return sc.oldest_newer_tag(f, "o/r", pre, pinned, latest), len(f.calls)
+if scen == "one-page":
+    assert look(["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7") == ("0.17.6", 1)
+elif scen == "later-page-latest":
+    tag, n = look(many + ["0.17.5", "0.17.6", "0.17.7"], "", "0.17.6", "0.17.7")
+    assert tag == "0.17.7", tag
+    assert n <= 12, n
+elif scen == "later-page-oldest":
+    tag, n = look(many + ["0.17.5", "0.17.6", "0.17.7"], "", "0.17.5", "0.17.7")
+    assert tag == "0.17.6", tag
+    assert n <= 12, n
+elif scen == "thousands-no-match":
+    names = [f"v0.{i // 100}.{i % 100}" for i in range(3000)]
+    tag, n = look(names, "", "0.17.6", "0.17.7")
+    assert tag is None, tag
+    assert n <= 12, n
+elif scen == "later-page-fails":
+    # No shared dotted part (0.9.3 -> 1.2.0), so the lookup has to page
+    # the tag list; a failed page must not be answered from page one.
+    names = old + ["v0.9.3", "v1.1.0", "v1.2.0"]
+    tag, n = look(names, "", "0.9.3", "1.2.0")
+    assert tag == "v1.1.0" and n <= 12, (tag, n)
+    tag, n = look(names, "", "0.9.3", "1.2.0", fail_page=2)
+    assert tag is None, tag
+    tag, n = look(names, "", "0.9.3", "1.2.0", fail_page=3)
+    assert tag is None, tag
+elif scen == "paging-cap":
+    # No shared dotted part, and the match sits past the page cap: None,
+    # inside the ceiling, never an answer from the pages that were read.
+    names = many + ["v0.9.3", "v1.1.0", "v1.2.0"]
+    tag, n = look(names, "", "0.9.3", "1.2.0")
+    assert tag is None and n <= 12, (tag, n)
+    # A newer tag early in the list must not stand in for an older newer
+    # one the cap hid.
+    tag, n = look(["v1.2.0"] + many + ["v1.1.0"], "", "0.9.3", "1.2.0")
+    assert tag is None and n <= 12, (tag, n)
+elif scen == "prefix-over-100":
+    # pinned 0.17.6 -> latest 0.18.0 share only "0.". Prefix `0.` answers 311
+    # refs, `v0.` answers 0; page one is 100 other tags. The answer is whole.
+    fill = [f"z{i}" for i in range(100)]
+    zero = [f"0.{a}.{b}" for a in range(17) for b in range(18)]
+    zero += ["0.17.5", "0.17.6", "0.17.7", "0.17.8", "0.18.0"]
+    assert len(zero) == 311, len(zero)
+    tag, n = look(fill + zero, "", "0.17.6", "0.18.0")
+    assert tag == "0.17.7", tag
+    assert n <= 12, n
+elif scen == "prefix-exactly-100-pages":
+    # `0.` answers exactly 100 refs (maybe cut off), `v0.` 0: not trusted, the
+    # list (300 tags, 3 pages) is paged instead.
+    fill = [f"z{i}" for i in range(100)]
+    zero = [f"0.1.{b}" for b in range(94)] + ["0.17.5", "0.17.6", "0.17.7", "0.17.8", "0.18.0", "0.18.1"]
+    assert len(zero) == 100, len(zero)
+    f = F(fill + zero + [f"y{i}" for i in range(100)])
+    tag = sc.oldest_newer_tag(f, "o/r", "", "0.17.6", "0.18.0")
+    assert tag == "0.17.7", tag
+    assert any("page=2" in u for u in f.calls), f.calls
+    assert len(f.calls) <= 12, len(f.calls)
+elif scen == "prefix-exactly-100-too-long":
+    # `0.` answers exactly 100 refs, but the list (2300 tags) is too long to
+    # page inside the ceiling and the match sits at its end: None.
+    fill = [f"z{i}" for i in range(2200)]
+    zero = [f"0.1.{b}" for b in range(94)] + ["0.17.5", "0.17.6", "0.17.7", "0.17.8", "0.18.0", "0.18.1"]
+    assert len(zero) == 100, len(zero)
+    tag, n = look(fill + zero, "", "0.17.6", "0.18.0")
+    assert tag is None, tag
+    assert n <= 12, n
+elif scen == "prefix-lookup-fails":
+    tag, n = look(old + ["0.17.6", "0.17.7"], "", "0.17.6", "0.17.7", fail_refs=True)
+    assert tag is None, tag
+elif scen == "all-fail":
+    f = type("G", (), {"get": lambda s, u, headers=None: (False, None, "HTTP 500")})()
+    assert sc.oldest_newer_tag(f, "o/r", "", "0.17.6", "0.17.7") is None
+elif scen == "go-prefix":
+    names = ["cmd/x/v1.2.2", "cmd/x/v1.2.3", "cmd/y/v1.2.4", "v1.2.5"]
+    assert look(names, "cmd/x/", "1.2.2", "1.2.3")[0] == "cmd/x/v1.2.3"
+elif scen == "go-prefix-fallback":
+    names = ["cmd/y/v1.2.4", "v1.2.2", "v1.2.3", "v1.2.4"]
+    assert look(names, "cmd/x/", "1.2.2", "1.2.4")[0] == "v1.2.3"
+    assert look(["v1.2.2", "v1.2.3"], "a/b/c/", "1.2.2", "1.2.3")[0] == "v1.2.3"
+elif scen == "go-prefix-later-page":
+    names = old + ["cmd/x/v1.2.2", "cmd/x/v1.2.3"]
+    tag, n = look(names, "cmd/x/", "1.2.2", "1.2.3")
+    assert tag == "cmd/x/v1.2.3", tag
+    assert n <= 12, n
+elif scen == "prerelease":
+    names = ["0.17.6", "0.17.8-rc1", "v1.0.0-beta", "0.17.9"]
+    assert look(names, "", "0.17.6", "0.17.9")[0] == "0.17.9"
+    assert look(["0.17.6", "0.17.8-rc1"], "", "0.17.6", "0.17.8")[0] is None
+    assert look(["v0.9.0", "v1.0.0-beta"], "", "0.9.0", "1.0.0")[0] is None
+elif scen == "prerelease-later-page":
+    tag, n = look(old + ["0.17.6", "0.17.7-rc1", "0.17.8"], "", "0.17.6", "0.17.8")
+    assert tag == "0.17.8", tag
+else:
+    raise SystemExit("unknown scenario " + scen)
+PYEOF
+  then echo "ok   tag lookup: $1"; pass=$((pass + 1))
+  else echo "FAIL tag lookup: $1"; fail=$((fail + 1)); fi
+}
+tagcase "a one-page list still works" one-page
+tagcase "latest tag found on a later page (#315)" later-page-latest
+tagcase "the oldest newer tag found on a later page (#315)" later-page-oldest
+tagcase "thousands of tags, no match: None within the request ceiling" thousands-no-match
+tagcase "no shared version part: pages the list; a failed page yields None" later-page-fails
+tagcase "no shared version part, match past the page cap: None" paging-cap
+tagcase "prefix answer of 311 refs is whole (#315)" prefix-over-100
+tagcase "prefix answer of exactly 100 refs: pages the list (#315)" prefix-exactly-100-pages
+tagcase "prefix answer of exactly 100 refs, list too long: None within the ceiling" prefix-exactly-100-too-long
+tagcase "a failed prefix lookup yields None" prefix-lookup-fails
+tagcase "every request failing yields None" all-fail
+tagcase "Go module prefix cmd/x/" go-prefix
+tagcase "Go module prefix falls back to shorter prefixes, then the root" go-prefix-fallback
+tagcase "Go module prefix tag on a later page (#315)" go-prefix-later-page
+tagcase "pre-release tags are never chosen" prerelease
+tagcase "pre-release tags skipped on a later page (#315)" prerelease-later-page
+
 # Same host, https -> http: the scheme is compared too, so no credential
 # survives a downgrade (a port or scheme change is a different origin). The
 # redirect handler is driven directly: the origin cannot be faked with two
