@@ -262,6 +262,11 @@ def _github_limit_spent(headers):
     return reset if reset.isdigit() else ""
 
 
+def _reset_hhmm(epoch):
+    return datetime.datetime.fromtimestamp(
+        int(epoch), datetime.timezone.utc).strftime("%H:%M")
+
+
 def _fetch_with_retry(url, headers, attempts=8):
     """GET url for real, retrying a 403/429 with backoff.
 
@@ -283,6 +288,7 @@ def _fetch_with_retry(url, headers, attempts=8):
     if "hub.docker.com" in url:
         time.sleep(0.4)
     last = (False, None, "never attempted")
+    short_waited = False
     for attempt in range(attempts):
         try:
             timeout = _call_timeout()
@@ -296,6 +302,16 @@ def _fetch_with_retry(url, headers, attempts=8):
             last = (False, None, f"HTTP {e.code}")
             if e.code in (403, 429) and "api.github.com" in url:
                 spent = _github_limit_spent(e.headers)
+                after = e.headers.get("Retry-After") if e.headers else None
+                if (spent is not None and not short_waited and after is not None
+                        and after.strip().isdigit() and int(after) <= 10
+                        and e.headers.get("X-RateLimit-Remaining") != "0"):
+                    # A short Retry-After: wait it out, once (#320).
+                    left = _remaining()
+                    if left is None or left > int(after):
+                        short_waited = True
+                        time.sleep(int(after))
+                        continue
                 if spent is not None:
                     # The limit is used up: a retry cannot succeed (#320).
                     return (False, None, f"HTTP {e.code}; {_LIMIT_MARK}{spent}")
@@ -337,7 +353,13 @@ class Fetcher:
             result = self._get_uncached(url, headers or {})
             self._cache[url] = result
         if result[2] and _LIMIT_MARK in result[2]:
-            self.limit_reset = result[2].split(_LIMIT_MARK, 1)[1]
+            reset = result[2].split(_LIMIT_MARK, 1)[1]
+            self.limit_reset = reset
+            # The marker is internal: callers see words, not the marker.
+            when = f", resets at {_reset_hhmm(reset)} UTC" if reset else ""
+            err = result[2].split("; " + _LIMIT_MARK, 1)[0]
+            return (result[0], result[1],
+                    f"{err}; GitHub's request limit was used up{when}")
         return result
 
     def _get_uncached(self, url, headers):
@@ -497,8 +519,7 @@ class Row:
         if self.limit_reset is not None:
             out["date_unknown_reason"] = "github-rate-limit"
             if self.limit_reset:
-                out["rate_limit_reset_utc"] = datetime.datetime.fromtimestamp(
-                    int(self.limit_reset), datetime.timezone.utc).strftime("%H:%M")
+                out["rate_limit_reset_utc"] = _reset_hhmm(self.limit_reset)
         return out
 
 
