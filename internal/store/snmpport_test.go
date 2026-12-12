@@ -27,7 +27,7 @@ func fmtPort(p *int) any {
 func TestAgentSNMPPortStoredAndCarried(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		ctx := context.Background()
-		insertCanary(t, database, Canary{ID: "canary-a", Name: "a", Lane: "l", Ports: "22", EnrolledAt: time.Now()})
+		insertCanary(t, database, Canary{ID: "canary-a", Name: "a", Lane: "l", Ports: "22", EnrolledAt: time.Now(), Pending: true})
 
 		sc, ok, err := SelfTestCanaryByID(ctx, database, "canary-a")
 		if err != nil || !ok {
