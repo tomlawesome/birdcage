@@ -739,6 +739,7 @@ test:release-scripts:
         scripts/publish-image.test.sh \
         scripts/attest-tested-image.test.sh \
         scripts/mirror-image.test.sh \
+        scripts/mirror-release.test.sh \
         scripts/release-version.test.sh \
         scripts/release-candidate.test.sh \
         scripts/release-note.test.sh \
@@ -3942,20 +3943,10 @@ release:mirror-release:
     # release:promote is allow_failure, and a failed allow_failure job still
     # satisfies needs:, so this job starts even when promotion failed (#171).
     - 'test -n "${RELEASE_TAG:-}" || { echo "no RELEASE_TAG: release:promote did not finish"; exit 1; }'
-    - |
-      set -eu
-      for pair in "${BIRDCAGE_RELEASE_REPO}|${BIRDCAGE_MIRROR_REPO}" "${MOCKINGBIRD_RELEASE_REPO}|${MOCKINGBIRD_MIRROR_REPO}" "${NIGHTJAR_RELEASE_REPO}|${NIGHTJAR_MIRROR_REPO}" "${SMB_LURE_RELEASE_REPO}|${SMB_LURE_MIRROR_REPO}" "${HOLDER_RELEASE_REPO}|${HOLDER_MIRROR_REPO}" "${OPENCANARY_RELEASE_REPO}|${OPENCANARY_MIRROR_REPO}"; do
-        repo="${pair%|*}"
-        mirror_repo="${pair#*|}"
-        digest="$(scripts/mirror-image.sh "$repo" "$RELEASE_TAG" "$mirror_repo")"
-        scripts/mirror-image.sh "$repo" "sha256-${digest#sha256:}" "$mirror_repo"
-        # release:promote moved `latest` to this release on GitLab; copy that
-        # move too, or GHCR's `latest` stays on an old release (#304).
-        latest_digest="$(scripts/mirror-image.sh "$repo" latest "$mirror_repo")"
-        if [ "$latest_digest" != "$digest" ]; then
-          echo "${mirror_repo}:latest is ${latest_digest}, want ${RELEASE_TAG}'s ${digest}"; exit 1
-        fi
-      done
+    # Stage, check, then switch (#235): scripts/mirror-release.sh copies every
+    # image's tags first and moves the public alias only after all of them
+    # are staged and checked.
+    - scripts/mirror-release.sh "${BIRDCAGE_RELEASE_REPO}|${BIRDCAGE_MIRROR_REPO}" "${MOCKINGBIRD_RELEASE_REPO}|${MOCKINGBIRD_MIRROR_REPO}" "${NIGHTJAR_RELEASE_REPO}|${NIGHTJAR_MIRROR_REPO}" "${SMB_LURE_RELEASE_REPO}|${SMB_LURE_MIRROR_REPO}" "${HOLDER_RELEASE_REPO}|${HOLDER_MIRROR_REPO}" "${OPENCANARY_RELEASE_REPO}|${OPENCANARY_MIRROR_REPO}"
 
 # The annotated tag and the release note, created together once the digest
 # has actually moved. The order matters: promote first, name second. If
