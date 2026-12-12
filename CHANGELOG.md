@@ -8,6 +8,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `BIRDCAGE_PASSWORD_LIST_UPDATES=off` stops the daily fetch of the
+  common-password list (#247). The list shipped inside the release is still
+  used, so it only changes when you upgrade. Default `on`; any other value
+  is refused at start-up.
 - Every list route now pages the same way (#220). Send `limit` and
   `cursor`; each answer carries `next_cursor`, a string to send back as
   `cursor` for the next page, or `null` on the last page. This now covers
