@@ -230,6 +230,19 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 	}
 }
 
+// DashboardRoutePaths returns the path of every dashboard route, in the
+// order they are registered. The sign-in tests in internal/auth check
+// their own list of routes against it, so a new route cannot be added
+// here and left out there (#210).
+func DashboardRoutePaths() []string {
+	specs := dashboardRouteSpecs(&handler{})
+	paths := make([]string, len(specs))
+	for i, s := range specs {
+		paths[i] = s.path
+	}
+	return paths
+}
+
 // dashboardRoutes registers dashboardRouteSpecs on a fresh mux. Mirrors
 // mikroview's readOnlyRoutes (internal/api/auth.go there): a caller
 // dispatched to this mux is structurally unable to reach anything but
