@@ -65,6 +65,12 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An event row no longer names one port when the visitor touched
+  several services or canaries; it names the services and the canary
+  count instead (#245).
+- A canary tile in maintenance no longer has the critical outline (#235).
+- The queued self-test poll sends no requests while the tab is hidden and
+  resumes when it is visible again (#235).
 - A scan that birdcage refuses as too large (more than 10,000 findings,
   for example) is no longer sent again every cycle for ever. nightjar now
   reports it once as a failed scan, whose reason says what birdcage
@@ -104,6 +110,12 @@ minor release. Move to the new form now.
 - A stolen scanner token can no longer grow the database through a
   scan's `reason`, `engine.name` or `engine.version`: over 4096, 64 and 64
   bytes they are refused with `400` and nothing is stored (#235).
+- A payload `node_id` that disagrees with its token is now logged cut
+  to 64 bytes, so a stolen canary token cannot write very large log lines
+  (#235).
+- birdcage logs a warning, and carries on, when a secret file (sign-in
+  key, GeoIP keys, SSO client secret) can be read by group or others
+  (#235).
 
 ## [0.2.0] - 2026-12-11
 
