@@ -16,15 +16,15 @@
 # alpine:3.25 is the current Alpine stable release (3.25.0, checked
 # 2026-12-08) and the base build/nightjar/Dockerfile already uses.
 #
-# samba 4.23.10-r0 is the exact version in that release's `main`
-# repository on the same date. Pinned exactly, not floating, because this
-# is the one shipped component whose CVE history the design turns on: a
-# rebuild has to be a deliberate act that names the version it moved to,
-# so the dependency bot's bump and the promotion of the new digest are
-# the same visible change. A pinned version that has aged out of the
-# repository fails the build loudly, which is the intended behaviour --
-# an Alpine security update for samba is exactly when this image should
-# be rebuilt.
+# samba 4.23.14-r0 is the exact version in that release's `main`
+# repository on 2026-12-12 (Alpine dropped 4.23.10-r0). Pinned exactly,
+# not floating, because this is the one shipped component whose CVE
+# history the design turns on: a rebuild has to be a deliberate act that
+# names the version it moved to, so the dependency bot's bump and the
+# promotion of the new digest are the same visible change. A pinned
+# version that has aged out of the repository fails the build loudly,
+# which is the intended behaviour -- an Alpine security update for samba
+# is exactly when this image should be rebuilt.
 #
 # `samba-server` rather than the `samba` meta-package: the meta-package
 # pulls the client tools, winbind and the AD server pieces, none of which
@@ -52,7 +52,7 @@ FROM alpine:3.25
 # blocks on a fixable HIGH: libcrypto3 and libssl3 3.5.10-r0 (CVE-2026-107494,
 # CVE-2026-124709); busybox, busybox-binsh and ssl_client 1.38.0-r9
 # (CVE-2026-140044).
-RUN apk add --no-cache samba-server=4.23.10-r0 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
+RUN apk add --no-cache samba-server=4.23.14-r0 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
     busybox=1.38.0-r9 busybox-binsh=1.38.0-r9 ssl_client=1.38.0-r9
 
 COPY build/smb-lure/smb.conf /etc/samba/smb.conf.in
