@@ -101,6 +101,7 @@ of it by this issue.
 | `lint:flake-check` | #196: the flake log must have an issue and a quarantine entry for any flake with three sightings, and no malformed sighting. A text check on one file, so it costs seconds. |
 | `lint:govulncheck` | #51: a known-vulnerable dependency or stdlib CVE can land on any branch and stay until someone reads an advisory by hand; catching it at the same hop as every other lint job is what makes that not happen. |
 | `lint:gitleaks` | #28: a secret can arrive in a commit any way other than this host's own pre-commit gate (a different machine, a direct push with the hook bypassed on a workstation without it). Full-history, every merge request and `dev`, same reasoning as the other lint jobs -- a gap found late is found after it shipped. |
+| `private-details` | #314: a personal detail (a real address, a home path) can reach a commit past the pre-commit check. The shared scan from ai/agent-infra reads the full history from a fixed start, on every merge request and `dev`. A release-record merge needs it green. |
 | `lint:static-scan` | #199: code scanning. actionlint and zizmor over the workflow files, ruff (security rules) over the tracked Python, shellcheck over the tracked shell scripts; gosec runs inside `lint:go`. Each tool runs first on a planted defect and must fail, then on the tree; a finding count above its ceiling in `supply-chain/scan-ceilings.yml` fails, as does a reasonless suppression. Merge requests, `dev`, `preview` and `main`, like the other static checks. Not a fast check: it does not run on the push that lands on `dev`. Reports are kept as artifacts for 30 days. |
 | `lint:squawk` | #199: a Postgres migration that takes a long lock or rewrites a table is found when it is written, not when it runs against a live database. squawk over `internal/db/migrations/postgres/*.sql` (the sqlite set is not Postgres), blocks on squawk findings in any migration not listed, with a matching sha256, in `ci/squawk/grandfathered.sha256` (the baseline of migrations that predate the gate). Installed apart from `frontend/` in `ci/squawk`, with no install scripts. The report is kept as an artifact for 30 days. |
 | `lint:semgrep` | #199: a Go or TypeScript code pattern the Semgrep CE rule sets flag (p/golang, p/typescript) can arrive on any branch. Blocking on an ERROR-severity finding (#200); the full JSON report is kept 30 days; runs from the official image pinned by digest, logged out with `--metrics=off`, rules fetched at run time. |
@@ -176,8 +177,8 @@ published images with evidence that still has a day left. Every other job
 of those pipelines waits on it through an optional `needs`, so nothing
 expensive starts on a promotion that cannot ship; on pipelines without the
 job the optional need is dropped and nothing waits. Only
-`policy:promotion-hop`, `policy:release-record`, `lint:gitleaks` and
-`lint:flake-check` start beside it, being seconds each.
+`policy:promotion-hop`, `policy:release-record`, `lint:gitleaks`,
+`private-details` and `lint:flake-check` start beside it, being seconds each.
 
 `policy:release-record` is the fence on the one `release/vX.Y.Z` merge
 request per release that may go straight into `dev`: it fails unless the

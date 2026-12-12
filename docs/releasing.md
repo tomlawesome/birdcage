@@ -264,7 +264,7 @@ are commits on the hotfix branch itself.
 `main`, and only there; every other job of a promotion
 pipeline waits on it, except the cheap policy and secret-scan jobs
 (`policy:promotion-hop`, `policy:release-record`, `lint:gitleaks`,
-`lint:flake-check`). It checks what the repository and registries can
+`private-details`, `lint:flake-check`). It checks what the repository and registries can
 show: the version is valid, new and not burnt; the change log; the review
 issues are closed; the source contains `preview`; the hop; pins are current
 (a pin counts as behind once any newer version is 14 days old; this
