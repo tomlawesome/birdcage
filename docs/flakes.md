@@ -5,28 +5,6 @@ testing-and-ci procedure). One heading per flake, one line per sighting. The
 third sighting gets an issue, linked from the heading; until then this file is
 the whole account.
 
-## TestSourceLimitersAllowBoundary (internal/enrol) -- #170
-
-- 2026-09-23 · ed9668f · local `go test ./... -race` in a `golang:1.27`
-  container reproducing the `test:go` conditions (real Postgres, non-root
-  uid 1001) · "allow() call 3001 = true, want false (burst exhausted)".
-  Passed on an immediate rerun of the identical command against the same
-  code and the same containers. The assertion is on the exact boundary of a
-  rate limiter's burst, so it looks timing-sensitive under `-race`'s added
-  scheduling overhead -- but that is a guess from one sighting, not a
-  diagnosis. First sighting; nothing changed on the strength of it.
-- 2026-09-27 · 072b072 (unrelated change: #138, internal/store test speed)
-  · local `go test -race ./...` in a `golang:1.27` container reproducing
-  `test:go` (real Postgres, non-root uid 1001, several other containers
-  sharing the host) · same symptom, "allow() call 3001 = true, want false
-  (burst exhausted)". Second sighting; still not diagnosed, still not
-  touched.
-- 2026-10-03 · 4e0c378 · `test:go` on `main` pipeline 2006 (job 30280),
-  just after the v0.1.0 promotion; the same code passed `test:go` in
-  pipelines 1994 and 1995 · same symptom. Third sighting: #170 filed. Likely
-  cause there: the limiter refills 50 tokens a second from the real clock,
-  so a loop slower than about 20 ms gets one token back.
-
 ## e2e:agent-credentials:postgres -- step 3 (certificate_expired)
 
 - 2026-09-27 · 7773730 (!84, frontend-only: trace label placement) ·
