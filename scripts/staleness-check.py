@@ -1832,17 +1832,53 @@ def go_module_tags_hint(module, pinned, latest):
     return ("github_tags", hint[1], tag[: len(tag) - len(latest)], pinned, latest)
 
 
-def oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest):
-    """The oldest stable tag newer than `pinned`, up to `latest`, from the
-    Git host's tag list (one page of 100, newest first), or None."""
-    url = f"https://api.github.com/repos/{owner_repo}/tags?per_page=100"
+TAG_REQUEST_CAP = 12  # most requests one tag lookup may make (#315)
+
+
+def _oldest_in_cut(names, pre, lo, hi):
+    """The oldest stable tag `pre` + [v]X.Y.Z with lo < X.Y.Z <= hi, or None."""
+    found = []
+    for name in names:
+        if not name.startswith(pre):
+            continue
+        rest = name[len(pre):]
+        if not re.match(r"^v?\d+\.\d+\.\d+$", rest):
+            continue
+        nums, _ = split_version(rest.lstrip("v"))
+        if nums is not None and lo < nums <= hi:
+            found.append((nums, name))
+    return min(found)[1] if found else None
+
+
+def _get_json_list(fetcher, url):
+    """The parsed JSON list at `url`, or None on a failed request or bad JSON."""
     ok, body, _ = fetcher.get(url, headers=github_headers())
     if not ok:
         return None
     try:
-        names = [t["name"] for t in json.loads(body) if isinstance(t, dict)]
+        data = json.loads(body)
     except Exception:  # noqa: BLE001
         return None
+    return data if isinstance(data, list) else None
+
+
+def oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest):
+    """The oldest stable tag newer than `pinned`, up to `latest`, or None.
+
+    The Git host lists tags in name order, not newest first, so the tag may
+    sit past the first page of 100 (#315). Page 1 of the tag list is read
+    first; a short page is the whole list and answers as is. A full page is
+    incomplete and is not trusted: if `pinned` and `latest` share a leading
+    dotted part (0.17.6, 0.17.7 -> "0.17.") the host's prefix endpoint
+    (git/matching-refs/tags/) is asked for each prefix spelling (with and
+    without `v`); a prefix answer of any size is whole, except one of exactly
+    30 or 100 refs, which may be cut short. Then, and with no shared part,
+    the list is paged until a short page. One lookup makes
+    at most TAG_REQUEST_CAP requests; reaching it, a failed request, bad JSON
+    or no match gives None (a missing date counts as old: stricter, never
+    looser). Pre-releases are never chosen; a package path inside a module
+    (cmd/x/v1.2.3) falls back to shorter prefixes, then the root."""
+    base = f"https://api.github.com/repos/{owner_repo}"
     lo, _ = split_version(pinned.lstrip("v"))
     hi, _ = split_version(latest.lstrip("v"))
     if lo is None or hi is None:
@@ -1850,20 +1886,75 @@ def oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest):
     # A package path inside a module (golang.org/x/vuln/cmd/govulncheck)
     # has no tags of its own: fall back to shorter prefixes, then the root.
     parts = [p for p in prefix.split("/") if p]
-    for cut in range(len(parts), -1, -1):
-        pre = "".join(p + "/" for p in parts[:cut])
-        found = []
-        for name in names:
-            if not name.startswith(pre):
-                continue
-            rest = name[len(pre):]
-            if not re.match(r"^v?\d+\.\d+\.\d+$", rest):
-                continue
-            nums, _ = split_version(rest.lstrip("v"))
-            if lo < nums <= hi:
-                found.append((nums, name))
-        if found:
-            return min(found)[1]
+    pres = ["".join(p + "/" for p in parts[:cut]) for cut in range(len(parts), -1, -1)]
+
+    page1 = _get_json_list(fetcher, f"{base}/tags?per_page=100")
+    if page1 is None:
+        return None
+    names = [t["name"] for t in page1 if isinstance(t, dict) and isinstance(t.get("name"), str)]
+    requests = 1
+    if len(page1) < 100:
+        for pre in pres:
+            tag = _oldest_in_cut(names, pre, lo, hi)
+            if tag:
+                return tag
+        return None
+
+    # Full first page: the list is incomplete.
+    shared = []
+    for a, b in zip(pinned.lstrip("v").split("."), latest.lstrip("v").split(".")):
+        if a != b:
+            break
+        shared.append(a)
+    if shared:
+        dotted = ".".join(shared) + "."
+        cut_short = False
+        for pre in pres:
+            found = []
+            for spelling in (pre + dotted, pre + "v" + dotted):
+                if requests >= TAG_REQUEST_CAP:
+                    return None
+                requests += 1
+                refs = _get_json_list(
+                    fetcher, f"{base}/git/matching-refs/tags/"
+                    f"{urllib.parse.quote(spelling, safe='/')}?per_page=100")
+                if refs is None:
+                    return None
+                # The host answers this endpoint whole, however many refs
+                # match. Only a count of exactly one page (its default 30,
+                # or the 100 asked for) could be a cut-off answer: that one
+                # is not trusted, and the list is paged instead.
+                if len(refs) in (30, 100):
+                    cut_short = True
+                    break
+                found += [r["ref"][len("refs/tags/"):] for r in refs
+                          if isinstance(r, dict) and isinstance(r.get("ref"), str)
+                          and r["ref"].startswith("refs/tags/")]
+            if cut_short:
+                break
+            tag = _oldest_in_cut(found, pre, lo, hi)
+            if tag:
+                return tag
+        if not cut_short:
+            return None
+
+    # No shared dotted part, or a prefix answer that may be cut short: page
+    # the whole list, up to the cap.
+    page = 1
+    while len(page1) >= 100:
+        page += 1
+        if requests >= TAG_REQUEST_CAP:
+            return None
+        requests += 1
+        page1 = _get_json_list(fetcher, f"{base}/tags?per_page=100&page={page}")
+        if page1 is None:
+            return None
+        names += [t["name"] for t in page1
+                  if isinstance(t, dict) and isinstance(t.get("name"), str)]
+    for pre in pres:
+        tag = _oldest_in_cut(names, pre, lo, hi)
+        if tag:
+            return tag
     return None
 
 
