@@ -68,6 +68,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The first-admin setup code is written to the log only once every port
   birdcage listens on is open. A start that fails because a port is
   already in use no longer prints a code (#235).
+- Text that birdcage shortens to a limit (a scan's database refresh error
+  and a failed scan's reason) is now cut between characters. A cut through
+  an accented letter or other multi-byte character left text that a
+  Postgres database refuses, so a good scan could be answered with a
+  server error (#235).
 
 ### Deprecated
 
