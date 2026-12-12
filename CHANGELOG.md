@@ -65,6 +65,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- CI: the ceiling check compares a branch with where it left its
+  target, so a ceiling the target lowered since no longer fails a branch
+  that left it alone; the tool download scripts set connect, total-time
+  and size limits on every download (#235).
 - The self-test and the canary page use the SNMP port the agent actually
   bound, so a listener moved with `MOCKINGBIRD_SNMP_LISTEN` no longer
   fails its self-test; an SNMP listener that failed to bind or stopped
