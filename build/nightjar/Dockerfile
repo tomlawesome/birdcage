@@ -48,7 +48,7 @@ RUN apk add --no-cache curl \
 # CI job lint:agent-deps, run once per agent kind since #108): no server
 # package, and no other kind's own package (internal/opencanary), can be
 # linked in here.
-FROM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS agent
+FROM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS agent
 WORKDIR /src
 # No `go mod download` layer: that fetches every module in go.mod,
 # github.com/tomlawesome/gauntlet included, which this binary never

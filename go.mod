@@ -1,6 +1,6 @@
 module github.com/tomlawesome/birdcage
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
@@ -8,8 +8,8 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/tomlawesome/gauntlet v0.4.9
 	golang.org/x/crypto v0.60.0
-	golang.org/x/net v0.63.0
-	golang.org/x/sys v0.50.0
+	golang.org/x/net v0.64.0
+	golang.org/x/sys v0.51.0
 	golang.org/x/time v0.16.0
 	modernc.org/sqlite v1.64.0
 )

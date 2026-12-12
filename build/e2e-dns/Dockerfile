@@ -35,7 +35,7 @@
 # image pins (refs #128, .gitlab-ci.yml's ALPINE_IMAGE and
 # GOLANG_IMAGE) as build args.
 ARG BASE_IMAGE=alpine:3.25
-ARG GO_IMAGE=golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d
+ARG GO_IMAGE=golang:1.27.5@sha256:136941523eae697a27517a6ecc060bdb3638096779dc6159a0760eb4f784a0cd
 FROM ${GO_IMAGE} AS signer
 WORKDIR /src
 # GOPRIVATE keeps the owner's modules (github.com/tomlawesome/gauntlet)
