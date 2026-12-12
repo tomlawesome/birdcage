@@ -427,7 +427,7 @@ func recordSelfTestAudit(ctx context.Context, database *db.DB, now func() time.T
 const maxLoggedNodeID = 64
 
 // logNodeID cuts id to at most maxLoggedNodeID bytes (on a character
-// boundary) and appends a marker when it was cut: 80 bytes in all at most.
+// boundary) and appends a marker when it was cut: 72 bytes in all at most.
 func logNodeID(id string) string {
 	if len(id) <= maxLoggedNodeID {
 		return id
