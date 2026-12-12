@@ -424,3 +424,9 @@ the whole account.
   TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite: "37026 rows
   left, want only the 31 day firsts" at disk_budget_addendum_test.go:554.
   Runner load average about 25. Third sighting: #312 filed.
+- 2026-12-12 · a265fd2 (staleness script and its test only, !298) ·
+  pipeline 7274, job 86247 ·
+  TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite: "72021 rows
+  left, want only the 31 day firsts" at disk_budget_addendum_test.go:554.
+  The same commit passed `test:go` on pipeline 7273 (job 86227) eighteen
+  minutes earlier. Retried as job 86317. Fourth sighting.
