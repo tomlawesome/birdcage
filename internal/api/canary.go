@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -220,9 +221,10 @@ func (h *handler) canaryFacts(r *http.Request, c store.Canary, now time.Time) (c
 
 	// #243: the SNMP and SMB listeners are not in the profile port list;
 	// the agent's own heartbeat flags add them, in the same "service port"
-	// form, only when answering.
+	// form, only when answering. SNMP names the port the agent reported
+	// binding (#235), or 161 for an agent that reports none.
 	if c.AgentSNMPUp != nil && *c.AgentSNMPUp {
-		facts.Ports = joinListening(facts.Ports, "snmp 161")
+		facts.Ports = joinListening(facts.Ports, "snmp "+strconv.Itoa(store.SNMPPortOrDefault(c.AgentSNMPPort)))
 	}
 	// A persona's own port list names 445 (#141), but smb is listening only
 	// while the lure answers: drop it from the registered list, then add it

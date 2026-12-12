@@ -127,6 +127,16 @@ type Detector struct {
 	// privileged, see DefaultListenAddr's comment -- rather than
 	// whenever the Run goroutine happens to be scheduled.
 	conn *net.UDPConn
+
+	// port is the UDP port Open actually bound, read back from the
+	// socket rather than from ListenAddr: with ":0" the kernel picks it
+	// (#235). Zero until a successful Open.
+	port atomic.Int32
+
+	// running is true from a successful Open until Run returns, so the
+	// heartbeat reports the listener's current state rather than the
+	// start-up result (#235).
+	running atomic.Bool
 }
 
 // New builds a Detector: it reads OpenCanary's configuration for the
@@ -170,6 +180,15 @@ func New(cfg Config, submit Submit, log *slog.Logger) (*Detector, string) {
 // same caveat portscan.Detected carries.
 func (d *Detector) Logged() uint64 { return d.logged.Load() }
 
+// Port is the UDP port the socket bound, or 0 before a successful Open.
+// It is the real port, not the configured one: the heartbeat sends it so
+// birdcage's self-test probes where the listener really is (#235).
+func (d *Detector) Port() int { return int(d.port.Load()) }
+
+// Running reports whether the socket is open and Run has not returned:
+// true from a successful Open until Run stops for any reason.
+func (d *Detector) Running() bool { return d.running.Load() }
+
 // Open binds the UDP socket. Separate from Run so a failure to bind is
 // reported to the caller's startup log rather than discovered inside a
 // background goroutine -- the same contract portscan.Open states.
@@ -190,6 +209,10 @@ func (d *Detector) Open() error {
 		return fmt.Errorf("listen udp: %w", err)
 	}
 	d.conn = conn
+	if local, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+		d.port.Store(int32(local.Port))
+	}
+	d.running.Store(true)
 	return nil
 }
 
@@ -201,7 +224,10 @@ func (d *Detector) Run(ctx context.Context) error {
 	if d.conn == nil {
 		return errors.New("snmp: Run called before a successful Open")
 	}
-	defer func() { _ = d.conn.Close() }()
+	defer func() {
+		d.running.Store(false)
+		_ = d.conn.Close()
+	}()
 
 	// One buffer for the life of the loop, reused per datagram: nothing
 	// this package extracts from it outlives the call that reads it

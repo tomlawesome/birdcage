@@ -495,7 +495,13 @@ TCP connect, which the lure does not log. Each flag is sent only while
 that listener is configured on (the SNMP road not switched off,
 `MOCKINGBIRD_SMB_AUDIT_PATH` set), so a lure you turn off leaves the
 self-test, and the canary page's listening row names `snmp 161` and
-`smb 445` only while they answer.
+`smb 445` only while they answer. An SNMP listener that is on but could
+not bind its port, or has since stopped, counts as not answering, so
+the self-test fails rather than quietly dropping SNMP. The heartbeat
+also carries the port the SNMP listener really bound (#235), so a
+listener moved with `MOCKINGBIRD_SNMP_LISTEN` is probed, and named on
+the listening row, on that port; an agent too old to report one is
+assumed to be on 161.
 
 If that first run times out unanswered, the canary stays pending -- and
 also shows self-test failed -- and birdcage mints another run every ten
@@ -784,7 +790,7 @@ Both are optional. Set them the same way as the variables in the
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `MOCKINGBIRD_SNMP` | on | Set to `0` to turn SNMP detection off entirely. Any other value, including unset, leaves it on. |
-| `MOCKINGBIRD_SNMP_LISTEN` | `:161` | Where the SNMP UDP socket binds. Point it elsewhere if something else on the host -- a real SNMP agent, for example -- already answers on the standard port. |
+| `MOCKINGBIRD_SNMP_LISTEN` | `:161` | Where the SNMP UDP socket binds. Point it elsewhere if something else on the host -- a real SNMP agent, for example -- already answers on the standard port. The agent reports the port it bound in its heartbeat, so birdcage's self-test and the canary page follow it. |
 
 ## Catching a poisoner on your segment
 
