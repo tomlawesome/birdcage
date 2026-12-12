@@ -12,9 +12,9 @@
 | F5 | The new token test is not in test:release-scripts' list of suites, so no pipeline would run it | Low | developers | a later change that brings the stop back | none | 2 | judged | Low | refuted | | ruling | | | no change | | | function | test gap | not run | CI | |
 
 - Both images built locally with the new pin and report samba 4.23.14-r0 installed; the e2e SMB journey in the pipeline confirms the smbd log format the parser reads.
-- Tests: no new test; readiness row S2 and the e2e SMB journey are the tests. S2 failed on the old pin. #323: the new test failed 4 of 9 checks before the fix and passes 9 of 9 after; static-scan.test.sh 18 of 18.
+- Tests: no new test; readiness row S2 and the e2e SMB journey are the tests. S2 failed on the old pin. #323: the new test failed 4 of 9 checks before the fix and passes 9 of 9 after; static-scan.test.sh 18 of 18. The test's `cp -r` became `cp -R` after CI's shellcheck 0.12.0 flagged it (SC2336); the full static scan then passed locally with the CI-pinned tools.
 - F5: refuted; lint:scripts runs every scripts/*.test.sh by glob (`.gitlab-ci.yml`, the loop under "Every scripts/*.test.sh"), and the suite leaves its temp directory empty as that job requires.
 - No fixes, so no fix review.
 - Catch-up: the fix branch was cut from dev's tip, so it brings batch-b up to dev as it merges.
 
-Audited-through: 8f98179d427325c7e192aacd9cbab0e9f74fcd29
+Audited-through: 6d699a55ace6f426e3a82e878b667f0184422c9e
