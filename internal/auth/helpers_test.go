@@ -157,6 +157,9 @@ type system struct {
 	// now is the clock the gate reads when a test installed one
 	// (startSystemOnClock); nil means the real clock.
 	now func() time.Time
+	// recoveryCodes are the codes issued when registerFirstAdmin confirmed
+	// the authenticator app (the confirm response carries them, once).
+	recoveryCodes []string
 }
 
 // counter is the authenticator app's 30-second step on the clock the gate
@@ -315,6 +318,13 @@ func (s *system) registerFirstAdmin(t *testing.T, client *http.Client) string {
 	if status != http.StatusOK {
 		t.Fatalf("confirm authenticator app: status %d, want 200; body=%s", status, body)
 	}
+	var confirmed struct {
+		RecoveryCodes []string `json:"recoveryCodes"`
+	}
+	if err := json.Unmarshal(body, &confirmed); err != nil {
+		t.Fatalf("confirm response is not JSON: %v; body=%s", err, body)
+	}
+	s.recoveryCodes = confirmed.RecoveryCodes
 	status, body = post(t, client, base+"/api/auth/recovery-codes/confirm", struct{}{})
 	if status != http.StatusOK {
 		t.Fatalf("confirm recovery codes saved: status %d, want 200; body=%s", status, body)

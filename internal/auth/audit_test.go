@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -157,8 +158,12 @@ func TestUnknownAccountSignInIsAuditedWithoutTheTypedName(t *testing.T) {
 		t.Fatalf("audit_log rows = %d after an attempt for an unknown account, want more than %d", len(after), len(before))
 	}
 	for _, r := range after[len(before):] {
-		if strings.Contains(r.Target, typed) || strings.Contains(r.TriggeredBy, typed) {
-			t.Errorf("row %v contains the typed name %q in target or triggered_by", r, typed)
+		// Every text column, so a column added later is covered too.
+		v := reflect.ValueOf(r)
+		for i := 0; i < v.NumField(); i++ {
+			if strings.Contains(v.Field(i).String(), typed) {
+				t.Errorf("row %v contains the typed name %q in column %s", r, typed, v.Type().Field(i).Name)
+			}
 		}
 	}
 }
@@ -222,6 +227,12 @@ func TestAuditRowsHoldNoSecrets(t *testing.T) {
 	}
 	for i, c := range setupCodes {
 		secrets[fmt.Sprintf("setup code %d", i)] = c
+	}
+	if len(sys.recoveryCodes) == 0 {
+		t.Fatal("enrolment issued no recovery codes, so the test would check none")
+	}
+	for i, c := range sys.recoveryCodes {
+		secrets[fmt.Sprintf("recovery code %d", i)] = c
 	}
 	now := counterNow()
 	for _, c := range []uint64{now - 1, now, now + 1, now + 2} {
