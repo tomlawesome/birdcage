@@ -583,7 +583,9 @@ Secrets are only ever given as the path to a file, never as a value, so
 they stay out of process listings and environment dumps. Mount the files
 read-only. Surrounding whitespace (a trailing newline) is ignored in the
 token, licence-key and client-secret files; the key file is used exactly as
-it is. None of them is ever logged.
+it is. None of them is ever logged. If a secret file can be read by group
+or others, birdcage logs a warning naming the path and mode, and carries on:
+Compose, Swarm and Kubernetes mount secrets that way by default.
 
 ### Running behind a reverse proxy
 

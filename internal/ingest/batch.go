@@ -141,7 +141,7 @@ func (h *ingestHandler) handleBatch(w http.ResponseWriter, r *http.Request) {
 		// (issue #32: "a payload node_id that disagrees is ignored and
 		// logged, never trusted").
 		slog.Warn("ingest: payload named a different canary than its token; ignoring",
-			"token_canary", tok.CanaryID, "payload_node_id", batch.NodeID)
+			"token_canary", tok.CanaryID, "payload_node_id", logNodeID(batch.NodeID))
 	}
 
 	if !h.limiters.allowEvents(tok.CanaryID, len(batch.Events)) {
@@ -420,4 +420,17 @@ func recordSelfTestAudit(ctx context.Context, database *db.DB, now func() time.T
 	}); err != nil {
 		slog.Error("ingest: record self-test audit entry", "canary", canaryID, "action", action, "err", err)
 	}
+}
+
+// maxLoggedNodeID is how many bytes of a mismatched payload node_id are
+// logged: the id is attacker-chosen and can be hundreds of KiB.
+const maxLoggedNodeID = 64
+
+// logNodeID cuts id to at most maxLoggedNodeID bytes (on a character
+// boundary) and appends a marker when it was cut: 80 bytes in all at most.
+func logNodeID(id string) string {
+	if len(id) <= maxLoggedNodeID {
+		return id
+	}
+	return truncate(id, maxLoggedNodeID) + "...[cut]"
 }
