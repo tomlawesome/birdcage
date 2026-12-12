@@ -2107,5 +2107,94 @@ else check "#304 P-F5: a latest call with the wrong destination repo is rejected
 rm -rf "$mutdir"
 
 
+# #314: the merge-request pipeline carries a job named exactly `private-details`
+# (the shared scan from ai/agent-infra), included at a pinned commit and
+# overridden to run wherever lint:gitleaks runs. The local parse does not
+# resolve the include, so this reads the include entry and the override as
+# written in this file.
+pd="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+text = open(sys.argv[1]).read()
+doc = yaml.load(text, Loader=L)
+COMMIT = "0f873ed021bef05bb7cdbce3e11ce90a39da27e7"
+def say(k, v):
+    print("%s=%s" % (k, "yes" if v else "no"))
+FILE = "scripts/private-details/ci-template.yml"
+inc = [e for e in (doc.get("include") or []) if isinstance(e, dict) and e.get("file") == FILE]
+say("inc-one", len(inc) == 1)
+e = inc[0] if inc else {}
+say("inc-project", e.get("project") == "ai/agent-infra")
+ref = str(e.get("ref", ""))
+say("inc-ref-hex", re.fullmatch(r"[0-9a-f]{40}", ref) is not None)
+say("inc-ref-commit", ref == COMMIT)
+inputs = e.get("inputs") if isinstance(e.get("inputs"), dict) else {}
+say("inc-sha-same", ref != "" and str(inputs.get("sha", "")) == ref)
+say("inc-since-ok", len(inc) == 1 and ("since" not in inputs or re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("since"))) is not None))
+# the entry's own text: the ref line carries the version comment
+block = re.search(r"^include:\n((?:[ \t#].*\n|\n)*)", text, re.M)
+entries = re.split(r"(?m)^  - (?=project:)", block.group(1)) if block else []
+mine = [b for b in entries if FILE in b]
+say("inc-comment", len(mine) == 1 and re.search(r"(?m)^\s+ref:\s*[0-9a-f]{40}[ \t]+# private-details/v6[ \t]*$", mine[0]) is not None)
+# the override, compared with lint:gitleaks
+j = doc.get("private-details")
+g = doc["lint:gitleaks"]
+say("job-exists", isinstance(j, dict))
+j = j if isinstance(j, dict) else {}
+def ext(x):
+    v = x.get("extends") or []
+    return [v] if isinstance(v, str) else list(v)
+say("job-stage", j.get("stage") == "lint")
+say("job-extends", bool(ext(j)) and ext(j) == ext(g))
+say("job-rules", j.get("rules") is not None and j.get("rules") == g.get("rules"))
+def raw(name):
+    m = re.search(r"(?m)^%s:\n((?:[ \t].*\n|\n)*)" % re.escape(name), text)
+    return m.group(1) if m else ""
+def anchors(name):
+    m = re.search(r"(?m)^\s+<<:\s*(.*)$", raw(name))
+    return m.group(1).strip() if m else None
+say("job-anchors", anchors("private-details") is not None and anchors("private-details") == anchors("lint:gitleaks"))
+say("job-tags", j.get("tags") == ["light"])
+say("job-needs", j.get("needs") == [])
+say("job-timeout", str(j.get("timeout")) == "5m")
+say("job-no-allow-failure", bool(j) and not j.get("allow_failure", False))
+say("job-no-script", bool(j) and "script" not in j and "before_script" not in j and "image" not in j)
+banned = {"GITLEAKS", "PRIVATE_DETAILS_ALLOWLIST", "PRIVATE_DETAILS_ALLOWLIST_ONLY", "PRIVATE_DETAILS_RULES",
+          "PRIVATE_DETAILS_SHA", "PRIVATE_DETAILS_REF", "PRIVATE_DETAILS_SINCE"}
+say("job-no-banned-vars", bool(j) and not (banned & set((j.get("variables") or {}).keys())) and not any(b in raw("private-details") for b in banned))
+# docs/ci-hops.md: wherever lint:gitleaks is named, private-details is too
+doc_text = open(sys.argv[1].replace(".gitlab-ci.yml", "docs/ci-hops.md")).read()
+rows = [l for l in doc_text.splitlines() if l.startswith("|") and "`lint:gitleaks`" in l]
+say("docs-row", len(rows) >= 1 and any(l.startswith("| `private-details` |") for l in doc_text.splitlines()))
+paras = [p for p in re.split(r"\n\s*\n", doc_text) if "`lint:gitleaks`" in p and not p.lstrip().startswith("|")]
+say("docs-prose", len(paras) >= 1 and all("`private-details`" in p for p in paras))
+PY
+)" || { echo "FAIL could not read $ci for #314"; exit 1; }
+pdchk() { # key, description
+  check "#314: $2" "$(tf grep -qx "$1=yes" <<< "$pd")" "not met ($1)"
+}
+pdchk inc-one "the include list has exactly one scripts/private-details/ci-template.yml entry"
+pdchk inc-project "the private-details include comes from project ai/agent-infra"
+pdchk inc-ref-hex "the include ref is a full 40-character lowercase hex commit"
+pdchk inc-ref-commit "the include ref is the commit 0f873ed0"
+pdchk inc-sha-same "inputs.sha equals the include ref"
+pdchk inc-since-ok "inputs.since, if present, is 40 lowercase hex characters"
+pdchk inc-comment "the ref line carries the comment # private-details/v6"
+pdchk job-exists "a top-level job named private-details exists"
+pdchk job-stage "private-details is in the lint stage"
+pdchk job-extends "private-details extends what lint:gitleaks extends"
+pdchk job-rules "private-details has the same rules as lint:gitleaks"
+pdchk job-anchors "private-details merges the same gate anchors as lint:gitleaks"
+pdchk job-tags "private-details has tags: [light]"
+pdchk job-needs "private-details has needs: []"
+pdchk job-timeout "private-details has timeout: 5m"
+pdchk job-no-allow-failure "private-details is not allowed to fail"
+pdchk job-no-script "private-details sets no script, before_script or image"
+pdchk job-no-banned-vars "private-details sets none of the template-owned variables"
+pdchk docs-row "docs/ci-hops.md has a private-details row beside lint:gitleaks"
+pdchk docs-prose "every paragraph of docs/ci-hops.md naming lint:gitleaks also names private-details"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
