@@ -70,6 +70,13 @@ type ingestHeartbeat struct {
 	SMBLureUp *bool `json:"smb_lure_up,omitempty"`
 	SNMPUp    *bool `json:"snmp_up,omitempty"`
 
+	// SNMPPort (#235) is the UDP port the agent's SNMP listener really
+	// bound, so the self-test and the canary page stop assuming 161.
+	// Absent when no port is known (SNMP off, the bind failed) or from an
+	// older agent; stored as reported, so absence is NULL and readers use
+	// 161. A value outside 1-65535 is refused (validSNMPPort).
+	SNMPPort *int `json:"snmp_port,omitempty"`
+
 	// SettingsHash is issue #124's own addition: the sha256 hex of this
 	// agent's currently-effective per-canary settings
 	// (client.SettingsHash, computed identically on both sides -- see
@@ -141,6 +148,12 @@ func validateScannerHeartbeat(body ingestCommonHeartbeat) string {
 	return ""
 }
 
+// validSNMPPort reports whether a heartbeat's snmp_port, when present,
+// names a real UDP port. Absent is valid (no port known).
+func validSNMPPort(p *int) bool {
+	return p == nil || (*p >= 1 && *p <= 65535)
+}
+
 // handleHeartbeat serves POST /ingest/heartbeat, reached only through
 // requireBearerToken -- which has already resolved tok.Kind to one this
 // route allows (http.go's ingestRoutes: Honeypot or Scanner today). The
@@ -194,6 +207,13 @@ func (h *ingestHandler) handleHoneypotHeartbeat(w http.ResponseWriter, r *http.R
 		writeIngestError(w, http.StatusBadRequest, "malformed heartbeat body: trailing data")
 		return
 	}
+	// A port birdcage would probe must be one (#235). Refused with 400,
+	// before anything is stored, like any other invalid heartbeat field:
+	// fail-closed, so last-seen does not advance on a body that lies.
+	if !validSNMPPort(body.SNMPPort) {
+		writeIngestError(w, http.StatusBadRequest, "snmp_port must be between 1 and 65535")
+		return
+	}
 
 	if body.CanaryID != "" && body.CanaryID != tok.CanaryID {
 		// Never trusted as identity, exactly like ingestBatch.NodeID
@@ -218,6 +238,7 @@ func (h *ingestHandler) handleHoneypotHeartbeat(w http.ResponseWriter, r *http.R
 		OpenCanaryUp:      body.OpenCanaryUp,
 		SMBLureUp:         body.SMBLureUp,
 		SNMPUp:            body.SNMPUp,
+		SNMPPort:          body.SNMPPort,
 	}
 	if err := store.RecordCanaryAgentHeartbeat(r.Context(), h.db, tok.CanaryID, h.now().UTC(), report); err != nil {
 		if errors.Is(err, store.ErrCanaryNotFound) {
