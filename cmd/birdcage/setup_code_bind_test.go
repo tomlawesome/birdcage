@@ -100,7 +100,7 @@ func TestNoSetupCodeLoggedWhenListenerCannotBind(t *testing.T) {
 			if err != nil {
 				t.Fatalf("occupying the %s address: %v", busy, err)
 			}
-			defer occupier.Close()
+			defer func() { _ = occupier.Close() }()
 
 			addrs := map[string]string{
 				"dashboard": usageFreeAddr(t), "ingest": usageFreeAddr(t), "enrolment": usageFreeAddr(t),

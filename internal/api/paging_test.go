@@ -214,11 +214,9 @@ func (r pagedRoute) checkPaging(t *testing.T, n, limit int, tied bool) {
 	if len(full) != n || next != nil {
 		t.Fatalf("%s: one big page = %d rows, next_cursor %v; want %d rows and null", r.name, len(full), next, n)
 	}
-	if want != nil {
-		for i := range want {
-			if full[i] != want[i] {
-				t.Fatalf("%s: newest-first order = %v, want %v", r.name, full, want)
-			}
+	for i := range want {
+		if full[i] != want[i] {
+			t.Fatalf("%s: newest-first order = %v, want %v", r.name, full, want)
 		}
 	}
 

@@ -629,8 +629,12 @@ func ListScannerRunsPage(ctx context.Context, database *db.DB, canaryID string, 
 		if r.completedAt == nil {
 			continue
 		}
-		if after != nil && !(r.issuedAt.Before(after.IssuedAt) || (r.issuedAt.Equal(after.IssuedAt) && scanRunPageKey(r.commandID) < after.PageKey)) {
-			continue
+		if after != nil {
+			older := r.issuedAt.Before(after.IssuedAt)
+			tieBefore := r.issuedAt.Equal(after.IssuedAt) && scanRunPageKey(r.commandID) < after.PageKey
+			if !older && !tieBefore {
+				continue
+			}
 		}
 		completed = append(completed, r)
 	}
