@@ -247,6 +247,21 @@ def _call_timeout():
     return max(0.1, min(_LIMITS["timeout"], left))
 
 
+_LIMIT_MARK = "github-rate-limit reset="
+
+
+def _github_limit_spent(headers):
+    """None unless GitHub's answer shows the request limit is spent
+    (X-RateLimit-Remaining: 0 or a Retry-After header); then the reset
+    time as epoch seconds, "" when not given."""
+    if headers is None:
+        return None
+    if headers.get("X-RateLimit-Remaining") != "0" and headers.get("Retry-After") is None:
+        return None
+    reset = (headers.get("X-RateLimit-Reset") or "").strip()
+    return reset if reset.isdigit() else ""
+
+
 def _fetch_with_retry(url, headers, attempts=8):
     """GET url for real, retrying a 403/429 with backoff.
 
@@ -279,6 +294,11 @@ def _fetch_with_retry(url, headers, attempts=8):
                 return (True, _read_capped(resp), None)
         except urllib.error.HTTPError as e:
             last = (False, None, f"HTTP {e.code}")
+            if e.code in (403, 429) and "api.github.com" in url:
+                spent = _github_limit_spent(e.headers)
+                if spent is not None:
+                    # The limit is used up: a retry cannot succeed (#320).
+                    return (False, None, f"HTTP {e.code}; {_LIMIT_MARK}{spent}")
             if e.code not in (403, 429) or attempt == attempts - 1:
                 return last
             pause = min(2.0 * (attempt + 1), 15.0)
@@ -307,13 +327,17 @@ class Fetcher:
             with open(fixture_path) as f:
                 self.fixture = json.load(f)
         self._cache = {}
+        self.limit_reset = None   # #320: set when a lookup hit GitHub's spent limit
 
     def get(self, url, headers=None):
         """Return (ok, body_bytes_or_None, error_or_None)."""
         if url in self._cache:
-            return self._cache[url]
-        result = self._get_uncached(url, headers or {})
-        self._cache[url] = result
+            result = self._cache[url]
+        else:
+            result = self._get_uncached(url, headers or {})
+            self._cache[url] = result
+        if result[2] and _LIMIT_MARK in result[2]:
+            self.limit_reset = result[2].split(_LIMIT_MARK, 1)[1]
         return result
 
     def _get_uncached(self, url, headers):
@@ -457,6 +481,7 @@ class Row:
         self.file = None
         self.credential_missing = False
         self.hold = None
+        self.limit_reset = None  # #320: "" or epoch when GitHub's limit hid the date
 
     def as_json(self):
         out = {"id": self.id, "pinned": self.pinned, "latest": self.latest,
@@ -469,6 +494,11 @@ class Row:
             out["credential_missing"] = True
         if self.hold:
             out["hold"] = self.hold
+        if self.limit_reset is not None:
+            out["date_unknown_reason"] = "github-rate-limit"
+            if self.limit_reset:
+                out["rate_limit_reset_utc"] = datetime.datetime.fromtimestamp(
+                    int(self.limit_reset), datetime.timezone.utc).strftime("%H:%M")
         return out
 
 
@@ -1983,7 +2013,10 @@ def _utc_date(when):
 def add_release_dates(rows, fetcher):
     for row in rows:
         if row.status == "behind" and row.date_hint:
+            fetcher.limit_reset = None
             row.released = release_date(fetcher, row.date_hint)
+            if row.released is None and fetcher.limit_reset is not None:
+                row.limit_reset = fetcher.limit_reset
 
 
 def mark_waiting(rows, today):
@@ -2046,6 +2079,9 @@ def main(argv):
     _LIMITS["timeout"] = args.timeout
     if args.deadline is not None:
         _LIMITS["deadline_at"] = time.monotonic() + args.deadline
+
+    print("GitHub lookups: " + ("logged in (GITHUB_TOKEN is set)" if os.environ.get("GITHUB_TOKEN")
+                                else "anonymous (GITHUB_TOKEN is not set)"), file=sys.stderr)
 
     root = args.root
     fetcher = Fetcher(args.upstream)
