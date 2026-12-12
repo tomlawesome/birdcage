@@ -584,8 +584,14 @@ func (s *Service) adminGuard(admin http.Handler) http.Handler {
 			refuse("no X-Requested-With", "the X-Requested-With header is missing or wrong")
 			return
 		}
+		if origin == "" {
+			s.log.Warn(fmt.Sprintf("admin route refused: no public URL: %q %q", r.Method, r.URL.Path))
+			api.WriteProblemKind(w, http.StatusForbidden, "admin-writes-off", "admin changes are off until BIRDCAGE_PUBLIC_URL is set", nil)
+			return
+		}
 		if !sameOrigin(r, origin) {
-			refuse("origin", "the request did not come from this dashboard")
+			s.log.Warn(fmt.Sprintf("admin route refused: origin: %q %q", r.Method, r.URL.Path))
+			api.WriteProblemKind(w, http.StatusForbidden, "wrong-address", "the request did not come from this dashboard", map[string]any{"public_url": origin})
 			return
 		}
 		admin.ServeHTTP(w, r.WithContext(api.WithActor(r.Context(), user.Username)))

@@ -20,32 +20,62 @@ import (
 // DocPath is the document every problem type points into.
 const DocPath = "/docs/api/errors.md"
 
-// kind is one documented problem type: its anchor in DocPath and the detail
-// a caller that gives none gets.
+// kind is one documented problem type: the status it answers with, its
+// anchor in DocPath and the detail a caller that gives none gets.
 type kind struct {
+	status int
 	anchor string
 	detail string
 }
 
-// kinds is every status birdcage answers with a problem. Each anchor has a
+// kinds is every kind birdcage answers with a problem. Each anchor has a
 // section in docs/api/errors.md; TestEveryProblemTypeIsDocumented checks.
-var kinds = map[int]kind{
-	http.StatusBadRequest:            {"bad-request", "the request is not valid"},
-	http.StatusUnauthorized:          {"unauthorized", "this request needs a valid credential"},
-	http.StatusForbidden:             {"forbidden", "this credential cannot use this route"},
-	http.StatusNotFound:              {"not-found", "there is nothing at this address"},
-	http.StatusMethodNotAllowed:      {"method-not-allowed", "this address does not accept that method"},
-	http.StatusConflict:              {"conflict", "the request conflicts with what is stored"},
-	http.StatusRequestEntityTooLarge: {"too-large", "the request body is too large"},
-	http.StatusTooManyRequests:       {"too-many-requests", "too many requests: wait, then try again"},
-	http.StatusInternalServerError:   {"internal-error", "something went wrong on the server; the server log has the details"},
-	http.StatusServiceUnavailable:    {"unavailable", "this is not available right now: try again later"},
+// A status may have several kinds: the first listed for a status is its
+// default, the one Type and Body give when the caller names no kind.
+var kinds = []kind{
+	{http.StatusBadRequest, "bad-request", "the request is not valid"},
+	{http.StatusUnauthorized, "unauthorized", "this request needs a valid credential"},
+	{http.StatusForbidden, "forbidden", "this credential cannot use this route"},
+	{http.StatusForbidden, "admin-writes-off", "changes are off on this server until BIRDCAGE_PUBLIC_URL is set"},
+	{http.StatusForbidden, "wrong-address", "the request did not come from this server's own address"},
+	{http.StatusNotFound, "not-found", "there is nothing at this address"},
+	{http.StatusMethodNotAllowed, "method-not-allowed", "this address does not accept that method"},
+	{http.StatusConflict, "conflict", "the request conflicts with what is stored"},
+	{http.StatusConflict, "selftest-not-ready", "this canary has not been heard from yet, so there is nothing to self-test"},
+	{http.StatusConflict, "selftest-no-ports", "this canary has no ports to probe, so there is nothing to self-test"},
+	{http.StatusRequestEntityTooLarge, "too-large", "the request body is too large"},
+	{http.StatusTooManyRequests, "too-many-requests", "too many requests: wait, then try again"},
+	{http.StatusInternalServerError, "internal-error", "something went wrong on the server; the server log has the details"},
+	{http.StatusServiceUnavailable, "unavailable", "this is not available right now: try again later"},
 }
 
-// Type is the problem type for status: DocPath and the status's anchor, or
-// "about:blank" for a status no section documents.
-func Type(status int) string {
-	if k, ok := kinds[status]; ok {
+// lookup is the kind named by anchor under status, or status's default when
+// anchor is empty or not one of that status's kinds.
+func lookup(status int, anchor string) (kind, bool) {
+	var def kind
+	found := false
+	for _, k := range kinds {
+		if k.status != status {
+			continue
+		}
+		if anchor != "" && k.anchor == anchor {
+			return k, true
+		}
+		if !found {
+			def, found = k, true
+		}
+	}
+	return def, found
+}
+
+// Type is the problem type for status: DocPath and the status's default
+// anchor, or "about:blank" for a status no section documents.
+func Type(status int) string { return TypeOf(status, "") }
+
+// TypeOf is the problem type for the named kind (anchor) of status; an
+// empty or unknown anchor gives the status's default kind.
+func TypeOf(status int, anchor string) string {
+	if k, ok := lookup(status, anchor); ok {
 		return DocPath + "#" + k.anchor
 	}
 	return "about:blank"
@@ -67,8 +97,15 @@ func Anchors() []string {
 // caller never puts internal error text in it: a 500 logs the cause
 // server-side and passes "" or a fixed phrase.
 func Body(status int, detail string, extra map[string]any) map[string]any {
+	return BodyKind(status, "", detail, extra)
+}
+
+// BodyKind is Body for the named kind (anchor) of status; its default
+// detail is the kind's own.
+func BodyKind(status int, anchor, detail string, extra map[string]any) map[string]any {
+	k, _ := lookup(status, anchor)
 	if strings.TrimSpace(detail) == "" {
-		detail = kinds[status].detail
+		detail = k.detail
 		if detail == "" {
 			detail = strings.ToLower(http.StatusText(status))
 		}
@@ -77,7 +114,7 @@ func Body(status int, detail string, extra map[string]any) map[string]any {
 	for k, v := range extra {
 		body[k] = v
 	}
-	body["type"] = Type(status)
+	body["type"] = TypeOf(status, anchor)
 	body["title"] = http.StatusText(status)
 	body["status"] = status
 	body["detail"] = detail
@@ -88,6 +125,11 @@ func Body(status int, detail string, extra map[string]any) map[string]any {
 // uncached and not sniffed.
 func Write(w http.ResponseWriter, status int, detail string, extra map[string]any) {
 	WriteBody(w, status, Body(status, detail, extra))
+}
+
+// WriteKind is Write for the named kind (anchor) of status.
+func WriteKind(w http.ResponseWriter, status int, anchor, detail string, extra map[string]any) {
+	WriteBody(w, status, BodyKind(status, anchor, detail, extra))
 }
 
 // WriteBody sends an already built problem document. For a caller whose

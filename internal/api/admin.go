@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -121,6 +122,12 @@ func WriteProblem(w http.ResponseWriter, status int, detail string) {
 	problem.Write(w, status, detail, nil)
 }
 
+// WriteProblemKind is WriteProblem for a named kind of the status (an
+// anchor in docs/api/errors.md), with extension members in extra.
+func WriteProblemKind(w http.ResponseWriter, status int, kind, detail string, extra map[string]any) {
+	problem.WriteKind(w, status, kind, detail, extra)
+}
+
 // requireActor is the signed-in username for the audit row. A request that
 // reaches here without one is refused rather than audited as nobody.
 func requireActor(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -137,9 +144,9 @@ func (h *handler) adminFailed(w http.ResponseWriter, what string, err error) {
 	case errors.Is(err, store.ErrCanaryNotFound):
 		WriteProblem(w, http.StatusNotFound, "unknown canary")
 	case errors.Is(err, store.ErrSelfTestNotReady):
-		WriteProblem(w, http.StatusConflict, "this canary has not been heard from yet, so there is nothing to self-test")
+		WriteProblemKind(w, http.StatusConflict, "selftest-not-ready", "this canary has not been heard from yet, so there is nothing to self-test", nil)
 	case errors.Is(err, store.ErrSelfTestNoPorts):
-		WriteProblem(w, http.StatusConflict, "this canary has no ports to probe, so there is nothing to self-test")
+		WriteProblemKind(w, http.StatusConflict, "selftest-no-ports", "this canary has no ports to probe, so there is nothing to self-test", nil)
 	default:
 		log.Printf("api: %s: %v", what, err)
 		WriteProblem(w, http.StatusInternalServerError, "")
@@ -177,7 +184,7 @@ func (h *handler) handleAdminSelfTest(w http.ResponseWriter, r *http.Request) {
 	if _, err := audit.Append(r.Context(), h.db, audit.Entry{
 		Action: AuditSelfTestRequested, Target: id, Reason: reason, TriggeredBy: actor, CreatedAt: h.now(),
 	}); err != nil {
-		h.adminFailed(w, "audit self-test request", err)
+		h.adminFailed(w, fmt.Sprintf("audit self-test request (command %s, canary %s)", commandID, id), err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"command_id": commandID})
