@@ -246,11 +246,108 @@ fi
 expect 2 "unparseable YAML fails red, not green" 'stages: [release
   this is not: valid yaml: at all'
 
-# Deliberately not tested here: this repository's own .gitlab-ci.yml. The
-# release stage is being written concurrently with this guard (issue #90),
-# so it is expected -- and fine -- for the real file to fail this guard
-# right now. That is a fact for the person wiring the stage in, not a bug
-# in this test file.
+# Main-push check (#327): `--main-push` fails, naming each job, when any job
+# other than the fast checks (rules from .fast_gate), the release jobs
+# (release:promote, release:mirror-release, release:gitlab) and
+# sync:mirror-to-github can run on a push to `main`. Exit 1 on offenders.
+# A job is held back by a rule `if: $CI_PIPELINE_SOURCE == "push" &&
+# $CI_COMMIT_BRANCH == "main"` with `when: never` that comes before any rule
+# that would select it.
+expect_main() { # <want-exit> <name> <yaml> [needle]
+  local want="$1" name="$2" yaml="$3" needle="${4:-}" got=0 out ok=1
+  printf '%s\n' "$yaml" > "$work/ci.yml"
+  out="$(python3 "$guard" --main-push "$work/ci.yml" 2>&1)" || got=$?
+  [ "$got" = "$want" ] || ok=0
+  if [ -n "$needle" ] && ! grep -qF "$needle" <<<"$out"; then ok=0; fi
+  if [ "$ok" = 1 ]; then
+    echo "ok   $name"; pass=$((pass + 1))
+  else
+    echo "FAIL $name: exit $got (want $want)$([ -n "$needle" ] && echo ", needle '$needle' missing")"
+    echo "$out" | sed 's/^/       /'
+    fail=$((fail + 1))
+  fi
+}
+
+mp_head="stages: [lint, test, release]
+.fast_gate: &fast_gate
+  rules:
+    - if: \$CI_PIPELINE_SOURCE == \"merge_request_event\"
+    - if: \$CI_COMMIT_BRANCH == \"main\"
+.gate_open: &gate_open
+  rules:
+    - if: \$CI_PIPELINE_SOURCE == \"merge_request_event\"
+    - if: \$CI_COMMIT_BRANCH == \"main\"
+.gate_closed: &gate_closed
+  rules:
+    - if: '\$CI_PIPELINE_SOURCE == \"push\" && \$CI_COMMIT_BRANCH == \"main\"'
+      when: never
+    - if: \$CI_PIPELINE_SOURCE == \"merge_request_event\"
+    - if: \$CI_COMMIT_BRANCH == \"main\"
+secret-scan:
+  stage: lint
+  <<: *fast_gate
+  script: [true]
+release:promote:
+  stage: release
+  rules:
+    - if: '\$CI_PIPELINE_SOURCE == \"push\" && \$CI_COMMIT_BRANCH == \"main\"'
+      when: manual
+  script: [true]
+sync:mirror-to-github:
+  stage: release
+  rules:
+    - if: '\$CI_COMMIT_BRANCH == \"main\"'
+  script: [true]"
+
+expect_main 0 "main-push: only fast, release and mirror jobs pass" "$mp_head
+unit:
+  stage: test
+  <<: *gate_closed
+  script: [true]"
+
+expect_main 1 "main-push: a gate job with a main rule and no stop is named" "$mp_head
+unit-open:
+  stage: test
+  <<: *gate_open
+  script: [true]" "unit-open"
+
+expect_main 1 "main-push: an inline dev/preview/main rule is named" "$mp_head
+inline-rule:
+  stage: test
+  rules:
+    - if: '\$CI_COMMIT_BRANCH == \"dev\" || \$CI_COMMIT_BRANCH == \"preview\" || \$CI_COMMIT_BRANCH == \"main\"'
+  script: [true]" "inline-rule"
+
+expect_main 1 "main-push: every offender is named, not only the first" "$mp_head
+off-a:
+  stage: test
+  <<: *gate_open
+  script: [true]
+off-b:
+  stage: test
+  rules:
+    - if: '\$CI_COMMIT_BRANCH == \"main\"'
+  script: [true]" "off-b"
+
+expect_main 0 "main-push: a job that never selects main passes" "$mp_head
+dev-only:
+  stage: test
+  rules:
+    - if: '\$CI_COMMIT_BRANCH == \"dev\"'
+  script: [true]"
+
+root="$(cd "$here/.." && pwd)"
+got=0
+out="$(python3 "$guard" --main-push "$root/.gitlab-ci.yml" 2>&1)" || got=$?
+# Today everything runs on main, so this fails until .gitlab-ci.yml is
+# changed (#327).
+if [ "$got" = 0 ]; then
+  echo "ok   main-push: the real .gitlab-ci.yml"; pass=$((pass + 1))
+else
+  echo "FAIL main-push: the real .gitlab-ci.yml must pass --main-push (exit $got)"
+  echo "$out" | sed 's/^/       /' | head -20
+  fail=$((fail + 1))
+fi
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
