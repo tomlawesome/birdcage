@@ -522,7 +522,11 @@ sealed with a key that is **not** in the database. The first time birdcage
 starts with no accounts it writes a one-time setup code to its log
 (`docker logs`, or the journal under systemd), on the line containing
 `with setup code`; creating the first admin needs that code, and the
-first account is always an admin. The code is printed whatever
+first account is always an admin. With `BIRDCAGE_PUBLIC_URL` set, the same
+line also holds a link, `<public url>/setup#code=<code>`: opening it fills
+the code in for you (you still submit it) and then removes it from the
+address bar. The code is in the fragment, which a browser never sends, so
+it reaches no server or proxy log. The code is printed whatever
 `BIRDCAGE_LOG_LEVEL` is set to, and goes nowhere else: no file, no web
 page, no audit row. Each start of a fresh install logs a new code, and
 the code from an earlier start stops working. Five wrong codes within a
@@ -1400,12 +1404,35 @@ fails with a clear error naming the `settings set` command otherwise.
 enrolled canary's operator knows where an admin approval and a release
 each go.
 
+`settings set` refuses anything of another form:
+
+- `admin_approval_address` is one bare email address, `name@domain`, with
+  no display name and no list, for example `ops@example.com`. The agent
+  compares the signing domain of an approval mail with this address's
+  domain byte for byte, so anything else could never approve.
+- `release_address` is an absolute `https://` URL with a host and no user
+  name, query or fragment. It names the place a release's `SHA256SUMS` is
+  published under. This project's own is
+  `https://github.com/tomlawesome/birdcage/releases`.
+
+A value stored before this rule is read and used as it was; only a new
+`settings set` is checked.
+
 ### `MOCKINGBIRD_IMAGE`
 
-Overrides the image name `birdcage canary enrol` prints in its `docker
-run` command. Default `mockingbird:latest` -- birdcage doesn't publish
-this image anywhere yet (issue #69), so until then an operator builds
-and tags it by hand and points this at whatever they called it.
+Overrides the image name `birdcage canary enrol` and `birdcage agent
+upgrade-command` print in their `docker run` command. When the server is a
+release build (its stamped version is `X.Y.Z`, with or without a `+` and
+eight hex characters after it), the default is the published
+image at the server's own version, `ghcr.io/tomlawesome/mockingbird:vX.Y.Z`,
+so a canary always matches the server that enrolled it. A server that is not
+a release build (a development stamp) defaults to `mockingbird:latest`, to
+pair with an image you built locally. An image built by CI carries the
+release form of the stamp before its version is published, because a release
+is the same bytes promoted: run one of those with these variables set, as the
+end-to-end scripts do. `NIGHTJAR_IMAGE`, `HOLDER_IMAGE`,
+`OPENCANARY_IMAGE` and `SMB_LURE_IMAGE` work the same way, with the names
+`nightjar`, `holder`, `opencanary` and `smb-lure`.
 
 ### `MOCKINGBIRD_CA_PIN` / `MOCKINGBIRD_DEPLOY_TOKEN`
 
