@@ -25,15 +25,22 @@ Ecosystems covered, and where each pin comes from:
   - Direct Go modules: go.mod's `require` block (skipping `// indirect`),
     plus every `go install <module>@vX.Y.Z` in .gitlab-ci.yml -- compared
     against proxy.golang.org's `@latest` (and, for a module already pinned
-    to a pre-release, `@v/list` too).
+    to a pre-release, `@v/list` too). The owner's own modules
+    (`github.com/tomlawesome/*`) are the exception, per ADR-0016 decision
+    1: a lookup through proxy.golang.org or sum.golang.org records the
+    version there permanently, which is publishing it, so these are
+    never sent to the proxy. They are compared against the newest `vX.Y.Z`
+    tag (of the module's own major) in GitHub's tags API instead, and
+    go_proxy_latest/go_proxy_version_list refuse an owner module outright.
   - Direct npm packages: names from frontend/package.json, installed
     versions from frontend/package-lock.json -- compared against
     registry.npmjs.org's `/latest`.
   - build/opencanary/requirements.txt's `name==ver` lines -- compared
     against pypi.org's JSON API.
   - Container image tags: every `FROM` in build/*/Dockerfile and every
-    `*_IMAGE:` variable in .gitlab-ci.yml (golang: handled above, not
-    here) -- compared within the same tag family (same suffix, same
+    `*_IMAGE:` variable and literal `services:` image in .gitlab-ci.yml
+    (golang: handled above, not here; `name:tag@digest` and
+    `name@digest` pins read too) -- compared within the same tag family (same suffix, same
     precision) against Docker Hub or gcr.io's own registry API.
   - `apk add name=ver` pins -- compared against the APKINDEX of the
     pinning Dockerfile's own Alpine branch.
@@ -47,7 +54,11 @@ Ecosystems covered, and where each pin comes from:
     the pin (needs CI_REGISTRY_USER/PASSWORD; unverifiable without
     them).
 
-Every row gets a status: `current`, `behind`, `floating` (no version
+Every row gets a status: `current`, `behind`, `waiting` (the oldest newer
+release was published fewer than WAIT_DAYS = 3 days before the run day, by
+UTC calendar date: too new to adopt, so it does not fail the run and needs
+no entry in staleness.yml; a row with no known release date stays
+`behind`), `floating` (no version
 component in the pin at all -- never "behind"), `accepted` (a `behind` or
 `unverifiable` row covered by supply-chain/staleness.yml's `accepted:`
 list, while the pin still matches `held-at` and today is not after
@@ -56,15 +67,46 @@ parsed). `behind` and `unverifiable` both fail the run unless covered by
 the config -- a check that cannot check must not pass.
 
 Usage:
-  scripts/staleness-check.py [--root DIR] [--report PATH]
+  scripts/staleness-check.py [--root DIR] [--report PATH] [--json PATH]
+                              [--timeout SECONDS] [--deadline SECONDS]
                               [--upstream FIXTURE.json] [--today YYYY-MM-DD]
+
+--timeout is the limit on each network call (default 30 s). --deadline is
+the limit on the whole run: retries never sleep past it, and a fetch after
+it returns "deadline reached", so that row is `unverifiable` (#215: the
+release-readiness check passes 10 and 300).
+
+--json PATH writes every row as JSON for scripts/release-readiness.py:
+id, pinned, latest, status, note, and where known `released` (the date
+the oldest version newer than the pin was published -- read from the
+registry's own answer, or for Go modules, actions and tools from the Git host's tag list (the
+oldest tag newer than the pin, then that tag's commit date), never from
+the Go proxy; an image row never carries one, since Docker Hub's tag date
+moves on every rebuild), `file` (the Dockerfile of an apk pin), `credential_missing`
+(unverifiable only because a CI credential is absent) and `hold` (a hold
+in supply-chain/staleness.yml that names this row but no longer applies:
+{lapsed: expired | held-at-differs, review_by, held_at}). A release date
+is looked up only for a `behind` row, and is the date of the oldest
+release newer than the pin; if that is under 3 days before the run day
+(and not after it) the row becomes `waiting`. A lookup that fails leaves
+the date out, and the readiness check counts a missing date as old.
+
+`apk add` pins may be exact (`name=ver`) or fuzzy (`name~=ver`, shown
+pinned as `~=ver`): a fuzzy pin is current when the index version starts
+with `ver` at a version-component boundary.
+
+An `unchecked:` entry excuses its row only with a `review-by` date that
+has not passed, like an `accepted:` hold (#215, D11).
 
 --upstream replaces every network fetch: the fixture JSON maps the exact
 URL touched to either a response body (a string), `{"status": N}` for a
 non-200 response, or `{"error": "..."}` for a transport failure. A URL
 this script would touch but that is missing from the fixture is itself an
 error -- so the fixture doubles as a list of everything the check reaches
-out to. Without --upstream, every fetch is real.
+out to. Without --upstream, every fetch is real. A fixture entry
+`{"delay": SECONDS, "body": ...}` answers after that delay (the body is
+optional; without one it is an HTTP 200 with `{}`), so a test can drive
+--deadline.
 
 Exit codes: 0 nothing is `behind` or `unverifiable` after the config is
 applied; 1 at least one row still is.
@@ -95,12 +137,21 @@ def require_yaml():
         raise SystemExit(2)
 
 
+def _ci_loader():
+    """SafeLoader that accepts GitLab's `!reference [job, key]` tag."""
+    class Loader(yaml.SafeLoader):
+        pass
+    Loader.add_constructor(
+        "!reference", lambda l, n: {"!reference": l.construct_sequence(n)})
+    return Loader
+
+
 def load_gitlab_ci(path):
     """The parsed .gitlab-ci.yml, cached per path within one run."""
     if path not in _GITLAB_CI_CACHE:
         require_yaml()
         with open(path) as f:
-            _GITLAB_CI_CACHE[path] = yaml.safe_load(f) or {}
+            _GITLAB_CI_CACHE[path] = yaml.load(f, Loader=_ci_loader()) or {}
     return _GITLAB_CI_CACHE[path]
 
 
@@ -110,6 +161,91 @@ _GITLAB_CI_CACHE = {}
 # ---------------------------------------------------------------------------
 # Fetching, real or replayed from an --upstream fixture
 # ---------------------------------------------------------------------------
+
+# Per-call and whole-run time limits (--timeout, --deadline). Every network
+# call in this file asks _call_timeout() for its limit, so nothing can wait
+# past the run's deadline.
+_LIMITS = {"timeout": 30.0, "deadline_at": None}
+
+
+class DeadlineReached(Exception):
+    pass
+
+
+# The most any one response may be (#215 review): the largest documents
+# read are full npm package documents (vite's was 39 MB on 2026-11-18). A
+# bigger answer is a failure, and is not read past the limit.
+MAX_BODY = 64 * 1024 * 1024
+# Headers that carry a credential: never sent to a host the request was not
+# addressed to (#215 review). urllib copies request headers onto a redirect.
+_CREDENTIAL_HEADERS = ("authorization", "private-token")
+
+
+class ResponseTooLarge(Exception):
+    pass
+
+
+def _read_capped(resp, limit=None):
+    """resp.read(), refusing (ResponseTooLarge) anything over the limit
+    without reading the rest."""
+    limit = MAX_BODY if limit is None else limit
+    length = resp.headers.get("Content-Length")
+    if length and length.isdigit() and int(length) > limit:
+        raise ResponseTooLarge(f"response of {length} bytes is over the {limit}-byte limit")
+    body = resp.read(limit + 1)
+    if len(body) > limit:
+        raise ResponseTooLarge(f"response is over the {limit}-byte limit")
+    return body
+
+
+def _origin(url):
+    """(scheme, host[:port]): a change of either, an https -> http downgrade
+    included, is another origin, and credentials do not follow."""
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme.lower(), parts.netloc.lower()
+
+
+class _SameHostCredentials(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, dropping credential headers when the host changes."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and _origin(newurl) != _origin(req.full_url):
+            for name in list(new.headers):
+                if name.lower() in _CREDENTIAL_HEADERS:
+                    del new.headers[name]
+            for name in list(new.unredirected_hdrs):
+                if name.lower() in _CREDENTIAL_HEADERS:
+                    del new.unredirected_hdrs[name]
+        return new
+
+
+_OPENER = urllib.request.build_opener(_SameHostCredentials())
+
+
+def urlopen(req, timeout):
+    """The one way this file opens a URL: the redirect rule above applies."""
+    return _OPENER.open(req, timeout=timeout)
+
+
+def _remaining():
+    """Seconds left before the run's deadline, or None without one."""
+    import time
+    if _LIMITS["deadline_at"] is None:
+        return None
+    return _LIMITS["deadline_at"] - time.monotonic()
+
+
+def _call_timeout():
+    """The time limit for the next network call; raises DeadlineReached
+    once the run's deadline has passed."""
+    left = _remaining()
+    if left is None:
+        return _LIMITS["timeout"]
+    if left <= 0:
+        raise DeadlineReached()
+    return max(0.1, min(_LIMITS["timeout"], left))
+
 
 def _fetch_with_retry(url, headers, attempts=8):
     """GET url for real, retrying a 403/429 with backoff.
@@ -134,14 +270,22 @@ def _fetch_with_retry(url, headers, attempts=8):
     last = (False, None, "never attempted")
     for attempt in range(attempts):
         try:
+            timeout = _call_timeout()
+        except DeadlineReached:
+            return (False, None, "deadline reached")
+        try:
             req = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return (True, resp.read(), None)
+            with urlopen(req, timeout=timeout) as resp:
+                return (True, _read_capped(resp), None)
         except urllib.error.HTTPError as e:
             last = (False, None, f"HTTP {e.code}")
             if e.code not in (403, 429) or attempt == attempts - 1:
                 return last
-            time.sleep(min(2.0 * (attempt + 1), 15.0))
+            pause = min(2.0 * (attempt + 1), 15.0)
+            left = _remaining()
+            if left is not None and left <= pause:
+                return (False, None, f"{last[2]}; deadline reached before a retry")
+            time.sleep(pause)
         except urllib.error.URLError as e:
             return (False, None, str(e.reason))
         except Exception as e:  # noqa: BLE001 -- report, never crash the run
@@ -174,9 +318,22 @@ class Fetcher:
 
     def _get_uncached(self, url, headers):
         if self.fixture is not None:
+            try:
+                _call_timeout()
+            except DeadlineReached:
+                return (False, None, "deadline reached")
             if url not in self.fixture:
                 return (False, None, f"not in --upstream fixture: {url}")
             entry = self.fixture[url]
+            if isinstance(entry, dict) and "delay" in entry:
+                import time
+                left = _remaining()
+                delay = float(entry["delay"])
+                if left is not None and delay >= left:
+                    time.sleep(max(0.0, left))
+                    return (False, None, "deadline reached")
+                time.sleep(delay)
+                entry = entry.get("body", "{}")
             if isinstance(entry, dict) and "error" in entry:
                 return (False, None, entry["error"])
             if isinstance(entry, dict) and "status" in entry:
@@ -200,11 +357,13 @@ class Fetcher:
             return (True, body.decode("utf-8").strip(), None)
         try:
             req = urllib.request.Request(url, headers=headers or {}, method="HEAD")
-            with urllib.request.urlopen(req, timeout=30) as resp:
+            with urlopen(req, timeout=_call_timeout()) as resp:
                 digest = resp.headers.get("Docker-Content-Digest")
                 if not digest:
                     return (False, None, "no Docker-Content-Digest header in response")
                 return (True, digest, None)
+        except DeadlineReached:
+            return (False, None, "deadline reached")
         except urllib.error.HTTPError as e:
             return (False, None, f"HTTP {e.code}")
         except urllib.error.URLError as e:
@@ -243,9 +402,11 @@ class Fetcher:
             seen.add(url)
             try:
                 req = urllib.request.Request(url, headers=headers or {})
-                with urllib.request.urlopen(req, timeout=30) as resp:
-                    body = resp.read()
+                with urlopen(req, timeout=_call_timeout()) as resp:
+                    body = _read_capped(resp)
                     link = resp.headers.get("Link")
+            except DeadlineReached:
+                return (False, None, "deadline reached")
             except urllib.error.HTTPError as e:
                 return (False, None, f"HTTP {e.code}")
             except urllib.error.URLError as e:
@@ -290,6 +451,25 @@ class Row:
         self.latest = latest
         self.status = status
         self.note = note
+        # --json extras (#215); see the module docstring.
+        self.released = None
+        self.date_hint = None   # how to look up `released` for a behind row
+        self.file = None
+        self.credential_missing = False
+        self.hold = None
+
+    def as_json(self):
+        out = {"id": self.id, "pinned": self.pinned, "latest": self.latest,
+               "status": self.status, "note": self.note}
+        if self.released:
+            out["released"] = self.released
+        if self.file:
+            out["file"] = self.file
+        if self.credential_missing:
+            out["credential_missing"] = True
+        if self.hold:
+            out["hold"] = self.hold
+        return out
 
 
 def unverifiable(id, pinned, err):
@@ -435,7 +615,17 @@ def check_go_toolchain(root, fetcher):
     def make(row_id, pin):
         if candidates is None:
             return unverifiable(row_id, pin, err)
-        return go_family_status(pin, candidates, row_id)
+        row = go_family_status(pin, candidates, row_id)
+        lo, _ = split_version(pin)
+        hi, _ = split_version(row.latest or "")
+        if row.status == "behind" and lo and hi:
+            # go.dev/dl carries no dates; the Go repository's own tag does.
+            # The oldest version newer than the pin (#215, 49b).
+            newer = sorted(n for n, _ in candidates if lo < n <= hi)
+            if newer:
+                row.date_hint = ("github_commit", "golang/go",
+                                 "go" + ".".join(str(n) for n in newer[0]))
+        return row
 
     go_mod = os.path.join(root, "go.mod")
     if os.path.isfile(go_mod):
@@ -508,9 +698,74 @@ def parse_go_installs(ci_text):
     return re.findall(r"go install ([^\s@]+)@(v[0-9][^\s]*)", ci_text)
 
 
+OWNER_MODULE_PREFIX = "github.com/tomlawesome/"
+
+
+def is_owner_module(module):
+    """True for a module path under the owner's GitHub account.
+
+    Matches the way GOPRIVATE does: the prefix `github.com/tomlawesome/`
+    followed by a path element. Compared case-insensitively, so a
+    differently-cased spelling can never slip through to the proxy.
+    """
+    m = module.lower()
+    return m.startswith(OWNER_MODULE_PREFIX) and len(m) > len(OWNER_MODULE_PREFIX)
+
+
+def _refuse_owner_module(module):
+    # An explicit raise, not `assert`, so `python -O` cannot strip it.
+    if is_owner_module(module):
+        raise RuntimeError(
+            f"refusing to look up owner module {module} through proxy.golang.org "
+            "(ADR-0016 decision 1: a proxy lookup publishes the version permanently)"
+        )
+
+
+def owner_module_repo_and_major(module):
+    """('gauntlet', 2) for github.com/tomlawesome/gauntlet/v2/sub.
+
+    The repository is the path element right after the owner prefix; a
+    subpackage path never changes it. A trailing `/vN` (N >= 2) element is
+    the module's major version; without one the module is v0/v1 (None).
+    """
+    parts = module[len(OWNER_MODULE_PREFIX):].split("/")
+    major = None
+    for el in parts[1:]:
+        m = re.match(r"^v([2-9]|[1-9][0-9]+)$", el)
+        if m:
+            major = int(m.group(1))
+    return parts[0], major
+
+
+def owner_module_latest(fetcher, module):
+    """(version, err): newest `vX.Y.Z` tag of the module's major, read from
+    GitHub's tags API -- never from the Go proxy (ADR-0016 decision 1)."""
+    repo, major = owner_module_repo_and_major(module)
+    url = f"https://api.github.com/repos/tomlawesome/{repo}/tags?per_page=100"
+    ok, body, err = fetcher.get(url, headers=github_headers())
+    if not ok:
+        return None, err
+    try:
+        tags = [t["name"] for t in json.loads(body)]
+    except Exception as e:  # noqa: BLE001
+        return None, f"bad JSON from {url}: {e}"
+    want = (0, 1) if major is None else (major,)
+    semver = []
+    for t in tags:
+        m = re.match(r"^v(\d+)\.\d+\.\d+$", t)
+        if m and int(m.group(1)) in want:
+            semver.append(t)
+    if not semver:
+        return None, f"no full vX.Y.Z tag for {module} found in {url}"
+    return max(semver, key=semver_key), None
+
+
 def go_proxy_latest(fetcher, module):
     """(version, err) from proxy.golang.org, resolving a subpackage path
-    down to its containing module the way `go install` itself does."""
+    down to its containing module the way `go install` itself does.
+
+    Refuses an owner module (see is_owner_module)."""
+    _refuse_owner_module(module)
     path = module
     last_err = None
     while True:
@@ -529,6 +784,7 @@ def go_proxy_latest(fetcher, module):
 
 
 def go_proxy_version_list(fetcher, module):
+    _refuse_owner_module(module)
     url = f"https://proxy.golang.org/{escape_module(module)}/@v/list"
     ok, body, err = fetcher.get(url)
     if not ok:
@@ -569,6 +825,19 @@ def check_go_modules(root, fetcher):
             continue
         seen.add(module)
         row_id = f"gomod:{module}"
+        if is_owner_module(module):
+            # ADR-0016 decision 1: never the proxy. Git host tags only.
+            latest, err = owner_module_latest(fetcher, module)
+            if latest is None:
+                rows.append(unverifiable(row_id, pinned, err))
+            elif latest == pinned:
+                rows.append(Row(row_id, pinned, latest, "current"))
+            else:
+                row = Row(row_id, pinned, latest, "behind")
+                repo, _ = owner_module_repo_and_major(module)
+                row.date_hint = ("github_tags", f"tomlawesome/{repo}", "", pinned, latest)
+                rows.append(row)
+            continue
         latest, err = go_proxy_latest(fetcher, module)
         if latest is None:
             rows.append(unverifiable(row_id, pinned, err))
@@ -587,10 +856,34 @@ def check_go_modules(root, fetcher):
             if newest == pinned:
                 rows.append(Row(row_id, pinned, newest, "current"))
                 continue
-            rows.append(Row(row_id, pinned, newest, "behind"))
+            row = Row(row_id, pinned, newest, "behind")
+            row.date_hint = go_module_tags_hint(module, pinned, newest)
+            rows.append(row)
             continue
-        rows.append(Row(row_id, pinned, latest, "behind"))
+        row = Row(row_id, pinned, latest, "behind")
+        row.date_hint = go_module_tags_hint(module, pinned, latest)
+        rows.append(row)
     return rows
+
+
+def go_module_git_tag(module, version):
+    """("github_commit", owner/repo, tag) naming the Git host tag of a
+    module version, for its release date (#215) -- the Git host, never the
+    Go proxy -- or None where the host is not GitHub. golang.org/x/<name>
+    is mirrored at github.com/golang/<name>. A module in a subdirectory of
+    its repository tags as <subdir>/<version>; a /vN suffix is not a
+    directory."""
+    parts = module.split("/")
+    if module.startswith("golang.org/x/") and len(parts) >= 3:
+        owner_repo, rest = f"golang/{parts[2]}", parts[3:]
+    elif module.startswith("github.com/") and len(parts) >= 3:
+        owner_repo, rest = f"{parts[1]}/{parts[2]}", parts[3:]
+    else:
+        return None
+    if rest and re.match(r"^v[2-9][0-9]*$|^v[1-9][0-9]+$", rest[-1]):
+        rest = rest[:-1]
+    tag = "/".join(rest + [version]) if rest else version
+    return ("github_commit", owner_repo, tag)
 
 
 # ---------------------------------------------------------------------------
@@ -634,7 +927,9 @@ def check_npm(root, fetcher):
         installed_nums, _ = split_version(installed)
         latest_nums, _ = split_version(latest)
         if installed_nums is not None and latest_nums is not None and latest_nums > installed_nums:
-            rows.append(Row(row_id, installed, latest, "behind"))
+            row = Row(row_id, installed, latest, "behind")
+            row.date_hint = ("npm", name, installed, latest)
+            rows.append(row)
         else:
             rows.append(Row(row_id, installed, latest, "current",
                              "differs from latest but does not parse as newer"))
@@ -660,10 +955,17 @@ def check_pypi(root, fetcher):
             rows.append(unverifiable(row_id, version, err))
             continue
         try:
-            latest = json.loads(body).get("info", {}).get("version")
+            data = json.loads(body)
+            latest = data.get("info", {}).get("version")
         except Exception as e:  # noqa: BLE001
             rows.append(unverifiable(row_id, version, f"bad JSON from {url}: {e}"))
             continue
+        releases = data.get("releases") or {}
+        dates = {}
+        for v, files in releases.items():
+            stamps = sorted(f.get("upload_time_iso_8601") for f in (files or [])
+                            if isinstance(f, dict) and f.get("upload_time_iso_8601"))
+            dates[v] = stamps[0] if stamps else None
         if not latest:
             rows.append(unverifiable(row_id, version, f"no info.version in response from {url}"))
             continue
@@ -673,7 +975,11 @@ def check_pypi(root, fetcher):
         pinned_nums, _ = split_version(version)
         latest_nums, _ = split_version(latest)
         if pinned_nums is not None and latest_nums is not None and latest_nums > pinned_nums:
-            rows.append(Row(row_id, version, latest, "behind"))
+            row = Row(row_id, version, latest, "behind")
+            released = oldest_newer_date(dates, version, latest)
+            if released:
+                row.date_hint = ("value", released)
+            rows.append(row)
         else:
             rows.append(Row(row_id, version, latest, "current",
                              "differs from latest but does not parse as newer"))
@@ -738,7 +1044,10 @@ def image_ci_vars(ci_doc):
     level and also not real pins).
     """
     out = {}
-    prefix = "${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/"
+    # Docker Hub images are named plainly (the runner's Docker mirrors Docker
+    # Hub through the image cache, ai/agent-infra#14); the one prefix still
+    # understood is the Docker Hub cache host. $CI_IMAGE_CACHE_GHCR / _MCR
+    # names are not Docker Hub images and fall to the "$" skip below.
     variables = ci_doc.get("variables") if isinstance(ci_doc, dict) else None
     if not isinstance(variables, dict):
         return out
@@ -747,14 +1056,57 @@ def image_ci_vars(ci_doc):
             continue
         if var == "GOLANG_IMAGE":
             continue
-        if value.startswith(prefix):
-            value = value[len(prefix):]
-        if value.startswith("library/"):
-            value = value[len("library/"):]
+        value = strip_hub_cache(value)
         if "$" in value or ":" not in value:
             continue
         out[var] = value
     return out
+
+
+def strip_hub_cache(value):
+    """value without a leading Docker Hub cache prefix or `library/`."""
+    for prefix in ("${CI_IMAGE_CACHE_DOCKERHUB}/", "$CI_IMAGE_CACHE_DOCKERHUB/"):
+        if value.startswith(prefix):
+            value = value[len(prefix):]
+            break
+    if value.startswith("library/"):
+        value = value[len("library/"):]
+    return value
+
+
+def image_ci_services(ci_doc):
+    """Literal image refs named by any job's (or `default:`'s) `services:`
+    list -- a plain string or a mapping's `name:` -- with the Docker Hub
+    cache prefix stripped. Refs still holding a `$` are other CI variables
+    (`$POSTGRES18_IMAGE`), already covered by image_ci_vars, and skipped.
+    """
+    out = []
+    if not isinstance(ci_doc, dict):
+        return out
+    for job in ci_doc.values():
+        services = job.get("services") if isinstance(job, dict) else None
+        if not isinstance(services, list):
+            continue
+        for entry in services:
+            name = entry.get("name") if isinstance(entry, dict) else entry
+            if not isinstance(name, str):
+                continue
+            name = strip_hub_cache(name)
+            if "$" in name or ":" not in name:
+                continue
+            out.append(name)
+    return out
+
+
+def split_image_ref(ref):
+    """(repo, tag_or_None, digest_or_None) for `repo:tag`, `repo:tag@digest`
+    or `repo@digest` (#226: the digest's own `sha256:` colon is not the
+    tag separator). A `:` before the last `/` is a registry port."""
+    ref, _, digest = ref.partition("@")
+    repo, tag = ref, None
+    if ":" in ref.rsplit("/", 1)[-1]:
+        repo, tag = ref.rsplit(":", 1)
+    return repo, tag, digest or None
 
 
 def docker_hub_tag_exists(fetcher, repo, tag):
@@ -831,7 +1183,17 @@ def hub_repo_path(repo):
     return repo if "/" in repo else f"library/{repo}"
 
 
-def check_one_image(fetcher, repo, tag):
+def check_one_image(fetcher, repo, tag, digest=None):
+    if tag is None:
+        # Pinned by digest alone: nothing to compare a version against.
+        return Row(f"image:{repo}", digest, "", "floating", "pinned by digest only")
+    row = _check_one_image(fetcher, repo, tag)
+    if digest:
+        row.pinned = f"{tag}@{digest}"
+    return row
+
+
+def _check_one_image(fetcher, repo, tag):
     row_id = f"image:{repo}:{tag}"
     pin_nums, suffix = split_version(tag)
 
@@ -881,7 +1243,11 @@ def check_one_image(fetcher, repo, tag):
             note = f"newer line available in the same family: {wider_tag}"
 
     if compare_at_precision(pin_nums, target):
-        return Row(row_id, tag, format_nums(target, suffix), "behind", note)
+        row = Row(row_id, tag, format_nums(target, suffix), "behind", note)
+        # No date_hint: Docker Hub's tag date moves on every rebuild of an
+        # official image, so it is not a release date (#215 review). A newer
+        # image version always counts as newer.
+        return row
     return Row(row_id, tag, format_nums(target, suffix), "current", note)
 
 
@@ -889,25 +1255,27 @@ def check_images(root, fetcher):
     rows = []
     seen = set()
 
+    def add(ref):
+        repo, tag, digest = split_image_ref(ref)
+        if (repo, tag) in seen:
+            return
+        seen.add((repo, tag))
+        rows.append(check_one_image(fetcher, repo, tag, digest))
+
     dockerfiles = find_dockerfiles(root)
     for path in dockerfiles:
         for ref in dockerfile_from_lines(path):
             if ref.startswith("golang:") or ":" not in ref:
                 continue
-            repo, tag = ref.rsplit(":", 1)
-            if (repo, tag) in seen:
-                continue
-            seen.add((repo, tag))
-            rows.append(check_one_image(fetcher, repo, tag))
+            add(ref)
 
     ci_path = os.path.join(root, ".gitlab-ci.yml")
     if os.path.isfile(ci_path):
-        for var, ref in image_ci_vars(load_gitlab_ci(ci_path)).items():
-            repo, tag = ref.rsplit(":", 1)
-            if (repo, tag) in seen:
-                continue
-            seen.add((repo, tag))
-            rows.append(check_one_image(fetcher, repo, tag))
+        ci_doc = load_gitlab_ci(ci_path)
+        for ref in image_ci_vars(ci_doc).values():
+            add(ref)
+        for ref in image_ci_services(ci_doc):
+            add(ref)
 
     return rows
 
@@ -976,17 +1344,25 @@ def check_apk(root, fetcher, alpine_branch_config):
         for line in logical_lines(text):
             if "apk add" not in line:
                 continue
+            # `name=ver` exact, `name~=ver` fuzzy (#215: git~=2.54 in
+            # build/birdcage/Dockerfile produced no row before).
             pins.extend(re.findall(
-                r"\b([a-zA-Z0-9][a-zA-Z0-9_+.\-]*)=([0-9][\w.\-]*)", line))
+                r"\b([a-zA-Z0-9][a-zA-Z0-9_+.\-]*)(~?=)([0-9][\w.\-]*)", line))
         if not pins:
             continue
 
         branch = dockerfile_alpine_branch(path) or alpine_branch_config.get(rel)
-        for name, version in pins:
+        for name, op, version in pins:
             row_id = f"apk:{name}"
+            shown = version if op == "=" else "~=" + version
+
+            def add(row):
+                row.file = rel
+                rows.append(row)
+
             if branch is None:
-                rows.append(unverifiable(
-                    row_id, version,
+                add(unverifiable(
+                    row_id, shown,
                     f"{rel} has no literal FROM alpine:X.Y and no alpine-branch: "
                     f"entry for it in supply-chain/staleness.yml"))
                 continue
@@ -1002,18 +1378,29 @@ def check_apk(root, fetcher, alpine_branch_config):
                     found_version = versions[name]
                     break
             if found_version is None:
-                rows.append(unverifiable(row_id, version, found_err or
-                                          f"{name} not found in {branch} main/community APKINDEX"))
+                add(unverifiable(row_id, shown, found_err or
+                                 f"{name} not found in {branch} main/community APKINDEX"))
                 continue
-            if found_version == version:
-                rows.append(Row(row_id, version, found_version, "current"))
+            if apk_pin_matches(op, version, found_version):
+                add(Row(row_id, shown, found_version, "current"))
             else:
-                rows.append(Row(row_id, version, found_version, "behind"))
+                add(Row(row_id, shown, found_version, "behind"))
     return rows
 
 
+def apk_pin_matches(op, pinned, found):
+    """An exact pin matches only itself; a fuzzy `~=` pin matches a version
+    that starts with it at a component boundary (2.54 matches 2.54.1-r0,
+    not 2.541)."""
+    if op == "=" or found == pinned:
+        return found == pinned
+    if not found.startswith(pinned):
+        return False
+    return not found[len(pinned)].isdigit()
+
+
 # ---------------------------------------------------------------------------
-# Checksum-pinned tools: cosign, gitleaks, grype
+# Checksum-pinned tools: cosign, gitleaks, grype, trivy
 # ---------------------------------------------------------------------------
 
 def github_latest_release(fetcher, owner_repo):
@@ -1056,12 +1443,25 @@ def check_tools(root, fetcher):
     cosign_pin = read_version_var(os.path.join(root, "scripts", "ensure-cosign.sh"), "COSIGN_VERSION")
     if cosign_pin:
         latest, err = github_latest_release(fetcher, "sigstore/cosign")
-        rows.append(_tool_row("tool:cosign", cosign_pin, latest, err))
+        rows.append(_tool_row("tool:cosign", cosign_pin, latest, err, "sigstore/cosign"))
 
     gitleaks_pin = read_version_var(os.path.join(root, "scripts", "ensure-gitleaks.sh"), "GITLEAKS_VERSION")
     if gitleaks_pin:
         latest, err = github_latest_release(fetcher, "gitleaks/gitleaks")
-        rows.append(_tool_row("tool:gitleaks", gitleaks_pin, latest, err))
+        rows.append(_tool_row("tool:gitleaks", gitleaks_pin, latest, err, "gitleaks/gitleaks"))
+
+    # Code scanners (#199 slice 1): each ensure script holds its own pin.
+    for name, var, repo in (
+        ("actionlint", "ACTIONLINT_VERSION", "rhysd/actionlint"),
+        ("zizmor", "ZIZMOR_VERSION", "zizmorcore/zizmor"),
+        ("ruff", "RUFF_VERSION", "astral-sh/ruff"),
+        ("shellcheck", "SHELLCHECK_VERSION", "koalaman/shellcheck"),
+        ("trivy", "TRIVY_VERSION", "aquasecurity/trivy"),
+    ):
+        pin = read_version_var(os.path.join(root, "scripts", f"ensure-{name}.sh"), var)
+        if pin:
+            latest, err = github_latest_release(fetcher, repo)
+            rows.append(_tool_row(f"tool:{name}", pin, latest, err, repo))
 
     nightjar_dockerfile = os.path.join(root, "build", "nightjar", "Dockerfile")
     if os.path.isfile(nightjar_dockerfile):
@@ -1070,17 +1470,20 @@ def check_tools(root, fetcher):
         if m:
             grype_pin = "v" + m.group(1)
             latest, err = github_latest_release(fetcher, "anchore/grype")
-            rows.append(_tool_row("tool:grype", grype_pin, latest, err))
+            rows.append(_tool_row("tool:grype", grype_pin, latest, err, "anchore/grype"))
 
     return rows
 
 
-def _tool_row(row_id, pinned, latest, err):
+def _tool_row(row_id, pinned, latest, err, owner_repo=None):
     if latest is None:
         return unverifiable(row_id, pinned, err)
     if latest == pinned:
         return Row(row_id, pinned, latest, "current")
-    return Row(row_id, pinned, latest, "behind")
+    row = Row(row_id, pinned, latest, "behind")
+    if owner_repo:
+        row.date_hint = ("github_tags", owner_repo, "", pinned, latest)
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -1117,7 +1520,9 @@ def check_actions(root, fetcher):
             if latest_norm == pinned_norm:
                 rows.append(Row(row_id, pinned_norm, latest_norm, "current"))
             else:
-                rows.append(Row(row_id, pinned_norm, latest_norm, "behind"))
+                row = Row(row_id, pinned_norm, latest_norm, "behind")
+                row.date_hint = ("github_tags", owner_repo, "", pinned_norm, latest_norm)
+                rows.append(row)
     return rows
 
 
@@ -1151,6 +1556,13 @@ def newest_version_tag(tags):
     return max(parsed, key=lambda tn: padded(tn[1], maxlen))
 
 
+def _credential_missing(row):
+    """Mark a row unverifiable only because a CI credential is absent here:
+    the readiness check reports it UNCHECKED locally, FAIL in CI."""
+    row.credential_missing = True
+    return row
+
+
 def check_registry_fixture(root, fetcher):
     ci_path = os.path.join(root, ".gitlab-ci.yml")
     if not os.path.isfile(ci_path):
@@ -1163,12 +1575,24 @@ def check_registry_fixture(root, fetcher):
     repo_ref, pinned_digest = m.group(1), m.group(2)
     row_id = "fixture:poisoner"
 
+    # The pin names the registry as $CI_REGISTRY, which GitLab expands in
+    # the job; expand it the same way here (set in every CI job).
+    m3 = re.match(r"\$(?:\{CI_REGISTRY\}|CI_REGISTRY(?![A-Za-z0-9_]))", repo_ref)
+    if m3:
+        ci_registry = os.environ.get("CI_REGISTRY")
+        if not ci_registry:
+            return [_credential_missing(unverifiable(
+                row_id, pinned_digest,
+                "CI_REGISTRY not set -- cannot tell which registry the pin names"))]
+        repo_ref = ci_registry + repo_ref[m3.end():]
+
     registry, repo = repo_ref.split("/", 1)
     if not (os.environ.get("CI_REGISTRY_USER") and os.environ.get("CI_REGISTRY_PASSWORD")):
         if fetcher.fixture is None:
-            return [unverifiable(row_id, pinned_digest,
-                                  "CI_REGISTRY_USER/CI_REGISTRY_PASSWORD not set -- "
-                                  "cannot authenticate to the registry from here")]
+            return [_credential_missing(unverifiable(
+                row_id, pinned_digest,
+                "CI_REGISTRY_USER/CI_REGISTRY_PASSWORD not set -- "
+                "cannot authenticate to the registry from here"))]
 
     accept = ("application/vnd.oci.image.index.v1+json, "
               "application/vnd.oci.image.manifest.v1+json, "
@@ -1186,9 +1610,11 @@ def check_registry_fixture(root, fetcher):
             # WWW-Authenticate challenge.
             try:
                 req = urllib.request.Request(f"https://{registry}/v2/")
-                urllib.request.urlopen(req, timeout=30)
+                urlopen(req, timeout=_call_timeout()).close()
             except urllib.error.HTTPError as e:
                 challenge = e.headers.get("WWW-Authenticate")
+            except Exception:  # noqa: BLE001 -- deadline or transport: no challenge
+                challenge = None
         if not challenge:
             return [unverifiable(row_id, pinned_digest, "could not read the registry's auth challenge")]
 
@@ -1199,9 +1625,10 @@ def check_registry_fixture(root, fetcher):
         user = os.environ.get("CI_REGISTRY_USER")
         password = os.environ.get("CI_REGISTRY_PASSWORD")
         if not (user and password):
-            return [unverifiable(row_id, pinned_digest,
-                                  "CI_REGISTRY_USER/CI_REGISTRY_PASSWORD not set -- "
-                                  "cannot authenticate to the registry from here")]
+            return [_credential_missing(unverifiable(
+                row_id, pinned_digest,
+                "CI_REGISTRY_USER/CI_REGISTRY_PASSWORD not set -- "
+                "cannot authenticate to the registry from here"))]
 
         token_url = f"{realm}?service={urllib.parse.quote(service)}&scope=repository:{repo}:pull"
         try:
@@ -1209,8 +1636,8 @@ def check_registry_fixture(root, fetcher):
             auth = f"{user}:{password}".encode()
             import base64
             req.add_header("Authorization", "Basic " + base64.b64encode(auth).decode())
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                token = json.loads(resp.read()).get("token")
+            with urlopen(req, timeout=_call_timeout()) as resp:
+                token = json.loads(_read_capped(resp, 1024 * 1024)).get("token")
         except Exception as e:  # noqa: BLE001
             return [unverifiable(row_id, pinned_digest, f"could not get a registry token: {e}")]
         if not token:
@@ -1256,6 +1683,10 @@ def load_config(root):
     }
 
 
+def _add_note(row, extra):
+    row.note = f"{row.note}; {extra}" if row.note else extra
+
+
 def apply_config(rows, config, today):
     accepted_by_id = {}
     for entry in config["accepted"]:
@@ -1264,24 +1695,311 @@ def apply_config(rows, config, today):
 
     ok = True
     for row in rows:
+        lapsed = None
         for entry in accepted_by_id.get(row.id, []):
-            if row.pinned != entry.get("held-at"):
-                continue
             review_by = datetime.date.fromisoformat(str(entry["review-by"]))
+            if row.pinned != entry.get("held-at"):
+                lapsed = lapsed or {"lapsed": "held-at-differs",
+                                    "review_by": str(entry["review-by"]),
+                                    "held_at": str(entry.get("held-at"))}
+                continue
             if today > review_by:
+                lapsed = {"lapsed": "expired", "review_by": str(entry["review-by"]),
+                          "held_at": str(entry.get("held-at"))}
                 continue
             row.status = "accepted"
             row.note = (f"accepted: {entry['reason']} "
                         f"(held at {entry['held-at']}, review by {entry['review-by']})")
+            lapsed = None
             break
+        if lapsed and row.status in ("behind", "unverifiable"):
+            # Said out loud (#215): a hold that stopped applying used to be
+            # skipped without a word.
+            row.hold = lapsed
+            if lapsed["lapsed"] == "expired":
+                _add_note(row, f"hold expired on {lapsed['review_by']}")
+            else:
+                _add_note(row, f"hold is for {lapsed['held_at']}, not this pin")
 
         if row.status == "unverifiable" and row.id in unchecked_by_id:
             entry = unchecked_by_id[row.id]
-            extra = f"unchecked: {entry['reason']}"
-            row.note = f"{row.note}; {extra}" if row.note else extra
+            review_by = entry.get("review-by")
+            if not review_by:
+                # 42c/D11: anything excused needs a reason and a date.
+                _add_note(row, "unchecked entry has no review-by, so it excuses nothing")
+                ok = False
+            elif today > datetime.date.fromisoformat(str(review_by)):
+                _add_note(row, f"unchecked entry expired on {review_by}")
+                ok = False
+            else:
+                _add_note(row, f"unchecked: {entry['reason']} (review by {review_by})")
         elif row.status in ("behind", "unverifiable"):
             ok = False
     return ok
+
+
+# ---------------------------------------------------------------------------
+# Release dates of the newer versions (#215 cooldown)
+# ---------------------------------------------------------------------------
+
+def _date_from(body, *keys):
+    try:
+        data = json.loads(body)
+    except Exception:  # noqa: BLE001
+        return None
+    for key in keys:
+        cur = data
+        for part in key.split("."):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        if isinstance(cur, str) and re.match(r"^\d{4}-\d{2}-\d{2}", cur):
+            return cur
+    return None
+
+
+def release_date(fetcher, hint):
+    """The publish date of a row's `latest`, or None when it cannot be
+    read. Best effort by design: a missing date counts as old in the
+    readiness check, so a failed lookup can only make it stricter."""
+    kind = hint[0]
+    if kind == "value":
+        return hint[1]
+    if kind == "github_commit":
+        _, owner_repo, tag = hint
+        url = (f"https://api.github.com/repos/{owner_repo}/commits/"
+               f"{urllib.parse.quote(tag, safe='')}")
+        ok, body, _ = fetcher.get(url, headers=github_headers())
+        return _date_from(body, "commit.committer.date") if ok else None
+    if kind == "github_tags":
+        _, owner_repo, prefix, pinned, latest = hint
+        tag = oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest)
+        if tag is None:
+            return None
+        return release_date(fetcher, ("github_commit", owner_repo, tag))
+    if kind == "github_release":
+        url = f"https://api.github.com/repos/{hint[1]}/releases/latest"
+        ok, body, _ = fetcher.get(url, headers=github_headers())
+        return _date_from(body, "published_at") if ok else None
+    if kind == "npm":
+        # ("npm", name, version): that version's date; ("npm", name,
+        # pinned, latest): the oldest version newer than the pin.
+        name = hint[1]
+        ok, body, _ = fetcher.get(f"https://registry.npmjs.org/{name}")
+        if not ok:
+            return None
+        try:
+            doc = json.loads(body)
+        except Exception:  # noqa: BLE001
+            return None
+        times = doc.get("time") or {}
+        if len(hint) == 3:
+            when = times.get(hint[2])
+            return when if isinstance(when, str) else None
+        _, _, pinned, latest = hint
+        versions = set(times) | set(doc.get("versions") or {})
+        return oldest_newer_date({v: times.get(v) for v in versions}, pinned, latest)
+    return None
+
+
+def oldest_newer_date(dates, pinned, latest):
+    """The date of the oldest stable version newer than `pinned`, up to
+    `latest` (#215, 49b: the pin is behind once any newer version is 14+
+    days old). dates maps version -> ISO date or None. A newer version
+    with no date makes the answer None, which the readiness check counts
+    as old."""
+    lo, _ = split_version(pinned)
+    hi, _ = split_version(latest)
+    if lo is None or hi is None:
+        return None
+    found = []
+    for v, when in dates.items():
+        nums, suffix = split_version(v)
+        if nums is None or suffix or not (lo < nums <= hi):
+            continue
+        if not (isinstance(when, str) and re.match(r"^\d{4}-\d{2}-\d{2}", when)):
+            return None
+        found.append(when)
+    return min(found) if found else None
+
+
+def go_module_tags_hint(module, pinned, latest):
+    """("github_tags", owner/repo, tag prefix, pinned, latest) for a Go
+    module whose repository is on GitHub, or None: dated from the Git host's
+    tags, never the Go proxy."""
+    hint = go_module_git_tag(module, latest)
+    if hint is None:
+        return None
+    tag = hint[2]
+    return ("github_tags", hint[1], tag[: len(tag) - len(latest)], pinned, latest)
+
+
+TAG_REQUEST_CAP = 12  # most requests one tag lookup may make (#315)
+
+
+def _oldest_in_cut(names, pre, lo, hi):
+    """The oldest stable tag `pre` + [v]X.Y.Z with lo < X.Y.Z <= hi, or None."""
+    found = []
+    for name in names:
+        if not name.startswith(pre):
+            continue
+        rest = name[len(pre):]
+        if not re.match(r"^v?\d+\.\d+\.\d+$", rest):
+            continue
+        nums, _ = split_version(rest.lstrip("v"))
+        if nums is not None and lo < nums <= hi:
+            found.append((nums, name))
+    return min(found)[1] if found else None
+
+
+def _get_json_list(fetcher, url):
+    """The parsed JSON list at `url`, or None on a failed request or bad JSON."""
+    ok, body, _ = fetcher.get(url, headers=github_headers())
+    if not ok:
+        return None
+    try:
+        data = json.loads(body)
+    except Exception:  # noqa: BLE001
+        return None
+    return data if isinstance(data, list) else None
+
+
+def oldest_newer_tag(fetcher, owner_repo, prefix, pinned, latest):
+    """The oldest stable tag newer than `pinned`, up to `latest`, or None.
+
+    The Git host lists tags in name order, not newest first, so the tag may
+    sit past the first page of 100 (#315). Page 1 of the tag list is read
+    first; a short page is the whole list and answers as is. A full page is
+    incomplete and is not trusted: if `pinned` and `latest` share a leading
+    dotted part (0.17.6, 0.17.7 -> "0.17.") the host's prefix endpoint
+    (git/matching-refs/tags/) is asked for each prefix spelling (with and
+    without `v`); a prefix answer of any size is whole, except one of exactly
+    30 or 100 refs, which may be cut short. Then, and with no shared part,
+    the list is paged until a short page. One lookup makes
+    at most TAG_REQUEST_CAP requests; reaching it, a failed request, bad JSON
+    or no match gives None (a missing date counts as old: stricter, never
+    looser). Pre-releases are never chosen; a package path inside a module
+    (cmd/x/v1.2.3) falls back to shorter prefixes, then the root."""
+    base = f"https://api.github.com/repos/{owner_repo}"
+    lo, _ = split_version(pinned.lstrip("v"))
+    hi, _ = split_version(latest.lstrip("v"))
+    if lo is None or hi is None:
+        return None
+    # A package path inside a module (golang.org/x/vuln/cmd/govulncheck)
+    # has no tags of its own: fall back to shorter prefixes, then the root.
+    parts = [p for p in prefix.split("/") if p]
+    pres = ["".join(p + "/" for p in parts[:cut]) for cut in range(len(parts), -1, -1)]
+
+    page1 = _get_json_list(fetcher, f"{base}/tags?per_page=100")
+    if page1 is None:
+        return None
+    names = [t["name"] for t in page1 if isinstance(t, dict) and isinstance(t.get("name"), str)]
+    requests = 1
+    if len(page1) < 100:
+        for pre in pres:
+            tag = _oldest_in_cut(names, pre, lo, hi)
+            if tag:
+                return tag
+        return None
+
+    # Full first page: the list is incomplete.
+    shared = []
+    for a, b in zip(pinned.lstrip("v").split("."), latest.lstrip("v").split(".")):
+        if a != b:
+            break
+        shared.append(a)
+    if shared:
+        dotted = ".".join(shared) + "."
+        cut_short = False
+        for pre in pres:
+            found = []
+            for spelling in (pre + dotted, pre + "v" + dotted):
+                if requests >= TAG_REQUEST_CAP:
+                    return None
+                requests += 1
+                refs = _get_json_list(
+                    fetcher, f"{base}/git/matching-refs/tags/"
+                    f"{urllib.parse.quote(spelling, safe='/')}?per_page=100")
+                if refs is None:
+                    return None
+                # The host answers this endpoint whole, however many refs
+                # match. Only a count of exactly one page (its default 30,
+                # or the 100 asked for) could be a cut-off answer: that one
+                # is not trusted, and the list is paged instead.
+                if len(refs) in (30, 100):
+                    cut_short = True
+                    break
+                found += [r["ref"][len("refs/tags/"):] for r in refs
+                          if isinstance(r, dict) and isinstance(r.get("ref"), str)
+                          and r["ref"].startswith("refs/tags/")]
+            if cut_short:
+                break
+            tag = _oldest_in_cut(found, pre, lo, hi)
+            if tag:
+                return tag
+        if not cut_short:
+            return None
+
+    # No shared dotted part, or a prefix answer that may be cut short: page
+    # the whole list, up to the cap.
+    page = 1
+    while len(page1) >= 100:
+        page += 1
+        if requests >= TAG_REQUEST_CAP:
+            return None
+        requests += 1
+        page1 = _get_json_list(fetcher, f"{base}/tags?per_page=100&page={page}")
+        if page1 is None:
+            return None
+        names += [t["name"] for t in page1
+                  if isinstance(t, dict) and isinstance(t.get("name"), str)]
+    for pre in pres:
+        tag = _oldest_in_cut(names, pre, lo, hi)
+        if tag:
+            return tag
+    return None
+
+
+# Minimum release age before adoption (#204): the dependencies rule says
+# "latest means the newest release at least 3 days old; hijacked releases
+# have been pulled within hours". Compared by UTC calendar date.
+WAIT_DAYS = 3
+
+
+def _utc_date(when):
+    """The UTC calendar date of an ISO date or timestamp, or None."""
+    try:
+        if len(when) > 10:
+            stamp = datetime.datetime.fromisoformat(when.replace("Z", "+00:00"))
+            if stamp.tzinfo is not None:
+                stamp = stamp.astimezone(datetime.timezone.utc)
+            return stamp.date()
+        return datetime.date.fromisoformat(when)
+    except ValueError:
+        try:
+            return datetime.date.fromisoformat(when[:10])
+        except ValueError:
+            return None
+
+
+def add_release_dates(rows, fetcher):
+    for row in rows:
+        if row.status == "behind" and row.date_hint:
+            row.released = release_date(fetcher, row.date_hint)
+
+
+def mark_waiting(rows, today):
+    """A behind row whose oldest newer release is under WAIT_DAYS old on
+    `today` becomes `waiting`. Runs after the date lookup: no date (image
+    rows, a failed lookup) leaves the row behind -- not knowing buys no time.
+    Nor does a date after `today`: a tag's date is whatever its author set,
+    so a future one is not evidence the release is young. The report's note
+    carries the date, since the table has no column for it."""
+    for row in rows:
+        day = _utc_date(row.released) if row.status == "behind" and row.released else None
+        if day is not None and 0 <= (today - day).days < WAIT_DAYS:
+            row.status = "waiting"
+            if not row.note:
+                due = day + datetime.timedelta(days=WAIT_DAYS)
+                row.note = f"released {day.isoformat()}; behind from {due.isoformat()}"
 
 
 # ---------------------------------------------------------------------------
@@ -1317,12 +2035,22 @@ def main(argv):
     parser.add_argument("--report")
     parser.add_argument("--upstream")
     parser.add_argument("--today")
+    parser.add_argument("--json", dest="json_path")
+    parser.add_argument("--timeout", type=float, default=30.0)
+    parser.add_argument("--deadline", type=float)
     args = parser.parse_args(argv[1:])
+
+    import time
+    if args.timeout <= 0 or (args.deadline is not None and args.deadline <= 0):
+        parser.error("--timeout and --deadline must be positive")
+    _LIMITS["timeout"] = args.timeout
+    if args.deadline is not None:
+        _LIMITS["deadline_at"] = time.monotonic() + args.deadline
 
     root = args.root
     fetcher = Fetcher(args.upstream)
     today = (datetime.date.fromisoformat(args.today) if args.today
-             else datetime.date.today())
+             else datetime.datetime.now(datetime.timezone.utc).date())
     config = load_config(root)
 
     rows = []
@@ -1336,6 +2064,8 @@ def main(argv):
     rows += check_actions(root, fetcher)
     rows += check_registry_fixture(root, fetcher)
 
+    add_release_dates(rows, fetcher)
+    mark_waiting(rows, today)
     ok = apply_config(rows, config, today)
 
     table = render_table(rows)
@@ -1346,6 +2076,12 @@ def main(argv):
     if args.report:
         with open(args.report, "w") as f:
             f.write(output)
+    if args.json_path:
+        with open(args.json_path, "w") as f:
+            json.dump({"today": today.isoformat(),
+                       "rows": [r.as_json() for r in sorted(rows, key=lambda r: r.id)]},
+                      f, indent=1)
+            f.write("\n")
 
     return 0 if ok else 1
 

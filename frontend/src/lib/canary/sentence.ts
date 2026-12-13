@@ -6,16 +6,17 @@
 // canary, so "the other three are fine" has no place here and "it" does.
 import type { Canary, TraceHit, Visitor, VisitorKind } from '../types'
 import type { Segment } from '../sentence/types'
+import { MIKROVIEW_LINKS_LIVE } from '../writeActions'
 import { agoWords, durationCoarse, durationExact } from '../sentence/duration'
-import { calendarDaysBetween, formatClock, formatClockShort, relativeDayLabel } from '../sentence/time'
+import { calendarDaysBetween, formatClock, formatClockShort, relativeDayLabel, stamp } from '../sentence/time'
 import { canariesPhrase, triedNarrative } from '../sentence/narrative'
+import { groupThousands } from '../sentence/numbers'
 import { numberToWords, plural, wordOrNumber } from '../sentence/words'
 import { shortVersion } from '../sentence/version'
 import { stageLabel } from '../sentence/stage'
 import {
   canaryOf,
   lastCompletedRun,
-  periodsHere,
   selfTestCards,
   silences,
   traceOf,
@@ -34,7 +35,7 @@ export function dateLower(iso: string): string {
 }
 
 /** "Wed 12 Aug" -- prose capitalisation, as the hero's sub uses it. */
-export function dateProper(iso: string): string {
+function dateProper(iso: string): string {
   const lower = dateLower(iso)
   return lower.replace(/(^|\s)([a-z])/g, (_, lead: string, letter: string) => `${lead}${letter.toUpperCase()}`)
 }
@@ -93,7 +94,7 @@ export function canaryCrumb(input: CanaryPageInput): Segment[] {
 
   const scene = canaryScene(input)
   if (scene.kind === 'visited') {
-    const hitsToday = (traceOf(input)?.hits ?? []).filter((h) => calendarDaysBetween(h.at, now) === 0).length
+    const hitsToday = (traceOf(input)?.hits ?? []).filter((h) => calendarDaysBetween(h.at, now) === 0).reduce((n, h) => n + (h.repeats ?? 1), 0)
     const flagged = visitorsHere(input).filter((v) => v.kind === 'sweep' && v.still_arriving).length
     const out = [...lead]
     if (flagged > 0) out.push({ text: ' · ' }, { text: `${flagged} flagged`, cls: 'r' })
@@ -679,6 +680,21 @@ function cadenceWords(gapS: number): string {
   return `every ${numberToWords(minutes)} ${plural(minutes, 'minute')}`
 }
 
+/** T and B of a repeat visitor's stored lines on one canary (#49 R14):
+ * T the events they stand for (the sum of repeats, 1 when absent), B the
+ * largest burst among them (repeats + 4 of a fold row), or null when no
+ * line is a fold row. */
+export function burstShare(own: TraceHit[]): { total: number; burst: number | null } {
+  let total = 0
+  let burst: number | null = null
+  for (const h of own) {
+    const r = h.repeats ?? 1
+    total += r
+    if (r > 1) burst = Math.max(burst ?? 0, r + 4)
+  }
+  return { total, burst }
+}
+
 function visitedSentence(input: CanaryPageInput, visitor: Visitor, hit: TraceHit): CanarySentence {
   const canary = canaryOf(input)
   const fleetSize = input.trace.canaries.length
@@ -700,24 +716,53 @@ function visitedSentence(input: CanaryPageInput, visitor: Visitor, hit: TraceHit
   }
   sub.push({ text: '. ' })
 
+  // #143: what this one hit said it was, straight from hit.client -- no
+  // clause at all when there is nothing to report.
+  if (hit.client) {
+    sub.push({ text: 'Said it was ' }, { text: hit.client, cls: 'client', title: hit.client }, { text: '. ' })
+  }
+
   if (repeat) {
     const repeatHits = traceHits.filter((h) => h.visitor === repeat.source_ip)
     const gap = medianGapS(repeatHits)
     const nights = new Set(repeatHits.map((h) => h.at.slice(0, 10))).size
     const port = repeatHits[0] ? portOf(canary, repeatHits[0].service) : null
+    const { total, burst } = burstShare(repeatHits)
+    const onPort = port ? ` on :${port}` : ''
     sub.push({ text: 'Underneath it, ' })
     sub.push({ text: repeat.source_ip, cls: 'ip' })
-    sub.push({
-      text:
-        ` has knocked${port ? ` on :${port}` : ''}${gap === null ? '' : ` ${cadenceWords(gap)}`}` +
-        `${nights > 1 ? ` for ${numberToWords(nights)} nights` : ''}. `,
-    })
+    if (burst === null) {
+      sub.push({
+        text:
+          ` has knocked${onPort}${gap === null ? '' : ` ${cadenceWords(gap)}`}` +
+          `${nights > 1 ? ` for ${numberToWords(nights)} nights` : ''}. `,
+      })
+    } else if (total === burst) {
+      sub.push({ text: ` knocked${onPort} ${groupThousands(burst)} times in one minute. ` })
+    } else {
+      sub.push({
+        text:
+          ` has knocked${onPort} ${groupThousands(total)} times` +
+          `${nights > 1 ? ` for ${numberToWords(nights)} nights` : ''}, ${groupThousands(burst)} of them in one minute. `,
+      })
+    }
   }
-  sub.push({ text: 'Nothing here blocks: ' })
-  sub.push({ text: 'lookback in mikroview ▸', bold: true })
-  sub.push({ text: ' to act.' })
+  if (MIKROVIEW_LINKS_LIVE) {
+    sub.push({ text: 'Nothing here blocks: ' })
+    sub.push({ text: 'lookback in mikroview ▸', bold: true })
+    sub.push({ text: ' to act.' })
+  } else {
+    sub.push({ text: 'Nothing here blocks.' })
+  }
 
-  const stillKnocking = repeat !== undefined || visitor.still_arriving
+  // A repeat visitor that is one burst and nothing else is knocking only
+  // while its own lines are still arriving (#49 R16).
+  let repeatKnocking = repeat !== undefined
+  if (repeat) {
+    const { total, burst } = burstShare(traceHits.filter((h) => h.visitor === repeat.source_ip))
+    if (burst !== null && total === burst) repeatKnocking = repeat.still_arriving
+  }
+  const stillKnocking = repeatKnocking || visitor.still_arriving
   return {
     hero: [
       { text: canary.name, cls: 'c' },
@@ -739,9 +784,17 @@ function portOf(canary: Canary, service: string): string | null {
 
 export function canarySentence(input: CanaryPageInput): CanarySentence {
   const scene = canaryScene(input)
-  if (scene.kind === 'visited') return visitedSentence(input, scene.visitor, scene.hit)
-  if (scene.kind === 'state') return stateSentence(input, scene.status)
-  return quietSentence(input)
+  const s =
+    scene.kind === 'visited'
+      ? visitedSentence(input, scene.visitor, scene.hit)
+      : scene.kind === 'state'
+        ? stateSentence(input, scene.status)
+        : quietSentence(input)
+  // #227: maintenance is a flag over whatever the state says, so the
+  // sentence is the state's own, plus one clause.
+  const until = canaryOf(input).maintenance_until
+  if (!until) return s
+  return { ...s, sub: [...s.sub, { text: ` In maintenance until ${stamp(until, true)}: health warnings are quiet, hits are not.` }] }
 }
 
 // ---------------------------------------------------------------- footer
@@ -819,11 +872,11 @@ export interface CanaryAction {
 }
 
 /** The actions the state earns (ADR-0004 rule 5): run the self-test now,
- * lookback in mikroview, raw lines, mark as maintenance. Each appears
- * only where it would do something -- a silent canary cannot be probed,
- * and there is nothing to look back at on a canary nothing has touched.
- * Nothing here is wired to a handler yet; the page shows what the state
- * earns, and the issues that implement each action fill them in. */
+ * lookback in mikroview, raw lines. Each appears
+ * only where it would do something. The write pills (#227: the
+ * self-test and maintenance) are not listed here: they depend on the
+ * signed-in role and on a write in flight, so CanaryPage draws them
+ * itself, after these. */
 export function canaryActions(input: CanaryPageInput): CanaryAction[] {
   const canary = canaryOf(input)
   const scene = canaryScene(input)
@@ -831,16 +884,12 @@ export function canaryActions(input: CanaryPageInput): CanaryAction[] {
   const out: CanaryAction[] = []
 
   if (scene.kind === 'visited') {
-    out.push({ label: 'lookback in mikroview ▸', quiet: false })
-    if (hits.length > 0) out.push({ label: 'raw lines ▸', quiet: false })
-    // Reachable, but not what this page is about right now.
-    if (canary.status !== 'silent') out.push({ label: 'run the self-test now', quiet: true })
+    if (MIKROVIEW_LINKS_LIVE) out.push({ label: 'lookback in mikroview ▸', quiet: false })
+    if (MIKROVIEW_LINKS_LIVE && hits.length > 0) out.push({ label: 'raw lines ▸', quiet: false })
     return out
   }
 
-  if (canary.status !== 'silent') out.push({ label: 'run the self-test now ▸', quiet: false })
-  if (canary.status !== 'ok' || hits.length > 0) out.push({ label: 'lookback in mikroview ▸', quiet: false })
-  out.push({ label: 'mark as maintenance', quiet: true })
+  if (MIKROVIEW_LINKS_LIVE && (canary.status !== 'ok' || hits.length > 0)) out.push({ label: 'lookback in mikroview ▸', quiet: false })
   return out
 }
 

@@ -16,6 +16,15 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['src/**/*.{test,spec}.{ts,js}'],
+    // #277: Vitest's default limit is 5 s a test. On a shared runner a
+    // test that checks only what the page shows can take longer than
+    // that, and since #272 this suite blocks every merge into a batch.
+    // No test here asserts how fast anything is, so the limit only has
+    // to stop a hung test: 30 s does that.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
+    // #277: raises Testing Library's 1 s lookup wait to 10 s.
+    setupFiles: ['src/test-setup.ts'],
     // Coverage (#74). The v8 provider reads the coverage V8 already
     // collects, rather than rewriting the source the way the istanbul
     // provider does, so what is measured is what actually ran.
@@ -36,6 +45,8 @@ export default defineConfig({
         // The mount point: three lines of bootstrap with nothing to
         // assert that the smoke journey does not already prove.
         'src/main.ts',
+        // Test setup, not shipped behaviour.
+        'src/test-setup.ts',
         'src/**/*.{test,spec}.{ts,js}',
       ],
       // `text` for a human reading the job log, `cobertura` because

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -361,6 +362,73 @@ func TestMintForCanaryAlwaysAddsPortscanAlongsideKnownPorts(t *testing.T) {
 	})
 }
 
+// TestMintForCanaryAddsSMBAndSNMPOnceReported (#243): the full honeypot
+// profile is ten ports plus portscan and poisoner, 12 targets; a canary
+// whose agent has reported the SMB lure and SNMP adds smb and snmp, 14. A
+// flag reported false still adds its target, so a lure that dies fails its
+// self-test instead of silently dropping out of it.
+func TestMintForCanaryAddsSMBAndSNMPOnceReported(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name      string
+		smb, snmp *bool
+		want      int
+		wantSMB   bool
+		wantSNMP  bool
+	}{
+		// want is the profile's port count plus portscan and poisoner (and
+		// smb/snmp when reported); the count follows the profile because
+		// #141 slice 4 shrank it (no telnet, mysql, mssql, rdp, sip, tftp).
+		{"neither reported", nil, nil, 2, false, false},
+		{"both up", &yes, &yes, 4, true, true},
+		{"both reported down", &no, &no, 4, true, true},
+		{"only smb reported", &yes, nil, 3, true, false},
+		{"only snmp reported", nil, &yes, 3, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, database *db.DB) {
+				mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+				mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+				mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+				profile, ok := agentkind.Lookup(agentkind.Honeypot)
+				if !ok {
+					t.Fatal("no honeypot profile")
+				}
+				insertHoneypotCanary(t, database, "canary-a", profile.Ports, "192.0.2.10")
+				if tc.smb != nil || tc.snmp != nil {
+					if err := store.RecordCanaryAgentHeartbeat(context.Background(), database, "canary-a", time.Now().UTC(), store.AgentHeartbeat{
+						QueueDepth: 1, LogReadOK: true, LastEventID: "abc", SMBLureUp: tc.smb, SNMPUp: tc.snmp,
+					}); err != nil {
+						t.Fatalf("RecordCanaryAgentHeartbeat: %v", err)
+					}
+				}
+
+				now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+				s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+				s.Tick(context.Background())
+
+				services := mintedTargetServices(t, database, "canary-a")
+				want := tc.want + len(strings.Split(profile.Ports, ","))
+				if len(services) != want {
+					t.Fatalf("minted %d targets %v, want %d", len(services), services, want)
+				}
+				has := func(svc string) bool {
+					for _, x := range services {
+						if x == svc {
+							return true
+						}
+					}
+					return false
+				}
+				if has("smb") != tc.wantSMB || has("snmp") != tc.wantSNMP {
+					t.Errorf("smb=%v snmp=%v in %v, want smb=%v snmp=%v", has("smb"), has("snmp"), services, tc.wantSMB, tc.wantSNMP)
+				}
+			})
+		})
+	}
+}
+
 // TestRunTicksOnItsOwnScheduleUntilContextCanceled exercises Run's
 // ticker goroutine itself (not just Tick called directly), the same way
 // cmd/nightjar's own heartbeat-loop test proves the real loop, not just
@@ -589,7 +657,7 @@ func TestMintRecentCheckErrorSkipsCanary(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		now := time.Date(2026, 9, 23, 4, 0, 0, 0, time.UTC)
 		scheduledTickSettings(t, database, now)
-		insertHoneypotCanary(t, database, "canary-a", "22", "10.0.0.5")
+		insertHoneypotCanary(t, database, "canary-a", "22", "198.51.100.5")
 		dropTable(t, database, "self_test_runs")
 		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
 		s.Tick(context.Background())
@@ -603,7 +671,7 @@ func TestMintCommandErrorSkipsCanary(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		now := time.Date(2026, 9, 23, 4, 0, 0, 0, time.UTC)
 		scheduledTickSettings(t, database, now)
-		insertHoneypotCanary(t, database, "canary-a", "22", "10.0.0.5")
+		insertHoneypotCanary(t, database, "canary-a", "22", "198.51.100.5")
 		dropTable(t, database, "self_test_targets")
 		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
 		s.Tick(context.Background())
@@ -620,7 +688,7 @@ func TestRotationSucceededDisabledDoesNothing(t *testing.T) {
 		now := time.Date(2026, 9, 23, 4, 0, 0, 0, time.UTC)
 		mustSetSetting(t, database, store.SettingSelfTestEnabled, "false")
 		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "true")
-		insertHoneypotCanary(t, database, "canary-a", "22", "10.0.0.5")
+		insertHoneypotCanary(t, database, "canary-a", "22", "198.51.100.5")
 		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
 		s.RotationSucceeded(context.Background(), "canary-a", now)
 		if n := selfTestRunCount(t, database, "canary-a"); n != 0 {
@@ -637,7 +705,7 @@ func TestRotationSucceededUseRotationReadErrorDoesNothing(t *testing.T) {
 			store.SettingSelfTestEnabled:             strp("true"),
 			store.SettingSelfTestUseRotationSchedule: nil,
 		})
-		insertHoneypotCanary(t, database, "canary-a", "22", "10.0.0.5")
+		insertHoneypotCanary(t, database, "canary-a", "22", "198.51.100.5")
 		now := time.Date(2026, 9, 23, 4, 0, 0, 0, time.UTC)
 		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
 		s.RotationSucceeded(context.Background(), "canary-a", now)
@@ -836,4 +904,271 @@ func TestTickRetriesPendingCanaryOncePerWindowWhateverTheSettings(t *testing.T) 
 			t.Fatalf("runs for pending after the window = %d, want 2 (re-minted once the first expired)", n)
 		}
 	})
+}
+
+// setAgentFlags records an agent heartbeat carrying the given listener flags.
+func setAgentFlags(t *testing.T, database *db.DB, id string, smb, snmp *bool) {
+	t.Helper()
+	if smb == nil && snmp == nil {
+		return
+	}
+	if err := store.RecordCanaryAgentHeartbeat(context.Background(), database, id, time.Now().UTC(), store.AgentHeartbeat{
+		QueueDepth: 1, LogReadOK: true, LastEventID: "abc", SMBLureUp: smb, SNMPUp: snmp,
+	}); err != nil {
+		t.Fatalf("RecordCanaryAgentHeartbeat: %v", err)
+	}
+}
+
+func hasService(services []string, svc string) bool {
+	for _, x := range services {
+		if x == svc {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPendingRetryAddsSMBAndSNMPOnceReported (#253): a pending honeypot whose
+// first run expired gets a retry run whose targets follow the agent's
+// reported smb and snmp flags exactly as the scheduled run's do.
+func TestPendingRetryAddsSMBAndSNMPOnceReported(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name      string
+		smb, snmp *bool
+		want      int
+		wantSMB   bool
+		wantSNMP  bool
+	}{
+		{"neither reported", nil, nil, 2, false, false},
+		{"both up", &yes, &yes, 4, true, true},
+		{"both reported down", &no, &no, 4, true, true},
+		{"only smb reported down", &no, nil, 3, true, false},
+		{"only snmp reported", nil, &yes, 3, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, database *db.DB) {
+				mustSetSetting(t, database, store.SettingSelfTestEnabled, "false")
+				mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+				mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+				profile, ok := agentkind.Lookup(agentkind.Honeypot)
+				if !ok {
+					t.Fatal("no honeypot profile")
+				}
+				insertPendingHoneypotCanary(t, database, "pending", profile.Ports, "192.0.2.10")
+				setAgentFlags(t, database, "pending", tc.smb, tc.snmp)
+
+				start := time.Date(2026, 9, 23, 4, 12, 0, 0, time.UTC)
+				now := start
+				s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+				s.Tick(context.Background()) // first run
+				now = start.Add(selfTestWindow + time.Minute)
+				s.Tick(context.Background()) // sweeps the first run, retry mints the second
+				if n := selfTestRunCount(t, database, "pending"); n != 2 {
+					t.Fatalf("runs = %d, want 2 (first expired, retry minted)", n)
+				}
+
+				services := mintedTargetServices(t, database, "pending")
+				want := tc.want + len(strings.Split(profile.Ports, ","))
+				if len(services) != want {
+					t.Fatalf("retry minted %d targets %v, want %d", len(services), services, want)
+				}
+				if hasService(services, "smb") != tc.wantSMB || hasService(services, "snmp") != tc.wantSNMP {
+					t.Errorf("smb=%v snmp=%v in %v, want smb=%v snmp=%v", hasService(services, "smb"), hasService(services, "snmp"), services, tc.wantSMB, tc.wantSNMP)
+				}
+			})
+		})
+	}
+}
+
+// TestScheduledAndPendingRetryMintTheSameTargets (#253): for the same canary
+// state, the scheduled run and the pending retry build the same target set.
+func TestScheduledAndPendingRetryMintTheSameTargets(t *testing.T) {
+	yes, no := true, false
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		profile, ok := agentkind.Lookup(agentkind.Honeypot)
+		if !ok {
+			t.Fatal("no honeypot profile")
+		}
+		// Same state on both: ports, address, smb down, snmp up.
+		insertHoneypotCanary(t, database, "registered", profile.Ports, "192.0.2.11")
+		insertPendingHoneypotCanary(t, database, "pending", profile.Ports, "192.0.2.12")
+		setAgentFlags(t, database, "registered", &no, &yes)
+		setAgentFlags(t, database, "pending", &no, &yes)
+
+		// 05:00 is off the scheduled minute: only the pending retry mints,
+		// for the pending canary. The next day's 04:12 is the scheduled run,
+		// which mints for the registered canary. The retry's targets are read
+		// before that tick, since the scheduled run also mints for pending
+		// canaries.
+		now := time.Date(2026, 9, 23, 5, 0, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+		s.Tick(context.Background())
+		if n := selfTestRunCount(t, database, "registered"); n != 0 {
+			t.Fatalf("registered canary got %d runs at 05:00, want 0", n)
+		}
+		retry := mintedTargetServices(t, database, "pending")
+		now = time.Date(2026, 9, 24, 4, 12, 0, 0, time.UTC)
+		s.Tick(context.Background())
+
+		scheduled := mintedTargetServices(t, database, "registered")
+		// profile ports + portscan, poisoner, smb and snmp.
+		if want := len(strings.Split(profile.Ports, ",")) + 4; len(scheduled) != want {
+			t.Fatalf("scheduled targets = %d %v, want %d", len(scheduled), scheduled, want)
+		}
+		if strings.Join(scheduled, ",") != strings.Join(retry, ",") {
+			t.Errorf("pending retry targets %v differ from scheduled targets %v", retry, scheduled)
+		}
+	})
+}
+
+// TestMintForCanaryWithOnlyFtpSshHttp (#141 slice 4): a canary registered
+// with 21,22,80 mints exactly ftp, http and ssh plus the two agent-own
+// detectors, and no telnet, mysql, mssql or rdp target.
+func TestMintForCanaryWithOnlyFtpSshHttp(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		insertHoneypotCanary(t, database, "canary-a", "21,22,80", "192.0.2.10")
+
+		now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+		s.Tick(context.Background())
+
+		got := strings.Join(mintedTargetServices(t, database, "canary-a"), ",")
+		if want := "ftp,http,poisoner,portscan,ssh"; got != want {
+			t.Fatalf("minted target services = %s, want %s", got, want)
+		}
+	})
+}
+
+// TestHoneypotProfilePortsDropTheSixLures (#141 slice 4): the default
+// honeypot profile no longer carries 23, 69, 1433, 3306, 3389 or 5060.
+func TestHoneypotProfilePortsDropTheSixLures(t *testing.T) {
+	profile, ok := agentkind.Lookup(agentkind.Honeypot)
+	if !ok {
+		t.Fatal("no honeypot profile")
+	}
+	for _, port := range strings.Split(profile.Ports, ",") {
+		switch port {
+		case "23", "69", "1433", "3306", "3389", "5060":
+			t.Errorf("honeypot profile ports %q still carry %s", profile.Ports, port)
+		}
+	}
+}
+
+// A canary enrolled before #141 (v0.1.0) holds the old ten-port list and no
+// persona fields beyond what migration 0033 defaults ('nas'). After the
+// upgrade the lure serves only the nas persona's ports (21, 22, 80), so the
+// self-test must follow the persona and not mint or probe the ports it no
+// longer serves -- telnet, mysql, mssql, rdp, sip, tftp -- which would fail
+// forever on a canary that is working.
+const preLureTenPorts = "21,22,23,69,80,1433,3306,3389,5060,6379"
+
+func TestSelfTestOfAPreLureCanaryOnlyTargetsThePersonaPorts(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		insertHoneypotCanary(t, database, "canary-old", preLureTenPorts, "192.0.2.10")
+		now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+		s.Tick(context.Background())
+
+		got := mintedTargetServices(t, database, "canary-old")
+		for _, svc := range got {
+			switch svc {
+			case "telnet", "mysql", "mssql", "rdp", "sip", "tftp", "redis":
+				t.Errorf("the nas persona does not serve %s, but a target was minted for it (minted: %s)", svc, strings.Join(got, ","))
+			}
+		}
+		if want := "ftp,http,poisoner,portscan,ssh"; strings.Join(got, ",") != want {
+			t.Errorf("minted targets = %s, want %s (the nas persona's ports plus the always-on checks)", strings.Join(got, ","), want)
+		}
+	})
+}
+
+// TestMintForCanaryWarnsAndSkipsAServedPortWithNoKnownService covers the
+// skip the persona filter now sits in front of: a canary whose persona is
+// unknown to this build serves everything (store.PersonaServesPort), so a
+// port with no entry in store.WellKnownServiceForPort reaches the
+// well-known lookup. It must be skipped with a warning naming the port, and
+// the known port beside it must still be probed. (The older test of the
+// same skip uses the default nas persona, which filters 59999 out before
+// the lookup is ever reached.)
+func TestMintForCanaryWarnsAndSkipsAServedPortWithNoKnownService(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+		mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+		mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+		insertHoneypotCanary(t, database, "canary-a", "22,59999", "192.0.2.10")
+		if _, err := database.Exec(`UPDATE agents SET persona = ? WHERE id = ?`, "persona-from-a-newer-build", "canary-a"); err != nil {
+			t.Fatalf("set persona: %v", err)
+		}
+
+		var logs strings.Builder
+		log := slog.New(slog.NewTextHandler(&logs, nil))
+		now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+		s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, log)
+		s.Tick(context.Background())
+
+		if got, want := strings.Join(mintedTargetServices(t, database, "canary-a"), ","), "poisoner,portscan,ssh"; got != want {
+			t.Errorf("minted targets = %s, want %s (59999 skipped, ssh kept)", got, want)
+		}
+		if out := logs.String(); !strings.Contains(out, "maps to no known service") || !strings.Contains(out, "port=59999") {
+			t.Errorf("no warning naming port 59999; log:\n%s", out)
+		}
+	})
+}
+
+// TestMintForCanaryLeavesPort445ToTheSMBLureHeartbeat: 445 sits in a
+// persona's port list (#141) but is the SMB lure, not an OpenCanary module,
+// so the port list alone must never produce an smb target -- only the
+// agent's heartbeat reporting the lure does, and then exactly once, not
+// once for the port and once for the heartbeat.
+func TestMintForCanaryLeavesPort445ToTheSMBLureHeartbeat(t *testing.T) {
+	yes := true
+	tests := []struct {
+		name    string
+		smb     *bool
+		wantSMB int
+	}{
+		{"lure never reported", nil, 0},
+		{"lure reported up", &yes, 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, database *db.DB) {
+				mustSetSetting(t, database, store.SettingSelfTestEnabled, "true")
+				mustSetSetting(t, database, store.SettingSelfTestUseRotationSchedule, "false")
+				mustSetSetting(t, database, store.SettingSelfTestSchedule, "04:12")
+				// The default nas persona serves 21, 22, 80 and 445.
+				insertHoneypotCanary(t, database, "canary-a", "22,445", "192.0.2.10")
+				setAgentFlags(t, database, "canary-a", tc.smb, nil)
+
+				now := time.Date(2026, 1, 1, 4, 12, 0, 0, time.UTC)
+				s := New(database, store.NewSelfTestIndex(), func() time.Time { return now }, discardLogger())
+				s.Tick(context.Background())
+
+				services := mintedTargetServices(t, database, "canary-a")
+				n := 0
+				for _, svc := range services {
+					if svc == "smb" {
+						n++
+					}
+				}
+				if n != tc.wantSMB {
+					t.Errorf("smb targets = %d in %v, want %d", n, services, tc.wantSMB)
+				}
+				if !hasService(services, "ssh") {
+					t.Errorf("ssh missing from %v: skipping 445 must not drop the other ports", services)
+				}
+			})
+		})
+	}
 }

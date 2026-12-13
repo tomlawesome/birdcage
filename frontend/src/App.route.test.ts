@@ -7,10 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.svelte'
 import fixture from './dev/fixtures/canary-quiet.json'
 
+const signedIn = { setupRequired: false, ssoAvailable: false, authenticated: true, hasLocalPassword: true, ssoConnected: false, mustChangePassword: false, mustEnrolSecondFactor: false, mustEnrolPasskey: false, hasTOTP: true, username: 'avery', role: 'admin' }
+
 function stubFetch(canaryStatus = 200) {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => {
+      // Signed in (issue #8): the session is read before the dashboard.
+      if (url === '/api/auth/session') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(signedIn) })
       const body = url.startsWith('/api/canaries')
         ? fixture.canaries
         : url.startsWith('/api/canary')
@@ -44,15 +48,15 @@ describe('the hash decides which page fills main', () => {
     stubFetch()
     render(App)
     await waitFor(() => expect(screen.getByRole('main', { name: 'the cage' })).toBeTruthy())
-    expect(document.querySelector('.tabs .crumb')).toBeNull()
+    expect(location.hash).toBe('')
   })
 
-  it('#/canaries/<id> is that canary\'s own page, with its crumb after the cage tab', async () => {
+  it('#/canaries/<id> is that canary\'s own page, and the main landmark names it', async () => {
     location.hash = '#/canaries/canary-iot'
     stubFetch()
     const { container } = render(App)
     await waitFor(() => expect(container.querySelector('.strip .svc')).toBeTruthy())
-    expect(container.querySelector('.tabs .crumb')?.textContent).toContain('canary-iot')
+    expect(screen.getByRole('main', { name: 'canary-iot' })).toBeTruthy()
     expect(container.querySelector('.hero')?.textContent).toBe('canary-iot is quiet, and answers when tested.')
     // The cage's own blocks are gone, not merely hidden.
     expect(container.querySelector('.tiles')).toBeNull()

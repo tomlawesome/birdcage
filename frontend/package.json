@@ -11,25 +11,34 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "check:reflow": "node scripts/reflow-check.mjs",
     "compare:band": "node scripts/band-compare.mjs",
     "compare:below-band": "node scripts/below-band-compare.mjs",
     "compare:canary": "node scripts/canary-compare.mjs",
-    "smoke": "node e2e/smoke.mjs"
+    "compare:door": "node scripts/door-compare.mjs",
+    "compare:visitors": "node scripts/visitors-compare.mjs",
+    "compare:account": "node scripts/account-compare.mjs",
+    "compare:repeat-line": "node scripts/repeat-line-compare.mjs",
+    "smoke": "node e2e/smoke.mjs",
+    "test:e2e-helpers": "node e2e/ports.test.mjs && node e2e/smoke.test.mjs && node e2e/signin.test.mjs"
   },
   "devDependencies": {
-    "@sveltejs/vite-plugin-svelte": "^7.3.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@testing-library/svelte": "^5.4.2",
-    "@tsconfig/svelte": "^5.0.8",
-    "@types/node": "^26.6.3",
-    "@vitest/coverage-v8": "5.0.2",
-    "jsdom": "^30.0.1",
+    "@tsconfig/svelte": "^5.0.9",
+    "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "5.1.2",
+    "jsdom": "^31.0.1",
     "pixelmatch": "^7.2.0",
-    "playwright": "^1.63.0",
+    "playwright": "^1.65.2",
     "pngjs": "^7.0.0",
-    "svelte": "^5.57.0",
-    "svelte-check": "^4.7.6",
+    "svelte": "5.60.2",
+    "svelte-check": "^4.7.9",
     "typescript": "~6.0.3",
-    "vite": "^8.3.0",
-    "vitest": "^5.0.0"
+    "vite": "^8.3.8",
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "qrcode-generator": "2.0.4"
   }
 }

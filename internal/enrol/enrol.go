@@ -9,7 +9,8 @@
 // endpoint mux, never the canary_tokens model" -- so cmd/birdcage/main.go
 // serves it from its own *http.Server, never mounted alongside, or
 // reachable from, the ingest submux's bearer-token routes
-// (internal/ingest) or the dashboard's requireAuth seam (internal/api),
+// (internal/ingest) or the dashboard's sign-in gate (internal/api,
+// internal/auth),
 // the same structural isolation internal/ingest's own package doc claims
 // for itself.
 package enrol
@@ -120,6 +121,9 @@ type helloResponse struct {
 	// BIRDCAGE_INGEST_ADDR>. Empty when BIRDCAGE_ADVERTISE_HOST is
 	// unset (main.go logs a boot warning naming it in that case).
 	IngestURL string `json:"ingest_url"`
+	// Persona (#141) is the lure persona the operator chose at enrol; the
+	// agent's own enrol uses it to print the conf rendered for it.
+	Persona string `json:"persona"`
 }
 
 // refusedBody is the fixed, byte-identical response every refusal
@@ -232,6 +236,7 @@ func (h *handler) respondContacted(w http.ResponseWriter, r *http.Request, secre
 		AdminApprovalAddress: adminApprovalAddress,
 		ReleaseAddress:       releaseAddress,
 		IngestURL:            h.ingestURL,
+		Persona:              session.Persona,
 	})
 }
 

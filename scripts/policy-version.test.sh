@@ -39,7 +39,7 @@ is_bare_digest() {
   case "$1" in
     *$'\n'*) return 1 ;;
   esac
-  printf '%s' "$1" | grep -qE '^[0-9a-f]{64}$'
+  printf '%s' "$1" | grep -E '^[0-9a-f]{64}$' >/dev/null
 }
 
 # --- same tree twice gives the same digest -----------------------------
@@ -86,7 +86,7 @@ fi
 fresh_fixture
 rm "$work/repo/fileA.txt"
 got=0; err="$(sut 2>&1 1>/dev/null)" || got=$?
-if [ "$got" != 0 ] && echo "$err" | grep -q 'fileA.txt'; then
+if [ "$got" != 0 ] && echo "$err" | grep 'fileA.txt' >/dev/null; then
   ok "a missing listed file fails non-zero, naming the file"
 else
   bad "a missing listed file fails non-zero, naming the file" "exit=$got err=$err"
@@ -97,7 +97,7 @@ fresh_fixture
 rm "$work/repo/fileB.txt"
 mkdir "$work/repo/fileB.txt"
 got=0; err="$(sut 2>&1 1>/dev/null)" || got=$?
-if [ "$got" != 0 ] && echo "$err" | grep -q 'fileB.txt'; then
+if [ "$got" != 0 ] && echo "$err" | grep 'fileB.txt' >/dev/null; then
   ok "a listed path that is a directory fails non-zero, naming it"
 else
   bad "a listed path that is a directory fails non-zero, naming it" "exit=$got err=$err"
@@ -125,7 +125,7 @@ fi
 # --- a missing list file fails non-zero -----------------------------------
 fresh_fixture
 got=0; err="$(sut --list "$work/repo/does-not-exist.txt" 2>&1 1>/dev/null)" || got=$?
-if [ "$got" != 0 ] && echo "$err" | grep -q 'does-not-exist.txt'; then
+if [ "$got" != 0 ] && echo "$err" | grep 'does-not-exist.txt' >/dev/null; then
   ok "a missing list file fails non-zero, naming it"
 else
   bad "a missing list file fails non-zero, naming it" "exit=$got err=$err"

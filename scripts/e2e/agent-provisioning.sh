@@ -25,7 +25,7 @@ set -eu
 . "$(dirname "$0")/journey.sh"
 
 step "a second canary is provisioned through the real endpoints, and its raw response captured"
-"$E2E_STACK" birdcage canary enrol --name "$E2E_CANARY_NAME-provision" --lane "$E2E_CANARY_LANE" \
+"$E2E_STACK" birdcage canary enrol --address 192.0.2.20 --name "$E2E_CANARY_NAME-provision" --lane "$E2E_CANARY_LANE" \
   | "$E2E_STACK" write-work provision-enrol.txt \
   || fail "minting a throwaway enrolment session failed"
 

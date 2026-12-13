@@ -101,10 +101,10 @@ eval "$smb_env"
 # smbclient -L, not just a container that stayed running: this is the
 # same distinction test:image:mockingbird's own comment draws -- a
 # container can be "up" with nothing behind the port.
-docker run --rm --network "$E2E_NET" --entrypoint smbclient "$SMB_SAMBA_IMAGE" -L "//$SMB_SAMBA" -N 2>/dev/null | grep -q "Disk"
+docker run --rm --network "$E2E_NET" --entrypoint smbclient "$SMB_SAMBA_IMAGE" -L "//$SMB_SAMBA" -N 2>/dev/null | grep "Disk" >/dev/null
 check "$?" "0" "smbd answers a real smbclient -L"
 
-docker exec "$E2E_BIRDCAGE" /birdcage canary enrol --status 2>/dev/null | grep -q "canary=$SMB_CANARY_ID"
+docker exec "$E2E_BIRDCAGE" /birdcage canary enrol --status 2>/dev/null | grep "canary=$SMB_CANARY_ID" >/dev/null
 check "$?" "0" "the second canary is provisioned and known to birdcage"
 
 "$SMB_STACK" down >/dev/null 2>&1

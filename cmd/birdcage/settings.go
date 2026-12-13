@@ -12,8 +12,11 @@ import (
 // runSettingsList implements `birdcage settings list` (issue #46): prints
 // every known setting and its current value, one per line, falling back to
 // the documented default for any key that has never been written --
-// store.GetSetting already does that, so this command shows exactly what a
-// scheduler reading the same function would see.
+// store.GetSetting's answer, the stored row or its default. For most keys
+// that is what is in force. The three keep periods (alerts_keep_days,
+// mail_keep_days, history_keep_days) are the exception: a host variable
+// (BIRDCAGE_ALERTS_KEEP_DAYS etc.) overrides them, and this command does not
+// read the environment, so it shows the saved value, not the one in force.
 func runSettingsList(args []string) error {
 	if len(args) != 0 {
 		return fmt.Errorf("usage: birdcage settings list")

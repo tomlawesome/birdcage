@@ -4,7 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
+	"math"
+	"math/rand/v2" // nosemgrep: go.lang.security.audit.crypto.math_random.math-random-used -- bait names, schedule jitter and query IDs are not secrets (#199)
 	"net"
 	"sync"
 	"time"
@@ -213,7 +214,7 @@ func openNBNSSocket(seg segment) (querySocket, error) {
 //
 // An answer is a hit. There is nothing to decide about it here -- the bait
 // name does not exist, so the only correct response was silence.
-func lookup(ctx context.Context, proto Protocol, name string, seg segment, shape Shape, r *rand.Rand, arpPath string) ([]Answer, error) {
+func lookup(ctx context.Context, proto Protocol, name string, seg segment, shape Shape, r *rand.Rand, arpPath string, own OwnPortsRecorder, now func() time.Time) ([]Answer, error) {
 	questions, err := buildQuestions(proto, name, shape, r)
 	if err != nil {
 		return nil, err
@@ -232,6 +233,15 @@ func lookup(ctx context.Context, proto Protocol, name string, seg segment, shape
 			_ = s.conn.Close()
 		}
 	}()
+
+	if own != nil && proto != ProtocolNBNS {
+		at := now()
+		for _, s := range sockets {
+			if a, ok := s.conn.LocalAddr().(*net.UDPAddr); ok && a.Port > 0 && a.Port <= math.MaxUint16 {
+				own.Add(uint16(a.Port), at)
+			}
+		}
+	}
 
 	record := asked{name: name, proto: proto, ids: make(map[uint16]struct{}, len(questions))}
 	for _, q := range questions {
@@ -308,7 +318,10 @@ func collectAnswers(ctx context.Context, sockets []querySocket, record asked, ar
 // collectAnswers so each socket can run in its own goroutine against the
 // shared deadline, instead of one socket's idle read starving the rest.
 func readSocketAnswers(ctx context.Context, sock querySocket, record asked, arpPath string, deadline time.Time, out chan<- Answer) {
-	local, localPort := localAddr(sock.conn)
+	// The alert's dst_port is the protocol's own port, not this socket's
+	// ephemeral one (#242); only the address comes from the socket.
+	local, _ := localAddr(sock.conn)
+	localPort := protocolPort(record.proto)
 	buf := make([]byte, MaxDatagramLen)
 	for {
 		if ctx.Err() != nil {
@@ -345,6 +358,20 @@ func readSocketAnswers(ctx context.Context, sock querySocket, record asked, arpP
 			LocalPort:  localPort,
 		}
 	}
+}
+
+// protocolPort is the well-known UDP port a protocol's queries go to and
+// its listener binds, the single source for an alert's dst_port.
+func protocolPort(proto Protocol) int {
+	switch proto {
+	case ProtocolLLMNR:
+		return LLMNRPort
+	case ProtocolMDNS:
+		return MDNSPort
+	case ProtocolNBNS:
+		return NBNSPort
+	}
+	return 0
 }
 
 // parseReplyFor picks the parser a protocol's replies need.

@@ -3,10 +3,11 @@
 
 Companion to scripts/licence-check.sh, which gates the Go modules linked
 into the Birdcage binary. This script covers the other half of the tree
-that ships anything: the frontend has no runtime `dependencies` (all 13
-direct entries are devDependencies), but Svelte compiles its runtime
-helpers into the built bundle, so dependency code reaches web/dist even
-though nothing is listed as a runtime dependency. A check that trusted
+that ships anything: the frontend has one runtime dependency
+(qrcode-generator, #8) and the rest of the direct entries are
+devDependencies, but Svelte compiles its runtime helpers into the built
+bundle, so dependency code reaches web/dist even though it is not listed
+as a runtime dependency. A check that trusted
 `dependencies` over `devDependencies` would therefore be wrong here, so
 this walks the whole installed tree rather than reasoning from
 package.json's dependency lists.
@@ -98,6 +99,28 @@ def find_package_roots(node_modules_dir):
     return roots
 
 
+def _spdx_or_operands(expr):
+    """Split a pure SPDX disjunction into its operands (SPDX spec, Annex D).
+
+    `Apache-2.0 OR MIT`, optionally in one pair of outer parentheses, is
+    satisfied by any one operand, so each operand becomes a candidate.
+    Anything else -- AND, WITH, nested parentheses -- is returned whole,
+    so it passes only if that exact string is allowed (fail closed).
+    """
+    s = expr.strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    tokens = s.split()
+    if "(" in s or ")" in s or len(tokens) < 3 or "OR" not in tokens:
+        return [expr]
+    operands = tokens[0::2]
+    if any(t != "OR" for t in tokens[1::2]) or len(tokens) % 2 == 0:
+        return [expr]
+    if any(o in ("AND", "WITH", "OR") for o in operands):
+        return [expr]
+    return operands
+
+
 def licences_of(pkg):
     """Return the list of licence identifiers a package.json declares.
 
@@ -114,7 +137,7 @@ def licences_of(pkg):
     if lic is None:
         return []
     if isinstance(lic, str):
-        return [lic] if lic.strip() else []
+        return _spdx_or_operands(lic) if lic.strip() else []
     if isinstance(lic, dict):
         t = lic.get("type")
         return [t] if t else []

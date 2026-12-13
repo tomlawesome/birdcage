@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>#141 — what a service-version scan sees, per direction</title>
+<style>
+  :root { --bg:#f6f5f0; --ink:#1d1c1a; --mute:#6b6963; --card:#fffefb; --line:#d9d6cc;
+          --term:#15181c; --termink:#d7dde3; --dim:#7b8794; --warn:#b23a2b; --ok:#2a7a46; --rec:#2b5aa6; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161718; --ink:#e8e6e0; --mute:#9a978f; --card:#1f2122; --line:#34373a;
+            --term:#0d0f11; --termink:#d7dde3; --dim:#6f7a86; --warn:#e2695a; --ok:#5fbf7f; --rec:#7ea6e8; }
+  }
+  html { background:var(--bg); color:var(--ink); font:15px/1.45 system-ui, sans-serif; }
+  body { margin:0; padding:28px 32px 48px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  p.lede { margin:0 0 20px; color:var(--mute); max-width:70ch; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:14px 16px 16px; }
+  .card h2 { font-size:15px; margin:0 0 2px; display:flex; gap:8px; align-items:baseline; }
+  .card h2 .tag { font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; padding:2px 6px; border-radius:3px; border:1px solid var(--line); color:var(--mute); }
+  .card h2 .tag.rec { color:var(--rec); border-color:var(--rec); }
+  .card h2 .tag.bad { color:var(--warn); border-color:var(--warn); }
+  .card .sub { color:var(--mute); font-size:13px; margin:0 0 10px; }
+  .scan { margin:0; background:var(--term); color:var(--termink); border-radius:4px; padding:12px 14px;
+          font:12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+          display:grid; grid-template-columns:9ch 6ch 9ch minmax(0,1fr); column-gap:1.5ch; row-gap:1px; }
+  .scan > span { white-space:normal; overflow-wrap:anywhere; }
+  .scan > .h { color:var(--termink); font-weight:600; }
+  .scan > .full { grid-column:1 / -1; }
+  .scan > .blank { grid-column:1 / 4; }
+  .scan .d { color:var(--dim); }
+  .scan .w { color:var(--warn); }
+  .scan .g { color:var(--ok); }
+  ul.read { margin:10px 0 0; padding-left:18px; font-size:13px; color:var(--mute); }
+  ul.read li { margin:2px 0; }
+  ul.read b { color:var(--ink); font-weight:600; }
+  .foot { margin-top:22px; color:var(--mute); font-size:13px; max-width:80ch; }
+  .legend { font-size:12.5px; color:var(--mute); margin:0 0 16px; }
+  .legend span { display:inline-block; margin-right:14px; }
+  .legend i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; vertical-align:middle; }
+</style>
+</head>
+<body>
+<h1>#141 — what a service-version scan sees</h1>
+<p class="lede">Each block is the result an intruder's port and version scan would return against one canary. Modelled from the package sources cited in the README, not captured: no host was scanned. Direction C (per-lane default) shows the same output as B and is not repeated. "Shrike" is birdcage's own fork of OpenCanary, decided on #175 and planned on #178; a few lures can only be made honest by code there, not by configuration.</p>
+<p class="legend"><span><i style="background:var(--warn)"></i>a tell: contradicts the rest of the host, or names an end-of-life version</span><span><i style="background:var(--ok)"></i>consistent with the modelled product</span><span><i style="background:var(--dim)"></i>unchanged by this design</span></p>
+
+<div class="grid">
+
+<div class="card">
+  <h2>Today <span class="tag bad">upstream defaults</span></h2>
+  <p class="sub">What ships in v0.1.0: every OpenCanary default, ten services on one address.</p>
+<div class="scan">
+<span class="h">PORT</span><span class="h">STATE</span><span class="h">SERVICE</span><span class="h">VERSION</span>
+<span>21/tcp</span><span>open</span><span>ftp</span><span class="w">220 FTP server ready</span>
+<span>22/tcp</span><span>open</span><span>ssh</span><span class="w">SSH-2.0-OpenSSH_5.1p1 Debian-4</span>
+<span>23/tcp</span><span>open</span><span>telnet</span><span class="w">User Access Verification / Username:</span>
+<span>80/tcp</span><span>open</span><span>http</span><span class="w">Server: Apache/2.2.22 (Ubuntu)</span>
+<span class="blank"></span><span class="w">title: Synology RackStation</span>
+<span>445/tcp</span><span>open</span><span>smb</span><span>Samba (real, Pitohui)</span>
+<span>1433/tcp</span><span>open</span><span>ms-sql-s</span><span class="w">SQL Server 2012</span>
+<span>3306/tcp</span><span>open</span><span>mysql</span><span class="w">5.5.43-0ubuntu0.14.04.1</span>
+<span>3389/tcp</span><span>open</span><span>ms-wbt</span><span>RDP (canned session)</span>
+<span>6379/tcp</span><span>open</span><span>redis</span><span>(protocol errors)</span>
+<span>69/udp</span><span>open</span><span>tftp</span><span></span>
+<span>5060/udp</span><span>open</span><span>sip</span><span></span>
+</div>
+  <ul class="read">
+    <li><b>Reads as:</b> a honeypot. Debian's 2008 OpenSSH beside Ubuntu's 2012 Apache beside a Synology page beside SQL Server and MySQL on one box.</li>
+    <li>The telnet prompt is Cisco IOS's; nothing else on the host is Cisco.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>A: the NAS (also B's default) <span class="tag rec">recommended default</span></h2>
+  <p class="sub">OpenMediaVault 8 on Debian 13. Four services, one product.</p>
+<div class="scan">
+<span class="h">PORT</span><span class="h">STATE</span><span class="h">SERVICE</span><span class="h">VERSION</span>
+<span>21/tcp</span><span>open</span><span>ftp</span><span class="g">220 ProFTPD Server (office-nas) [::ffff:192.0.2.10]</span>
+<span>22/tcp</span><span>open</span><span>ssh</span><span class="g">SSH-2.0-OpenSSH_10.0p1 Debian-7+deb13u4</span>
+<span>80/tcp</span><span>open</span><span>http</span><span class="g">Server: nginx</span>
+<span class="blank"></span><span class="g">title: openmediavault login</span>
+<span>445/tcp</span><span>open</span><span>smb</span><span class="g">Samba (real, Pitohui)</span>
+<span class="full d">23, 1433, 3306, 3389, 6379/tcp, 69, 5060/udp: closed</span>
+</div>
+  <ul class="read">
+    <li><b>Reads as:</b> a small NAS running OMV with SSH and FTP enabled. Debian's exact package revision in the SSH banner, nginx with its version hidden as OMV configures it, ProFTPD naming the host as OMV sets it.</li>
+    <li>Loses telnet, mysql, rdp and mssql as lures until Shrike can make them honest.</li>
+    <li>Under A every canary in the fleet is this host; under B it is the default.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>B's <code>server</code> persona <span class="tag rec">recommended</span></h2>
+  <p class="sub">Ubuntu 24.04 LTS application server. Chosen at enrol with <code>--persona server</code>.</p>
+<div class="scan">
+<span class="h">PORT</span><span class="h">STATE</span><span class="h">SERVICE</span><span class="h">VERSION</span>
+<span>21/tcp</span><span>open</span><span>ftp</span><span class="g">220 (vsFTPd 3.0.5)</span>
+<span>22/tcp</span><span>open</span><span>ssh</span><span class="g">SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20</span>
+<span>80/tcp</span><span>open</span><span>http</span><span class="g">Server: Apache/2.4.58 (Ubuntu)</span>
+<span class="blank"></span><span class="g">title: Apache2 Ubuntu Default Page: It works</span>
+<span>445/tcp</span><span>open</span><span>smb</span><span class="g">Samba (real, Pitohui)</span>
+<span>6379/tcp</span><span>open</span><span>redis</span><span class="g">(protocol errors; no banner exists)</span>
+<span class="d">3306/tcp</span><span class="d" style="grid-column:2 / 4">closed until Shrike</span><span class="d">would be 8.0.46-0ubuntu0.24.04.5</span>
+<span class="full d">23, 1433, 3389/tcp, 69, 5060/udp: closed</span>
+</div>
+  <ul class="read">
+    <li><b>Reads as:</b> an Ubuntu LTS box someone put a web app, a file share and a Redis on. Every version is the one in noble-updates today.</li>
+    <li>MySQL joins when Shrike loosens the <code>^[3456]\.</code> validator; telnet when Shrike sends <code>Ubuntu 24.04 LTS / login:</code> instead of the Cisco prompt.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>Shrike-era <code>switch</code> persona <span class="tag">later</span></h2>
+  <p class="sub">The one host the current telnet module is honest about: a Cisco IOS device.</p>
+<div class="scan">
+<span class="h">PORT</span><span class="h">STATE</span><span class="h">SERVICE</span><span class="h">VERSION</span>
+<span>22/tcp</span><span>open</span><span>ssh</span><span class="g">SSH-2.0-Cisco-1.25</span>
+<span>23/tcp</span><span>open</span><span>telnet</span><span class="g">User Access Verification</span>
+<span class="blank"></span><span class="g">Username:</span>
+<span class="full d">everything else: closed</span>
+</div>
+  <ul class="read">
+    <li><b>Reads as:</b> a managed switch with telnet left on. Shown so the owner can see where telnet belongs; not proposed for this release because SSH's algorithm list is Twisted's, not IOS's, and that needs Shrike work before the claim holds up.</li>
+  </ul>
+</div>
+
+</div>
+
+<p class="foot">Hostnames and the 192.0.2.10 address are placeholders (RFC 5737). The ProFTPD line's bracketed address form is confirmed against the Debian package in a local container at build time. Sources for every version string are in README.md beside this page.</p>
+</body>
+</html>

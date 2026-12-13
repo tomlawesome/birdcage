@@ -116,6 +116,18 @@ describe('only high-signal rises keep a label (issue #59)', () => {
     expect(poison!.l1).not.toContain(' / ')
     expect(poison!.stem).toMatch(/^M[\d.]+,[\d.]+ L/)
   })
+
+  // #143's decision: l1 stays tried-only -- a 10.5px SVG label sized for a
+  // credential cannot hold a 110-char user agent without breaking ADR-0004's
+  // "labels never cross".
+  it('band label ignores client', () => {
+    const trace = structuredClone(nightFixture.trace) as unknown as TraceResponse
+    for (const canary of trace.canaries) {
+      for (const hit of canary.hits) hit.client = 'nuclei-band-label-marker'
+    }
+    const l1s = buildBandModel(trace, 1600).labels.map((l) => l.l1)
+    expect(l1s.some((t) => t.includes('nuclei-band-label-marker'))).toBe(false)
+  })
 })
 
 // Issue #58: night.json is the exact reproduction -- four canaries'
@@ -123,7 +135,7 @@ describe('only high-signal rises keep a label (issue #59)', () => {
 // the fix, stacked their labels straight past the top of the chart and
 // into the header/hero above it (root/toor's box measured top=118,
 // admin/admin's top=70, against a hero sentence sitting at 94-125px and
-// a "tom (admin)" pill at roughly 20-40px). Reproduced at both the
+// a "avery (admin)" pill at roughly 20-40px). Reproduced at both the
 // issue's own 1400px viewport and the pixel-comparison suite's 1600px.
 describe('coincident labels collapse instead of leaving the chart (issue #58)', () => {
   it.each([1400, 1600])('every label box stays at or below CHART_TOP, at width %d', (width) => {

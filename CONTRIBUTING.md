@@ -3,9 +3,10 @@
 Birdcage is a small, solo-maintained project. This document records how the
 maintainer works in this repository, so expectations are explicit.
 
-**Outside pull requests are not accepted.** Bug reports and issues are
-welcome and read, but they are information for the maintainer rather than
-work items, and changes are not taken from outside contributors.
+**Outside pull requests are not accepted**, and there is no public bug
+tracker: development happens on a private GitLab, and the GitHub repository
+is its mirror. Security problems are the exception: report them privately,
+see [SECURITY.md](SECURITY.md#reporting-a-vulnerability).
 
 ## Branching
 
@@ -20,6 +21,14 @@ reached only via PR promotion, not direct pushes or direct feature PRs.
 - If what you want to do isn't already an issue, open one first -- decisions
   and scope belong in the repo (issues/docs), not left implicit in a PR
   description or a commit message.
+
+## Change log
+
+A change a user would notice adds one plain-English line under
+`## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md), in the same merge request,
+under Added, Changed, Deprecated, Removed, Fixed or Security. Internal work
+(tests, CI, refactors) gets no line. The release MR renames the section
+([docs/releasing.md](docs/releasing.md)).
 
 ## Testing expectations
 
@@ -57,15 +66,15 @@ one -- see [docs/ci-hops.md](docs/ci-hops.md) for which check sits at
 which hop and why.
 
 The GitHub mirror (`tomlawesome/birdcage`) is read-only and keeps only
-CodeQL, dependency review and Dependabot -- no issues, no pull requests
-there.
+CodeQL, dependency review, Dependabot and private vulnerability reporting
+-- no issues, no pull requests there.
 
 Secret scanning is a local gitleaks pre-commit gate plus the
 `lint:gitleaks` job, since GitHub's non-provider secret-scanning
 patterns aren't available on this plan.
 
 A change to any of this lands with its live check in the same merge
-request, not a follow-up issue (AGENTS.md, "Live testing is not
+request, not a follow-up issue (docs/testing.md, "Live testing is not
 optional").
 
 ## Security by design

@@ -17,20 +17,101 @@ import type {
   CanaryPageResponse,
   HistoryResponse,
   MailStatus,
+  StorageStatus,
   Range,
   RunsResponse,
   TraceResponse,
   VisitorsResponse,
 } from './types'
 
+/** A refused or failed request. `status` is the HTTP status. From
+ * sendJSON, `kind` is the problem document's class -- the text after `#`
+ * in its `type` (`invalid-credentials`, `rate-limited`, `step-expired`,
+ * ...) -- and `detail` its free text, never branched on. It is shown
+ * where the page says a refusal's reason (the sign-in door's cases, and the
+ * settings sections for people and keys), and is read for a failure at any
+ * status, not only a 400; both are '' when the
+ * body was not a problem document, and always '' from getJSON, which
+ * does not read the body of a failure. The message is the method (from
+ * sendJSON), the path and the status only: a request body never reaches
+ * it. */
 export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public kind = '',
+    public detail = '',
   ) {
     super(message)
     this.name = 'ApiError'
   }
+}
+
+// Sign-in (issue #8, ADR-0016): a 401 from any dashboard read means the
+// session ended or timed out. App.svelte registers the one handler that
+// shows the door again; with none registered a 401 is only an error.
+const noHandler = () => {}
+let signedOutHandler: () => void = noHandler
+
+/** Registers the handler a 401 from getJSON or sendJSON calls (the latest wins).
+ * Returns the unsubscribe, which removes it if it is still the one
+ * registered. */
+export function onSignedOut(fn: () => void): () => void {
+  signedOutHandler = fn
+  return () => {
+    if (signedOutHandler === fn) signedOutHandler = noHandler
+  }
+}
+
+/** For a caller that handles an /api/auth/ refusal itself (sendJSON leaves
+ * those to the door) and finds the session gone: the app's one handler. */
+export function notifySignedOut(): void {
+  signedOutHandler()
+}
+
+// gauntlet's CSRF guard: every POST, PUT, PATCH and DELETE must carry
+// this header with birdcage's configured value, or it is refused 403.
+const CSRF_HEADER = { 'X-Requested-With': 'birdcage' }
+
+/** The problem class and detail of a failed response, or '' for both
+ * when its body is not an RFC 9457 problem document. */
+async function problemOf(res: Response): Promise<{ kind: string; detail: string }> {
+  try {
+    const body = (await res.json()) as { type?: unknown; detail?: unknown }
+    const type = typeof body?.type === 'string' ? body.type : ''
+    const hash = type.indexOf('#')
+    return {
+      kind: hash >= 0 ? type.slice(hash + 1) : '',
+      detail: hash >= 0 && typeof body.detail === 'string' ? body.detail : '',
+    }
+  } catch {
+    return { kind: '', detail: '' }
+  }
+}
+
+/** Every request that changes something goes through here: the CSRF
+ * header always, the JSON body (and its content type) when one is given,
+ * nothing in the URL beyond the path. Returns the parsed JSON of a 2xx;
+ * otherwise throws ApiError with the status, the problem's kind and its
+ * detail. The reply's type is the caller's to name; unnamed, it is
+ * any, as res.json() is. */
+export async function sendJSON<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = { ...CSRF_HEADER }
+  const init: RequestInit = { method, headers, credentials: 'same-origin' }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    init.body = JSON.stringify(body)
+  }
+  const res = await fetch(path, init)
+  if (!res.ok) {
+    // The door handles its own /api/auth/ refusals.
+    // The one route outside /api/auth/ that checks a typed password: its wrong-password 401 is a refusal, not an ended session.
+    const { kind, detail } = await problemOf(res.clone())
+    if (!path.startsWith('/api/auth/') && ((res.status === 401 && !(method === 'POST' && path === '/api/tokens' && kind === 'invalid-credentials')) || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
+    throw new ApiError(`${method} ${path}: ${res.status}`, res.status, kind, detail)
+  }
+  const text = await res.text()
+  return (text ? JSON.parse(text) : null) as T
 }
 
 interface Fixture {
@@ -56,6 +137,8 @@ interface Fixture {
    * without the block reads as mail being off, the same as an instance
    * that never configured it. */
   mail?: MailStatus
+  /** #49 slice 3c-1: a scene without the block reads as plenty of room. */
+  storage?: StorageStatus
 }
 
 type SceneName =
@@ -72,6 +155,10 @@ type SceneName =
   | 'canary-failed'
   | 'canary-silent'
   | 'canary-night'
+  // #227: the silent canary in admin maintenance -- the scene for the
+  // canary page's maintenance row, the tile's "◌ maintenance" line and
+  // the dropped-out row's "end maintenance" pill.
+  | 'canary-silent-maintenance'
   // Issue #45's own gap: a scanner mid-proof, its ordered run open at
   // db_refreshed -- no fixture scene covered 'pending' before this. Not
   // wired into scripts/canary-compare.mjs's pixel gate: that would need
@@ -87,6 +174,21 @@ type SceneName =
   // Its own scene rather than a poisoner added to an existing one, so no
   // reference image that has already been reviewed moves.
   | 'poisoner'
+  // #257 (ADR-0020): the visitors page's pixel-gate scenes, round 20 AR --
+  // the sweep night at 14 d, the cage's whole life at 90 d, the quiet day.
+  | 'visitors-sweep'
+  | 'visitors-ninety'
+  | 'visitors-quiet'
+  // #276: the change-password sheet's pixel-gate scene (round 25, AX): the
+  // sweep night behind it, avery (admin) signed in as every scene has it.
+  | 'ax-password'
+  // The same, with the authenticator app off, for round 28's set-up sheet.
+  | 'ax-totp-off'
+  // The same, with two passkeys and the app on, for round 28's passkey-remove and auth-off-kept.
+  | 'ax-passkeys'
+  // #49: a burst of 1,500 ssh knocks in a minute, folded to five lines and
+  // a count, and an ordinary inside row beside it (round 25).
+  | 'repeat-line'
 
 const SCENES: SceneName[] = [
   'quiet',
@@ -98,10 +200,18 @@ const SCENES: SceneName[] = [
   'canary-failed',
   'canary-silent',
   'canary-night',
+  'canary-silent-maintenance',
   'canary-pending',
   'canary-agent-out-of-date',
   'canary-upgrade-in-progress',
   'poisoner',
+  'visitors-sweep',
+  'visitors-ninety',
+  'visitors-quiet',
+  'ax-password',
+  'ax-totp-off',
+  'ax-passkeys',
+  'repeat-line',
 ]
 
 // Static imports (not a dynamic fetch of the JSON file) so a production
@@ -121,12 +231,26 @@ async function loadFixture(scene: SceneName): Promise<Fixture> {
       return (await import('../dev/fixtures/history.json')) as unknown as Fixture
     case 'poisoner':
       return (await import('../dev/fixtures/poisoner.json')) as unknown as Fixture
+    case 'visitors-sweep':
+      return (await import('../dev/fixtures/night.json')) as unknown as Fixture
+    case 'visitors-ninety':
+      return (await import('../dev/fixtures/visitors-ninety.json')) as unknown as Fixture
+    case 'ax-password':
+    case 'ax-totp-off':
+    case 'ax-passkeys':
+      return (await import('../dev/fixtures/night.json')) as unknown as Fixture
+    case 'visitors-quiet':
+      return (await import('../dev/fixtures/quiet.json')) as unknown as Fixture
+    case 'repeat-line':
+      return (await import('../dev/fixtures/repeat-line.json')) as unknown as Fixture
     case 'canary-quiet':
       return (await import('../dev/fixtures/canary-quiet.json')) as unknown as Fixture
     case 'canary-failed':
       return (await import('../dev/fixtures/canary-failed.json')) as unknown as Fixture
     case 'canary-silent':
       return (await import('../dev/fixtures/canary-silent.json')) as unknown as Fixture
+    case 'canary-silent-maintenance':
+      return (await import('../dev/fixtures/canary-silent-maintenance.json')) as unknown as Fixture
     case 'canary-night':
       return (await import('../dev/fixtures/canary-night.json')) as unknown as Fixture
     case 'canary-pending':
@@ -159,30 +283,75 @@ export function inFixtureMode(): boolean {
   return fixtureScene() !== null
 }
 
-async function getJSON<T>(path: string): Promise<T> {
-  const res = await fetch(path)
+/** True for the fixture scene whose signed-in account has no authenticator app. */
+export function fixtureTotpOff(): boolean {
+  return fixtureScene() === 'ax-totp-off'
+}
+
+/** How many passkeys the fixture scene's signed-in account holds. */
+export function fixturePasskeys(): number {
+  return fixtureScene() === 'ax-passkeys' ? 2 : 0
+}
+
+/** The range a fixture scene is drawn at, when it is not the default 14 d:
+ * the fixture answers the same whatever range is asked for, so a scene of
+ * the 90 d view has to open with that chip on (#257's ninety-day scene). */
+export function fixtureRange(): Range | null {
+  return fixtureScene() === 'visitors-ninety' ? '90d' : null
+}
+
+// gauntlet's Protect gates (v0.4.2 docs/api/auth.yaml): a signed-in
+// session that must finish a step first is refused 403 with the gate
+// named in the X-Auth-Gate header and in the problem type's fragment.
+const GATES = ['must-change-password', 'must-enrol-factor', 'must-enrol-passkey']
+
+/** True when a 403 is one of gauntlet's Protect gates rather than a
+ * plain refusal. Reads the body only when the header does not say. */
+async function isGate(res: Response): Promise<boolean> {
+  if (GATES.includes(res.headers.get('X-Auth-Gate') ?? '')) return true
+  try {
+    const body = (await res.json()) as { type?: unknown }
+    const type = typeof body?.type === 'string' ? body.type : ''
+    return GATES.some((g) => type.endsWith(`errors.md#${g}`))
+  } catch {
+    return false
+  }
+}
+
+/** GET a JSON read. A 401, or a 403 from one of gauntlet's gates, also
+ * calls the onSignedOut handler (the session has ended, or the door has
+ * a step to show), then throws as every other failure does. */
+export async function getJSON<T = any>(path: string, background = false): Promise<T> {
+  // #190: a read the page makes by itself (the poll, a pushed event's
+  // refresh) is marked, so the server does not count it as activity.
+  const res = await fetch(path, background ? { headers: { 'X-Birdcage-Background': '1' } } : undefined)
   if (!res.ok) {
+    if (res.status === 401 || (res.status === 403 && (await isGate(res)))) signedOutHandler()
     throw new ApiError(`${path}: ${res.status}`, res.status)
   }
   return (await res.json()) as T
 }
 
-export async function fetchCanaries(range: Range = '14d'): Promise<CanariesResponse> {
+export async function fetchCanaries(range: Range = '14d', background = false): Promise<CanariesResponse> {
   const scene = fixtureScene()
   if (scene) return (await loadFixture(scene)).canaries
-  return getJSON<CanariesResponse>(`/api/canaries?range=${range}`)
+  return getJSON<CanariesResponse>(`/api/canaries?range=${range}`, background)
 }
 
-export async function fetchVisitors(range: Range = '14d'): Promise<VisitorsResponse> {
+export async function fetchVisitors(range: Range = '14d', background = false, before?: string): Promise<VisitorsResponse> {
   const scene = fixtureScene()
-  if (scene) return (await loadFixture(scene)).visitors
-  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}`)
+  // A fixture is one page: asked for the page before it, it has none.
+  if (scene) return before ? { visitors: [], next_before: null } : (await loadFixture(scene)).visitors
+  // #257: `before` is the previous page's next_before, for the visitors
+  // page's "older" pill.
+  const page = before ? `&before=${encodeURIComponent(before)}` : ''
+  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}${page}`, background)
 }
 
-export async function fetchTrace(range: Range = '14d'): Promise<TraceResponse> {
+export async function fetchTrace(range: Range = '14d', background = false): Promise<TraceResponse> {
   const scene = fixtureScene()
   if (scene) return (await loadFixture(scene)).trace
-  return getJSON<TraceResponse>(`/api/trace?range=${range}`)
+  return getJSON<TraceResponse>(`/api/trace?range=${range}`, background)
 }
 
 /** GET /api/history (issue #56), optionally narrowed to one canary. Takes
@@ -191,21 +360,21 @@ export async function fetchTrace(range: Range = '14d'): Promise<TraceResponse> {
  * and the history section disagree about what was on screen (issue #56
  * follow-up). A scene fixture without a history block answers as a
  * fleet with nothing recorded yet rather than failing the section. */
-export async function fetchHistory(range: Range = '14d', canary?: string): Promise<HistoryResponse> {
+export async function fetchHistory(range: Range = '14d', canary?: string, background = false): Promise<HistoryResponse> {
   const scene = fixtureScene()
   if (scene) {
     const fixture = await loadFixture(scene)
     return fixture.history ?? { range, since: fixture.trace.now, until: fixture.trace.now, periods: [], summary: [] }
   }
   const canaryParam = canary ? `&canary=${encodeURIComponent(canary)}` : ''
-  return getJSON<HistoryResponse>(`/api/history?range=${range}${canaryParam}`)
+  return getJSON<HistoryResponse>(`/api/history?range=${range}${canaryParam}`, background)
 }
 
 /** GET /api/mail (issue #55). Range-free, unlike every other read here:
  * "is the thing that wakes me up working" is not a question about a
  * window. A scene fixture without a mail block answers as an instance
  * with mail switched off. */
-export async function fetchMail(): Promise<MailStatus> {
+export async function fetchMail(background = false): Promise<MailStatus> {
   const scene = fixtureScene()
   if (scene) {
     const fixture = await loadFixture(scene)
@@ -220,7 +389,33 @@ export async function fetchMail(): Promise<MailStatus> {
       }
     )
   }
-  return getJSON<MailStatus>('/api/mail')
+  return getJSON<MailStatus>('/api/mail', background)
+}
+
+/** GET /api/storage (#49 slice 3c-1): the alert storage item and band.
+ * Range-free, as mail is. A scene fixture without a storage block answers
+ * as an instance with plenty of room, which draws nothing. */
+export async function fetchStorage(background = false): Promise<StorageStatus> {
+  const scene = fixtureScene()
+  if (scene) {
+    const fixture = await loadFixture(scene)
+    return (
+      fixture.storage ?? {
+        show: null,
+        storage: 'room',
+        protected: 'ok',
+        used_bytes: 0,
+        limit_bytes: 0,
+        protected_used_bytes: 0,
+        protected_limit_bytes: 0,
+        keep_days: 0,
+        removed: null,
+        removed_since: null,
+        removed_step: null,
+      }
+    )
+  }
+  return getJSON<StorageStatus>('/api/storage', background)
 }
 
 /** GET /api/canary (issue #118): one canary's own page -- the canary as
@@ -228,14 +423,14 @@ export async function fetchMail(): Promise<MailStatus> {
  * self-test run in the window. A fixture scene without a `canary` block,
  * or without this canary in it, throws the same ApiError a real 404
  * would, so the page draws its not-found line either way. */
-export async function fetchCanary(id: string, range: Range = '14d'): Promise<CanaryPageResponse> {
+export async function fetchCanary(id: string, range: Range = '14d', background = false): Promise<CanaryPageResponse> {
   const scene = fixtureScene()
   if (scene) {
     const page = (await loadFixture(scene)).canary?.[id]
     if (!page) throw new ApiError(`/api/canary?id=${id}: 404`, 404)
     return page
   }
-  return getJSON<CanaryPageResponse>(`/api/canary?id=${encodeURIComponent(id)}&range=${range}`)
+  return getJSON<CanaryPageResponse>(`/api/canary?id=${encodeURIComponent(id)}&range=${range}`, background)
 }
 
 /** GET /api/canaries/{id}/runs (ADR-0012 decision 11): a scanner's own
@@ -243,11 +438,11 @@ export async function fetchCanary(id: string, range: Range = '14d'): Promise<Can
  * without a `runs` block, or without this canary in it, answers as a
  * canary with no run history rather than failing the section: every
  * existing scene predates this endpoint. */
-export async function fetchCanaryRuns(id: string): Promise<RunsResponse> {
+export async function fetchCanaryRuns(id: string, background = false): Promise<RunsResponse> {
   const scene = fixtureScene()
   if (scene) {
     const runs = (await loadFixture(scene)).runs?.[id]
     return runs ?? { runs: [] }
   }
-  return getJSON<RunsResponse>(`/api/canaries/${encodeURIComponent(id)}/runs`)
+  return getJSON<RunsResponse>(`/api/canaries/${encodeURIComponent(id)}/runs`, background)
 }

@@ -9,7 +9,6 @@ describe('parseRoute', () => {
   it('treats an empty, bare, unknown or malformed hash as the cage', () => {
     expect(parseRoute('')).toEqual({ name: 'cage' })
     expect(parseRoute('#/')).toEqual({ name: 'cage' })
-    expect(parseRoute('#/visitors')).toEqual({ name: 'cage' })
     expect(parseRoute('#/canaries/')).toEqual({ name: 'cage' })
     // A bad percent-escape is the malformed case the contract names:
     // it must land on the fleet, not throw out of App.svelte's mount.

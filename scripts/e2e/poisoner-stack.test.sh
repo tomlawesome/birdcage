@@ -15,10 +15,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 STACK="$HERE/stack.sh"
 POISONER_STACK="$HERE/poisoner-stack.sh"
 export E2E_PREFIX="birdcage-e2e-poisonerselftest"
-# The fixture image comes from the private fixtures project, pulled by
-# digest (AGENTS.md, "Attack-tool fixtures"); the harness never builds it.
-: "${E2E_POISONER_FIXTURE_IMAGE:?set E2E_POISONER_FIXTURE_IMAGE to the poisoner-fixture image from the fixtures project}"
-
 fail=0
 check() { # check <actual> <expected> <label>
   if [ "$1" = "$2" ]; then
@@ -28,6 +24,54 @@ check() { # check <actual> <expected> <label>
     fail=1
   fi
 }
+
+# ---- #187 (owner decision 103a): synthetic vs live mode, no real docker needed ----
+# E2E_POISONER_MODE chooses the answerer: `live` (the default, real Responder
+# from the pinned fixture image, unchanged) or `synthetic` (the helper image's
+# `attack.py answer`, as live-check.sh runs it). Synthetic pulls no fixture,
+# needs no E2E_POISONER_FIXTURE_IMAGE or deploy token, and never calls
+# fixture-pull.sh; any other value is refused (exit 2) before docker is touched.
+# These cases run a docker stub that records its argv, so they pass on a host
+# with no daemon.
+tmpm="$(mktemp -d)"; mkdir -p "$tmpm/bin"
+cat > "$tmpm/bin/docker" <<'STUB'
+#!/bin/sh
+echo "docker $*" >> "$STUB_LOG"
+exit 0
+STUB
+chmod +x "$tmpm/bin/docker"
+mrun() { # mrun <mode-or-unset> <cmd> [VAR=val...]
+  local mode="$1" cmd="$2"; shift 2
+  : > "$tmpm/log"
+  env -i PATH="$tmpm/bin:/usr/bin:/bin" HOME="$tmpm" STUB_LOG="$tmpm/log" E2E_PREFIX=birdcage-e2e-modetest \
+    E2E_STACK=x E2E_NET=x E2E_BIRDCAGE=x E2E_CANARY=x E2E_HOLDER=x E2E_OPENCANARY_IMAGE_REF=x ${mode:+E2E_POISONER_MODE="$mode"} "$@" \
+    timeout 60 bash "$POISONER_STACK" "$cmd" >"$tmpm/out" 2>"$tmpm/err"
+}
+mrun bogus up; rc=$?
+check "$rc" "2" "an unknown E2E_POISONER_MODE is refused with exit 2"
+check "$(wc -l < "$tmpm/log" | tr -d ' ')" "0" "...before any docker call"
+mrun synthetic up; rc=$?
+if grep -qi "E2E_POISONER_FIXTURE_IMAGE" "$tmpm/err"; then
+  echo "FAIL - synthetic mode asked for E2E_POISONER_FIXTURE_IMAGE: $(head -c 200 "$tmpm/err")"; fail=1
+else echo "ok - synthetic mode does not ask for a fixture image"; fi
+check "$(grep -c '^docker' "$tmpm/log" | sed 's/^[1-9][0-9]*$/some/')" "some" "synthetic mode gets past its checks and reaches docker (no fixture image needed)"
+if grep -qE '^docker (pull|login|image inspect)' "$tmpm/log"; then
+  echo "FAIL - synthetic mode pulled or logged in for a fixture: $(grep -E '^docker (pull|login|image inspect)' "$tmpm/log" | head -3 | tr '\n' ';')"; fail=1
+else echo "ok - synthetic mode pulls no fixture and logs in nowhere"; fi
+mrun "" up; rc=$?
+if grep -qi "E2E_POISONER_FIXTURE_IMAGE" "$tmpm/err"; then echo "ok - live mode (the default) still needs the fixture image"
+else echo "FAIL - live mode no longer insists on E2E_POISONER_FIXTURE_IMAGE: $(head -c 200 "$tmpm/err")"; fail=1; fi
+mrun live up; rc=$?
+if grep -qi "E2E_POISONER_FIXTURE_IMAGE" "$tmpm/err"; then echo "ok - E2E_POISONER_MODE=live still needs the fixture image"
+else echo "FAIL - explicit live mode does not insist on E2E_POISONER_FIXTURE_IMAGE"; fail=1; fi
+if grep -q 'attack\.py answer' "$POISONER_STACK" && grep -q 'E2E_POISONER_MODE' "$POISONER_STACK"; then
+  echo "ok - poisoner-stack.sh starts the helper's attack.py answer in synthetic mode"
+else echo "FAIL - poisoner-stack.sh has no E2E_POISONER_MODE switch or no 'attack.py answer'"; fail=1; fi
+rm -rf "$tmpm"
+
+# The fixture image comes from the private fixtures project, pulled by
+# digest (docs/testing.md, "Attack-tool fixtures"); the harness never builds it.
+: "${E2E_POISONER_FIXTURE_IMAGE:?set E2E_POISONER_FIXTURE_IMAGE to the poisoner-fixture image from the fixtures project}"
 
 # leftovers, scoped to poisoner-stack.sh's own names
 # (E2E_PREFIX-poisoner*) so this never
@@ -72,7 +116,7 @@ check "$?" "1" "up exits 1 without E2E_STACK/E2E_NET/E2E_BIRDCAGE/E2E_CANARY set
 echo "== down cleans up after a run killed half way =="
 # Roughly what an interrupted `up` leaves: one volume created, the
 # containers never started. (The fixture image is pulled, never built,
-# so it is not a leftover -- AGENTS.md, "Attack-tool fixtures".)
+# so it is not a leftover -- docs/testing.md, "Attack-tool fixtures".)
 docker volume create "$E2E_PREFIX-poisoner-log" >/dev/null
 [ -n "$(leftovers)" ] && echo "ok - the partial run really did leave objects behind" \
   || { echo "FAIL - the partial-run fixture created nothing"; fail=1; }
@@ -107,15 +151,15 @@ eval "$poisoner_env"
 
 # the fixture listening, not just a container that stayed running -- the
 # same distinction smb-stack.test.sh's smbclient check draws.
-docker logs "$POISONER_FIXTURE" 2>&1 | grep -q "Listening for events..."
+docker logs "$POISONER_FIXTURE" 2>&1 | grep "Listening for events..." >/dev/null
 check "$?" "0" "the fixture reports itself listening"
 
 # And the canary's own detector is running, which is what makes the
 # journey's first step meaningful rather than a wait on nothing.
-docker logs "$POISONER_CANARY" 2>&1 | grep -q "poisoner detection active"
+docker logs "$POISONER_CANARY" 2>&1 | grep "poisoner detection active" >/dev/null
 check "$?" "0" "the canary reports its poisoner detector active"
 
-docker exec "$E2E_BIRDCAGE" /birdcage canary enrol --status 2>/dev/null | grep -q "canary=$POISONER_CANARY_ID"
+docker exec "$E2E_BIRDCAGE" /birdcage canary enrol --status 2>/dev/null | grep "canary=$POISONER_CANARY_ID" >/dev/null
 check "$?" "0" "the canary is provisioned and known to birdcage"
 
 "$POISONER_STACK" down >/dev/null 2>&1

@@ -32,7 +32,7 @@ the top-level status, ranked against — not below — an active attack.
 [ADR-0003](docs/adr/0003-mikroview-sidecar.md)): local accounts and
 self-hosted-only OIDC, following
 [mikroview](https://github.com/tomlawesome/mikroview)'s model. Until
-[#8](https://gitlab.tomlawson.io/ai/birdcage/-/issues/8) lands, nothing gates
+#8 lands, nothing gates
 the dashboard, so the network-exposure guidance below is the only control.
 This section is rewritten route-by-route when #8 lands.
 
@@ -70,6 +70,17 @@ This section is rewritten route-by-route when #8 lands.
   can make birdcage write. A gap in which birdcage itself was not
   running is recorded as its own "unobserved" span rather than left to
   read as a healthy period the dashboard never actually watched.
+- **The CrowdSec machine password (#4, ADR-0014) is a secret**, and the
+  strictest-handled one here: it is read only from a mounted file
+  (`BIRDCAGE_CROWDSEC_PASSWORD_FILE`; there is no plain-variable form),
+  the LAPI is reached over `https://` only with the certificate fully
+  verified, and neither the password, the one-hour token it is exchanged
+  for, nor the raw body of any LAPI answer reaches a log line, a printed
+  line or an `audit_log` row. It deserves that care because CrowdSec has
+  no add-only machine credential: birdcage itself can only add (no
+  remove command, route or code), but the credential could delete
+  through the LAPI if stolen -- see [docs/configuration.md](docs/configuration.md#crowdsec)
+  for the two ways to narrow that.
 - **The SMTP account birdcage sends from (issue #55) is a secret**, and
   is handled exactly like the CrowdSec/RouterOS credentials above:
   supplied by file (`BIRDCAGE_MAIL_PASSWORD_FILE`, preferred — see
@@ -96,6 +107,13 @@ This section is rewritten route-by-route when #8 lands.
   contains a link trains the operator to click links in alert mails,
   which is the delivery mechanism of the phishing message that would
   impersonate this one.
+- **Ingest field and rate bounds (issue #233).** A stolen agent token must
+  not grow the database without limit. `raw` is kept to 8192 bytes (cut at
+  a UTF-8 boundary, with a `[truncated by birdcage]` suffix inside the
+  cap); `service` and `source_ip` over 64 bytes and `self_test_marker`
+  over the minted length (32 hex characters) are rejected per event; `POST /ingest/scans`
+  is capped at 60 requests/minute per canary on top of the shared
+  requests/minute cap, answering 429 with `Retry-After`.
 - **The mail rate limits are security controls, not tuning.** A token
   conflict is driven by a signal an attacker paces — they choose when
   the stolen credential is presented — so without a bound they would
@@ -327,51 +345,132 @@ only at the point that text is displayed, per surface:
   `unix://` path) refuses to start rather than guessing.
   See [docs/configuration.md](docs/configuration.md#dashboard-tls).
 
-  No authentication yet -- [issue #8](https://gitlab.tomlawson.io/ai/birdcage/-/issues/8)
-  (ADR-0003) -- so whichever mode above is in use, treat it as reachable
-  by anyone who can reach the listener. Every route below has the same
-  gap:
+  Everything under `/api/` needs a signed-in session or a read API token
+  (issue #8,
+  ADR-0016); only the frontend files, which hold the sign-in screen, load
+  without one. The gate is the shared auth module gauntlet, and its own
+  routes (`/api/auth/*`, `/api/tokens`) sit beside the ones below. A read
+  API token reaches only the read-only routes below, never an account or
+  token route. See [docs/configuration.md](docs/configuration.md#sign-in).
 
   | Route                      | Method | Auth                          |
   | -------------------------- | ------ | ----------------------------- |
-  | `/`                        | GET    | requireAuth seam, pending #8  |
-  | `/api/alerts`              | GET    | requireAuth seam, pending #8  |
-  | `/api/instances`           | GET    | requireAuth seam, pending #8  |
-  | `/api/stats`               | GET    | requireAuth seam, pending #8  |
-  | `/api/canaries`            | GET    | requireAuth seam, pending #8  |
-  | `/api/canary`              | GET    | requireAuth seam, pending #8  |
-  | `/api/canaries/{id}/runs`  | GET    | requireAuth seam, pending #8  |
-  | `/api/scans`               | GET    | requireAuth seam, pending #8  |
-  | `/api/visitors`            | GET    | requireAuth seam, pending #8  |
-  | `/api/trace`               | GET    | requireAuth seam, pending #8  |
-  | `/api/stream`              | GET    | requireAuth seam, pending #8  |
-  | `/api/history`             | GET    | requireAuth seam, pending #8  |
-  | `/api/mail`                | GET    | requireAuth seam, pending #8  |
+  | `/`                        | GET    | none (frontend files)         |
+  | `/api/alerts`              | GET    | session or read API token     |
+  | `/api/instances`           | GET    | session or read API token     |
+  | `/api/stats`               | GET    | session or read API token     |
+  | `/api/canaries`            | GET    | session or read API token     |
+  | `/api/canary`              | GET    | session or read API token     |
+  | `/api/canaries/{id}/runs`  | GET    | session or read API token     |
+  | `/api/scans`               | GET    | session or read API token     |
+  | `/api/findings`            | GET    | session or read API token     |
+  | `/api/visitors`            | GET    | session or read API token     |
+  | `/api/trace`               | GET    | session or read API token     |
+  | `/api/stream`              | GET    | session or read API token     |
+  | `/api/history`             | GET    | session or read API token     |
+  | `/api/mail`                | GET    | session or read API token     |
+  | `/api/storage`             | GET    | session or read API token     |
+  | `/api/settings/keep`       | GET    | admin session only            |
 
-  `/api/scans` is the one to weigh first when deciding who may reach
-  the listener: it returns every registered scanner's findings -- the
-  CVEs present on each scanned host and their exposure tier -- which is
-  a map of the fleet's weak points to anyone who can fetch it.
+  `/api/findings` is the one to weigh first when deciding who may be
+  given an account or a token: it returns every agent's standing findings store (issue
+  #109) -- the CVEs present on each scanned host, their state (open,
+  operator-accepted, fixed) and the version that fixes them -- which is
+  a map of the fleet's weak points to anyone who can fetch it. By default
+  it lists open and accepted findings only (`?state=fixed` or `?state=all`
+  for the rest), at most 1,000 of them (`?limit=` up to 5,000), with
+  `truncated` set when the list was cut (issue #213). `/api/scans`
+  is the lesser version of the same exposure: receipts and counts, not
+  finding bodies, for every scan birdcage has recorded.
+  `/api/settings/keep` (issue #49) is the one dashboard read refused to a
+  read API token (404) and to any account below admin (403), both RFC 9457
+  problem+json: it names the keep periods in force and where each was set.
+  A failed read is a 500 `{"error": "internal error"}`.
   `internal/api/api.go`'s `dashboardRouteSpecs` is the list this table
   mirrors, and `TestSecurityDocListsEveryDashboardRoute` fails when a
   route is registered there without a row here.
 
+  The write routes (issue #227, and #49 for protected alerts) are a separate admin surface
+  (`internal/api/admin.go`'s `adminRouteSpecs`), not part of the table
+  above. They are mounted on the signed-in-session side only, so a read
+  API token gets 404 on every one of them, and 403 if a token is somehow
+  in the request context. A session must belong to an admin account, send
+  `X-Requested-With: birdcage`, and send an `Origin` header matching
+  `BIRDCAGE_PUBLIC_URL` -- or, when `Origin` is absent,
+  `Sec-Fetch-Site: same-origin` (OWASP CSRF Prevention Cheat Sheet:
+  verifying origin with standard headers; Fetch Metadata). Anything else
+  is 403. With `BIRDCAGE_PUBLIC_URL` unset there is nothing to match, so
+  every admin write is refused (no `Sec-Fetch-Site` fallback); birdcage
+  logs a warning at start. Errors are RFC 9457 problem+json, and each write leaves an
+  audit row naming the signed-in username.
+
+  | Route                                         | Method | Auth                                                              |
+  | --------------------------------------------- | ------ | ----------------------------------------------------------------- |
+  | `/api/admin/canaries/{id}/self-test`          | POST   | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`   |
+  | `/api/admin/canaries/{id}/maintenance`        | PUT    | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`   |
+  | `/api/admin/canaries/{id}/maintenance`        | DELETE | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`   |
+  | `/api/admin/alerts/protected`                 | DELETE | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`, plus the admin's password and a second step in the body |
+  | `/api/admin/settings/keep/{kind}`             | PUT    | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`, plus the admin's password and a second step in the body when the save lowers the period |
+
+  `PUT` takes an optional `{"until": <RFC 3339>}`, at most 7 days ahead
+  (default 24 hours), and quiets the canary's health warnings (silent,
+  failed self-test) until then; hits are reported exactly as before.
+  Maintenance always ends, so a dead canary cannot stay quiet forever.
+
+  `DELETE /api/admin/alerts/protected` is the only way a protected alert is
+  removed. It takes `ids` (1 to 1,000) or `before` (a time at least 24 hours
+  ago), plus the admin's password and one of an authenticator or recovery
+  code or a passkey, checked on that request by the sign-in library's
+  step-up. A stolen session alone cannot do it. The request's shape is
+  checked first, then the step-up, then the rows. The row it writes
+  (`alerts.protected_deleted`) names the admin and the count. A delete of
+  500 rows or more also writes a start row with its first batch
+  (`alerts.protected_delete_started`), so no protected alert goes without
+  a record; a start row with no closing row after it means a delete began
+  and did not finish. Once started, a delete finishes even if the admin's
+  browser goes away.
+
+  `PUT /api/admin/settings/keep/{kind}` (`alerts`, `mail` or `history`)
+  saves a keep period, `{"days": N, "from": D}`, each from 0 (for good) to
+  366000; `from` is the period the screen showed. The save is a
+  compare-and-set: inside its transaction the row is written only if `from`
+  is still the period in force, so a save that lands meanwhile cannot be
+  overwritten unseen. A save that removes anything `from` keeps (a shorter
+  period, or a number after "for good") also needs the admin's password
+  and a second step, checked as for the protected delete; raising, "for
+  good" and the same value do not. A period set on the host by its
+  variable cannot be saved. Each change writes one `settings.keep_changed`
+  row naming the admin, the kind, the old and new periods and the variable.
+  Its answers: the guard's refusals (403), an unknown kind (404), another
+  method (405), no signed-in account (401) and no step-up on this server
+  (503) are RFC 9457 problem+json, as on the other admin routes; a refused
+  step-up is the sign-in library's own refusal; and the route's own errors
+  are `{"error": ...}` JSON: 400 `invalid days` (a bad `days` or `from`, or
+  any other field), 409 `set on the host`, 409 `changed` (`from` is no
+  longer in force; nothing stored), 500 `internal error`.
+
   `/api/stream` (issue #44) is a server-sent-events connection birdcage
-  holds open rather than answering once, so until #8 lands it also caps
+  holds open rather than answering once, so it caps
   total concurrent connections (`internal/stream.Hub`, 256) and drops the
   slowest subscriber's buffer rather than growing it without limit --
-  mitigating the connection-exhaustion risk a held-open, unauthenticated
+  mitigating the connection-exhaustion risk a held-open
   route adds beyond the other routes above (see issue #44's Research
   section for the threat model and CVE search this came from). A dropped
   or refused stream falls back to the dashboard's existing 30s poll,
   which every route above already relies on.
+  The HTTPS dashboard listener's plain-HTTP sniffer (`internal/tlssniff`,
+  issue #212) caps connections waiting to be identified at 256 the same
+  way, and past the cap hands a new connection to the TLS server
+  unsniffed rather than refusing it, so a flood of silent connections
+  costs plain visitors their http-to-https redirect but never closes
+  the dashboard; the server's 5s handshake timeout still bounds each one.
 
 ## CI security scanning
 
 Two scanners run in the `lint` stage of `.gitlab-ci.yml`, on every merge
 request and on `dev`. Neither is linked into birdcage or shipped in any
-image -- both are CI-only tools (AGENTS.md, "Approved third-party
-modules").
+image -- both are CI-only tools (`supply-chain/dependency-inventory.md`,
+"Approved third-party modules (the ledger)").
 
 - **`lint:govulncheck`** (issue #51) runs `govulncheck ./...` against the
   Go toolchain version `go.mod` names, checking the module graph and the
@@ -392,6 +491,16 @@ modules").
   protection on known provider tokens (see issue #28 for why those two
   do not already cover this).
 
+- **`lint:static-scan`** (issue #199) scans the repository's own code
+  with four released binaries, each checksum-pinned by
+  `scripts/ensure-<tool>.sh`: `actionlint` and `zizmor` (offline, no
+  token) over the GitHub workflow files, `ruff` (security rules only) over
+  the Python and `shellcheck` over the shell scripts. gosec runs inside
+  `lint:go`, as part of golangci-lint. Each tool first has to fail on a
+  planted defect under `scripts/scan-fixtures/`. Existing findings are
+  frozen in `supply-chain/scan-ceilings.yml`, a ceiling that only goes
+  down; a suppression always carries a reason.
+
 ## Recommended deployment hardening
 
 - Install birdcage's CA certificate (`BIRDCAGE_CA_DIR/ca.pem`) in your
@@ -402,8 +511,9 @@ modules").
   configure to avoid plain HTTP; the only choice left is which
   certificate a browser trusts.
 - Put it behind a VPN (e.g. WireGuard/Tailscale) if you need to reach it
-  from outside that LAN -- there is no login screen to stop anyone who
-  reaches it in v1.
+  from outside that LAN -- the dashboard asks for a sign-in (every
+  `/api/` route needs a signed-in session or a read API token), but a
+  sign-in screen is not a substitute for keeping it off the open internet.
 - Keep CrowdSec/RouterOS credentials in environment variables or secrets,
   not in a config file that might be more widely readable than your
   environment.
@@ -415,7 +525,8 @@ modules").
 ## Reporting a vulnerability
 
 This is a small, personally-maintained project without a formal disclosure
-program. If you find a security issue, please open a GitHub issue
-describing it -- for anything you'd rather not post publicly first, open a
-minimal issue asking for a private contact channel instead of including
-details in it.
+program. If you find a security issue, report it privately through GitHub's
+vulnerability reporting for this repository:
+<https://github.com/tomlawesome/birdcage/security/advisories/new>.
+Only the maintainer sees it until a fix is out. Please don't post details
+anywhere public first.
