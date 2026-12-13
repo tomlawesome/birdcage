@@ -110,10 +110,11 @@ func TestUnmarkedBearerRequestRecordsTokenUse(t *testing.T) {
 // a cookie session and the mark is real activity, so it moves the idle expiry
 // exactly as an unmarked request does (compare TestMarkedRequestDoesNotMoveTheIdleExpiry).
 func TestMarkedPostMovesTheIdleExpiry(t *testing.T) {
-	auth.SetSessionIdle(t, testIdleLimit)
+	idle := auth.NewIdleClock(t)
 	database := openDatabase(t)
 	sys := startSystem(t, database, testKey('a'))
 	admin := sys.signInFirstAdmin(t)
+	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 	base := sys.server.URL
 	signed := time.Now()
 

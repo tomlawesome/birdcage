@@ -234,43 +234,6 @@ the whole account.
   `FAIL cmd/holder 0.751s`; every other package passed. The first retry
   (job 77485) failed elsewhere (a flood-test flake since fixed, #290); the second (job 77502) passed.
 
-## TestStreamReconnectsDoNotMoveTheIdleExpiry (internal/auth) -- a 401 during sign-in set-up -- #291
-
-- 2026-12-04 · da9ac6f (docs and frontend only: #276 slice 6, !261) ·
-  `test:go` on pipeline 6442 (job 77672) · "GET /api/stream: status 401,
-  want 200" after 30.9 s. Passed on retry (job 77705) on the same code.
-- 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
-  on pipeline 6482 (job 78029) · "confirm recovery codes saved: status
-  401" (background_idle_test.go:124). Passed on retry (job 78043).
-- 2026-12-13 · 48a8371 (!308) · pipeline 7414 / test:go:quarantine, job
-  88258 · background_idle_test.go:124: "confirm recovery codes saved:
-  status 401, want 200" after 36 s. Passed on retry (job 88405). Same
-  pipeline as the Go test package timeouts below. Cause and fix: #291.
-
-## TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit (internal/auth) -- a 401 during sign-in set-up -- #291
-
-- 2026-12-06 · e642453 (test-only change: #290, !267) · `test:go` on
-  pipeline 6549 (job 78791), host load about 13 · "confirm recovery codes
-  saved: status 401, want 200" (background_idle_test.go:87). Passed on
-  retry (job 78829). The same symptom as TestStreamReconnects above, in a
-  sibling test with the same 15 s idle limit; counted together that is the
-  third sighting, so #291 covers both and both are quarantined.
-- 2026-12-07 · 099f5ba (batch-a into dev, !271; batch-a has no
-  quarantine yet) · `test:go` on pipeline 6695 (job 80285) · "first
-  refusal at 13.63s, before the 15s idle limit"
-  (background_idle_test.go:110). A different symptom from the 401s above:
-  the refusal came early, not the set-up late. Noted on #291.
-
-## TestMarkedPostMovesTheIdleExpiry (internal/auth) -- a 401 during sign-in set-up -- #291
-
-- 2026-12-07 · 1af5109 (batch-a into dev, !271; batch-a has no
-  quarantine yet) · `test:go` on pipeline 6717 (job 80598) · "confirm
-  recovery codes saved: status 401, want 200"
-  (background_credentials_test.go:116) after 30.8 s. The same set-up
-  symptom as the two #291 tests above, in a third sibling, so it is counted
-  with them under #291 (one sighting of its own, not a third) and joins them in
-  quarantine.
-
 ## TestB26_StepFiveReadsEveryUnprotectedRowAndNoStatementJoinsTheMarks/sqlite (internal/store) -- reading the budget state passes its deadline
 
 - 2026-12-07 · 1af5109 (batch-a into dev, !271) · `test:go` on pipeline
