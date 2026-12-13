@@ -105,8 +105,8 @@ func TestHandleHelloContactedReturnsSecretAndCAAndAddresses(t *testing.T) {
 		if resp.AdminApprovalAddress != "ops@example.com" {
 			t.Errorf("AdminApprovalAddress = %q, want %q", resp.AdminApprovalAddress, "ops@example.com")
 		}
-		if resp.ReleaseAddress != "#releases" {
-			t.Errorf("ReleaseAddress = %q, want %q", resp.ReleaseAddress, "#releases")
+		if resp.ReleaseAddress != "https://github.com/tomlawesome/birdcage/releases" {
+			t.Errorf("ReleaseAddress = %q, want %q", resp.ReleaseAddress, "https://github.com/tomlawesome/birdcage/releases")
 		}
 		if resp.IngestURL != "https://canary.example:8443" {
 			t.Errorf("IngestURL = %q, want %q", resp.IngestURL, "https://canary.example:8443")
