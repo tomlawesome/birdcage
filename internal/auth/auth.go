@@ -155,6 +155,10 @@ type Service struct {
 // key, a key that cannot open the stored documents, and any setting
 // gauntlet refuses.
 //
+// Before any store opens, each is re-sealed in place as a version 2
+// envelope (#313), with one log line per store rewritten; a store that
+// cannot be re-sealed makes Open fail, naming it.
+//
 // Background work starts only once everything has opened: a daily token
 // sweep, the common-password list refresher when DataDir is set, and the
 // country data refresh when a provider is configured. Close stops it.
@@ -175,8 +179,23 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		return nil, err
 	}
 
-	seal := func(name string) (persist.Backend, error) {
-		return persist.Encrypt(authstore.NewBackend(database, name), cfg.Key, persist.EncryptOptions{Label: name})
+	// One keyring seals every store; each store's name is its label.
+	// Every store is re-sealed in place before anything opens it, so each
+	// stored document is a version 2 envelope (#313); see resealStores.
+	keys, err := persist.NewKeyring(cfg.Key)
+	if err != nil {
+		return nil, fmt.Errorf("auth: sign-in key: %w", err)
+	}
+	stores := map[string]*persist.Encrypted{}
+	for _, name := range []string{storeAccounts, storeTokens, storeSignIns} {
+		b, err := sealedStore(database, keys, name)
+		if err != nil {
+			return nil, err
+		}
+		stores[name] = b
+	}
+	if err := resealStores(ctx, stores, log); err != nil {
+		return nil, err
 	}
 
 	// Common-password list. The refresher fetches a signed update once a
@@ -195,10 +214,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		refresher, passwordList = r, r
 	}
 
-	accountsDoc, err := seal(storeAccounts)
-	if err != nil {
-		return fail(fmt.Errorf("auth: seal accounts: %w", err))
-	}
+	accountsDoc := stores[storeAccounts]
 	// The setup and unlock codes are held until the caller runs
 	// ReleaseCodes, after its own later start-up steps, so an operator
 	// never copies a code from a process that then refused to start.
@@ -215,10 +231,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		return fail(fmt.Errorf("auth: open accounts: %w", err))
 	}
 
-	tokensDoc, err := seal(storeTokens)
-	if err != nil {
-		return fail(fmt.Errorf("auth: seal tokens: %w", err))
-	}
+	tokensDoc := stores[storeTokens]
 	tokens, err := gauntlet.OpenTokenStore(tokensDoc, gauntlet.TokenOptions{
 		Log: log,
 		// Birdcage issues no ingest tokens: canaries keep their own credentials.
@@ -228,10 +241,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		return fail(fmt.Errorf("auth: open tokens: %w", err))
 	}
 
-	signInsDoc, err := seal(storeSignIns)
-	if err != nil {
-		return fail(fmt.Errorf("auth: seal sign-in history: %w", err))
-	}
+	signInsDoc := stores[storeSignIns]
 	signIns, err := gauntlet.OpenSignInHistory(signInsDoc, gauntlet.SignInHistoryOptions{Log: log})
 	if err != nil {
 		return fail(fmt.Errorf("auth: open sign-in history: %w", err))
@@ -348,6 +358,34 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		s.loop(func() { geo.Run(loopCtx) })
 	}
 	return s, nil
+}
+
+// sealedStore wraps the named auth_documents row in gauntlet's encryption
+// under keys, with the store's name as its label.
+func sealedStore(database *db.DB, keys *persist.Keyring, name string) (*persist.Encrypted, error) {
+	b, err := persist.EncryptWithKeys(authstore.NewBackend(database, name), keys, persist.EncryptOptions{Label: name})
+	if err != nil {
+		return nil, fmt.Errorf("auth: seal %s: %w", name, err)
+	}
+	return b, nil
+}
+
+// resealStores rewrites each store's document as a version 2 envelope
+// under the current key (#313), through gauntlet's Reseal, which writes
+// against the version it read. A store already current, or never written,
+// is left alone and not logged. A failure names the store and stops
+// start-up; Reseal writes nothing for a document it cannot open.
+func resealStores(ctx context.Context, stores map[string]*persist.Encrypted, log *slog.Logger) error {
+	for _, name := range []string{storeAccounts, storeTokens, storeSignIns} {
+		resealed, err := stores[name].Reseal(ctx)
+		if err != nil {
+			return fmt.Errorf("auth: re-seal the %s store: %w", name, err)
+		}
+		if resealed {
+			log.Info(fmt.Sprintf("re-sealed the %s store in the current format", name))
+		}
+	}
+	return nil
 }
 
 // ReleaseCodes writes the setup and unlock codes Open held, in the order

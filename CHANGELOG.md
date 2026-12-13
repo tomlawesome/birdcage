@@ -6,6 +6,15 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- At start-up birdcage now rewrites its sign-in data (accounts, API tokens
+  and sign-in history) in a newer sealed format, and logs a `re-sealed`
+  line for each part it rewrites. Older releases cannot read that format:
+  **back the database up before upgrading**, because going back to an
+  earlier release needs that copy. A part that cannot be rewritten stops
+  start-up with an error naming it (#313).
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
