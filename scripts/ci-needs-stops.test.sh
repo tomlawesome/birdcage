@@ -15,8 +15,9 @@
 #    and starting with the same references is the cheap, exact way to be
 #    absent wherever `.gate` jobs are. `needs` entries marked `optional: true`
 #    are exempt (GitLab accepts those when the needed job is absent).
-# 2. e2e:poisoner specifically: the three stops, then exactly its own three
-#    `if:` rules (never on schedule; manual on merge requests into dev,
+# 2. e2e:poisoner specifically: the three stops, then exactly its own four
+#    `if:` rules (never on a push to main, #327: it needs build:images, which
+#    does not run there; never on schedule; manual on merge requests into dev,
 #    preview or main; manual on dev, preview and main pushes).
 #
 # The `!reference` tags are read as markers, not resolved: the templates live
@@ -108,12 +109,13 @@ def poisoner(doc):
     own = [(x.get("if"), x.get("when")) for x in r[3:] if isinstance(x, dict) and "__ref__" not in x]
     mr = '$CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main")'
     want = [
+        ('$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"', "never"),
         ('$CI_PIPELINE_SOURCE == "schedule"', "never"),
         (mr, "manual"),
         ('$CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH == "main"', "manual"),
     ]
     if len(r) != 3 + len(own) or own != want:
-        out.append("own rules after the stops are not the expected three if: rules: %r" % (r[3:],))
+        out.append("own rules after the stops are not the expected four if: rules: %r" % (r[3:],))
     return out
 
 mode, path = sys.argv[1], sys.argv[2]
@@ -153,7 +155,7 @@ check "every job that needs a gated job starts with the gate's three stops (#264
 
 # --- 2. e2e:poisoner ---
 p="$(run poisoner "$ci")"
-check "e2e:poisoner has the three stops, then its own three if: rules unchanged (#264)" "$(tf [ -z "$p" ])" "$(tr '\n' ';' <<< "$p")"
+check "e2e:poisoner has the three stops, then its own four if: rules, the main-push stop first (#264, #327)" "$(tf [ -z "$p" ])" "$(tr '\n' ';' <<< "$p")"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

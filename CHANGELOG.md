@@ -29,6 +29,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   **back the database up before upgrading**, because going back to an
   earlier release needs that copy. A part that cannot be rewritten stops
   start-up with an error naming it (#313).
+- Release process: the owner opens the `preview` -> `main` merge request
+  from a ready `glab mr create` command the agent hands over, because one
+  the bot opens from `preview` gets no pipeline (#326).
+- Release process: a push to `main` no longer re-runs the test gate, since
+  `main` ships the images `preview` built and tested. A release whose
+  source differs from what `preview` tested is refused; promote through
+  `preview` again (#327).
 
 ## [0.2.0] - 2026-12-11
 
