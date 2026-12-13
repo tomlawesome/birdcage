@@ -48,6 +48,7 @@ type TraceHit struct {
 // frontend/src/lib/types.ts's TraceCanary exactly.
 type TraceCanary struct {
 	ID              string      `json:"id"`
+	Name            string      `json:"name"`
 	Lane            string      `json:"lane"`
 	Status          string      `json:"status"`
 	LastHeartbeatAt *time.Time  `json:"last_heartbeat_at"`
@@ -162,6 +163,7 @@ func ListTrace(ctx context.Context, database *db.DB, now time.Time, rangeStr str
 		}
 		out = append(out, TraceCanary{
 			ID:              c.ID,
+			Name:            c.Name,
 			Lane:            c.Lane,
 			Status:          c.Status,
 			LastHeartbeatAt: c.LastHeartbeatAt,

@@ -16,6 +16,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - `birdcage settings set` now checks `release_address` (an `https://` URL
   with a host, no user name, query or fragment) and `admin_approval_address`
   (one bare email address). A value already stored is left alone (#331).
+- The hit label on the activity band names the canary by its name, not its
+  internal id (#336).
 - At start-up birdcage now rewrites its sign-in data (accounts, API tokens
   and sign-in history) in a newer sealed format, and logs a `re-sealed`
   line for each part it rewrites. Older releases cannot read that format:

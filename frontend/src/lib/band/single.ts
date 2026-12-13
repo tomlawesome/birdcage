@@ -118,7 +118,7 @@ function silenceMinutes(seconds: number): string {
 function risesFor(
   hits: TraceHit[],
   y: number,
-  canaryId: string,
+  canaryName: string,
   now: Date,
   cxFn: (ago: number) => number,
 ): Rise[] {
@@ -163,7 +163,7 @@ function risesFor(
       if (labelled) {
         l1 = joinTried(ordered.map((h) => h.tried))
         const newest = ordered.reduce((a, b) => (Date.parse(b.at) > Date.parse(a.at) ? b : a))
-        l2 = buildLine2(newest.visitor, canaryId, newest.service, new Date(newest.at), now)
+        l2 = buildLine2(newest.visitor, canaryName, newest.service, new Date(newest.at), now)
       }
       const times = ordered.map((h) => Date.parse(h.at))
       rises.push({
@@ -239,7 +239,7 @@ export function buildCanaryLineModel(input: CanaryLineInput, containerWidth: num
     }
   }
 
-  const rises = input.trace ? risesFor(input.trace.hits, y, canary.id, now, cxFn) : []
+  const rises = input.trace ? risesFor(input.trace.hits, y, canary.name || canary.id, now, cxFn) : []
   const layout = placeRises(rises, x0, x1, y, { rippleH: RIPPLE_H, rippleBw: RIPPLE_BW })
   const axisY = y + 42
 
