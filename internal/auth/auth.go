@@ -218,7 +218,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 	// The setup and unlock codes are held until the caller runs
 	// ReleaseCodes, after its own later start-up steps, so an operator
 	// never copies a code from a process that then refused to start.
-	codes := &heldCodes{log: log}
+	codes := &heldCodes{log: log, publicURL: cfg.PublicURL}
 	users, err := gauntlet.OpenStore(accountsDoc, gauntlet.Options{
 		Log:               log,
 		ProductName:       productName,
@@ -406,6 +406,10 @@ func (s *Service) ReleaseCodes() {
 // no accounts) is logged at once.
 type heldCodes struct {
 	log *slog.Logger
+	// publicURL is Config.PublicURL; with it the setup-code line also
+	// carries <public>/setup#code=<code> (#324). The code rides in the
+	// fragment, which a browser never sends, so no request log holds it.
+	publicURL string
 
 	mu       sync.Mutex
 	released bool
@@ -414,7 +418,11 @@ type heldCodes struct {
 
 func (h *heldCodes) setup(code string) {
 	h.announce(func() {
-		announceCode(h.log, fmt.Sprintf("no account exists yet -- create the first admin with setup code %s (valid until an account exists or this process restarts)", code))
+		line := fmt.Sprintf("no account exists yet -- create the first admin with setup code %s (valid until an account exists or this process restarts)", code)
+		if h.publicURL != "" {
+			line += fmt.Sprintf(" -- or open %s/setup#code=%s", trimSlash(h.publicURL), code)
+		}
+		announceCode(h.log, line)
 	})
 }
 

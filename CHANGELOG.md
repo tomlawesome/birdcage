@@ -18,6 +18,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   (one bare email address). A value already stored is left alone (#331).
 - The hit label on the activity band names the canary by its name, not its
   internal id (#336).
+- With `BIRDCAGE_PUBLIC_URL` set, the log line with the first-admin setup
+  code also carries `<public url>/setup#code=<code>`; opening it fills in
+  the setup code field (you still submit it) and then removes the code
+  from the address bar. The code is in the fragment, so it is never sent to
+  the server or its logs (#324).
 - At start-up birdcage now rewrites its sign-in data (accounts, API tokens
   and sign-in history) in a newer sealed format, and logs a `re-sealed`
   line for each part it rewrites. Older releases cannot read that format:

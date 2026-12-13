@@ -520,7 +520,11 @@ sealed with a key that is **not** in the database. The first time birdcage
 starts with no accounts it writes a one-time setup code to its log
 (`docker logs`, or the journal under systemd), on the line containing
 `with setup code`; creating the first admin needs that code, and the
-first account is always an admin. The code is printed whatever
+first account is always an admin. With `BIRDCAGE_PUBLIC_URL` set, the same
+line also holds a link, `<public url>/setup#code=<code>`: opening it fills
+the code in for you (you still submit it) and then removes it from the
+address bar. The code is in the fragment, which a browser never sends, so
+it reaches no server or proxy log. The code is printed whatever
 `BIRDCAGE_LOG_LEVEL` is set to, and goes nowhere else: no file, no web
 page, no audit row. Each start of a fresh install logs a new code, and
 the code from an earlier start stops working. Five wrong codes within a

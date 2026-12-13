@@ -56,3 +56,24 @@ describe('first run with a code in the fragment', () => {
     expect(ph('setup code').value).toBe('')
   })
 })
+
+// Added with the build (the specified tests did not cover it): the code must
+// not stay in the address bar or the history once the field is filled.
+describe('the fragment is removed once read', () => {
+  it('replaces the address so #code=... is gone, and leaves other fragments alone', () => {
+    stubServer({})
+    const replace = vi.spyOn(history, 'replaceState')
+    location.hash = `#code=${CODE}`
+    render(Door, { session: firstrun(), onenter: () => {} })
+    expect(ph('setup code').value).toBe(CODE)
+    expect(replace).toHaveBeenCalledTimes(1)
+    expect(location.hash).toBe('')
+    expect(location.href).not.toContain(CODE)
+    replace.mockClear()
+    location.hash = '#/settings'
+    render(Door, { session: firstrun(), onenter: () => {} })
+    expect(replace).not.toHaveBeenCalled()
+    expect(location.hash).toBe('#/settings')
+    replace.mockRestore()
+  })
+})
