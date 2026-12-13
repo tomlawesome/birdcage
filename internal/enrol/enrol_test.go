@@ -54,7 +54,7 @@ func setAddresses(t *testing.T, database *db.DB) {
 	if err := store.SetSetting(ctx, database, store.SettingAdminApprovalAddress, "ops@example.com", time.Now().UTC()); err != nil {
 		t.Fatalf("SetSetting(admin_approval_address): %v", err)
 	}
-	if err := store.SetSetting(ctx, database, store.SettingReleaseAddress, "#releases", time.Now().UTC()); err != nil {
+	if err := store.SetSetting(ctx, database, store.SettingReleaseAddress, "https://github.com/tomlawesome/birdcage/releases", time.Now().UTC()); err != nil {
 		t.Fatalf("SetSetting(release_address): %v", err)
 	}
 }
