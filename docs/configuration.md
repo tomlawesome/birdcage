@@ -1401,11 +1401,15 @@ A value stored before this rule is read and used as it was; only a new
 
 Overrides the image name `birdcage canary enrol` and `birdcage agent
 upgrade-command` print in their `docker run` command. When the server is a
-release build (its stamped version is `X.Y.Z`), the default is the published
+release build (its stamped version is `X.Y.Z`, with or without a `+` and
+eight hex characters after it), the default is the published
 image at the server's own version, `ghcr.io/tomlawesome/mockingbird:vX.Y.Z`,
 so a canary always matches the server that enrolled it. A server that is not
 a release build (a development stamp) defaults to `mockingbird:latest`, to
-pair with an image you built locally. `NIGHTJAR_IMAGE`, `HOLDER_IMAGE`,
+pair with an image you built locally. An image built by CI carries the
+release form of the stamp before its version is published, because a release
+is the same bytes promoted: run one of those with these variables set, as the
+end-to-end scripts do. `NIGHTJAR_IMAGE`, `HOLDER_IMAGE`,
 `OPENCANARY_IMAGE` and `SMB_LURE_IMAGE` work the same way, with the names
 `nightjar`, `holder`, `opencanary` and `smb-lure`.
 
