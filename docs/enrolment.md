@@ -13,6 +13,11 @@ The commands below are `birdcage agent ...`: ADR-0009 gave a node a kind
 (honeypot, scanner), so `agent` is the noun for the CLI, not `canary` --
 which still works as an alias for every one of these subcommands (#107).
 
+The published image has only the one binary, at `/birdcage`, and it is not
+on `PATH`. So every admin command in this page runs in the birdcage
+container as `docker exec birdcage /birdcage ...` (`birdcage` being the
+container name from the quickstart), not `birdcage ...`.
+
 ## Before the first canary
 
 Two things need to be set once, before `birdcage agent enrol` will do
@@ -23,11 +28,11 @@ hands these to a freshly enrolled canary so its operator knows where an
 admin approval and a release each go. Set them with:
 
 ```
-birdcage settings set admin_approval_address "<your address>"
+docker exec birdcage /birdcage settings set admin_approval_address "<your address>"
 ```
 
 ```
-birdcage settings set release_address "<your address>"
+docker exec birdcage /birdcage settings set release_address "<your address>"
 ```
 
 `birdcage agent enrol` refuses to mint a token until both are set, and
@@ -44,7 +49,7 @@ On the machine running birdcage, name the canary and the lane it belongs
 to -- both are required:
 
 ```
-birdcage agent enrol --name office-nas --lane front-door \
+docker exec birdcage /birdcage agent enrol --name office-nas --lane front-door \
   --persona nas --address 192.0.2.30
 ```
 
@@ -419,7 +424,7 @@ then revoke if the second holder isn't yours.**
 ## Revoking a canary's credentials
 
 ```
-birdcage agent revoke <agent-id>
+docker exec birdcage /birdcage agent revoke <agent-id>
 ```
 
 Ends every token and every certificate that canary has, in one action:
@@ -541,7 +546,7 @@ connected.
 ## Checking on enrolment sessions
 
 ```
-birdcage agent enrol --status
+docker exec birdcage /birdcage agent enrol --status
 ```
 
 Lists every enrolment session -- id, name, lane, state, when it was
@@ -556,7 +561,7 @@ second agent kind: same `birdcage agent enrol` command, `--kind
 scanner`:
 
 ```
-birdcage agent enrol --name office-nas --lane front-door --kind scanner
+docker exec birdcage /birdcage agent enrol --name office-nas --lane front-door --kind scanner
 ```
 
 The printed command looks like this (values differ every time):
@@ -818,7 +823,7 @@ into the trap the attacker set.
 `docker run` command it prints for you:
 
 ```
-birdcage agent enrol --name fs-lon-04 --lane prod \
+docker exec birdcage /birdcage agent enrol --name fs-lon-04 --lane prod \
   --address 192.0.2.31 --bait-names old-fs-01,printer-7 --segment-profile linux
 ```
 
@@ -874,12 +879,12 @@ canary logs a warning and keeps the value it already has.
 ### Changing these later
 
 These are per-canary settings, and issue #124 gives them a second way to
-change: `birdcage agent settings set <agent_id> <key>=<value> [<key>=<value> ...]`,
+change: `docker exec birdcage /birdcage agent settings set <agent_id> <key>=<value> [<key>=<value> ...]`,
 run on the birdcage host, reaches the running canary on its next
 heartbeat with no restart and no new release. For example:
 
 ```
-birdcage agent settings set fs-lon-04 segment_profile=off
+docker exec birdcage /birdcage agent settings set fs-lon-04 segment_profile=off
 ```
 
 The keys are `segment_profile`, `bait_names`, `pace_floor`,
@@ -922,7 +927,7 @@ credential, its containers are just running old images.
 the birdcage host; it prints the agent's upgrade command:
 
 ```
-birdcage agent upgrade-command <agent-id>
+docker exec birdcage /birdcage agent upgrade-command <agent-id>
 ```
 
 A canary enrolled before lure personas has no lure hostname and address
@@ -930,7 +935,7 @@ recorded, and the command refuses until you give them, the name and
 address its lure should show:
 
 ```
-birdcage agent upgrade-command <agent-id> --hostname office-nas --address 192.0.2.30
+docker exec birdcage /birdcage agent upgrade-command <agent-id> --hostname office-nas --address 192.0.2.30
 ```
 
 They are recorded only when the command succeeds (and only if none are
@@ -938,7 +943,7 @@ recorded yet), so after a failed run you can run it again with corrected
 values. A canary enrolled since needs neither flag.
 
 Run it the way you run `birdcage agent enrol` (with `docker exec` into
-the birdcage container). It prints one block: copy all of it, and paste
+the birdcage container, as above). It prints one block: copy all of it, and paste
 it on the agent's host in one go. The block is one grouped shell
 command, `( set -e` to `)`, so the shell reads the whole paste before
 running any of it, runs every step in order, stops at the first step
