@@ -1379,6 +1379,20 @@ fails with a clear error naming the `settings set` command otherwise.
 enrolled canary's operator knows where an admin approval and a release
 each go.
 
+`settings set` refuses anything of another form:
+
+- `admin_approval_address` is one bare email address, `name@domain`, with
+  no display name and no list, for example `ops@example.com`. The agent
+  compares the signing domain of an approval mail with this address's
+  domain byte for byte, so anything else could never approve.
+- `release_address` is an absolute `https://` URL with a host and no user
+  name, query or fragment. It names the place a release's `SHA256SUMS` is
+  published under. This project's own is
+  `https://github.com/tomlawesome/birdcage/releases`.
+
+A value stored before this rule is read and used as it was; only a new
+`settings set` is checked.
+
 ### `MOCKINGBIRD_IMAGE`
 
 Overrides the image name `birdcage canary enrol` and `birdcage agent

@@ -13,6 +13,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   when the server is a release build, so the printed commands can be pulled
   as printed. A development build keeps the short `:latest` names, and the
   image variables still override (#333).
+- `birdcage settings set` now checks `release_address` (an `https://` URL
+  with a host, no user name, query or fragment) and `admin_approval_address`
+  (one bare email address). A value already stored is left alone (#331).
 - At start-up birdcage now rewrites its sign-in data (accounts, API tokens
   and sign-in history) in a newer sealed format, and logs a `re-sealed`
   line for each part it rewrites. Older releases cannot read that format:

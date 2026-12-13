@@ -23,12 +23,18 @@ hands these to a freshly enrolled canary so its operator knows where an
 admin approval and a release each go. Set them with:
 
 ```
-birdcage settings set admin_approval_address "<your address>"
+birdcage settings set admin_approval_address ops@example.com
 ```
 
+One bare email address (`name@domain`): no display name, no list.
+
 ```
-birdcage settings set release_address "<your address>"
+birdcage settings set release_address https://github.com/tomlawesome/birdcage/releases
 ```
+
+An `https://` URL with a host and no user name, query or fragment: the
+place a release's `SHA256SUMS` is published under. The example is this
+project's own releases page.
 
 `birdcage agent enrol` refuses to mint a token until both are set, and
 tells you so.
