@@ -43,6 +43,36 @@ this birdcage instance on -- see
 [docs/configuration.md](configuration.md#birdcage_advertise_host). Set it
 in birdcage's own environment before starting it.
 
+**3. A LAN address for the canary, on the canary's own host.** A decoy
+only catches anything if the rest of your network can reach it, and as
+printed it cannot: the holder line has no `--network` or `--ip`, so the
+decoy sits on Docker's internal bridge, where nothing on your LAN can
+see it. Give it its own address on the LAN with a macvlan network.
+Three things to know first:
+
+- **Run the canary on a different host from birdcage, and use rootful
+  Docker there.** A macvlan container cannot reach the Docker host it
+  runs on, so a canary on the birdcage host could not report to
+  birdcage without extra plumbing (a macvlan shim on the host) that
+  these docs do not cover.
+- **Create the macvlan network once on the canary's host**, or reuse
+  one you already have. Use your own LAN's subnet, gateway and network
+  interface:
+
+  ```
+  docker network create -d macvlan \
+    --subnet 192.0.2.0/24 --gateway 192.0.2.1 \
+    -o parent=eth0 canary-lan
+  ```
+
+  `canary-lan` is the name you choose; `eth0` is the host's interface on
+  that LAN. Keep the addresses you hand to canaries outside your DHCP
+  range, and unused by anything else.
+- **Add `--network` and `--ip` to the holder's line** when you run it
+  (see ["The address holder"](#the-address-holder)). The `--ip` is the
+  same address you gave `--address` to `agent enrol`: the lure's banners
+  show it, and it is where the canary is actually reachable.
+
 ## Enrolling a canary
 
 On the machine running birdcage, name the canary and the lane it belongs
@@ -161,6 +191,28 @@ docker run -d --name holder --restart unless-stopped \
   --memory 32m \
   holder:latest
 ```
+
+**Giving it its own LAN address.** The line `agent enrol` prints does not
+choose a network, so edit the holder's line before you run it, adding
+`--network` (your macvlan network, from "Before the first canary" above)
+and `--ip` (the address you passed to `--address`). Edit nothing else; the
+other containers join the holder, so they share its address:
+
+```
+docker run -d --name holder --restart unless-stopped \
+  --network canary-lan --ip 192.0.2.30 \
+  --read-only \
+  --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --pids-limit 16 \
+  --memory 32m \
+  holder:latest
+```
+
+Leave the `--network container:holder` on the other containers as
+printed. When you later upgrade the canary, make the same edit to the
+holder's line in the upgrade command (see ["Upgrading a
+canary"](#upgrading-a-canary)).
 
 It never needs restarting, upgrading only when a new birdcage release
 says so, and answers nothing on the network itself -- the canary,
