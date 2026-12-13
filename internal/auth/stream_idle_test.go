@@ -13,15 +13,14 @@ import (
 // idles out like any other client, and a stream no longer keeps a session alive
 // forever.
 //
-// The session idle limit is read when auth.Open builds the session store, so
-// each test sets it (auth.SetSessionIdle, export_test.go) BEFORE startSystem.
-// The limit applies to every gap between requests while the first admin
-// registers and signs in, and one of those gaps (confirming the authenticator
-// app, which prepares the recovery codes) takes about 2.5 s under -race on a
-// quiet machine and went past an earlier 3 s limit on a loaded CI runner. 15 s
-// is several times that, so setup cannot idle out, while each test stays
-// bounded at about the limit plus a few seconds. The re-check interval is the
-// shared testRecheck from stream_signout_test.go.
+// The idle limit is shortened only once set-up is done. Each test installs
+// auth.NewIdleClock (export_test.go) before startSystem, registers and signs
+// in the first admin at real speed under the normal idle limit, then calls
+// Arm(testIdleLimit): from then on the gate clock runs fast enough that
+// testIdleLimit of real time is one full idle limit. However slow the host is,
+// set-up cannot idle out (issue #291), and each test stays bounded at about
+// the limit plus a few seconds. The re-check interval is the shared
+// testRecheck from stream_signout_test.go.
 const (
 	testIdleLimit = 15 * time.Second
 	// testIdleSlack is generous scheduling slack on a busy runner.
@@ -32,11 +31,12 @@ const (
 // held open, with no other request, ends once the session's idle limit has
 // passed, because the re-checks do not extend it.
 func TestStreamEndsOnceTheSessionHasIdledOut(t *testing.T) {
-	auth.SetSessionIdle(t, testIdleLimit)
+	idle := auth.NewIdleClock(t)
 	shortenRecheck(t)
 	database := openDatabase(t)
 	sys := startSystem(t, database, testKey('a'))
 	admin := sys.signInFirstAdmin(t)
+	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 
 	opened := time.Now()
 	stream := openEventStream(t, admin, sys.server.URL, nil)
@@ -51,11 +51,12 @@ func TestStreamEndsOnceTheSessionHasIdledOut(t *testing.T) {
 // limit, counted from the last real request (opening the stream), an ordinary
 // dashboard request with the same cookie answers 401.
 func TestStreamRecheckDoesNotExtendTheSession(t *testing.T) {
-	auth.SetSessionIdle(t, testIdleLimit)
+	idle := auth.NewIdleClock(t)
 	shortenRecheck(t)
 	database := openDatabase(t)
 	sys := startSystem(t, database, testKey('a'))
 	admin := sys.signInFirstAdmin(t)
+	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 	base := sys.server.URL
 
 	// Count from when the stream has opened: the session was last used by
@@ -78,11 +79,12 @@ func TestStreamRecheckDoesNotExtendTheSession(t *testing.T) {
 // close a stream whose session is still valid. Several re-check intervals pass,
 // all inside the idle limit, and the stream is still open.
 func TestStreamStaysOpenWhileTheSessionIsWithinItsIdleLimit(t *testing.T) {
-	auth.SetSessionIdle(t, testIdleLimit)
+	idle := auth.NewIdleClock(t)
 	shortenRecheck(t)
 	database := openDatabase(t)
 	sys := startSystem(t, database, testKey('a'))
 	admin := sys.signInFirstAdmin(t)
+	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 
 	stream := openEventStream(t, admin, sys.server.URL, nil)
 
