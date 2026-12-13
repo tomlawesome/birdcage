@@ -108,6 +108,13 @@ the whole account.
   matched at birdcage within the step's 6.5 minutes. The change under test
   touches only pending canaries, and this one was registered. Passed in
   pipeline 5241 on batch-a. Cause unknown; not touched.
+- 2026-12-12 · 1eb80af (!303, batch-b to dev) · pipeline 7358 /
+  e2e:enrol-and-hit:postgres, job 87472 · "no self-test issued after the
+  upgrade passed": the run minted at 20:20:40 (5 targets) stayed open; the
+  agent logged "3 ok, 1 failed ... 1 agent-handled (of 5 targets)" at
+  20:21:39, so one target failed rather than going unmatched as on
+  2026-11-23. Passed on retry (job 87487) on the same sha. Cause unknown;
+  not touched.
 
 ## staleness-check.test.sh --deadline case ran slow (lint:scripts)
 
@@ -235,6 +242,10 @@ the whole account.
 - 2026-12-05 · f8cff18 (docs and frontend only: #276, !263) · `test:go`
   on pipeline 6482 (job 78029) · "confirm recovery codes saved: status
   401" (background_idle_test.go:124). Passed on retry (job 78043).
+- 2026-12-13 · 48a8371 (!308) · pipeline 7414 / test:go:quarantine, job
+  88258 · background_idle_test.go:124: "confirm recovery codes saved:
+  status 401, want 200" after 36 s. Passed on retry (job 88405). Same
+  pipeline as the Go test package timeouts below. Cause and fix: #291.
 
 ## TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit (internal/auth) -- a 401 during sign-in set-up -- #291
 
@@ -395,3 +406,27 @@ the whole account.
 - 2026-12-10 · 400fd16 (pin bump only, !283) · `test:go` on pipeline
   7000 (job 83189) · "receiver_test.go:261: POST .../event: EOF". Passed
   on retry (job 83190) on the same commit.
+
+## TestB23 and TestB24, the disk-budget flood tests (internal/store, sqlite) (host) -- #312
+
+- 2026-12-13 · ca71d66 (!307, preview to main) · pipeline 7406 / test:go,
+  job 88111 · TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite:
+  "read alerts: context deadline exceeded", one run removed 3498 rows in
+  22.4 s (wants at least 20000), 6 probes judged (wants 10).
+  TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite: 81020 rows left
+  (wants only the 31 day firsts). The same tree passed test:go on preview
+  (pipeline 7366) and on !307 (pipeline 7397). The runners were crowded
+  (14 e2e jobs queued). Passed on retry (job 88211) on the same sha, with a
+  runner focus on. Cause: timing bounds under load; tracked in #312, not
+  touched.
+
+## Go test packages time out at 20 minutes on a crowded host (test:go) (host)
+
+- 2026-12-13 · 48a8371 (!308, back-merge of main into dev, no file changes)
+  · pipeline 7414 / test:go, job 88257 · four packages hit "panic: test
+  timed out after 20m0s" while running tests that had been going only 2 s
+  to 1m24s (TestHelpPrintsUsageAndExitsZero,
+  TestStorage_RemovedStepIsNullWithNoEpisode,
+  TestUnlockCodeIsPrintedWhateverTheLogLevel, TestUpgradeTokenRefusals).
+  Retry job 88404 failed on the #291 idle tests instead; the second retry,
+  job 88443, passed.
