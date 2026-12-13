@@ -191,10 +191,10 @@ func parseSMBSettings(workgroup, shares string) (smbSettings, error) {
 }
 
 // smbLureImage is the image name to print.
-func smbLureImage() string { return runcmd.SMBLureImage() }
+func smbLureImage() string { return runcmd.SMBLureImageAt(version) }
 
 // holderImage is the image name to print for the address holder.
-func holderImage() string { return runcmd.HolderImage() }
+func holderImage() string { return runcmd.HolderImageAt(version) }
 
 // printHolderRunCommand writes the commands an operator runs before the
 // canary, OpenCanary or the lure: the audit volume (only when the lure is
@@ -228,7 +228,7 @@ func printHolderRunCommand(w io.Writer, image string, smbLure bool) error {
 }
 
 // openCanaryImage is the image name to print for OpenCanary.
-func openCanaryImage() string { return runcmd.OpenCanaryImage() }
+func openCanaryImage() string { return runcmd.OpenCanaryImageAt(version) }
 
 // printOpenCanaryRunCommand writes the `docker run` command for
 // OpenCanary's own container (issue #132): joined to the holder's

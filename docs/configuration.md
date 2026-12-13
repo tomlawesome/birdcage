@@ -1381,10 +1381,15 @@ each go.
 
 ### `MOCKINGBIRD_IMAGE`
 
-Overrides the image name `birdcage canary enrol` prints in its `docker
-run` command. Default `mockingbird:latest` -- birdcage doesn't publish
-this image anywhere yet (issue #69), so until then an operator builds
-and tags it by hand and points this at whatever they called it.
+Overrides the image name `birdcage canary enrol` and `birdcage agent
+upgrade-command` print in their `docker run` command. When the server is a
+release build (its stamped version is `X.Y.Z`), the default is the published
+image at the server's own version, `ghcr.io/tomlawesome/mockingbird:vX.Y.Z`,
+so a canary always matches the server that enrolled it. A server that is not
+a release build (a development stamp) defaults to `mockingbird:latest`, to
+pair with an image you built locally. `NIGHTJAR_IMAGE`, `HOLDER_IMAGE`,
+`OPENCANARY_IMAGE` and `SMB_LURE_IMAGE` work the same way, with the names
+`nightjar`, `holder`, `opencanary` and `smb-lure`.
 
 ### `MOCKINGBIRD_CA_PIN` / `MOCKINGBIRD_DEPLOY_TOKEN`
 

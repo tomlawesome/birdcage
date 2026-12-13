@@ -8,6 +8,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `birdcage agent enrol` and `agent upgrade-command` now print the published
+  images at the server's own version (`ghcr.io/tomlawesome/<name>:vX.Y.Z`)
+  when the server is a release build, so the printed commands can be pulled
+  as printed. A development build keeps the short `:latest` names, and the
+  image variables still override (#333).
 - At start-up birdcage now rewrites its sign-in data (accounts, API tokens
   and sign-in history) in a newer sealed format, and logs a `re-sealed`
   line for each part it rewrites. Older releases cannot read that format:
