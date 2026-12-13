@@ -207,8 +207,16 @@ the promotion MR (see "The readiness check").
    `release:promote` job. That press is what authorises the release.
 
    It refuses unless the commit has an anchor from a validated build, the
-   evidence still verifies, the birdcage image reports the right stamp, and
-   the registry does not already carry this version. Then it moves the
+   commit's tree is the tree proven on `preview`, the evidence still
+   verifies, the birdcage image reports the right stamp, and the registry
+   does not already carry this version. A tree that differs is refused
+   with both tree ids printed; the remedy is to promote through `preview`
+   again (#327).
+
+   Nothing else is re-tested on `main`. A push to `main` runs only the
+   fast checks (`lint:agent-deps`, `lint:ci`, `lint:flake-check`,
+   `lint:gitleaks`, `test:release-scripts`), which must pass first, and
+   the release and mirror jobs. The full gate ran on the merge request. Then it moves the
    tested digest onto the version tag, mirrors that tag to GHCR, and
    `release:gitlab` creates the annotated tag and the release note from
    `VERSION`.

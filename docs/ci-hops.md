@@ -158,7 +158,23 @@ The reference shots themselves are unchanged by this issue.
 
 These cost nothing on a merge request. They run on the promotion merge
 request -- so a problem is visible *before* the promotion lands -- and
-again on the branch itself.
+again on `preview` itself.
+
+**Sitting on `main`** (#327). A push to `main` runs no gate job and none
+of the higher bar. `main` never builds what ships: `release:promote`
+ships the images `preview` built and validated, so a gate there would
+test source that is not released. Only these jobs run on that push:
+the fast checks `lint:agent-deps`, `lint:ci`, `lint:flake-check`,
+`lint:gitleaks` and `test:release-scripts`, then `release:promote`
+(manual), `release:mirror-release`, `release:gitlab` and
+`sync:mirror-to-github`. The fast checks must pass before the button can
+be pressed. What `main` must prove is that its tree is the tree those
+images were built from. `release:promote` checks that and refuses a
+release whose tree differs from the tree proven on `preview`, printing
+both tree ids. The remedy is to promote through `preview` again.
+`scripts/ci-release-guard.py --main-push`, run in `lint:ci`, fails if
+any other job can run on a push to `main`. The merge request into `main`
+still runs the full gate and the higher bar.
 
 `policy:promotion-hop` also lives at this hop: it refuses a merge
 request into `preview` from anything but `dev` or a `hotfix/<name>`
