@@ -216,8 +216,8 @@ the promotion MR (see "The readiness check").
    Nothing else is re-tested on `main`. A push to `main` runs only the
    fast checks (`lint:agent-deps`, `lint:ci`, `lint:flake-check`,
    `lint:gitleaks`, `test:release-scripts`), which must pass first, and
-   the release and mirror jobs. The full gate ran on the merge request. Then it moves the
-   tested digest onto the version tag, mirrors that tag to GHCR, and
+   the release and mirror jobs. The full gate ran on the merge request. After those checks,
+   `release:promote` moves the tested digest onto the version tag, mirrors that tag to GHCR, and
    `release:gitlab` creates the annotated tag and the release note from
    `VERSION`.
 

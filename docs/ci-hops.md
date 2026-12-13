@@ -129,10 +129,11 @@ of it by this issue.
 | `e2e:scanner` | Nightjar's own host-mount covering (#108) is enforced by the agent, not only by the printed command -- a regression there is a real exposure, not a cosmetic one. |
 | `e2e:crowdsec` | ADR-0014 (#4): the real `birdcage crowdsec add` against a real CrowdSec Local API (the official image, pinned by digest, over TLS), and CrowdSec itself asked what it holds afterwards. This is the one check that can disagree with our reading of the LAPI's API; the unit tests run against a fake we wrote. It also proves every refusal -- the never-block floor, CrowdSec's own allowlist, a wrong CA, an `http://` URL, a wrong password -- leaves nothing on the LAPI, which is what makes birdcage safe to hand a credential that could, on the CrowdSec side, do more than add. |
 
-## Hop 2 -- entering and sitting on `preview` and `main`
+## Hop 2 -- the merge request into `main`, and sitting on `preview`
 
-The baseline gate again, plus the `higher_bar` anchor: the journeys
-above re-run against Postgres, which the merge-request gate exercises
+The baseline gate again, plus the `higher_bar` anchor, run sitting on
+`preview` and on the merge request into `main`; a push to `main` runs
+neither. The journeys above re-run against Postgres, which the merge-request gate exercises
 only for `enrol-and-hit`.
 
 | check | why it is here and not at hop 1 |

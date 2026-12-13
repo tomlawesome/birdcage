@@ -339,8 +339,7 @@ dev-only:
 root="$(cd "$here/.." && pwd)"
 got=0
 out="$(python3 "$guard" --main-push "$root/.gitlab-ci.yml" 2>&1)" || got=$?
-# Today everything runs on main, so this fails until .gitlab-ci.yml is
-# changed (#327).
+# Guards #327: a new job must not bring gate jobs back onto a push to main.
 if [ "$got" = 0 ]; then
   echo "ok   main-push: the real .gitlab-ci.yml"; pass=$((pass + 1))
 else

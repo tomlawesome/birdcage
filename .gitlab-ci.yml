@@ -212,10 +212,10 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "preview"
     - if: $CI_COMMIT_BRANCH == "main"
 
-# The higher bar (#91, docs/ci-hops.md): extra jobs, run only when entering
-# and sitting on `preview` and `main`, where a Postgres-only regression is
-# worth catching before -- and after -- the promotion lands. Nothing here
-# replaces the gate above, and nothing was moved out of it; the gate's own
+# The higher bar (#91, docs/ci-hops.md): extra jobs, run only on the merge
+# request into `main` and sitting on `preview`, where a Postgres-only
+# regression is worth catching before -- and after -- the promotion lands.
+# Nothing here replaces the gate above, and nothing was moved out of it; the gate's own
 # jobs still run at these hops too, because `*gate` names them as well.
 #
 # A push to `main` runs none of the gate or the higher bar (#327): `main`
@@ -3847,8 +3847,9 @@ release:promote:
       allow_failure: true
   # No `needs:` here either, for release:push's reason: without one the
   # button does not become playable until every job in every earlier stage
-  # of `main`'s own pipeline has passed. Cutting a release while the gate
-  # on `main` is red should not be one click away.
+  # of `main`'s own pipeline has passed. That means the fast checks on
+  # `main`. The gate itself was proven on `preview`, and the tree check
+  # in this job refuses anything else.
   variables:
     # Every parent has to be reachable for scripts/release-candidate.sh.
     GIT_DEPTH: 0
