@@ -8,12 +8,34 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `birdcage agent enrol` and `agent upgrade-command` now print the published
+  images at the server's own version (`ghcr.io/tomlawesome/<name>:vX.Y.Z`)
+  when the server is a release build, so the printed commands can be pulled
+  as printed. A development build keeps the short `:latest` names, and the
+  image variables still override (#333).
+- `birdcage settings set` now checks `release_address` (an `https://` URL
+  with a host, no user name, query or fragment) and `admin_approval_address`
+  (one bare email address). A value already stored is left alone (#331).
+- The hit label on the activity band names the canary by its name, not its
+  internal id (#336).
+- With `BIRDCAGE_PUBLIC_URL` set, the log line with the first-admin setup
+  code also carries `<public url>/setup#code=<code>`; opening it fills in
+  the setup code field (you still submit it) and then removes the code
+  from the address bar. The code is in the fragment, so it is never sent to
+  the server or its logs (#324).
 - At start-up birdcage now rewrites its sign-in data (accounts, API tokens
   and sign-in history) in a newer sealed format, and logs a `re-sealed`
   line for each part it rewrites. Older releases cannot read that format:
   **back the database up before upgrading**, because going back to an
   earlier release needs that copy. A part that cannot be rewritten stops
   start-up with an error naming it (#313).
+- Release process: the owner opens the `preview` -> `main` merge request
+  from a ready `glab mr create` command the agent hands over, because one
+  the bot opens from `preview` gets no pipeline (#326).
+- Release process: a push to `main` no longer re-runs the test gate, since
+  `main` ships the images `preview` built and tested. A release whose
+  source differs from what `preview` tested is refused; promote through
+  `preview` again (#327).
 
 ## [0.2.0] - 2026-12-11
 

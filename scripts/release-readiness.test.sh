@@ -801,6 +801,11 @@ expect "L1 S1 fails on preview for an unheld pin behind upstream (47 days old)" 
 newcase; stub "$(srows "$ROWS_OK,$(behind_row go:example.invalid/undated)")"; prev
 expect "L2 S1: no release date counts as old, so it fails" 1 '^FAIL S1 ' '=go:example.invalid/undated'
 
+# #320: a date unreadable because GitHub's request limit was spent is said so.
+newcase; stub "$(srows "$ROWS_OK,{\"id\":\"tool:fixture-limited\",\"pinned\":\"1.0.0\",\"latest\":\"1.1.0\",\"status\":\"behind\",\"note\":\"\",\"date_unknown_reason\":\"github-rate-limit\",\"rate_limit_reset_utc\":\"17:34\"}")"; prev
+expect "L2a S1: a rate-limited date says the request limit was used up, with reset time and GITHUB_TOKEN; still fails" 1 \
+  '^FAIL S1 ' '=tool:fixture-limited' '=request limit' '=17:34' '=GITHUB_TOKEN' '!on an unknown date'
+
 newcase; stub "$(srows "$ROWS_OK,$(behind_row npm:fixture-young 2026-11-04)")"; prev
 expect "L3 S1: a version 13 days old is inside the cooldown, so it passes" 0 '^PASS S1 '
 

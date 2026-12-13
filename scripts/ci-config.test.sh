@@ -1397,9 +1397,11 @@ for t in batch-a batch-b; do
 done
 for n in test:go test:frontend; do
   check "#272: $n is blocking (no allow_failure)" "$(tf [ "$(b272v "blocking-$n")" = True ])" "allow_failure is set"
-  for lbl in mr-dev mr-preview mr-main push-preview push-main; do
+  for lbl in mr-dev mr-preview mr-main push-preview; do
     check "#272: $n still runs on $lbl" "$(tf [ "$(b272v "keep-$n-$lbl")" = run ])" "outcome: '$(b272v "keep-$n-$lbl")'"
   done
+  # #327: nothing is built on a push to main, so the unit tests do not run there.
+  check "#272: $n does not run on a push to main (#327)" "$(tf [ "$(b272v "keep-$n-push-main")" = off ])" "outcome: '$(b272v "keep-$n-push-main")'"
   check "#272: $n still does not run on a push to dev (dev-landing)" "$(tf [ "$(b272v "keep-$n-push-dev")" = off ])" "outcome: '$(b272v "keep-$n-push-dev")'"
 done
 check "#272: the batch -> dev merge request still runs the e2e, smoke and image jobs" \
@@ -1477,11 +1479,11 @@ PY
 b199v() { grep "^$1=" <<< "$b199" | head -1 | cut -d= -f2-; }
 check "#199: scan:trivy-images must be blocking (no allow_failure: true, no allow_failure with exit codes)" \
   "$(tf [ "$(b199v allow-failure)" = None ] || [ "$(b199v allow-failure)" = False ])" "allow_failure is $(b199v allow-failure)"
-for lbl in mr-dev-from-batch-b mr-dev-from-batch-a mr-preview mr-main push-preview push-main; do
+for lbl in mr-dev-from-batch-b mr-dev-from-batch-a mr-preview mr-main push-preview; do
   check "#199: scan:trivy-images still runs on $lbl" "$(tf [ "$(b199v "out-$lbl")" = run ])" "outcome: '$(b199v "out-$lbl")'"
 done
-for lbl in mr-batch-a mr-batch-b push-dev; do
-  check "#199: scan:trivy-images still does not run on $lbl" "$(tf [ "$(b199v "out-$lbl")" = off ])" "outcome: '$(b199v "out-$lbl")'"
+for lbl in mr-batch-a mr-batch-b push-dev push-main; do
+  check "#199: scan:trivy-images still does not run on $lbl (push-main: #327, nothing is built there)" "$(tf [ "$(b199v "out-$lbl")" = off ])" "outcome: '$(b199v "out-$lbl")'"
 done
 stale199="$(grep -nE '^[[:space:]]*#.*scan:trivy-images.*(report-only|report only)' "$ci" || true)"
 check "#199: no comment in .gitlab-ci.yml still says scan:trivy-images is report-only" "$(tf [ -z "$stale199" ])" "$(head -2 <<< "$stale199" | tr '\n' ';')"
@@ -1501,6 +1503,67 @@ check "#199: the trivy image command limits the scan to OS packages (--pkg-types
   "$(grep -qE -- '--pkg-types[ =]os( |$)' <<< "$img199"; echo $?)" "$img199"
 check "#199: the trivy image command keeps --severity HIGH,CRITICAL" \
   "$(grep -qE -- '--severity[ =]HIGH,CRITICAL( |$)' <<< "$img199"; echo $?)" "$img199"
+
+# 10b. (#327) A push to main runs no gate job. Only the fast checks
+#      (.fast_gate), release:promote, release:mirror-release, release:gitlab
+#      and sync:mirror-to-github run there; the rest are stopped by a rule
+#      `$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"` /
+#      `when: never`. Same rule evaluation as section 9.
+b327="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda l, s, n: {"ref": l.construct_sequence(n)} if s == "reference" else None)
+doc = yaml.load(open(sys.argv[1]), Loader=L)
+
+def rules_of(name, seen=()):
+    j = doc[name]
+    if "rules" in j:
+        return j["rules"]
+    e = j.get("extends") or []
+    for x in ([e] if isinstance(e, str) else e):
+        if x in doc and x not in seen and isinstance(doc[x], dict):
+            r = rules_of(x, seen + (x,))
+            if r is not None:
+                return r
+    return None
+
+def expr(s, v):
+    s = re.sub(r"(\$[A-Z_]+)\s*(=~|!~)\s*/(.*?)/(?=\s|\)|$)",
+               lambda m: "%sre.search(%r, %s)" % ("not " if m.group(2) == "!~" else "", m.group(3), m.group(1)), s)
+    s = re.sub(r"\$([A-Z_]+)", lambda m: "V.get(%r, '')" % m.group(1), s)
+    s = s.replace("&&", " and ").replace("||", " or ")
+    return bool(eval(s, {"V": v, "re": re}))
+
+def outcome(name, v):
+    # "run", "manual" or "off"; the template stops fire only for a push to dev
+    for r in rules_of(name) or []:
+        if "ref" in r:
+            if r["ref"][0] == ".dev-landing" and v.get("CI_COMMIT_BRANCH") == "dev" and v.get("CI_PIPELINE_SOURCE") == "push":
+                return "off"
+            continue
+        if "if" in r and not expr(r["if"], v):
+            continue
+        if r.get("when") == "never":
+            return "off"
+        return "manual" if r.get("when") == "manual" else "run"
+    return "off"
+
+v = {"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main", "MIRROR_TO_GITHUB": "true"}
+for n in ("test:go", "test:frontend", "scan:trivy-images", "build:images", "e2e:poisoner", "e2e:persona",
+          "lint:agent-deps", "lint:ci", "lint:flake-check", "lint:gitleaks", "test:release-scripts",
+          "release:promote", "release:mirror-release", "release:gitlab", "sync:mirror-to-github"):
+    print("push-main-%s=%s" % (n, outcome(n, v) if n in doc else "missing"))
+PY
+)"
+b327v() { grep -F "push-main-$1=" <<< "$b327" | head -1 | cut -d= -f2-; }
+for n in test:go test:frontend scan:trivy-images build:images e2e:poisoner e2e:persona; do
+  check "#327: $n does not run on a push to main" "$(tf [ "$(b327v "$n")" = off ])" "outcome: '$(b327v "$n")'"
+done
+for n in lint:agent-deps lint:ci lint:flake-check lint:gitleaks test:release-scripts release:promote release:mirror-release release:gitlab sync:mirror-to-github; do
+  check "#327: $n still runs on a push to main" "$(tf bash -c '[ "$1" = run ] || [ "$1" = manual ]' _ "$(b327v "$n")")" "outcome: '$(b327v "$n")'"
+done
 
 # 11. (#295) lint:static-scan keeps its four scanner binaries in a cached
 #     .ci-tools directory instead of downloading them into /usr/local/bin on

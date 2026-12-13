@@ -535,10 +535,7 @@ func runCanaryEnrol(args []string) error {
 	// renderer").
 	switch kind {
 	case agentkind.Honeypot:
-		image := os.Getenv(profile.ImageEnv)
-		if image == "" {
-			image = profile.DefaultImage
-		}
+		image := profile.ImageAt(version)
 		// The holder (issue #126, made unconditional by #132) is always
 		// printed first: OpenCanary is now always a separate container
 		// (below) that joins it, whether or not the SMB lure is also
@@ -593,10 +590,7 @@ func runCanaryEnrol(args []string) error {
 		// the profile, or --kind scanner mints a session here and then
 		// falls into default below, failing half-way through its own
 		// output with a live token already burned.
-		image := os.Getenv(profile.ImageEnv)
-		if image == "" {
-			image = profile.DefaultImage
-		}
+		image := profile.ImageAt(version)
 		if err := printScannerEnrolRunCommand(os.Stdout, advertiseHost, enrolPort, birdcageCA.Pin(), raw, image); err != nil {
 			return fmt.Errorf("print docker run command: %w", err)
 		}

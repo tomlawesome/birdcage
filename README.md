@@ -54,6 +54,12 @@ To enrol canaries, Birdcage also needs its canary listeners: add
 canaries can reach> -p 8443:8443 -p 8444:8444` (8443 takes their alerts,
 8444 their enrolment), then follow [docs/enrolment.md](docs/enrolment.md).
 
+Birdcage's own commands, such as `settings` and `agent enrol`, run inside
+the container as `docker exec birdcage /birdcage <command>`: the image has
+only the one binary, at `/birdcage`, and it is not on `PATH`, so
+`docker exec birdcage birdcage ...` fails. The docs write every admin
+command that way.
+
 `latest` is the most recent release. To pin one instead, use its tag, such
 as `ghcr.io/tomlawesome/birdcage:v0.2.0`. Postgres, mail, single sign-on
 and every other setting are in [docs/configuration.md](docs/configuration.md).
