@@ -56,7 +56,7 @@ func startupUpgradeConfig(cfg startupConfig, birdcageCA *ca.CA, getenv func(stri
 	images := make(map[agentkind.Kind]string)
 	for _, kind := range agentkind.Kinds() {
 		if profile, ok := agentkind.Lookup(kind); ok {
-			images[kind] = orDefault(profile.ImageEnv, profile.DefaultImage)
+			images[kind] = orDefault(profile.ImageEnv, agentkind.DefaultImageAt(profile.ImageName, version))
 		}
 	}
 	return api.UpgradeConfig{
@@ -64,9 +64,9 @@ func startupUpgradeConfig(cfg startupConfig, birdcageCA *ca.CA, getenv func(stri
 		EnrolPort:       enrolPort,
 		Pin:             birdcageCA.Pin(),
 		AgentImages:     images,
-		HolderImage:     orDefault(runcmd.EnvHolderImage, runcmd.DefaultHolderImage),
-		OpenCanaryImage: orDefault(runcmd.EnvOpenCanaryImage, runcmd.DefaultOpenCanaryImage),
-		SMBLureImage:    orDefault(runcmd.EnvSMBLureImage, runcmd.DefaultSMBLureImage),
+		HolderImage:     orDefault(runcmd.EnvHolderImage, agentkind.DefaultImageAt("holder", version)),
+		OpenCanaryImage: orDefault(runcmd.EnvOpenCanaryImage, agentkind.DefaultImageAt("opencanary", version)),
+		SMBLureImage:    orDefault(runcmd.EnvSMBLureImage, agentkind.DefaultImageAt("smb-lure", version)),
 	}
 }
 

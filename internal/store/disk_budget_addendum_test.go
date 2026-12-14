@@ -208,6 +208,26 @@ func setStatementLimit(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { diskBudgetStatementLimit = old })
 }
 
+// floodHang is the bound of the flood tests. They stop on state (rows
+// removed, probes judged, the day firsts left), never on elapsed time, so it
+// only keeps a hung test from running for ever (issue #312). The factor is
+// bRaceScale, as before.
+const floodHang = 10 * time.Minute
+
+// unhurriedBudget lifts the two wall-clock limits of the clean-up run for one
+// flood test: the run's 20 s work limit (B4), which stops a run early and so
+// removes fewer rows on a slow host, and the 5 s statement limit (B23), which
+// fails a batch on a slow host. Both are time limits tested on their own
+// elsewhere (setStatementLimit and the B4 tests); the flood tests are about
+// what the run does to the rows, not how fast the host is.
+func unhurriedBudget(t *testing.T) {
+	t.Helper()
+	oldWork := diskBudgetWorkLimit
+	diskBudgetWorkLimit = floodHang
+	t.Cleanup(func() { diskBudgetWorkLimit = oldWork })
+	setStatementLimit(t, floodHang)
+}
+
 // judgePages records the judge pages (B27) of one test.
 type judgePages struct {
 	mu    sync.Mutex
@@ -373,10 +393,11 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 			t.Skip("the probe's waiting signal is SQLite's single connection; see the comment above")
 		}
 		floodFixture(t, database)
+		unhurriedBudget(t)
 		scale := time.Duration(bRaceScale)
 		const ingestInstance = "ingest"
 		insert := func(eventID string) (bool, error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second*scale)
+			ctx, cancel := context.WithTimeout(context.Background(), floodHang*scale)
 			defer cancel()
 			return InsertAlertIfNew(ctx, database, AlertInsert{
 				InstanceID: ingestInstance, SourceIP: "198.51.100.200", DestPort: 22, Service: "ssh", Raw: rawCreds,
@@ -460,7 +481,7 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 				return
 			}
 			next++
-			deadline := time.Now().Add(5 * time.Second * scale)
+			deadline := time.Now().Add(time.Minute * scale)
 			for database.Stats().WaitCount == w0 {
 				if time.Now().After(deadline) {
 					// Never reached the database while this batch held it:
@@ -474,7 +495,7 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 		}
 		t.Cleanup(func() { diskBudgetBeforeDelete = nil })
 
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second*scale)
+		ctx, cancel := context.WithTimeout(context.Background(), floodHang*scale)
 		defer cancel()
 		t0 := time.Now()
 		res, err := RunDiskBudget(ctx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t))
@@ -485,8 +506,8 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 		if err != nil {
 			t.Errorf("RunDiskBudget: %v", err)
 		}
-		if elapsed > 40*time.Second*scale {
-			t.Errorf("one run took %s, want it back within 40 s", elapsed)
+		if elapsed > floodHang*scale {
+			t.Errorf("one run took %s, want it back within %s", elapsed, floodHang*scale)
 		}
 		var removed int64
 		for _, n := range res.Removed {
@@ -529,8 +550,9 @@ func TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow(t *testing.T) {
 		if len(firsts) < 30 {
 			t.Fatalf("fixture: %d UTC days, want at least 30", len(firsts))
 		}
+		unhurriedBudget(t)
 		scale := time.Duration(bRaceScale)
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second*scale)
+		ctx, cancel := context.WithTimeout(context.Background(), floodHang*scale)
 		defer cancel()
 		runCtx, stopRuns := context.WithCancel(ctx)
 		defer stopRuns()

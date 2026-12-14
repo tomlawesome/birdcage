@@ -21,8 +21,8 @@ FROM ${BASE_IMAGE}
 # Pinned to the same Samba version build/smb-lure/Dockerfile pins its
 # server to, from the same Alpine release, so the client and server in
 # this journey are never a version apart -- and so a bump to one is a
-# visible prompt to bump the other. Both read 4.23.10-r0 from Alpine
-# 3.25's `main` (`apk policy`, 2026-12-08, #204).
-RUN apk add --no-cache samba-client=4.23.10-r0
+# visible prompt to bump the other. Both read 4.23.14-r0 from Alpine
+# 3.25's `main` (`apk policy`, 2026-12-12; Alpine dropped 4.23.10-r0).
+RUN apk add --no-cache samba-client=4.23.14-r0
 
 ENTRYPOINT ["smbclient"]

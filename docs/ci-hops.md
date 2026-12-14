@@ -129,10 +129,11 @@ of it by this issue.
 | `e2e:scanner` | Nightjar's own host-mount covering (#108) is enforced by the agent, not only by the printed command -- a regression there is a real exposure, not a cosmetic one. |
 | `e2e:crowdsec` | ADR-0014 (#4): the real `birdcage crowdsec add` against a real CrowdSec Local API (the official image, pinned by digest, over TLS), and CrowdSec itself asked what it holds afterwards. This is the one check that can disagree with our reading of the LAPI's API; the unit tests run against a fake we wrote. It also proves every refusal -- the never-block floor, CrowdSec's own allowlist, a wrong CA, an `http://` URL, a wrong password -- leaves nothing on the LAPI, which is what makes birdcage safe to hand a credential that could, on the CrowdSec side, do more than add. |
 
-## Hop 2 -- entering and sitting on `preview` and `main`
+## Hop 2 -- the merge request into `main`, and sitting on `preview`
 
-The baseline gate again, plus the `higher_bar` anchor: the journeys
-above re-run against Postgres, which the merge-request gate exercises
+The baseline gate again, plus the `higher_bar` anchor, run sitting on
+`preview` and on the merge request into `main`; a push to `main` runs
+neither. The journeys above re-run against Postgres, which the merge-request gate exercises
 only for `enrol-and-hit`.
 
 | check | why it is here and not at hop 1 |
@@ -158,7 +159,23 @@ The reference shots themselves are unchanged by this issue.
 
 These cost nothing on a merge request. They run on the promotion merge
 request -- so a problem is visible *before* the promotion lands -- and
-again on the branch itself.
+again on `preview` itself.
+
+**Sitting on `main`** (#327). A push to `main` runs no gate job and none
+of the higher bar. `main` never builds what ships: `release:promote`
+ships the images `preview` built and validated, so a gate there would
+test source that is not released. Only these jobs run on that push:
+the fast checks `lint:agent-deps`, `lint:ci`, `lint:flake-check`,
+`lint:gitleaks` and `test:release-scripts`, then `release:promote`
+(manual), `release:mirror-release`, `release:gitlab` and
+`sync:mirror-to-github`. The fast checks must pass before the button can
+be pressed. What `main` must prove is that its tree is the tree those
+images were built from. `release:promote` checks that and refuses a
+release whose tree differs from the tree proven on `preview`, printing
+both tree ids. The remedy is to promote through `preview` again.
+`scripts/ci-release-guard.py --main-push`, run in `lint:ci`, fails if
+any other job can run on a push to `main`. The merge request into `main`
+still runs the full gate and the higher bar.
 
 `policy:promotion-hop` also lives at this hop: it refuses a merge
 request into `preview` from anything but `dev` or a `hotfix/<name>`

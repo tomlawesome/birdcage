@@ -18,6 +18,7 @@ const trace: TraceResponse = {
   canaries: [
     {
       id: 'canary-lan',
+      name: 'canary-lan',
       lane: 'lan',
       status: 'ok',
       last_heartbeat_at: '2026-09-12T22:00:00Z',

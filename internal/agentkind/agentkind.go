@@ -9,6 +9,11 @@
 // mirrors move into.
 package agentkind
 
+import (
+	"os"
+	"regexp"
+)
+
 // Kind is the closed set of agent kinds birdcage's control plane knows
 // about -- kept in Go rather than a SQL CHECK constraint, the same
 // reasoning store.CommandKind and store.EnrolmentState already use: the
@@ -72,11 +77,41 @@ type Profile struct {
 	// selection for this kind: the image named by the environment
 	// variable ImageEnv, or DefaultImage if that variable is unset.
 	//
-	// TODO(#69 registry): birdcage doesn't publish Honeypot's image
-	// anywhere yet, so DefaultImage names a tag an operator has to build
-	// and load by hand until #69 lands a real registry to pull it from.
+	// DefaultImage is the short name a development server (and the e2e
+	// scripts) pair with locally built images; a release server uses
+	// ImageAt instead, which names the published image at its own version.
+	// ImageName is the bare image name both are made from.
 	DefaultImage string
 	ImageEnv     string
+	ImageName    string
+}
+
+// ImageAt is the image reference for this kind on a server stamped
+// version: the ImageEnv variable if set, else DefaultImageAt.
+func (p Profile) ImageAt(version string) string {
+	if v := os.Getenv(p.ImageEnv); v != "" {
+		return v
+	}
+	return DefaultImageAt(p.ImageName, version)
+}
+
+// ImageRegistry is the public registry the README tells users to pull from.
+const ImageRegistry = "ghcr.io/tomlawesome/"
+
+// releaseStamp matches a release build's stamp: X.Y.Z, optionally with a
+// leading v, optionally with the `+<8 hex>` commit metadata that
+// scripts/release-version.sh --stamp adds to every image build (so a real
+// release server reports e.g. 0.2.1+1a2b3c4d).
+var releaseStamp = regexp.MustCompile(`^v?([0-9]+\.[0-9]+\.[0-9]+)(\+[0-9a-f]{8})?$`)
+
+// DefaultImageAt is the default image for name on a server stamped
+// version: ghcr.io/tomlawesome/<name>:vX.Y.Z for a release stamp, so a
+// canary always matches the server that enrolled it, else <name>:latest.
+func DefaultImageAt(name, version string) string {
+	if m := releaseStamp.FindStringSubmatch(version); m != nil {
+		return ImageRegistry + name + ":v" + m[1]
+	}
+	return name + ":latest"
 }
 
 // profiles is Lookup's and Valid's backing store -- unexported so a
@@ -87,6 +122,7 @@ var profiles = map[Kind]Profile{
 		Ports:        "21,22,80",
 		DefaultImage: "mockingbird:latest",
 		ImageEnv:     "MOCKINGBIRD_IMAGE",
+		ImageName:    "mockingbird",
 	},
 	// Scanner's Ports is deliberately "" -- #108's plan section 6:
 	// "confirm store.Provision accepts an empty port list". Nightjar
@@ -99,6 +135,7 @@ var profiles = map[Kind]Profile{
 		Ports:        "",
 		DefaultImage: "nightjar:latest",
 		ImageEnv:     "NIGHTJAR_IMAGE",
+		ImageName:    "nightjar",
 	},
 }
 

@@ -311,6 +311,8 @@ export interface TraceHit {
 /** GET /api/trace's per-canary shape (issue #35). */
 export interface TraceCanary {
   id: string
+  /** The canary's name; the hit label shows it (issue #336). */
+  name: string
   lane: Lane
   status: CanaryStatus
   last_heartbeat_at: string | null

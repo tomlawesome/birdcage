@@ -556,14 +556,15 @@ copy_birdcage_ca() {
 # run_printed_command below to execute.
 #
 # The two addresses are set first because `birdcage canary enrol`
-# refuses to mint until they are (docs/enrolment.md). Both are
+# refuses to mint until they are (docs/enrolment.md); release_address
+# must be an https URL (#331). Both are
 # .invalid: nothing in this stack sends mail, and a real-looking
 # address in a test fixture is an address somebody eventually mails.
 # ---------------------------------------------------------------------
 enrol_canary() {
   docker exec "$BIRDCAGE" /birdcage settings set admin_approval_address e2e-admin@e2e.invalid >/dev/null \
     || die "setting admin_approval_address failed"
-  docker exec "$BIRDCAGE" /birdcage settings set release_address e2e-release@e2e.invalid >/dev/null \
+  docker exec "$BIRDCAGE" /birdcage settings set release_address https://e2e.invalid/releases >/dev/null \
     || die "setting release_address failed"
 
   local output

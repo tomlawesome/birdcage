@@ -1033,8 +1033,15 @@ def check_pins_current(ctx):
                         continue
                 except ValueError:
                     pass
+            if not released and r.get("date_unknown_reason") == "github-rate-limit":
+                when = (f", resets at {r['rate_limit_reset_utc']} UTC"
+                        if r.get("rate_limit_reset_utc") else "")
+                shown = (f"release date unknown: GitHub's request limit was used up{when}; "
+                         f"set GITHUB_TOKEN to raise it")
+            else:
+                shown = f"released {str(released)[:10] if released else 'on an unknown date'}"
             fails.append(f"{rid} is pinned at {r.get('pinned')}, upstream has {r.get('latest')} "
-                         f"(released {str(released)[:10] if released else 'on an unknown date'}): "
+                         f"({shown}): "
                          f"bump it through a batch, or record a hold in "
                          f"supply-chain/staleness.yml (held-at {r.get('pinned')}, reason, review-by)")
             continue

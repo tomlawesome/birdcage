@@ -278,7 +278,7 @@ func TestCanaryEnrolScannerKindPrintsScannerCommand(t *testing.T) {
 	if err := store.SetSetting(context.Background(), database, store.SettingAdminApprovalAddress, "admin@example.net", now); err != nil {
 		t.Fatalf("set admin_approval_address: %v", err)
 	}
-	if err := store.SetSetting(context.Background(), database, store.SettingReleaseAddress, "release@example.net", now); err != nil {
+	if err := store.SetSetting(context.Background(), database, store.SettingReleaseAddress, "https://github.com/tomlawesome/birdcage/releases", now); err != nil {
 		t.Fatalf("set release_address: %v", err)
 	}
 	closeCanaryDB(database)
@@ -339,7 +339,7 @@ func TestRequireEnrolAddressesRefusesUntilBothAreSet(t *testing.T) {
 	}
 
 	if _, err := captureStdout(t, func() error {
-		return runSettingsSet([]string{string(store.SettingReleaseAddress), "release@example.net"})
+		return runSettingsSet([]string{string(store.SettingReleaseAddress), "https://github.com/tomlawesome/birdcage/releases"})
 	}); err != nil {
 		t.Fatalf("set %s: %v", store.SettingReleaseAddress, err)
 	}
@@ -420,5 +420,27 @@ func TestCanaryEnrolStatusReportsNoSessions(t *testing.T) {
 	}
 	if !strings.Contains(out, "no enrolment sessions") {
 		t.Errorf("enrol --status output on an empty database = %q, want it to say so", out)
+	}
+}
+
+// Issue #331 guard: values stored before release_address and
+// admin_approval_address were validated still satisfy enrolment's check.
+func TestRequireEnrolAddressesAcceptsLegacyStoredValues(t *testing.T) {
+	t.Setenv(envDBPath, testDBPath(t))
+	database, err := openCanaryDB()
+	if err != nil {
+		t.Fatalf("openCanaryDB: %v", err)
+	}
+	defer closeCanaryDB(database)
+	for k, v := range map[string]string{
+		string(store.SettingReleaseAddress):       "#releases",
+		string(store.SettingAdminApprovalAddress): "Ops Team <ops@example.com>",
+	} {
+		if _, err := database.Exec(`INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)`, k, v, "2026-01-01T00:00:00Z"); err != nil {
+			t.Fatalf("seed %s: %v", k, err)
+		}
+	}
+	if err := requireEnrolAddresses(context.Background(), database); err != nil {
+		t.Fatalf("requireEnrolAddresses with legacy stored values: %v", err)
 	}
 }
