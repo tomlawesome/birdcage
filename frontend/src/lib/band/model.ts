@@ -190,7 +190,7 @@ export function buildBandModel(trace: TraceResponse, containerWidth: number): Ba
         if (labelled) {
           l1 = joinTried(c.hits.map((h) => h.tried))
           const newest = c.hits.reduce((a, b) => (new Date(a.at) > new Date(b.at) ? a : b))
-          l2 = buildLine2(newest.visitor, canary.id, newest.service, new Date(newest.at), now)
+          l2 = buildLine2(newest.visitor, canary.name || canary.id, newest.service, new Date(newest.at), now)
         }
         const times = c.hits.map((h) => new Date(h.at).getTime())
         rises.push({ xFrom: c.xFrom, xTo: c.xTo, y, kind, l1, l2, labelled, atFrom: Math.min(...times), atTo: Math.max(...times) })

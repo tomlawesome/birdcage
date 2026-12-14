@@ -29,7 +29,7 @@ function traceWith(hits: TraceHit[]): TraceResponse {
     now: '2026-09-12T22:04:00Z',
     range: '24h',
     last_hit: null,
-    canaries: [{ id: 'canary-lan', lane: 'lan', status: 'ok', last_heartbeat_at: '2026-09-12T22:00:00Z', beats: [], hits }],
+    canaries: [{ id: 'canary-lan', name: 'canary-lan', lane: 'lan', status: 'ok', last_heartbeat_at: '2026-09-12T22:00:00Z', beats: [], hits }],
   }
 }
 

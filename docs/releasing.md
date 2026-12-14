@@ -184,16 +184,40 @@ the promotion MR (see "The readiness check").
    to the `preview` tag on GHCR.
 2. Do the production-like manual test on `preview`. That test is the point
    of the hop, not a formality.
-3. `preview` -> `main` by merge request, with a `Step 2: <what the test
-   covered and its result>` line near the top of its description, once a
-   local `scripts/release-readiness.py --target main` shows no FAIL.
+3. `preview` -> `main` by merge request, **opened by the owner** from their
+   own account, once a local `scripts/release-readiness.py --target main`
+   shows no FAIL. The agent writes the description, with a `Step 2: <what
+   the test covered and its result>` line near the top, to a file, pastes
+   it in chat, and hands over one ready command to run as the owner:
+
+   ```sh
+   glab mr create --source-branch preview --target-branch main \
+     --title "Promote preview to main (v<VERSION>)" \
+     --description "$(cat <description file>)"
+   ```
+
+   Why not the agent: an MR the bot opens from the protected `preview`
+   branch gets no pipeline and no error (!306, #326), and giving the bot
+   rights on `preview` or `main` was ruled out (owner, 35a): on this CE
+   GitLab every job in a protected-branch pipeline can read the protected
+   release variables, so keeping the bot off keeps the owner's approval a
+   boundary GitLab enforces. The `dev` -> `preview` MR in step 1 stays
+   with the agent; it gets its pipeline (!295).
 4. **Press the button.** On `main`'s pipeline, play the manual
    `release:promote` job. That press is what authorises the release.
 
    It refuses unless the commit has an anchor from a validated build, the
-   evidence still verifies, the birdcage image reports the right stamp, and
-   the registry does not already carry this version. Then it moves the
-   tested digest onto the version tag, mirrors that tag to GHCR, and
+   commit's tree is the tree proven on `preview`, the evidence still
+   verifies, the birdcage image reports the right stamp, and the registry
+   does not already carry this version. A tree that differs is refused
+   with both tree ids printed; the remedy is to promote through `preview`
+   again (#327).
+
+   Nothing else is re-tested on `main`. A push to `main` runs only the
+   fast checks (`lint:agent-deps`, `lint:ci`, `lint:flake-check`,
+   `lint:gitleaks`, `test:release-scripts`), which must pass first, and
+   the release and mirror jobs. The full gate ran on the merge request. After those checks,
+   `release:promote` moves the tested digest onto the version tag, mirrors that tag to GHCR, and
    `release:gitlab` creates the annotated tag and the release note from
    `VERSION`.
 
@@ -304,7 +328,8 @@ approval.
 | step | who |
 | --- | --- |
 | Run `scripts/release-readiness.py --target preview` locally; open the `release/vX.Y.Z` MR into `dev`; after it merges, run it again and open `dev` -> `preview` once it shows no FAIL; CI's `release_readiness` is the gate | agent |
-| Before `preview` -> `main`: run `--target main`, write `Step 2: ...` in the first 2,700 characters of the MR description, open once it shows no FAIL | agent |
+| Before `preview` -> `main`: run `--target main`; once it shows no FAIL, write the MR description (`Step 2: ...` in its first 2,700 characters) to a file, paste it in chat and hand over the `glab mr create` command (step 3); then watch the MR's pipeline | agent |
+| Open the `preview` -> `main` MR by running that command as their own account (#326), and merge it | owner |
 | Approve each promotion MR (a green job never replaces it) | owner |
 | Step 2, the production-like test on `preview` (#168) | owner |
 | Review the change log against the issues merged since the last release | inline reviewer of the `release/vX.Y.Z` MR; the owner's approval of the promotion covers it |
