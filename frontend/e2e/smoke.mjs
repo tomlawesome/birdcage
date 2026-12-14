@@ -173,7 +173,7 @@ async function main() {
   // be non-control-character strings (store.validateSettingAddress);
   // nothing here is a real address anything gets sent to.
   runCLI('settings set admin_approval_address', BIRDCAGE_BIN, ['settings', 'set', 'admin_approval_address', 'ops@example.test'], sharedEnv)
-  runCLI('settings set release_address', BIRDCAGE_BIN, ['settings', 'set', 'release_address', 'ops@example.test'], sharedEnv)
+  runCLI('settings set release_address', BIRDCAGE_BIN, ['settings', 'set', 'release_address', 'https://example.test/releases'], sharedEnv)
   const enrolOutput = runCLI('canary enrol', BIRDCAGE_BIN, ['canary', 'enrol', '--address', '192.0.2.20', '--name', 'smoke-live', '--lane', 'lan'], sharedEnv)
   const { pin, token } = parseEnrolOutput(enrolOutput)
   ok(`minted a deploy token, pin=${pin.slice(0, 8)}...`)
