@@ -393,3 +393,25 @@ the whole account.
   TestUnlockCodeIsPrintedWhateverTheLogLevel, TestUpgradeTokenRefusals).
   Retry job 88404 failed on the #291 idle tests instead; the second retry,
   job 88443, passed.
+
+## lint:go cannot download its linter's modules (network) (host)
+
+- 2026-12-14 · 215fea6 (!314, batch-b into batch-a, no file changes) ·
+  pipeline 7520 / lint:go, jobs 89567, 89587 and 89599 · `go install` of
+  golangci-lint stopped on "stream error: stream ID ...; INTERNAL_ERROR;
+  received from peer" while reading from sum.golang.org (twice) and
+  proxy.golang.org (once). The fourth run, job 89601, passed on the same
+  sha. The same tree passed lint:go in pipeline 7512 an hour earlier.
+  Cause: dropped downloads between the runner and the Go module servers;
+  nothing changed.
+
+## TestUpgradeWindowEndsDetection (internal/ingest, sqlite) (host)
+
+- 2026-12-14 · 215fea6 (!314, batch-b into batch-a, no file changes) ·
+  pipeline 7520 / test:go, job 89586 ·
+  TestUpgradeWindowEndsDetection/sqlite: "POST /ingest/heartbeat: ...
+  context deadline exceeded (Client.Timeout exceeded while awaiting
+  headers)" at upgrade_test.go:119, against the test's own local server.
+  The job also logged a "possibly zombie container" warning for its
+  postgres service. Passed on retry (job 89600) on the same sha. First
+  sighting; not diagnosed, not touched.
