@@ -8,7 +8,6 @@ import (
 	"github.com/tomlawesome/gauntlet"
 	"github.com/tomlawesome/gauntlet/persist"
 
-	"github.com/tomlawesome/birdcage/internal/authstore"
 	"github.com/tomlawesome/birdcage/internal/db"
 )
 
@@ -23,9 +22,14 @@ func AccountCount(ctx context.Context, database *db.DB, key []byte) (int, error)
 	if len(key) < persist.MinKeyBytes {
 		return 0, fmt.Errorf("auth: the sign-in key is %d bytes; it must be at least %d (BIRDCAGE_AUTH_KEY_FILE)", len(key), persist.MinKeyBytes)
 	}
-	backend, err := persist.Encrypt(authstore.NewBackend(database, storeAccounts), key, persist.EncryptOptions{Label: storeAccounts})
+	keys, err := persist.NewKeyring(key)
 	if err != nil {
-		return 0, fmt.Errorf("auth: seal accounts: %w", err)
+		return 0, fmt.Errorf("auth: sign-in key: %w", err)
+	}
+	// Read only: no Reseal here (#313); only the server start rewrites.
+	backend, err := sealedStore(database, keys, storeAccounts)
+	if err != nil {
+		return 0, err
 	}
 	users, err := gauntlet.OpenStore(backend, gauntlet.Options{
 		Log:          slog.New(slog.DiscardHandler),

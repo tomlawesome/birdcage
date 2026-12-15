@@ -28,7 +28,19 @@
     onconflict: () => void | Promise<void>
   } = $props()
 
-  let setupCode = $state('')
+  // A link from the server log, `/setup#code=<code>`, fills the field; the
+  // person still submits it. The fragment is then removed from the address
+  // bar and history (replaceState), so the code does not stay there. It is
+  // read here only: never put in a query string or sent anywhere.
+  function takeCodeFromAddress(): string {
+    const hash = location.hash
+    if (!hash.startsWith('#code=')) return ''
+    const code = hash.slice('#code='.length)
+    history.replaceState(history.state, '', location.pathname + location.search)
+    return /^[A-Za-z0-9-]+$/.test(code) ? code : ''
+  }
+
+  let setupCode = $state(takeCodeFromAddress())
   let username = $state('')
   let password = $state('')
   let confirm = $state('')

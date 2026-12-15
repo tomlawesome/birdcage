@@ -21,6 +21,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/hostmask"
 	"github.com/tomlawesome/birdcage/internal/term"
 )
@@ -90,6 +91,21 @@ func HolderImage() string { return envOrDefault(EnvHolderImage, DefaultHolderIma
 func OpenCanaryImage() string { return envOrDefault(EnvOpenCanaryImage, DefaultOpenCanaryImage) }
 
 func SMBLureImage() string { return envOrDefault(EnvSMBLureImage, DefaultSMBLureImage) }
+
+// HolderImageAt, OpenCanaryImageAt and SMBLureImageAt are the same for a
+// server stamped version: the override if set, else the published image at
+// that release (agentkind.DefaultImageAt).
+func HolderImageAt(version string) string {
+	return envOrDefault(EnvHolderImage, agentkind.DefaultImageAt("holder", version))
+}
+
+func OpenCanaryImageAt(version string) string {
+	return envOrDefault(EnvOpenCanaryImage, agentkind.DefaultImageAt("opencanary", version))
+}
+
+func SMBLureImageAt(version string) string {
+	return envOrDefault(EnvSMBLureImage, agentkind.DefaultImageAt("smb-lure", version))
+}
 
 func envOrDefault(name, def string) string {
 	if v := os.Getenv(name); v != "" {

@@ -50,10 +50,28 @@ What it refuses, and why each one matters:
 The stage name and the job set are read from the CI config itself, not
 copied here, so the guard cannot drift from what it guards.
 
+A second mode, `--main-push`, checks the push to `main` (#327). `main`
+never builds what ships: release:promote ships the images `preview` built
+and validated, and scripts/release-candidate.sh refuses unless `main`'s
+tree is the tree they were built from. So a gate job on that push tests
+source that is not what is released, and only costs time. This mode fails,
+naming each job, if any job other than these can run on a push to `main`:
+
+  - the fast checks, whose `rules:` are `.fast_gate`'s own (the anchor,
+    `<<: *fast_gate`, `extends: .fast_gate` or `!reference [.fast_gate,
+    rules]`) -- under five minutes, and release:promote waits for them;
+  - release:promote, release:mirror-release, release:gitlab and
+    sync:mirror-to-github.
+
+See `main_push_offenders` for how a job's rules are read.
+
 Usage: scripts/ci-release-guard.py [path-to-.gitlab-ci.yml]
-Exit codes: 0 fine; 1 a rule above is broken; 2 the file could not be
+       scripts/ci-release-guard.py --main-push [path-to-.gitlab-ci.yml]
+Exit codes: 0 fine; 1 a rule above is broken (or, with --main-push, a job
+other than those can run on a push to `main`); 2 the file could not be
 read (fail red, never quietly green).
 """
+import re
 import sys
 
 STAGE = "release"
@@ -288,5 +306,356 @@ def check(path):
     return 0
 
 
+# --- --main-push (#327) -----------------------------------------------------
+
+MAIN_PUSH_ALLOWED = ("release:promote", "release:mirror-release",
+                     "release:gitlab", "sync:mirror-to-github")
+FAST_GATE = ".fast_gate"
+
+# The variables a push to `main` sets, as far as a rule can tell: a branch
+# push, so no tag, no merge request and no schedule. None is "unset" (null in
+# GitLab's expression language). Any variable not listed is unknown here
+# ($MIRROR_TO_GITHUB, or one a workflow rule sets), and a comparison with an
+# unknown side is unknown, never assumed false.
+MAIN_PUSH_VARS = {
+    "CI_PIPELINE_SOURCE": "push",
+    "CI_COMMIT_BRANCH": "main",
+    "CI_COMMIT_REF_NAME": "main",
+    "CI_COMMIT_TAG": None,
+    "CI_PIPELINE_SCHEDULE_DESCRIPTION": None,
+    "CI_MERGE_REQUEST_IID": None,
+    "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME": None,
+    "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": None,
+    "CI_MERGE_REQUEST_EVENT_TYPE": None,
+}
+
+UNKNOWN = "unknown"  # third truth value beside True and False
+
+_TOKEN = re.compile(r"""
+    \s*(?:
+      (?P<op>==|!=|=~|!~|&&|\|\||\(|\))
+    | (?P<var>\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)
+    | "(?P<dq>[^"]*)"
+    | '(?P<sq>[^']*)'
+    | /(?P<re>(?:\\.|[^/\\])*)/(?P<flags>[a-z]*)
+    | (?P<null>null)\b
+    )""", re.X)
+
+
+class _Unparsed(Exception):
+    pass
+
+
+def _tokens(expr):
+    out, pos = [], 0
+    expr = expr.strip()
+    while pos < len(expr):
+        m = _TOKEN.match(expr, pos)
+        if not m or m.end() == pos:
+            raise _Unparsed(expr)
+        pos = m.end()
+        if m.group("op"):
+            out.append(("op", m.group("op")))
+        elif m.group("var"):
+            out.append(("var", m.group("var").strip("${}")))
+        elif m.group("dq") is not None:
+            out.append(("str", m.group("dq")))
+        elif m.group("sq") is not None:
+            out.append(("str", m.group("sq")))
+        elif m.group("re") is not None:
+            out.append(("re", (m.group("re"), m.group("flags"))))
+        else:
+            out.append(("null", None))
+    return out
+
+
+def _and(a, b):
+    if a is False or b is False:
+        return False
+    if a is True and b is True:
+        return True
+    return UNKNOWN
+
+
+def _or(a, b):
+    if a is True or b is True:
+        return True
+    if a is False and b is False:
+        return False
+    return UNKNOWN
+
+
+def _value(tok, env):
+    kind, val = tok
+    if kind == "var":
+        return env[val] if val in env else UNKNOWN
+    if kind == "null":
+        return None
+    return val
+
+
+def _compare(left, op, right, env):
+    lv = _value(left, env)
+    if op in ("=~", "!~"):
+        if right[0] != "re" or lv is UNKNOWN:
+            return UNKNOWN
+        if lv is None:
+            hit = False
+        else:
+            pattern, flags = right[1]
+            reflags = re.I if "i" in flags else 0
+            try:
+                hit = re.search(pattern.replace("\\/", "/"), lv, reflags) is not None
+            except re.error:
+                return UNKNOWN
+        return hit if op == "=~" else not hit
+    rv = _value(right, env)
+    if lv is UNKNOWN or rv is UNKNOWN:
+        return UNKNOWN
+    return (lv == rv) if op == "==" else (lv != rv)
+
+
+def evaluate(expr, env):
+    """GitLab's `rules: if:` language, evaluated with three values: True,
+    False or UNKNOWN (a variable this file cannot know). Anything it cannot
+    parse is UNKNOWN, so it never reads as a stop and may read as a
+    selector -- red rather than quietly green."""
+    try:
+        toks = _tokens(expr)
+    except _Unparsed:
+        return UNKNOWN
+    pos = 0
+
+    def peek():
+        return toks[pos] if pos < len(toks) else None
+
+    def take():
+        nonlocal pos
+        pos += 1
+        return toks[pos - 1]
+
+    def primary():
+        tok = peek()
+        if tok is None:
+            raise _Unparsed(expr)
+        if tok == ("op", "("):
+            take()
+            val = disjunction()
+            if take() != ("op", ")"):
+                raise _Unparsed(expr)
+            return val
+        if tok[0] not in ("var", "str", "null"):
+            raise _Unparsed(expr)
+        left = take()
+        nxt = peek()
+        if nxt and nxt[0] == "op" and nxt[1] in ("==", "!=", "=~", "!~"):
+            op = take()[1]
+            right = peek()
+            if right is None or right[0] == "op":
+                raise _Unparsed(expr)
+            take()
+            return _compare(left, op, right, env)
+        # a bare `$VAR`: true when set and not empty
+        val = _value(left, env)
+        if val is UNKNOWN:
+            return UNKNOWN
+        return bool(val)
+
+    def conjunction():
+        val = primary()
+        while peek() == ("op", "&&"):
+            take()
+            val = _and(val, primary())
+        return val
+
+    def disjunction():
+        val = conjunction()
+        while peek() == ("op", "||"):
+            take()
+            val = _or(val, conjunction())
+        return val
+
+    try:
+        val = disjunction()
+    except (_Unparsed, IndexError):
+        return UNKNOWN
+    if pos != len(toks):
+        return UNKNOWN
+    return val
+
+
+def _resolve_reference(doc, ref, seen):
+    """What `!reference [.name, key, ...]` points at, if it is in this file.
+
+    None when the target is not here: the ai/agent-infra snippets
+    (`.dev-landing`, `.batch-intake`, `.catchup-check`,
+    `.dev-landing-check`) come from `include:` and this guard cannot read
+    them.
+    """
+    if not isinstance(ref, list) or not ref or tuple(ref) in seen:
+        return None
+    node = doc
+    for key in ref:
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    return node
+
+
+OPAQUE = object()  # a rule reached through a reference this file lacks
+
+
+def flat_rules(doc, rules, seen=()):
+    """A job's rules in order, nested lists and in-file `!reference`s
+    expanded as GitLab does. A reference into an included file becomes
+    the marker OPAQUE."""
+    out = []
+    items = rules if isinstance(rules, list) else [rules]
+    for item in items:
+        if isinstance(item, list):
+            out.extend(flat_rules(doc, item, seen))
+        elif isinstance(item, dict) and set(item) == {"!reference"}:
+            ref = item["!reference"]
+            target = _resolve_reference(doc, ref, seen)
+            if target is None:
+                out.append(OPAQUE)
+            else:
+                out.extend(flat_rules(doc, target, seen + (tuple(ref),)))
+        else:
+            out.append(item)
+    return out
+
+
+
+def job_rules(doc, body, seen=()):
+    """The `rules:` a job runs with: its own, else the first found along
+    its in-file `extends:` chain (the last template named wins, as in
+    GitLab). Returns (rules, how); rules None means it has none it could
+    read: `how` says whether that is "none" (GitLab runs such a job on
+    every push) or "unreadable" (an included template may set them)."""
+    if "rules" in body:
+        return body["rules"], "own"
+    ext = body.get("extends") or []
+    names = [ext] if isinstance(ext, str) else list(ext)
+    unreadable = False
+    for name in reversed(names):
+        tpl = doc.get(name)
+        if not isinstance(tpl, dict) or name in seen:
+            unreadable = True
+            continue
+        rules, how = job_rules(doc, tpl, seen + (name,))
+        if rules is not None:
+            return rules, "extends"
+        unreadable = unreadable or how == "unreadable"
+    return None, "unreadable" if unreadable else "none"
+
+
+def takes_fast_gate(doc, body):
+    """True if the job's rules are `.fast_gate`'s own rules list."""
+    fast = doc.get(FAST_GATE)
+    if not isinstance(fast, dict) or "rules" not in fast:
+        return False
+    rules = body.get("rules")
+    if "rules" in body:
+        # `<<: *fast_gate`: YAML anchors share one object, so a job that
+        # merely copies the same conditions does not count.
+        if rules is fast["rules"]:
+            return True
+        ref = {"!reference": [FAST_GATE, "rules"]}
+        return rules == ref or rules == [ref]
+    ext = body.get("extends") or []
+    names = [ext] if isinstance(ext, str) else list(ext)
+    for name in reversed(names):
+        if name == FAST_GATE:
+            return True
+        tpl = doc.get(name)
+        if isinstance(tpl, dict) and "rules" in tpl:
+            return takes_fast_gate(doc, tpl)
+    return False
+
+
+def main_push_verdict(doc, body):
+    """Whether this job can run on a push to `main`: (can_run, why).
+
+    Rules are read in order, as GitLab does; the first that matches
+    decides. A rule with `when: never` whose `if:` is surely true on that
+    push (`$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"`,
+    or a bare `when: never`) stops the job there. A rule that is not
+    `when: never` and whose `if:` is not surely false (or that has no
+    `if:`) can select the push, so the job can run. A `when: never` rule
+    that might or might not match (an unknown variable) stops nothing.
+
+    A `!reference` into an included ai/agent-infra snippet counts as
+    neither a stop nor a selector: the snippets cannot be read from here,
+    and they key on `dev` and on merge requests into the batches, never on
+    a push to `main`.
+
+    `workflow:` is not consulted: it decides whether a pipeline exists, and
+    this project's ends in `when: always`, so it never stops a push to
+    `main`.
+    """
+    raw, how = job_rules(doc, body)
+    if raw is None:
+        if how == "none":
+            return True, ("has no `rules:`, so GitLab runs it on every "
+                          "push")
+        return True, ("takes its `rules:` from a template this file does "
+                      "not hold, so they cannot be checked")
+    for index, rule in enumerate(flat_rules(doc, raw)):
+        if rule is OPAQUE:
+            continue
+        if not isinstance(rule, dict):
+            return True, f"rules[{index}] is not a mapping"
+        cond = rule.get("if")
+        hit = True if cond is None else (
+            evaluate(cond, MAIN_PUSH_VARS) if isinstance(cond, str)
+            else UNKNOWN)
+        if rule.get("when") == "never":
+            if hit is True:
+                return False, f"stopped by rules[{index}]"
+            continue
+        if hit is not False:
+            shown = cond if cond is not None else "(no if:)"
+            return True, f"rules[{index}] can select it: {shown}"
+    return False, "no rule selects it"
+
+
+def main_push_jobs(doc):
+    """{job: (can_run, why, allowed)} for every job in the file."""
+    out = {}
+    for name, body in sorted(all_jobs(doc).items()):
+        can_run, why = main_push_verdict(doc, body)
+        allowed = name in MAIN_PUSH_ALLOWED or takes_fast_gate(doc, body)
+        out[name] = (can_run, why, allowed)
+    return out
+
+
+def check_main_push(path):
+    doc = load(path)
+    verdicts = main_push_jobs(doc)
+    offenders = [(n, why) for n, (can_run, why, allowed)
+                 in verdicts.items() if can_run and not allowed]
+    if offenders:
+        print("ci-release-guard: jobs that can run on a push to `main`, "
+              "where only the fast checks, the release jobs and the mirror "
+              "may:\n", file=sys.stderr)
+        for name, why in offenders:
+            print(f"  - {name}: {why}", file=sys.stderr)
+        print("\n`main` ships the build `preview` validated; a gate there "
+              "tests nothing that is released (#327). Put the rule "
+              "`if: $CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH == "
+              "\"main\"` / `when: never` before the job's first rule that "
+              "selects `main` (`.not_on_main_push`).", file=sys.stderr)
+        return 1
+    running = [n for n, (can_run, _, _) in verdicts.items() if can_run]
+    print(f"ci-release-guard: {len(running)} job(s) can run on a push to "
+          f"`main`, all fast checks, release jobs or the mirror: "
+          f"{', '.join(running) or 'none'}.")
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(check(sys.argv[1] if len(sys.argv) > 1 else ".gitlab-ci.yml"))
+    args = sys.argv[1:]
+    if args and args[0] == "--main-push":
+        raise SystemExit(check_main_push(args[1] if len(args) > 1 else ".gitlab-ci.yml"))
+    raise SystemExit(check(args[0] if args else ".gitlab-ci.yml"))

@@ -13,6 +13,11 @@ The commands below are `birdcage agent ...`: ADR-0009 gave a node a kind
 (honeypot, scanner), so `agent` is the noun for the CLI, not `canary` --
 which still works as an alias for every one of these subcommands (#107).
 
+The published image has only the one binary, at `/birdcage`, and it is not
+on `PATH`. So every admin command in this page runs in the birdcage
+container as `docker exec birdcage /birdcage ...` (`birdcage` being the
+container name from the quickstart), not `birdcage ...`.
+
 ## Before the first canary
 
 Two things need to be set once, before `birdcage agent enrol` will do
@@ -23,12 +28,18 @@ hands these to a freshly enrolled canary so its operator knows where an
 admin approval and a release each go. Set them with:
 
 ```
-birdcage settings set admin_approval_address "<your address>"
+docker exec birdcage /birdcage settings set admin_approval_address ops@example.com
 ```
 
+One bare email address (`name@domain`): no display name, no list.
+
 ```
-birdcage settings set release_address "<your address>"
+docker exec birdcage /birdcage settings set release_address https://github.com/tomlawesome/birdcage/releases
 ```
+
+An `https://` URL with a host and no user name, query or fragment: the
+place a release's `SHA256SUMS` is published under. The example is this
+project's own releases page.
 
 `birdcage agent enrol` refuses to mint a token until both are set, and
 tells you so.
@@ -38,13 +49,43 @@ this birdcage instance on -- see
 [docs/configuration.md](configuration.md#birdcage_advertise_host). Set it
 in birdcage's own environment before starting it.
 
+**3. A LAN address for the canary, on the canary's own host.** A decoy
+only catches anything if the rest of your network can reach it, and as
+printed it cannot: the holder line has no `--network` or `--ip`, so the
+decoy sits on Docker's internal bridge, where nothing on your LAN can
+see it. Give it its own address on the LAN with a macvlan network.
+Three things to know first:
+
+- **Run the canary on a different host from birdcage, and use rootful
+  Docker there.** A macvlan container cannot reach the Docker host it
+  runs on, so a canary on the birdcage host could not report to
+  birdcage without extra plumbing (a macvlan shim on the host) that
+  these docs do not cover.
+- **Create the macvlan network once on the canary's host**, or reuse
+  one you already have. Use your own LAN's subnet, gateway and network
+  interface:
+
+  ```
+  docker network create -d macvlan \
+    --subnet 192.0.2.0/24 --gateway 192.0.2.1 \
+    -o parent=eth0 canary-lan
+  ```
+
+  `canary-lan` is the name you choose; `eth0` is the host's interface on
+  that LAN. Keep the addresses you hand to canaries outside your DHCP
+  range, and unused by anything else.
+- **Add `--network` and `--ip` to the holder's line** when you run it
+  (see ["The address holder"](#the-address-holder)). The `--ip` is the
+  same address you gave `--address` to `agent enrol`: the lure's banners
+  show it, and it is where the canary is actually reachable.
+
 ## Enrolling a canary
 
 On the machine running birdcage, name the canary and the lane it belongs
 to -- both are required:
 
 ```
-birdcage agent enrol --name office-nas --lane front-door \
+docker exec birdcage /birdcage agent enrol --name office-nas --lane front-door \
   --persona nas --address 192.0.2.30
 ```
 
@@ -156,6 +197,28 @@ docker run -d --name holder --restart unless-stopped \
   --memory 32m \
   holder:latest
 ```
+
+**Giving it its own LAN address.** The line `agent enrol` prints does not
+choose a network, so edit the holder's line before you run it, adding
+`--network` (your macvlan network, from "Before the first canary" above)
+and `--ip` (the address you passed to `--address`). Edit nothing else; the
+other containers join the holder, so they share its address:
+
+```
+docker run -d --name holder --restart unless-stopped \
+  --network canary-lan --ip 192.0.2.30 \
+  --read-only \
+  --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --pids-limit 16 \
+  --memory 32m \
+  holder:latest
+```
+
+Leave the `--network container:holder` on the other containers as
+printed. When you later upgrade the canary, make the same edit to the
+holder's line in the upgrade command (see ["Upgrading a
+canary"](#upgrading-a-canary)).
 
 It never needs restarting, upgrading only when a new birdcage release
 says so, and answers nothing on the network itself -- the canary,
@@ -419,7 +482,7 @@ then revoke if the second holder isn't yours.**
 ## Revoking a canary's credentials
 
 ```
-birdcage agent revoke <agent-id>
+docker exec birdcage /birdcage agent revoke <agent-id>
 ```
 
 Ends every token and every certificate that canary has, in one action:
@@ -541,7 +604,7 @@ connected.
 ## Checking on enrolment sessions
 
 ```
-birdcage agent enrol --status
+docker exec birdcage /birdcage agent enrol --status
 ```
 
 Lists every enrolment session -- id, name, lane, state, when it was
@@ -556,7 +619,7 @@ second agent kind: same `birdcage agent enrol` command, `--kind
 scanner`:
 
 ```
-birdcage agent enrol --name office-nas --lane front-door --kind scanner
+docker exec birdcage /birdcage agent enrol --name office-nas --lane front-door --kind scanner
 ```
 
 The printed command looks like this (values differ every time):
@@ -818,7 +881,7 @@ into the trap the attacker set.
 `docker run` command it prints for you:
 
 ```
-birdcage agent enrol --name fs-lon-04 --lane prod \
+docker exec birdcage /birdcage agent enrol --name fs-lon-04 --lane prod \
   --address 192.0.2.31 --bait-names old-fs-01,printer-7 --segment-profile linux
 ```
 
@@ -874,12 +937,12 @@ canary logs a warning and keeps the value it already has.
 ### Changing these later
 
 These are per-canary settings, and issue #124 gives them a second way to
-change: `birdcage agent settings set <agent_id> <key>=<value> [<key>=<value> ...]`,
+change: `docker exec birdcage /birdcage agent settings set <agent_id> <key>=<value> [<key>=<value> ...]`,
 run on the birdcage host, reaches the running canary on its next
 heartbeat with no restart and no new release. For example:
 
 ```
-birdcage agent settings set fs-lon-04 segment_profile=off
+docker exec birdcage /birdcage agent settings set fs-lon-04 segment_profile=off
 ```
 
 The keys are `segment_profile`, `bait_names`, `pace_floor`,
@@ -922,7 +985,7 @@ credential, its containers are just running old images.
 the birdcage host; it prints the agent's upgrade command:
 
 ```
-birdcage agent upgrade-command <agent-id>
+docker exec birdcage /birdcage agent upgrade-command <agent-id>
 ```
 
 A canary enrolled before lure personas has no lure hostname and address
@@ -930,7 +993,7 @@ recorded, and the command refuses until you give them, the name and
 address its lure should show:
 
 ```
-birdcage agent upgrade-command <agent-id> --hostname office-nas --address 192.0.2.30
+docker exec birdcage /birdcage agent upgrade-command <agent-id> --hostname office-nas --address 192.0.2.30
 ```
 
 They are recorded only when the command succeeds (and only if none are
@@ -938,7 +1001,7 @@ recorded yet), so after a failed run you can run it again with corrected
 values. A canary enrolled since needs neither flag.
 
 Run it the way you run `birdcage agent enrol` (with `docker exec` into
-the birdcage container). It prints one block: copy all of it, and paste
+the birdcage container, as above). It prints one block: copy all of it, and paste
 it on the agent's host in one go. The block is one grouped shell
 command, `( set -e` to `)`, so the shell reads the whole paste before
 running any of it, runs every step in order, stops at the first step
