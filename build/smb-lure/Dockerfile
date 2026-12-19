@@ -50,10 +50,10 @@ FROM alpine:3.25
 
 # Base-image packages pinned past the base image's where scan:trivy-images
 # blocks on a fixable HIGH: libcrypto3 and libssl3 3.5.10-r0 (CVE-2026-107494,
-# CVE-2026-124709); busybox, busybox-binsh and ssl_client 1.38.0-r9
+# CVE-2026-124709); busybox, busybox-binsh and ssl_client 1.38.0-r13
 # (CVE-2026-140044).
 RUN apk add --no-cache samba-server=4.23.14-r0 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0 \
-    busybox=1.38.0-r9 busybox-binsh=1.38.0-r9 ssl_client=1.38.0-r9
+    busybox=1.38.0-r13 busybox-binsh=1.38.0-r13 ssl_client=1.38.0-r13
 
 COPY build/smb-lure/smb.conf /etc/samba/smb.conf.in
 COPY build/smb-lure/entrypoint.sh /entrypoint.sh
