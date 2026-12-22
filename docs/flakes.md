@@ -27,34 +27,6 @@ the whole account.
   cause there: the limiter refills 50 tokens a second from the real clock,
   so a loop slower than about 20 ms gets one token back.
 
-## e2e:agent-credentials:postgres -- step 3 (certificate_expired)
-
-- 2026-09-27 · 7773730 (!84, frontend-only: trace label placement) ·
-  pipeline 1733 job 25050 · "not_delivering with certificate_expired never
-  became true ... within 300s (E2E_CLIENT_CERT_TTL=4m)". Passed on retry
-  (job 25216) against the same commit. The runner was carrying three
-  pipelines at once; not diagnosed. First sighting.
-
-## e2e:enrol-and-hit:postgres -- lifecycle.sh step 6 (rotation)
-
-- 2026-09-27 · 7773730 (!84, frontend-only: trace label placement) ·
-  pipeline 1733 job 25048 · "the old-token request could not be sent".
-  Passed on retry (job 25217) against the same commit, under the same
-  three-pipeline load. Not diagnosed. First sighting. Distinct from #146,
-  which fails lifecycle.sh step 1.
-
-## Dependency proxy answers 502 on an image pull (build:images)
-
-- 2026-09-30 · 0c3e368 · pipeline 1845 / build:images · the job's own image
-  pull from GitLab's dependency proxy failed "502 Bad Gateway" after 5s,
-  before any script ran; the job does not touch the code this batch changed.
-
-## gitleaks release download answers 504 (lint:gitleaks)
-
-- 2026-10-01 · 0b5eb09 · pipeline 1916 (!95) / lint:gitleaks, job 28440 ·
-  `scripts/ensure-gitleaks.sh` got "curl: (22) The requested URL returned
-  error: 504" from github.com before any scan ran. Retried as job 28489.
-
 ## golangci-lint build: module downloads cut off (lint:go)
 
 - 2026-11-21 · e1f21a7 · pipeline 5166 (!187) / lint:go, job 61870 ·
