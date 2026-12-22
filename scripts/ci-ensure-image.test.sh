@@ -26,6 +26,9 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$CALL_LOG"
 case "$1" in
   login)
+    # The real `docker login --password-stdin` reads its input to the end.
+    # A fake that exits without reading breaks the caller's pipe (#317).
+    cat > /dev/null
     [ "${LOGIN_SHOULD_FAIL:-0}" = 1 ] && exit 1
     exit 0 ;;
   image)
@@ -103,6 +106,18 @@ if grep -qxF "login registry.example --username ci-job-token --password-stdin" "
   ok "docker login is called with the digest's own registry host"
 else
   bad "docker login is called with the digest's own registry host" "calls: $(cat "$CALL_LOG")"
+fi
+
+# --- 2c: a password larger than a pipe holds (64 KiB) still logs in. With a
+# fake `docker` that does not read its input this fails every time, not only
+# when the host is busy, so it proves the fake reads it (#317).
+reset_fixtures
+CI_REGISTRY_PASSWORD="$(head -c 100000 /dev/zero | tr '\0' x)"
+split "$(run "$local_tag" "$digest_ref")"
+if [ "$GOT" = 0 ] && grep -qxF "pull $digest_ref" "$CALL_LOG"; then
+  ok "the fake docker login reads the whole password, however long"
+else
+  bad "the fake docker login reads the whole password, however long" "exit $GOT: $OUT"
 fi
 
 # --- 3: neither present nor a digest recorded -> hard failure, no pull ---

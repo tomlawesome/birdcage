@@ -172,12 +172,6 @@ the whole account.
   "not in squawk-report/*.json"; the other 35 checks in the suite passed.
   Passed on retry (job 71856) against the same commit.
 
-## test:release-scripts -- ci-ensure-image.test.sh, "a missing local tag with a recorded digest is pulled, retagged, and logged"
-
-- 2026-11-29 · 7d703d9 (!234, docs only) · pipeline 5916 job 71990 · the
-  stubbed `docker login` failed: "could not log in to registry.example"; the
-  other 8 checks passed. Passed 3 of 3 locally on the same commit.
-
 ## CanaryPage.admin: "mark as maintenance · 24 h failing with 500 says the generic text" (test:frontend)
 
 - 2026-12-01 · 88a4c5a (!242, design pages only) · pipeline 6108 job 73930 ·
@@ -435,11 +429,3 @@ the whole account.
   e2e:enrol-and-hit, job 93258 · the request failed 25 s after the step
   started. Passed on retry (job 93305) on the same sha. First sighting; cause
   unknown, not touched.
-
-## ci-ensure-image.test.sh, "a failing registry pull is a loud failure naming the digest" (lint:scripts) -- #317
-
-- 2026-12-14 · 307e151 (!318, the v0.2.1 release record) · pipeline 7529 /
-  lint:scripts, job 89764 · the script stopped at "could not log in to
-  registry.example" where the test expects the pull to fail. Passed on retry
-  (job 89806) on the same sha. The same failure as the other
-  ci-ensure-image.test.sh heading above.
