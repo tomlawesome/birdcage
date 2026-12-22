@@ -77,24 +77,6 @@ the whole account.
   2026-11-23. Passed on retry (job 87487) on the same sha. Cause unknown;
   not touched.
 
-## staleness-check.test.sh --deadline cases ran slow (lint:scripts) -- #342
-
-- 2026-11-23 · 9cda877 (batch-a) · pipeline 5268 (!186) / lint:scripts,
-  job 63167 · "--deadline: exit 1 after 7s (want 1, under 6s)": the right
-  exit code, a second over the bound, on a runner also carrying the e2e
-  journeys. The script is unchanged in batch-a's recent fixes.
-- 2026-12-01 · c8bc5d5 (!245) · pipeline 6142 / lint:scripts · "retries
-  never sleep past --deadline": the probe timed out; the script is untouched
-  by !245.
-- 2026-12-19 · 0258af7 (!320, back-merge of preview into dev, no file
-  changes) · pipeline 7821 / lint:scripts, job 93319 · "--deadline: the
-  lookup after the deadline is unverifiable": the 2-second deadline was gone
-  before the first fixture lookup. Passed on retry (job 93402) on the same
-  sha. Third sighting: #342 filed.
-- 2026-12-19 · 4ec748a (!325, dev to preview) · pipeline 7832 /
-  lint:scripts, job 93568 · "retries never sleep past --deadline": "timed
-  out". Passed on retry (job 93621) on the same sha.
-
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
 - 2026-11-27 · fe64f21 (feat/257-visitors) · local full `npx vitest run`
