@@ -374,7 +374,7 @@ the whole account.
   runner focus on. Cause: timing bounds under load; tracked in #312, not
   touched.
 
-## Go test packages time out at 20 minutes on a crowded host (test:go) (host)
+## Go test packages time out at 20 minutes on a crowded host (test:go) (host) -- ai/agent-infra#170
 
 - 2026-12-13 · 48a8371 (!308, back-merge of main into dev, no file changes)
   · pipeline 7414 / test:go, job 88257 · four packages hit "panic: test
