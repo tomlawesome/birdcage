@@ -325,6 +325,11 @@ the whole account.
   TestUnixSocketPeerIsOneClientWithoutTrustUnixSocket, 29 s in. Not retried:
   the next pipeline of the same merge request (8111), with the same Go code,
   passed.
+- 2026-12-22 · 87cb367b (!332, dev to preview) · pipeline 8115 / test:go,
+  job 96837 · internal/auth, while running
+  TestUnixSocketPeerIsOneClientWithoutTrustUnixSocket, 2 s in. Retried as
+  job 97421. Birdcage's own share of the cause, tests hashing passwords at
+  the production cost, is #345.
 
 ## lint:go cannot download its linter's modules (network) (host)
 
