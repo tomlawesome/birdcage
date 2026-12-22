@@ -29,7 +29,8 @@ as old.
 
 It runs every check, never stopping at the first failure, and prints one
 line per check -- `PASS|FAIL|UNCHECKED|INFO <id> <name>: <message>` --
-then a `Failed:` list repeating each FAIL with what to do.
+then a `Failed:` list repeating each FAIL with what to do. After S1 it passes
+on staleness-check's `GitHub lookups: ...` line, if any: information only.
 
 Checks, preview leg (dev or hotfix/<name> -> preview): P1 version valid,
 P2 version new, P3 version not burnt, P4 change log, P5 review closed,
@@ -236,6 +237,19 @@ class Tree:
 # Lookups: the one injectable object (real, or --stub)
 # ---------------------------------------------------------------------------
 
+LOOKUPS_PREFIX = "GitHub lookups: "
+
+
+def lookups_line(text):
+    """The first `GitHub lookups: ` line of staleness-check's error output, or
+    None. Untrusted: dropped if it holds control characters or the token."""
+    line = next((x for x in text.splitlines() if x.startswith(LOOKUPS_PREFIX)), None)
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if line is None or not (line.isascii() and line.isprintable()) or (token and token in line):
+        return None
+    return line
+
+
 class RealLookups:
     def __init__(self, ci, remote_url):
         self.ci = ci
@@ -243,6 +257,7 @@ class RealLookups:
         self._tokens = {}
         self._glab_repos = None
         self._cosign = None
+        self.github_lookups = None
 
     def now(self):
         return datetime.datetime.now(datetime.timezone.utc)
@@ -450,9 +465,12 @@ class RealLookups:
                        "--deadline", str(limit)], timeout=limit + 30,
                       env=child_env(("CI", "CI_REGISTRY", "CI_REGISTRY_USER",
                                      "CI_REGISTRY_PASSWORD", "GITHUB_TOKEN")))
+            self.github_lookups = lookups_line(out.stderr)
             if out.returncode not in (0, 1) or not os.path.isfile(rows_path):
-                raise LookupFailed("staleness-check could not run: "
-                                   + (out.stderr.strip().splitlines() or ["no output"])[-1])
+                # The lookups line is printed after S1, never as the reason.
+                why = [x for x in out.stderr.strip().splitlines()
+                       if not x.startswith(LOOKUPS_PREFIX)]
+                raise LookupFailed("staleness-check could not run: " + (why or ["no output"])[-1])
             with open(rows_path) as f:
                 return json.load(f)["rows"]
         except subprocess.TimeoutExpired:
@@ -467,6 +485,7 @@ class StubLookups:
     def __init__(self, path):
         with open(path) as f:
             self.s = json.load(f)
+        self.github_lookups = None
 
     @staticmethod
     def _value(v, what):
@@ -498,7 +517,9 @@ class StubLookups:
         return ev.get(image)
 
     def staleness(self, tree):
-        return self._value(self.s["staleness"], "staleness-check")["rows"]
+        answer = self._value(self.s["staleness"], "staleness-check")
+        self.github_lookups = lookups_line(answer.get("github_lookups", ""))
+        return answer["rows"]
 
 
 def gitlab_project(url):
@@ -1230,6 +1251,8 @@ def main(argv):
             res = Result(FAIL, f"could not be checked, which fails in CI: {res.message}")
         results.append((cid, name, res))
         print(f"{res.status} {cid} {name}: {res.message}", flush=True)
+        if cid == "S1" and ctx.lookups.github_lookups:
+            print(ctx.lookups.github_lookups, flush=True)
 
     failed = [(cid, name, r) for cid, name, r in results if r.status == FAIL]
     unchecked = [(cid, name, r) for cid, name, r in results if r.status == UNCHECKED]
