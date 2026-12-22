@@ -27,6 +27,7 @@ import (
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/ca"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/db/dbtest"
 	"github.com/tomlawesome/birdcage/internal/history"
 	"github.com/tomlawesome/birdcage/internal/mailbox"
 	"github.com/tomlawesome/birdcage/internal/store"
@@ -107,21 +108,12 @@ func testCA(t *testing.T) *ca.CA {
 	return c
 }
 
-// openTestDB opens and migrates a fresh SQLite database, the same way
-// openStartupDatabase does, for tests exercising code downstream of it
-// that needs a real *db.DB rather than testing openStartupDatabase
-// itself.
+// openTestDB returns a fresh, migrated SQLite database, for tests
+// exercising code downstream of openStartupDatabase that needs a real
+// *db.DB rather than testing openStartupDatabase itself.
 func openTestDB(t *testing.T) *db.DB {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "birdcage-startup-test.db"))
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = database.Close() })
-	if err := db.Migrate(context.Background(), database); err != nil {
-		t.Fatalf("db.Migrate: %v", err)
-	}
-	return database
+	return dbtest.SQLite(t)
 }
 
 // freeLoopbackAddr reserves an ephemeral loopback TCP port and releases

@@ -15,7 +15,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -28,6 +27,7 @@ import (
 	"github.com/tomlawesome/birdcage/internal/api"
 	"github.com/tomlawesome/birdcage/internal/auth"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/db/dbtest"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
@@ -35,11 +35,7 @@ import (
 // ADR-0020); no test here is about the hash cost itself.
 func TestMain(m *testing.M) {
 	gauntlettest.UseCheapPasswordHashes(m)
-	code := m.Run()
-	if templateDir != "" {
-		_ = os.RemoveAll(templateDir)
-	}
-	os.Exit(code)
+	os.Exit(m.Run())
 }
 
 const (
@@ -75,66 +71,10 @@ var dashboardPaths = []string{
 	"/api/storage",
 }
 
-// openDatabase opens and migrates a fresh SQLite database.
+// openDatabase returns a fresh, migrated SQLite database.
 func openDatabase(t *testing.T) *db.DB {
 	t.Helper()
-	template := migratedTemplate(t)
-	path := filepath.Join(t.TempDir(), "birdcage-auth-test.db")
-	data, err := os.ReadFile(template)
-	if err != nil {
-		t.Fatalf("read migrated template: %v", err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatalf("copy migrated template: %v", err)
-	}
-	database, err := db.Open(path)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = database.Close() })
-	return database
-}
-
-// The schema is migrated once per test process, into a file that is closed
-// before any copy is taken (so no WAL content is left out); each test then
-// opens its own copy. No test in this package is about migrations.
-var (
-	templateOnce sync.Once
-	templatePath string
-	templateErr  error
-	templateDir  string
-)
-
-func migratedTemplate(t *testing.T) string {
-	t.Helper()
-	templateOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "birdcage-auth-template-")
-		if err != nil {
-			templateErr = err
-			return
-		}
-		templateDir = dir
-		path := filepath.Join(dir, "template.db")
-		database, err := db.Open(path)
-		if err != nil {
-			templateErr = err
-			return
-		}
-		if err := db.Migrate(context.Background(), database); err != nil {
-			_ = database.Close()
-			templateErr = err
-			return
-		}
-		if err := database.Close(); err != nil {
-			templateErr = err
-			return
-		}
-		templatePath = path
-	})
-	if templateErr != nil {
-		t.Fatalf("migrated template: %v", templateErr)
-	}
-	return templatePath
+	return dbtest.SQLite(t)
 }
 
 // seedCanary inserts the canary the two per-canary routes read.
