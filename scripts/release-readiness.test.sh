@@ -1375,5 +1375,76 @@ PYEOF
 then echo "ok   U1 CI_REGISTRY unset: 'registry host not set', no registry.<host>, no request"; pass=$((pass + 1))
 else echo "FAIL U1 CI_REGISTRY unset: must say 'registry host not set', derive no registry.<host>, make no request"; fail=$((fail + 1)); fi
 
+# --- #338: the child's "GitHub lookups: ..." line is passed on after S1 ---
+LOGGED='GitHub lookups: logged in (GITHUB_TOKEN is set)'
+ANON='GitHub lookups: anonymous (GITHUB_TOKEN is not set)'
+# lookups_view -- replaces $out with: the line right after the S1 result line,
+# how often the text appears, and how many lines start with "GitHub lookups".
+lookups_view() {
+  local raw="$out"
+  out="after=$(grep -A1 -E '^[A-Z]+ S1 ' <<<"$raw" | sed -n 2p)
+count=$(grep -cF 'GitHub lookups:' <<<"$raw" || true)
+alone=$(grep -c '^GitHub lookups: ' <<<"$raw" || true)
+$raw"
+}
+LK_AFTER_LOGGED='^after=GitHub lookups: logged in \(GITHUB_TOKEN is set\)$'
+LK_AFTER_ANON='^after=GitHub lookups: anonymous \(GITHUB_TOKEN is not set\)$'
+LK_NOT_INFO='!^(PASS|FAIL|UNCHECKED|INFO) GitHub lookups'
+
+newcase; stub "{\"staleness\":{\"github_lookups\":\"$LOGGED\"}}"; prev; lookups_view
+expect "Y1 preview leg: the logged-in line follows S1 once, on its own line" 0 \
+  '^PASS S1 ' "$LK_AFTER_LOGGED" '^count=1$' '^alone=1$' "$LK_NOT_INFO"
+
+newcase; stub "{\"staleness\":{\"github_lookups\":\"$ANON\"}}"; prev; lookups_view
+expect "Y2 preview leg: the anonymous line is passed on word for word" 0 \
+  "$LK_AFTER_ANON" '^count=1$' '^alone=1$'
+
+newcase; to_main_leg; stub "{\"staleness\":{\"github_lookups\":\"$ANON\"}}"; mainleg; lookups_view
+expect "Y3 main leg: the line follows S1 once, on its own line" 0 \
+  '^[A-Z]+ S1 ' "$LK_AFTER_ANON" '^count=1$' '^alone=1$' "$LK_NOT_INFO"
+
+newcase; stub "{\"staleness\":{\"github_lookups\":\"$LOGGED\",\"rows\":[$ROWS_OK,$(behind_row go:example.invalid/old 2026-10-01)]}}"; prev; lookups_view
+expect "Y4 a failing S1 still has the line right after it, and still exits 1" 1 \
+  '^FAIL S1 ' "$LK_AFTER_LOGGED" '^count=1$' "$LK_NOT_INFO"
+
+newcase; stub "{\"staleness\":{\"github_lookups\":\"$ANON\",\"rows\":[$ROWS_OK,$(behind_row go:example.invalid/old 2026-10-01)]}}"; prev; lookups_view
+expect "Y5 the line does not appear in the Failed: list" 1 '^FAIL S1 ' '^count=1$'
+newcase; stub '{"staleness":{"github_lookups":"GitHub lookups: anonymous (GITHUB_TOKEN is not set)"}}'; prev
+a="$code"; b="$(grep -vE '^GitHub lookups: ' <<<"$out")"
+newcase; stub; prev
+if [ "$a" = "$code" ] && [ "$b" = "$out" ]; then echo "ok   Y6 with the line, the output differs from without it only by that line"; pass=$((pass + 1))
+else echo "FAIL Y6 with the line, output or exit code differs beyond the one line (exit $a vs $code)"; fail=$((fail + 1)); fi
+
+newcase; stub; prev; lookups_view
+expect "Y7 no github_lookups in the stub: nothing printed, nothing fails (already passes before the feature)" 0 \
+  '^PASS S1 ' '^count=0$'
+newcase; to_main_leg; stub; mainleg; lookups_view
+expect "Y8 main leg, no line: nothing printed (already passes before the feature)" 0 '^count=0$'
+
+# Real path: a fake staleness-check.py beside a copy of the script. It prints
+# the line plus other error lines, and writes a rows file. No network.
+fk="$work/fakechild"; mkdir -p "$fk"
+cp "$script" "$fk/release-readiness.py"
+cat > "$fk/staleness-check.py" <<PYEOF
+import json, sys
+a = sys.argv
+rows = a[a.index("--json") + 1]
+print("GitHub lookups: logged in (GITHUB_TOKEN is set)", file=sys.stderr)
+print("staleness-check: SECRET-NOISE-LINE-XYZ checked 3 sources", file=sys.stderr)
+print("token was $FAKE_TOKEN", file=sys.stderr)
+json.dump({"rows": [{"id": "go:example.invalid/mod", "pinned": "1.0.0", "latest": "1.0.0",
+                     "status": "current", "note": ""}]}, open(rows, "w"))
+PYEOF
+for leg in preview main; do
+  newcase
+  if [ "$leg" = main ]; then to_main_leg; fi
+  xargs_=(); [ "$leg" = main ] && xargs_=(--description-file "$c/desc.txt")
+  out="$(cd "$wt" && GITHUB_TOKEN="$FAKE_TOKEN" timeout 120 python3 "$fk/release-readiness.py" --target "$leg" --remote origin \
+    "${xargs_[@]}" 2>&1)" && code=0 || code=$?
+  lookups_view
+  expect "Y9 real path, $leg leg: the child's line follows S1 once; no other child line; the token value is absent" - \
+    '^[A-Z]+ S1 ' "$LK_AFTER_LOGGED" '^count=1$' '!SECRET-NOISE-LINE-XYZ' "!$FAKE_TOKEN"
+done
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
