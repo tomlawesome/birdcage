@@ -64,7 +64,7 @@ type Target struct {
 //	}
 func Targets(t *testing.T) []Target {
 	t.Helper()
-	targets := []Target{{Name: "sqlite", DB: openSQLite(t)}}
+	targets := []Target{{Name: "sqlite", DB: SQLite(t)}}
 
 	adminURL := os.Getenv(EnvPostgresURL)
 	if adminURL == "" {
@@ -86,7 +86,7 @@ var (
 
 // sqliteTemplate returns the path of a fully migrated SQLite database
 // file, migrating it into existence on the first call and reusing that
-// same file for every later call in this process. openSQLite clones it
+// same file for every later call in this process. SQLite clones it
 // per test instead of migrating from scratch each time, which is what
 // made internal/store's suite slow (issue #138): with ~25 migrations
 // and 183 call sites in that package alone, migrating twice per call
@@ -121,7 +121,10 @@ func sqliteTemplate(t *testing.T) string {
 	return sqliteTemplatePath
 }
 
-func openSQLite(t *testing.T) *db.DB {
+// SQLite returns a fresh, migrated SQLite database for the calling test,
+// for tests that need only that engine: a copy of the template, so the
+// migrations are not run again. It is closed when the test ends.
+func SQLite(t *testing.T) *db.DB {
 	t.Helper()
 	template := sqliteTemplate(t)
 

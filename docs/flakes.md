@@ -80,17 +80,6 @@ the whole account.
   full (13)"; the runner also warned of a disconnected postgres service
   container. Retried as job 51896, which passed.
 
-## portscan step 3, the rate cap holds (e2e:portscan)
-
-- 2026-11-18 · bafbcfe · pipeline 4681 (!154) / e2e:portscan, job 56419 ·
-  "alert count climbed to 2": the second alert came from another address on
-  the e2e network (5 ports), not the sweeper, and the helper counts alerts
-  per canary rather than per source. The product's per-source cooldown held.
-  Retried as job 56773, which passed.
-- 2026-11-21 · f647bda (batch-a) · pipeline 5115 / e2e:portscan · the same
-  message and cause: a second alert from another address on the e2e network.
-  Passed in pipeline 5128 on unchanged product code.
-
 ## TestCheckStartupAuthContinuityAllowsAUsedDatabaseWithAccounts (cmd/birdcage)
 
 - 2026-11-21 · 2090fe6 · pipeline 5140 (!187) / test:go, job 61454 ·
