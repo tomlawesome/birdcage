@@ -14,22 +14,36 @@ import (
 
 // TestSourceLimitersAllowBoundary proves the real cap this package ships
 // with: helloRequestsPerMinute allowed calls for one address succeed, the
-// next is refused, and a different address is unaffected -- run directly
-// against sourceLimiters rather than through the HTTP handler, since a
-// token bucket's Allow() is synchronous (no sleeping) and helloRequestsPerMinute
-// calls is a fast, deterministic loop either way.
+// next is refused, and a different address is unaffected. allow() takes
+// its clock from the caller, so the bucket refills only as the passed
+// now moves, never with real time, and the test cannot flake on a slow or
+// busy machine.
 func TestSourceLimitersAllowBoundary(t *testing.T) {
 	s := newSourceLimiters()
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := 0; i < helloRequestsPerMinute; i++ {
-		if !s.allow("192.0.2.1") {
+		if !s.allow("192.0.2.1", t0) {
 			t.Fatalf("allow() call %d/%d = false, want true (still inside the burst)", i+1, helloRequestsPerMinute)
 		}
 	}
-	if s.allow("192.0.2.1") {
+	// Real time passing must not refill the bucket: at 50 tokens a second
+	// this pause is worth several, so a real-clock limiter would allow.
+	time.Sleep(100 * time.Millisecond)
+	if s.allow("192.0.2.1", t0) {
 		t.Errorf("allow() call %d = true, want false (burst exhausted)", helloRequestsPerMinute+1)
 	}
-	if !s.allow("192.0.2.2") {
+	if !s.allow("192.0.2.2", t0) {
 		t.Error("allow() for a different address = false, want true (buckets are per-address)")
+	}
+
+	// Moving the caller's clock forward by one token's refill time buys
+	// exactly one more call.
+	t1 := t0.Add(time.Minute / helloRequestsPerMinute)
+	if !s.allow("192.0.2.1", t1) {
+		t.Error("allow() one refill interval later = false, want true (one token refilled)")
+	}
+	if s.allow("192.0.2.1", t1) {
+		t.Error("allow() a second time at the same now = true, want false (only one token refilled)")
 	}
 }
 
