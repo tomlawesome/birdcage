@@ -215,8 +215,8 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "preview"
     - if: $CI_COMMIT_BRANCH == "main"
 
-# The higher bar (#91, docs/ci-hops.md): extra jobs, run only on the merge
-# request into `main` and sitting on `preview`, where a Postgres-only
+# The higher bar (#91, docs/ci-hops.md): extra jobs, run only on merge
+# requests into `preview` or `main` and on `preview` itself, where a Postgres-only
 # regression is worth catching before -- and after -- the promotion lands.
 # Nothing here replaces the gate above, and nothing was moved out of it; the gate's own
 # jobs still run at these hops too, because `*gate` names them as well.
@@ -224,7 +224,7 @@ workflow:
 # A push to `main` runs none of the gate or the higher bar (#327): `main`
 # ships the images `preview` built and validated, and release:promote refuses
 # a tree that differs from the one proven there. The first local rule in
-# each gate block stops it (`.not_on_main_push`, as in ai/orbit);
+# each gate block stops it;
 # scripts/ci-release-guard.py --main-push fails if any other job can run.
 .higher_bar: &higher_bar
   rules:

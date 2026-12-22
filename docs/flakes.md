@@ -105,7 +105,7 @@ the whole account.
   2026-11-23. Passed on retry (job 87487) on the same sha. Cause unknown;
   not touched.
 
-## staleness-check.test.sh --deadline case ran slow (lint:scripts)
+## staleness-check.test.sh --deadline cases ran slow (lint:scripts) -- #342
 
 - 2026-11-23 · 9cda877 (batch-a) · pipeline 5268 (!186) / lint:scripts,
   job 63167 · "--deadline: exit 1 after 7s (want 1, under 6s)": the right
@@ -114,6 +114,14 @@ the whole account.
 - 2026-12-01 · c8bc5d5 (!245) · pipeline 6142 / lint:scripts · "retries
   never sleep past --deadline": the probe timed out; the script is untouched
   by !245.
+- 2026-12-19 · 0258af7 (!320, back-merge of preview into dev, no file
+  changes) · pipeline 7821 / lint:scripts, job 93319 · "--deadline: the
+  lookup after the deadline is unverifiable": the 2-second deadline was gone
+  before the first fixture lookup. Passed on retry (job 93402) on the same
+  sha. Third sighting: #342 filed.
+- 2026-12-19 · 4ec748a (!325, dev to preview) · pipeline 7832 /
+  lint:scripts, job 93568 · "retries never sleep past --deadline": "timed
+  out". Passed on retry (job 93621) on the same sha.
 
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
@@ -382,6 +390,15 @@ the whole account.
   TestUnlockCodeIsPrintedWhateverTheLogLevel, TestUpgradeTokenRefusals).
   Retry job 88404 failed on the #291 idle tests instead; the second retry,
   job 88443, passed.
+- 2026-12-14 · d9f5c25 (!319, dev to preview) · pipeline 7536 / test:go,
+  job 89983 · internal/auth, while running
+  TestClientIPHeaderNamesTheHeaderRead, 7 s in. Passed on retry (job 90254)
+  on the same sha.
+- 2026-12-22 · 8607873 (!329, the Samba pins) · pipeline 8106 / test:go, job
+  96541 · internal/auth, while running
+  TestUnixSocketPeerIsOneClientWithoutTrustUnixSocket, 29 s in. Not retried:
+  the next pipeline of the same merge request (8111), with the same Go code,
+  passed.
 
 ## lint:go cannot download its linter's modules (network) (host)
 
@@ -404,3 +421,25 @@ the whole account.
   The job also logged a "possibly zombie container" warning for its
   postgres service. Passed on retry (job 89600) on the same sha. First
   sighting; not diagnosed, not touched.
+
+## App.storage TF1, "a full item (removed, keep-broken) draws the gauge full" (test:frontend)
+
+- 2026-12-14 · d9f5c25 (!319, dev to preview) · pipeline 7536 /
+  test:frontend, job 89982 · "expected 0 to be greater than 0" at
+  src/App.storage.kit.ts:105, a `vi.waitFor` with its default 1 s limit.
+  Passed on retry (job 90255) on the same sha. First sighting; not touched.
+
+## enrol-and-hit step 11, "GET /api/alerts?service=base did not run" (e2e:enrol-and-hit)
+
+- 2026-12-19 · 9ac3236 (!324, the busybox pins) · pipeline 7818 /
+  e2e:enrol-and-hit, job 93258 · the request failed 25 s after the step
+  started. Passed on retry (job 93305) on the same sha. First sighting; cause
+  unknown, not touched.
+
+## ci-ensure-image.test.sh, "a failing registry pull is a loud failure naming the digest" (lint:scripts) -- #317
+
+- 2026-12-14 · 307e151 (!318, the v0.2.1 release record) · pipeline 7529 /
+  lint:scripts, job 89764 · the script stopped at "could not log in to
+  registry.example" where the test expects the pull to fail. Passed on retry
+  (job 89806) on the same sha. The same failure as the other
+  ci-ensure-image.test.sh heading above.
