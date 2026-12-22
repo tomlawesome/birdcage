@@ -80,17 +80,6 @@ the whole account.
   full (13)"; the runner also warned of a disconnected postgres service
   container. Retried as job 51896, which passed.
 
-## portscan step 3, the rate cap holds (e2e:portscan)
-
-- 2026-11-18 · bafbcfe · pipeline 4681 (!154) / e2e:portscan, job 56419 ·
-  "alert count climbed to 2": the second alert came from another address on
-  the e2e network (5 ports), not the sweeper, and the helper counts alerts
-  per canary rather than per source. The product's per-source cooldown held.
-  Retried as job 56773, which passed.
-- 2026-11-21 · f647bda (batch-a) · pipeline 5115 / e2e:portscan · the same
-  message and cause: a second alert from another address on the e2e network.
-  Passed in pipeline 5128 on unchanged product code.
-
 ## TestCheckStartupAuthContinuityAllowsAUsedDatabaseWithAccounts (cmd/birdcage)
 
 - 2026-11-21 · 2090fe6 · pipeline 5140 (!187) / test:go, job 61454 ·
@@ -393,3 +382,25 @@ the whole account.
   TestUnlockCodeIsPrintedWhateverTheLogLevel, TestUpgradeTokenRefusals).
   Retry job 88404 failed on the #291 idle tests instead; the second retry,
   job 88443, passed.
+
+## lint:go cannot download its linter's modules (network) (host)
+
+- 2026-12-14 · 215fea6 (!314, batch-b into batch-a, no file changes) ·
+  pipeline 7520 / lint:go, jobs 89567, 89587 and 89599 · `go install` of
+  golangci-lint stopped on "stream error: stream ID ...; INTERNAL_ERROR;
+  received from peer" while reading from sum.golang.org (twice) and
+  proxy.golang.org (once). The fourth run, job 89601, passed on the same
+  sha. The same tree passed lint:go in pipeline 7512 an hour earlier.
+  Cause: dropped downloads between the runner and the Go module servers;
+  nothing changed.
+
+## TestUpgradeWindowEndsDetection (internal/ingest, sqlite) (host)
+
+- 2026-12-14 · 215fea6 (!314, batch-b into batch-a, no file changes) ·
+  pipeline 7520 / test:go, job 89586 ·
+  TestUpgradeWindowEndsDetection/sqlite: "POST /ingest/heartbeat: ...
+  context deadline exceeded (Client.Timeout exceeded while awaiting
+  headers)" at upgrade_test.go:119, against the test's own local server.
+  The job also logged a "possibly zombie container" warning for its
+  postgres service. Passed on retry (job 89600) on the same sha. First
+  sighting; not diagnosed, not touched.
