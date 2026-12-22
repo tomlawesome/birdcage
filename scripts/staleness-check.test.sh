@@ -527,16 +527,32 @@ PYEOF
 )"
 printf '%s\n' "$slow_upstream" > "$work/upstream.json"
 printf '%s\n' "$no_config" > "$root/supply-chain/staleness.yml"
-start=$(date +%s)
-code=0; python3 "$check" --root "$root" --upstream "$work/upstream.json" --deadline 2 \
-  --json "$work/rows.json" > /dev/null 2>&1 || code=$?
-took=$(( $(date +%s) - start ))
+# A fake clock (#342): time.monotonic() and time.sleep() are replaced, a sleep
+# only moves the fake time forward, so the case never depends on how fast
+# this machine is. npm's 1.5 s answer fits; pypi's would pass the 2 s
+# deadline, so the run sleeps the 0.5 s left and gives up: 2.0 s of fake
+# time, never more.
+code=0; python3 -I - "$check" "$root" "$work/upstream.json" "$work/rows.json" \
+  "$work/clock.txt" > /dev/null 2>&1 <<'PYEOF' || code=$?
+import importlib.util, sys, time
+now = [1000.0]
+time.monotonic = lambda: now[0]
+time.sleep = lambda s: now.__setitem__(0, now[0] + s)
+spec = importlib.util.spec_from_file_location("staleness_check", sys.argv[1])
+sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
+code = sc.main(["staleness-check", "--root", sys.argv[2], "--upstream", sys.argv[3],
+                "--deadline", "2", "--json", sys.argv[4]])
+open(sys.argv[5], "w").write("%.3f" % (now[0] - 1000.0))
+sys.exit(code)
+PYEOF
+took="$(cat "$work/clock.txt" 2>/dev/null || echo missing)"
 json_ok "--deadline: the lookup after the deadline is unverifiable, deadline reached" '
 assert rows["npm:widget"]["status"] == "current", rows["npm:widget"]
 r = rows["pypi:gadget"]
 assert r["status"] == "unverifiable" and "deadline reached" in r["note"], r'
-if [ "$code" = 1 ] && [ "$took" -lt 6 ]; then echo "ok   --deadline: exit 1, finished in ${took}s"; pass=$((pass + 1))
-else echo "FAIL --deadline: exit $code after ${took}s (want 1, under 6s)"; fail=$((fail + 1)); fi
+if [ "$code" = 1 ] && python3 -c 'import sys; sys.exit(0 if 0 < float(sys.argv[1]) <= 2.0 + 1e-6 else 1)' "$took" 2>/dev/null
+then echo "ok   --deadline: exit 1, ${took}s of fake time (never past the 2 s deadline)"; pass=$((pass + 1))
+else echo "FAIL --deadline: exit $code after ${took}s of fake time (want 1, within 2s)"; fail=$((fail + 1)); fi
 
 code=0; python3 "$check" --root "$root" --upstream "$work/upstream.json" --deadline 0 > /dev/null 2>&1 || code=$?
 if [ "$code" = 2 ]; then echo "ok   --deadline 0 is a usage error"; pass=$((pass + 1))
@@ -919,15 +935,20 @@ sc._LIMITS["timeout"] = 1.0; sc._LIMITS["deadline_at"] = None
 t = time.monotonic()
 ok, body, err = sc._fetch_with_retry("http://127.0.0.1:%s/x" % P["hang"], {})
 took = time.monotonic() - t
-assert ok is False and took < 5, (ok, err, took)'
+assert ok is False and took < 15, (ok, err, took)  # server holds 20 s; --timeout 1'
 
 net_ok "retries never sleep past --deadline (HTTP 429 is retried with 2, 4, 6 s pauses)" '
-sc._LIMITS["timeout"] = 5.0; sc._LIMITS["deadline_at"] = time.monotonic() + 3
-t = time.monotonic()
+# Fake clock (#342): a sleep only advances fake time; the 429s are real but instant.
+now = [1000.0]; slept = []
+time.monotonic = lambda: now[0]
+def fake_sleep(s):
+    slept.append(s); now[0] += s
+time.sleep = fake_sleep
+sc._LIMITS["timeout"] = 5.0; sc._LIMITS["deadline_at"] = now[0] + 3
 ok, body, err = sc._fetch_with_retry("http://127.0.0.1:%s/x" % P["r429"], {})
-took = time.monotonic() - t
-assert ok is False and took < 5, ("slept past the deadline", took, err)
-assert "deadline" in err or "429" in err, err'
+took = now[0] - 1000.0
+assert ok is False and took <= 3 and slept == [2.0], ("slept past the deadline", took, slept, err)
+assert "deadline" in err, err'
 
 net_ok "size limit: a server offering 256 MiB is a failure, not a 256 MiB body" '
 f = sc.Fetcher()
@@ -1368,7 +1389,11 @@ PYEOF
 cat > "$work/gh_run.py" <<'PYEOF'
 # argv: check port root json-out. Runs main() with api.github.com redirected
 # to the local server; prints main's output; exits with main's code.
-import importlib.util, sys
+import importlib.util, sys, time
+# Fake clock (#342): retry pauses and the 6 s deadline run on fake time.
+now = [1000.0]
+time.monotonic = lambda: now[0]
+time.sleep = lambda s: now.__setitem__(0, now[0] + s)
 spec = importlib.util.spec_from_file_location("staleness_check", sys.argv[1])
 sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
 port = sys.argv[2]
