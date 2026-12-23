@@ -23,6 +23,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/mail"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -151,9 +153,9 @@ var settingDefs = map[SettingKey]settingDef{
 	SettingSelfTestSchedule:            {validate: validateSettingScheduleTime, defaultValue: "00:00"},
 	SettingSelfTestUseRotationSchedule: {validate: validateSettingBool, defaultValue: "true"},
 	SettingRotationSchedule:            {validate: validateSettingScheduleTime, defaultValue: "00:00"},
-	SettingAdminApprovalAddress:        {validate: validateSettingAddress, defaultValue: ""},
+	SettingAdminApprovalAddress:        {validate: validateSettingAdminApprovalAddress, defaultValue: ""},
 	SettingAdminApprovalSigningDomain:  {validate: validateSettingSigningDomain, defaultValue: ""},
-	SettingReleaseAddress:              {validate: validateSettingAddress, defaultValue: ""},
+	SettingReleaseAddress:              {validate: validateSettingReleaseAddress, defaultValue: ""},
 	SettingHistoryLastTick:             {validate: validateSettingTimestamp, defaultValue: ""},
 	SettingAlertsKeepDays:              {validate: validateSettingKeepDays, defaultValue: "180"},
 	SettingMailKeepDays:                {validate: validateSettingKeepDays, defaultValue: "30"},
@@ -190,18 +192,65 @@ func validateSettingScheduleTime(value string) error {
 // class directly, so this needs no per-codepoint enumeration.
 var controlCharPattern = regexp.MustCompile(`[[:cntrl:]]`)
 
-// validateSettingAddress accepts SettingAdminApprovalAddress and
-// SettingReleaseAddress: a non-empty (after trimming whitespace) string
-// with no control characters. It doesn't otherwise constrain the value
-// -- issue #54 settles what these addresses actually look like (a
-// mailing address, a chat channel, ...); this slice only carries
-// whatever #54 decides.
-func validateSettingAddress(value string) error {
+// validateSettingReleaseAddress accepts SettingReleaseAddress: an absolute
+// https:// URL with a host and nothing after the path -- no userinfo, query
+// or fragment, no spaces or control characters (#331). It names the place a
+// release's SHA256SUMS is published under (ADR-0007 decision 2). Applied on
+// write only; a value stored earlier is read and used as it was.
+func validateSettingReleaseAddress(value string) error {
+	const example = "https://github.com/tomlawesome/birdcage/releases"
+	bad := func(why string) error {
+		return fmt.Errorf("must be an https:// URL with a host and no user name, query or fragment (e.g. %q); %s, got %q", example, why, value)
+	}
 	if strings.TrimSpace(value) == "" {
-		return fmt.Errorf("must not be empty")
+		return bad("it must not be empty")
 	}
 	if controlCharPattern.MatchString(value) {
-		return fmt.Errorf("must not contain control characters")
+		return bad("it must not contain control characters")
+	}
+	if strings.ContainsAny(value, " ") {
+		return bad("it has a space")
+	}
+	u, err := url.Parse(value)
+	if err != nil {
+		return bad("it is not a valid URL")
+	}
+	switch {
+	case u.Scheme != "https":
+		return bad("the scheme is not https")
+	case u.Hostname() == "":
+		return bad("it has no host")
+	case u.User != nil:
+		return bad("it carries a user name or password")
+	case u.RawQuery != "" || u.ForceQuery:
+		return bad("it has a query")
+	case u.Fragment != "" || strings.Contains(value, "#"):
+		return bad("it has a fragment")
+	}
+	return nil
+}
+
+// validateSettingAdminApprovalAddress accepts SettingAdminApprovalAddress:
+// one bare email address, name@domain, with no display name and no list.
+// The agent compares the DKIM signing domain with this address's domain
+// byte for byte, so anything else could never approve (#331). Applied on
+// write only.
+func validateSettingAdminApprovalAddress(value string) error {
+	bad := func(why string) error {
+		return fmt.Errorf("must be one bare email address such as %q, with no display name and no list; %s, got %q", "ops@example.com", why, value)
+	}
+	if strings.TrimSpace(value) == "" {
+		return bad("it must not be empty")
+	}
+	if controlCharPattern.MatchString(value) {
+		return bad("it must not contain control characters")
+	}
+	parsed, err := mail.ParseAddress(value)
+	if err != nil {
+		return bad("it is not an email address")
+	}
+	if parsed.Name != "" || parsed.Address != value {
+		return bad("it has a display name, brackets or surrounding space")
 	}
 	return nil
 }

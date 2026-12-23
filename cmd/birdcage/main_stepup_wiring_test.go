@@ -4,8 +4,18 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"testing"
+
+	"github.com/tomlawesome/gauntlet/gauntlettest"
 )
+
+// TestMain makes every password hash this test binary creates cheap (gauntlet
+// ADR-0020). The tests that run the built binary use their own process.
+func TestMain(m *testing.M) {
+	gauntlettest.UseCheapPasswordHashes(m)
+	os.Exit(m.Run())
+}
 
 // Issue #49 slice 2b follow-up: the server as main.go builds it must have a
 // step-up on DELETE /api/admin/alerts/protected (the route answers 503 with

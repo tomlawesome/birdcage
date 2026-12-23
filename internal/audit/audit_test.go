@@ -2,28 +2,16 @@ package audit
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	bdb "github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/db/dbtest"
 )
 
 func openMigratedDB(t *testing.T) *bdb.DB {
 	t.Helper()
-	database, err := bdb.Open(filepath.Join(t.TempDir(), "birdcage-test.db"))
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := database.Close(); err != nil {
-			t.Errorf("close database: %v", err)
-		}
-	})
-	if err := bdb.Migrate(context.Background(), database); err != nil {
-		t.Fatalf("db.Migrate: %v", err)
-	}
-	return database
+	return dbtest.SQLite(t)
 }
 
 func validEntry() Entry {

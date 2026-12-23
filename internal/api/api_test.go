@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,27 +11,14 @@ import (
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/db/dbtest"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
-// openTempDB mirrors internal/db's openTempDB helper (migrate_test.go),
-// migrated so the alerts table exists -- the same extension
-// internal/store's own openTempDB makes, for the same reason.
+// openTempDB returns a fresh, migrated SQLite database.
 func openTempDB(t *testing.T) *db.DB {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "birdcage-test.db"))
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := database.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	if err := db.Migrate(context.Background(), database); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	return database
+	return dbtest.SQLite(t)
 }
 
 func insertAlert(t *testing.T, database *db.DB, instanceID, sourceIP string, destPort int, service, receivedAt string) {

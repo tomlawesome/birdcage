@@ -128,8 +128,9 @@ that directory, so a restore that omits it cannot be used as it stands:
 once any client certificate has been issued, birdcage refuses to start
 without the CA rather than mint a new, unrelated one.
 
-If the CA is lost and no backup of it exists, `birdcage ca reset` is the
-deliberate way back. It refuses while the CA is present, and on a fresh
+If the CA is lost and no backup of it exists, `birdcage ca reset`, run in a one-off container (see
+[Commands that only touch the database](#commands-that-only-touch-the-database)),
+is the deliberate way back. It refuses while the CA is present, and on a fresh
 install with no certificate issued. Otherwise it backs up the
 database first (SQLite: a consistent copy beside the database file, named
 after it plus the time; Postgres: take your own backup with `pg_dump`
@@ -167,6 +168,14 @@ for SQLite, or the `DATABASE_URL` database for Postgres). Back the database up
 before upgrading; to roll back, restore that backup (or that row) as well as
 running the earlier image.
 
+From the release after 0.2.0, birdcage also rewrites all its sign-in data
+(the `accounts`, `tokens` and `signins` rows) in a newer sealed format when
+it starts, and logs a `re-sealed` line for each one it rewrites. Older
+releases cannot read that format, so going back to one needs a copy of the
+database taken before the upgrade. The rewrite happens early in start-up, so
+even a start that is then refused (for example by the sign-in continuity
+check) may already have rewritten some of it.
+
 ### Sign-in accounts after a restore
 
 The accounts live in the database's `auth_documents` table, sealed under
@@ -192,8 +201,9 @@ before its first admin still starts and logs a setup code. The check is
 against mistakes, not against someone who can write to the database.
 
 Only if the accounts are lost for good and you mean to create a new first
-admin over the existing data, run `birdcage auth reset` (with the same
-`BIRDCAGE_AUTH_KEY_FILE` and database settings as the server). It refuses
+admin over the existing data, run `birdcage auth reset` in a one-off container (see
+[Commands that only touch the database](#commands-that-only-touch-the-database); it takes the
+same `BIRDCAGE_AUTH_KEY_FILE` and database settings as the server). It refuses
 while any account exists, and when no account has existed ("nothing to
 reset"). It says what it found and waits for you to type `reset`; anything
 else changes nothing. Then it records the reset in the audit log and lets
@@ -512,7 +522,11 @@ sealed with a key that is **not** in the database. The first time birdcage
 starts with no accounts it writes a one-time setup code to its log
 (`docker logs`, or the journal under systemd), on the line containing
 `with setup code`; creating the first admin needs that code, and the
-first account is always an admin. The code is printed whatever
+first account is always an admin. With `BIRDCAGE_PUBLIC_URL` set, the same
+line also holds a link, `<public url>/setup#code=<code>`: opening it fills
+the code in for you (you still submit it) and then removes it from the
+address bar. The code is in the fragment, which a browser never sends, so
+it reaches no server or proxy log. The code is printed whatever
 `BIRDCAGE_LOG_LEVEL` is set to, and goes nowhere else: no file, no web
 page, no audit row. Each start of a fresh install logs a new code, and
 the code from an earlier start stops working. Five wrong codes within a
@@ -711,7 +725,7 @@ To start again without the old key, stop birdcage, back up the database,
 and delete the three rows of the `auth_documents` table (`accounts`,
 `tokens` and `signins`). That permanently removes every account, API token
 and the sign-in history. The next start is a first run and logs a new setup
-code (see [Sign-in](#sign-in)), once you have run `birdcage auth reset`:
+code (see [Sign-in](#sign-in)), once you have run `birdcage auth reset` in a one-off container:
 an account existed, so without it birdcage refuses to start (see
 [Sign-in accounts after a restore](#sign-in-accounts-after-a-restore)).
 Restoring the original key file instead (see [The key file](#the-key-file-back-it-up)) keeps everything.
@@ -797,8 +811,27 @@ writable, as for the database itself.
 ### Commands that only touch the database
 
 `birdcage agent`, `settings`, `findings`, `approval` and the other
-one-shot commands open the database and nothing else. They do not read the
+one-shot commands open the database and nothing else. In the published
+image the binary is at `/birdcage` and is not on `PATH`, so you run each
+one as `docker exec birdcage /birdcage <command>`; the examples in these
+docs write it that way. They do not read the
 key file, open the sign-in stores, or write a setup code.
+
+`ca reset` and `auth reset` are for a birdcage that refuses to start, so
+there is no running container to `exec` into. Stop the container
+(`docker stop birdcage`) and run them in a one-off container with the
+same volumes and settings as the server; `-it` lets you type the
+confirmation word:
+
+```sh
+docker run --rm -it \
+  -v birdcage-data:/var/lib/birdcage \
+  -v birdcage-key:/run/secrets/birdcage:ro \
+  -e BIRDCAGE_AUTH_KEY_FILE=/run/secrets/birdcage/auth.key \
+  ghcr.io/tomlawesome/birdcage:latest auth reset
+```
+
+Then start birdcage again (`docker start birdcage`).
 
 `birdcage auth reset` is the exception: it reads `BIRDCAGE_AUTH_KEY_FILE`
 to count the accounts, but changes none and writes no setup code (see
@@ -1081,7 +1114,7 @@ Whether this works at all depends on your mail provider signing what you
 send. Save one of your own replies as a `.eml` file and run:
 
 ```
-birdcage approval check reply.eml
+docker exec birdcage /birdcage approval check reply.eml
 ```
 
 It runs exactly the checks an agent runs and tells you in plain words
@@ -1094,7 +1127,7 @@ Set the administrator's address first, or there is nothing to check
 against:
 
 ```
-birdcage settings set admin_approval_address you@example.net
+docker exec birdcage /birdcage settings set admin_approval_address you@example.net
 ```
 
 One thing worth knowing: the signature on your reply does not always
@@ -1106,7 +1139,7 @@ Left empty, birdcage expects the signature to come from your address's
 own domain. If your provider signs under a different one, set it:
 
 ```
-birdcage settings set admin_approval_signing_domain example.net
+docker exec birdcage /birdcage settings set admin_approval_signing_domain example.net
 ```
 
 To find the right value, save one of your replies as a file and run
@@ -1237,7 +1270,7 @@ looks for its own live ban first and reports it instead.
 ### Checking it works
 
 ```sh
-birdcage crowdsec add 203.0.113.9 --reason "probing the SSH canary all night"
+docker exec birdcage /birdcage crowdsec add 203.0.113.9 --reason "probing the SSH canary all night"
 ```
 
 prints `added: permanent ban on 203.0.113.9 (LAPI alert N, duration
@@ -1371,12 +1404,35 @@ fails with a clear error naming the `settings set` command otherwise.
 enrolled canary's operator knows where an admin approval and a release
 each go.
 
+`settings set` refuses anything of another form:
+
+- `admin_approval_address` is one bare email address, `name@domain`, with
+  no display name and no list, for example `ops@example.com`. The agent
+  compares the signing domain of an approval mail with this address's
+  domain byte for byte, so anything else could never approve.
+- `release_address` is an absolute `https://` URL with a host and no user
+  name, query or fragment. It names the place a release's `SHA256SUMS` is
+  published under. This project's own is
+  `https://github.com/tomlawesome/birdcage/releases`.
+
+A value stored before this rule is read and used as it was; only a new
+`settings set` is checked.
+
 ### `MOCKINGBIRD_IMAGE`
 
-Overrides the image name `birdcage canary enrol` prints in its `docker
-run` command. Default `mockingbird:latest` -- birdcage doesn't publish
-this image anywhere yet (issue #69), so until then an operator builds
-and tags it by hand and points this at whatever they called it.
+Overrides the image name `birdcage canary enrol` and `birdcage agent
+upgrade-command` print in their `docker run` command. When the server is a
+release build (its stamped version is `X.Y.Z`, with or without a `+` and
+eight hex characters after it), the default is the published
+image at the server's own version, `ghcr.io/tomlawesome/mockingbird:vX.Y.Z`,
+so a canary always matches the server that enrolled it. A server that is not
+a release build (a development stamp) defaults to `mockingbird:latest`, to
+pair with an image you built locally. An image built by CI carries the
+release form of the stamp before its version is published, because a release
+is the same bytes promoted: run one of those with these variables set, as the
+end-to-end scripts do. `NIGHTJAR_IMAGE`, `HOLDER_IMAGE`,
+`OPENCANARY_IMAGE` and `SMB_LURE_IMAGE` work the same way, with the names
+`nightjar`, `holder`, `opencanary` and `smb-lure`.
 
 ### `MOCKINGBIRD_CA_PIN` / `MOCKINGBIRD_DEPLOY_TOKEN`
 

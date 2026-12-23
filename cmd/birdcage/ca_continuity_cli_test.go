@@ -59,7 +59,7 @@ func enrolDBWithCert(t *testing.T, withCert bool) {
 	if err := store.SetSetting(ctx, database, store.SettingAdminApprovalAddress, "admin@example.net", now); err != nil {
 		t.Fatalf("set admin_approval_address: %v", err)
 	}
-	if err := store.SetSetting(ctx, database, store.SettingReleaseAddress, "release@example.net", now); err != nil {
+	if err := store.SetSetting(ctx, database, store.SettingReleaseAddress, "https://github.com/tomlawesome/birdcage/releases", now); err != nil {
 		t.Fatalf("set release_address: %v", err)
 	}
 	if withCert {

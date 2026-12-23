@@ -33,10 +33,11 @@ func sleepUntil(t time.Time) { time.Sleep(time.Until(t)) }
 // expiry where it was, so an unmarked request just past the limit, counted
 // from sign-in, is refused 401.
 func TestMarkedRequestDoesNotMoveTheIdleExpiry(t *testing.T) {
-	auth.SetSessionIdle(t, testIdleLimit)
+	idle := auth.NewIdleClock(t)
 	database := openDatabase(t)
 	sys := startSystem(t, database, testKey('a'))
 	admin := sys.signInFirstAdmin(t)
+	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 	base := sys.server.URL
 	signed := time.Now()
 
@@ -57,10 +58,11 @@ func TestMarkedRequestDoesNotMoveTheIdleExpiry(t *testing.T) {
 // same sequence with an unmarked request part-way through keeps the session
 // alive past the limit counted from sign-in.
 func TestUnmarkedRequestMovesTheIdleExpiry(t *testing.T) {
-	auth.SetSessionIdle(t, testIdleLimit)
+	idle := auth.NewIdleClock(t)
 	database := openDatabase(t)
 	sys := startSystem(t, database, testKey('a'))
 	admin := sys.signInFirstAdmin(t)
+	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 	base := sys.server.URL
 	signed := time.Now()
 
@@ -81,10 +83,11 @@ func TestUnmarkedRequestMovesTheIdleExpiry(t *testing.T) {
 // untouched dashboard that keeps polling is signed out on the first poll past
 // the idle limit, and is answered until then.
 func TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit(t *testing.T) {
-	auth.SetSessionIdle(t, testIdleLimit)
+	idle := auth.NewIdleClock(t)
 	database := openDatabase(t)
 	sys := startSystem(t, database, testKey('a'))
 	admin := sys.signInFirstAdmin(t)
+	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 	base := sys.server.URL
 	signed := time.Now()
 
@@ -118,10 +121,11 @@ func TestSessionPolledOnlyByMarkedRequestsIsRefusedAfterTheIdleLimit(t *testing.
 // session, leave the expiry where it was: an ordinary request just past the
 // limit, counted from sign-in, is refused 401. (Issue #190 fix 1.)
 func TestStreamReconnectsDoNotMoveTheIdleExpiry(t *testing.T) {
-	auth.SetSessionIdle(t, testIdleLimit)
+	idle := auth.NewIdleClock(t)
 	database := openDatabase(t)
 	sys := startSystem(t, database, testKey('a'))
 	admin := sys.signInFirstAdmin(t)
+	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 	base := sys.server.URL
 	signed := time.Now()
 
