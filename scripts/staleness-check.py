@@ -2076,6 +2076,9 @@ def add_release_dates(rows, fetcher):
             row.released = release_date(fetcher, row.date_hint)
             if row.released is None and fetcher.limit_reset is not None:
                 row.limit_reset = fetcher.limit_reset
+            if row.released is None:
+                # #309: say why the row gets no wait, never an empty note.
+                _add_note(row, "release date could not be read; no wait")
 
 
 OSV_QUERYBATCH = "https://api.osv.dev/v1/querybatch"

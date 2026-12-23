@@ -1716,5 +1716,53 @@ gh_case "#320 run without GITHUB_TOKEN says once it is anonymous" '
 lines = [l for l in out.lower().splitlines() if "anonymous" in l]
 assert len(lines) == 1 and "logged in" not in out.lower(), out'
 
+# ---------------------------------------------------------------------------
+# #309: a tool row (ruff) is dated and waits like any other row, and one whose
+# date cannot be read says so in its note. Offline: --upstream, fixed --today.
+# ---------------------------------------------------------------------------
+cat > "$work/ruff.py" <<'PYEOF'
+import json, os, subprocess, sys, tempfile
+check, scen = sys.argv[1:3]
+date = "2026-11-20T00:00:00Z" if scen == "old" else "2026-11-29T00:00:00Z"
+root = tempfile.mkdtemp(dir=sys.argv[3])
+os.makedirs(os.path.join(root, "scripts"))
+with open(os.path.join(root, "scripts", "ensure-ruff.sh"), "w") as f:
+    f.write('RUFF_VERSION="0.17.6"\n')   # ruff tags carry no `v`
+api = "https://api.github.com/repos/astral-sh/ruff"
+fx = {f"{api}/releases/latest": {"tag_name": "0.17.7"}}
+if scen != "undated":   # undated: the tag list and the commit are not served
+    fx[f"{api}/tags?per_page=100"] = [{"name": t} for t in ("0.17.5", "0.17.6", "0.17.7")]
+    fx[f"{api}/commits/0.17.7"] = {"commit": {"committer": {"date": date}}}
+fxp, rows_p = os.path.join(root, "upstream.json"), os.path.join(root, "rows.json")
+with open(fxp, "w") as f:
+    json.dump(fx, f)
+p = subprocess.run([sys.executable, check, "--root", root, "--upstream", fxp,
+                    "--today", "2026-11-30", "--json", rows_p], capture_output=True, text=True)
+with open(rows_p) as f:
+    row = {r["id"]: r for r in json.load(f)["rows"]}["tool:ruff"]
+note, ctx = row.get("note") or "", f"exit {p.returncode}; row {row}"
+if scen == "young":
+    assert row["status"] == "waiting" and p.returncode == 0, ctx
+    assert (row.get("released") or "").startswith("2026-11-29"), ctx
+else:
+    assert row["status"] == "behind" and p.returncode == 1, ctx
+if scen == "old":
+    assert (row.get("released") or "").startswith("2026-11-20"), ctx
+    assert "could not be read" not in note, ctx
+if scen == "undated":
+    assert not row.get("released") and "date could not be read" in note, ctx
+    assert "date could not be read" in p.stdout, "the printed report must say so: " + p.stdout
+PYEOF
+ruff_case() {  # ruff_case <name> <scenario>
+  if python3 -I "$work/ruff.py" "$check" "$2" "$work" >"$work/ruff.out" 2>&1; then
+    echo "ok   $1"; pass=$((pass + 1))
+  else
+    echo "FAIL $1"; tail -n 4 "$work/ruff.out" | cut -c1-400 | sed 's/^/       /'; fail=$((fail + 1))
+  fi
+}
+ruff_case "#309 ruff under 3 days old: waiting" young
+ruff_case "#309 ruff over 3 days old: behind, dated" old
+ruff_case "#309 ruff whose date cannot be read: behind, and the report says so" undated
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]
