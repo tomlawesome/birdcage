@@ -11,7 +11,8 @@
 #         scripts/e2e/poisoner-stack.sh, scripts/e2e/poisoner.sh,
 #         scripts/testdata/responder-pin.txt, scripts/responder-scope-check.py,
 #         scripts/responder-constraints.test.sh, scripts/e2e/egress-selftest.sh and
-#         scripts/e2e/fixture-pull.sh (every byte), and the
+#         scripts/e2e/fixture-pull.sh (every byte; $FILES below is the whole
+#         list), and the
 #         .gitlab-ci.yml keys e2e:poisoner, lint:fixture-scope, .dind,
 #         .dind_isolated, .gate, .dind_ready and include (round 3 onward: parsed
 #         values, so comments and spelling do not count; round 4 adds default,
@@ -77,13 +78,18 @@ check "the lint:fixture-scope job reads the members from the API" \
   "$(tf bash -c 'sed -n "/^lint:fixture-scope:/,/^[^ #]/p" "$1/.gitlab-ci.yml" | grep -q -e "--members-url"' _ "$repo_root")" "no --members-url in the job"
 
 # ---- a scoped tree: the real covered files ------------------------------------
-FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh scripts/e2e/egress-selftest.sh scripts/e2e/fixture-pull.sh scripts/e2e/agent-settings.sh scripts/e2e/journey.sh scripts/e2e/delivered-conf.sh scripts/runner/responder-isolated-pre-build.sh"
-# #258 SEC-5/SEC-7: the last four also run beside the live fixture or guard the isolated runner; the
+FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh scripts/e2e/egress-selftest.sh scripts/e2e/fixture-pull.sh scripts/e2e/agent-settings.sh scripts/e2e/journey.sh scripts/e2e/delivered-conf.sh scripts/runner/responder-isolated-pre-build.sh scripts/e2e/stack.sh scripts/e2e/first-admin.sh scripts/e2e/totp.sh scripts/ci-ensure-image.sh"
+# #348: the last four run on the isolated runner too: stack.sh, the two scripts it hands to the
+# helper, and ci-ensure-image.sh, which poisoner-stack.sh runs. The two in OUTSIDE do not (only the
+# synthetic job or a local build reaches them); they are in the tree so that editing them can be tested.
+OUTSIDE="scripts/e2e/live-check/attack.py scripts/release-version.sh"
+# #258 SEC-5/SEC-7: agent-settings.sh to responder-isolated-pre-build.sh also run beside the live fixture or guard the isolated runner; the
 # runner script is created in this temp tree when the repository does not have it yet.
 base="$work/base"
-mkdir -p "$base/scripts/e2e" "$base/scripts/testdata" "$base/scripts/runner"
+mkdir -p "$base/scripts/e2e/live-check" "$base/scripts/testdata" "$base/scripts/runner"
 cp "$repo_root/.gitlab-ci.yml" "$base/"
 for f in $FILES; do if [ -f "$repo_root/$f" ]; then cp "$repo_root/$f" "$base/$f"; else printf '#!/bin/sh\n# placeholder\n' > "$base/$f"; fi; done
+for f in $OUTSIDE; do cp "$repo_root/$f" "$base/$f"; done
 
 F0="$(fp "$base")"
 check "the fingerprint is 64 lower-case hex" "$(tf bash -c '[[ "$1" =~ ^[0-9a-f]{64}$ ]]' _ "$F0")" "got [$F0]"
@@ -112,6 +118,9 @@ stays() { # stays <label> <fingerprint>
 # Item 4: every covered file, byte for byte.
 for f in $FILES; do
   moved "one byte at the end of $f" "$(append_byte "b-$(basename "$f")" "$f")"
+done
+for f in $OUTSIDE; do
+  stays "one byte at the end of $f (#348)" "$(append_byte "b-$(basename "$f")" "$f")"
 done
 moved "a comment line in the pin" "$(mutate pincom scripts/testdata/responder-pin.txt 's/^# The pinned Responder invocation/# The pinned Responder invocations/')"
 moved "the pinned command line" "$(mutate cmd scripts/testdata/responder-pin.txt 's/--memory 512m/--memory 1g/')"
@@ -599,9 +608,20 @@ in314() { # in314 <python editing b> -> path of a tree; b is the include that ha
 import re, sys
 p, code = sys.argv[1], sys.argv[2]
 t = open(p).read()
-found = re.findall(r"(?m)^  - project: .*\n    ref: .*\n    file: .*\n    inputs:\n(?:      .*\n)+", t)
-assert len(found) == 1, "expected one include with inputs, found %d" % len(found)
-b = found[0]
+# The tree may or may not have inputs on its include yet: put our own, valid ones in, in
+# place of the include that has inputs, or after the last include when none has.
+entry = r"(?m)^  - project: .*\n    ref: .*\n    file: .*\n(?:    inputs:\n(?:      .*\n)+)?"
+found = list(re.finditer(entry, t))
+assert found, "no include found"
+b = ("  - project: ai/agent-infra\n    ref: 0123456789abcdef0123456789abcdef01234567\n"
+     "    file: scripts/private-details/ci-template.yml\n"
+     "    inputs:\n      since: abcdef0123456789abcdef0123456789abcdef01\n")
+with_inputs = [m for m in found if "    inputs:" in m.group(0)]
+assert len(with_inputs) <= 1, "more than one include with inputs"
+if with_inputs:
+    t = t[:with_inputs[0].start()] + b + t[with_inputs[0].end():]
+else:
+    t = t[:found[-1].end()] + b + t[found[-1].end():]
 def inputs(text):
     """Replace the whole inputs entry of the include with this text."""
     return b[:b.index("    inputs:\n")] + text
@@ -676,6 +696,331 @@ check "#314: an approval of the old scope does not cover a renamed input (exit 3
   "$(tf is "$(rcof "$dname" "$(notes "$(note 2 "$line" "$owner")")" "$M")" 3)" "exit was not 3: $(head -c 200 "$work/rc.out")"
 check "#314: an approval of the old scope does not cover a changed input value (exit 3)" \
   "$(tf is "$(rcof "$dvalue" "$(notes "$(note 2 "$line" "$owner")")" "$M")" 3)" "exit was not 3: $(head -c 200 "$work/rc.out")"
+
+# ---- #348: outside the fingerprinted blocks, a << may not bring a key set earlier in the
+# same mapping (by the mapping or by an earlier <<): GitLab then takes the merged value and
+# PyYAML the mapping's own. A leading << the mapping overrides, and one << whose list entries
+# share a key, read the same in both and stay allowed. ----
+# Each case appends text to a copy of the real file and approves the copy's fingerprint (so only
+# the tag rule can stop it). A refusal is exit 1, "tag rule: ", the reason, the key and the line
+# of the offending << (the line ending in `# MARK`).
+printf '[{"id":4242,"username":"owner-example","access_level":50}]\n' > "$work/m348-members.json"
+m348_tree() { # m348_tree <name> <text appended>: the approved copy's path on stdout
+  local d="$work/m348-$1"
+  rm -rf "$d"; cp -a "$base" "$d"; printf '\n%s\n' "$2" >> "$d/.gitlab-ci.yml"
+  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$(fp "$d")" > "$work/m348-notes.json"
+  echo "$d"
+}
+m348_run() { # m348_run <dir>: sets m348_out and m348_rc
+  m348_rc=0
+  m348_out="$(tool python3 -I "$tool" check --root "$1" --notes-file "$work/m348-notes.json" --members-file "$work/m348-members.json" 2>&1)" || m348_rc=$?
+}
+# m348_has <needles split by |> <text>: true when the text holds any needle (never for none).
+m348_has() { local n; [ -n "$1" ] || return 1; local IFS='|'; for n in $1; do [ -z "$n" ] || ! grep -qF -- "$n" <<<"$2" || return 0; done; return 1; }
+# m348_alt <appended text>: when the text holds the reserved tag, the refusal may instead come from the
+# rule that the tag stands only in e2e:poisoner's tags, or from the hidden-template test (reason only).
+m348_alt() { case "$1" in *responder-isolated*) printf '|only e2e:poisoner|.m348-iso';; esac; }
+# m348_line <lines split by |> <text> <alt needles>: the text names one of the lines, or holds an alt needle.
+m348_line() { grep -qE "line ($1)([^0-9]|\$)" <<<"$2" || m348_has "$3" "$2"; }
+m348_tr() { m348_has 'tag rule: ' "$1" && m348_has "$2" "$1"; }
+m348_refused() { # m348_refused <label> <key name> <appended text>
+  local d lines
+  d="$(m348_tree "$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$3")"
+  m348_run "$d"
+  lines="$(grep -n 'MARK$' "$d/.gitlab-ci.yml" | cut -d: -f1 | paste -sd'|')"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- a tag-rule refusal" "$(tf grep -qF 'tag rule: ' <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the reason is: sets again a key set earlier" "$(tf m348_has "sets again a key set earlier$(m348_alt "$3")" "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message names the key $2" "$(tf m348_has "$2$(m348_alt "$3")" "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message holds the line ($lines)" "$(tf m348_line "$lines" "$m348_out" "$(m348_alt "$3")")" "output: $(head -c 200 <<<"$m348_out")"
+}
+m348_accepted() { # m348_accepted <label> <appended text>
+  local d; d="$(m348_tree "$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$2")"
+  m348_run "$d"
+  check "#348: $1 is accepted (exit 0)" "$(tf is "$m348_rc" 0)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+}
+m348_tagref() { # m348_tagref <label> <appended text>: refused for the reserved tag on m348:job
+  local d; d="$(m348_tree "$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$2")"
+  m348_run "$d"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- refused for the reserved tag" "$(tf m348_tr "$m348_out" "m348:job carries the tag responder-isolated$(m348_alt "$2")")" "output: $(head -c 200 <<<"$m348_out")"
+}
+ISO=$'.m348-iso: &m348iso\n  tags: [responder-isolated]\n'
+LGT=$'.m348-lgt: &m348lgt\n  tags: [light]\n'
+
+# 1-2: a late << that brings a key already set, in a job and at the top level
+m348_refused "a job with tags: [light] then a << bringing the reserved tag" tags \
+"$ISO"$'\nm348:job:\n  script: [echo hi]\n  tags: [light]\n  <<: *m348iso # MARK'
+m348_refused "a top-level << after other keys bringing include" include \
+$'.m348-top: &m348top\n  include:\n    - project: other-group/other-repo\n      ref: primary\n      file: x.yml\n\n<<: *m348top # MARK'
+m348_refused "a top-level << after other keys bringing e2e:poisoner" e2e:poisoner \
+$'.m348-top: &m348top\n  e2e:poisoner:\n    script: [echo x]\n    tags: [light]\n\n<<: *m348top # MARK'
+# 3-4: the same in a nested mapping and in hidden templates
+m348_refused "a late << bringing a key already set in a job's variables" FIRST \
+$'.m348-vars: &m348vars\n  FIRST: "2"\n\nm348:job:\n  script: [echo hi]\n  variables:\n    FIRST: "1"\n    <<: *m348vars # MARK'
+m348_refused "a late << bringing a key already set in a hidden template" retry \
+$'.m348-more: &m348more\n  retry: 1\n\n.m348-tmpl:\n  retry: 2\n  script: [echo hi]\n  <<: *m348more # MARK'
+m348_refused "a late << bringing a key already set in a mapping nested in a hidden template" A \
+$'.m348-more: &m348more\n  A: "2"\n\n.m348-tmpl:\n  script: [echo hi]\n  variables:\n    A: "1"\n    <<: *m348more # MARK'
+# new: a key set earlier by an earlier <<, two separate << keys sharing a key
+m348_refused "two separate << keys in one mapping that share a key" tags \
+"$ISO$LGT"$'\nm348:job:\n  <<: *m348lgt\n  script: [echo hi]\n  <<: *m348iso # MARK'
+# new: a late override inside a mapping that is itself merged elsewhere
+m348_refused "a late override inside a mapping that is merged into a job" tags \
+"$ISO"$'\n.m348-inner: &m348inner\n  tags: [light]\n  <<: *m348iso # MARK\n\nm348:job:\n  <<: *m348inner\n  script: [echo hi]'
+
+# 5: a leading << the mapping overrides: allowed; the tag rule judges the mapping's own value
+GPU=$'.m348-gpu: &m348gpu\n  tags: [gpu]\n'
+m348_accepted "a leading << bringing tags [gpu], the job's own tags [light] after it" \
+"$GPU"$'\nm348:job:\n  <<: *m348gpu\n  script: [echo hi]\n  tags: [light]'
+m348_tagref "a leading << bringing tags [light], the job's own tags the reserved tag after it" \
+"$LGT"$'\nm348:job:\n  <<: *m348lgt\n  script: [echo hi]\n  tags: [responder-isolated]'
+m348_accepted "a leading << that a nested mapping overrides" \
+$'.m348-vars: &m348vars\n  A: "2"\n\nm348:job:\n  script: [echo hi]\n  variables:\n    <<: *m348vars\n    A: "1"'
+# 6: one << with a list whose entries share a key: allowed; the first entry's value is read
+m348_accepted "one << with a list whose entries share tags, light first and gpu second" \
+"$GPU$LGT"$'\nm348:job:\n  <<: [*m348lgt, *m348gpu]\n  script: [echo hi]'
+m348_tagref "one << with a list, the reserved tag in the first entry" \
+"$ISO$LGT"$'\nm348:job:\n  <<: [*m348iso, *m348lgt]\n  script: [echo hi]'
+
+# 7: a late << that brings only keys not set before is accepted; the tag rule reads what it brings
+m348_accepted "a late << that brings only unset keys" \
+$'.m348-ok: &m348ok\n  stage: test\n  tags: [light]\n\nm348:job:\n  script: [echo hi]\n  <<: *m348ok\n\n.m348-tmpl:\n  script: [echo hi]\n  variables:\n    A: "1"\n    <<: *m348ok'
+m348_tagref "a late << that brings only unset keys, among them the reserved tag" \
+"$ISO"$'\nm348:job:\n  script: [echo hi]\n  <<: *m348iso'
+m348_accepted "a leading << that brings only new keys" \
+$'.m348-ok: &m348ok\n  stage: test\n  tags: [light]\n\nm348:job:\n  <<: *m348ok\n  script: [echo hi]'
+m348_tagref "a leading << bringing the reserved tag" \
+"$ISO"$'\nm348:job:\n  <<: *m348iso\n  script: [echo hi]'
+
+# 8: the real file, unedited: the tool accepts it (approved) and no mapping in it breaks the rule
+printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$F0" > "$work/m348-notes.json"
+m348_run "$base"
+check "#348: the real .gitlab-ci.yml, approved, passes the check" "$(tf is "$m348_rc" 0)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+m348_bad="$(python3 -I - "$repo_root/.gitlab-ci.yml" <<'PY'
+import sys, yaml
+M = "tag:yaml.org,2002:merge"
+def srcs(v): return [v] if isinstance(v, yaml.MappingNode) else list(v.value)
+def keys(n):
+    s = set()
+    for k, v in n.value:
+        if k.tag == M:
+            for x in srcs(v): s |= keys(x)
+        else: s.add(k.value)
+    return s
+def walk(n, path, out):
+    if isinstance(n, yaml.SequenceNode):
+        for v in n.value: walk(v, path, out)
+    elif isinstance(n, yaml.MappingNode):
+        seen = set()
+        for k, v in n.value:
+            ln = k.start_mark.line + 1
+            if k.tag == M:
+                bring = set()
+                for x in srcs(v):
+                    bring |= keys(x); walk(x, path, out)
+                if bring & seen:
+                    out.append("line %d: %s: a << sets again %s" % (ln, path, sorted(bring & seen)))
+                seen |= bring
+            else:
+                seen.add(k.value); walk(v, path + "/" + k.value, out)
+out = []
+walk(yaml.compose(open(sys.argv[1])), "", out)
+print("\n".join(out))
+PY
+)"
+check "#348: no mapping in the real .gitlab-ci.yml sets a key again through a <<" "$(tf [ -z "$m348_bad" ])" "$(printf '%s\n' "$m348_bad" | wc -l) offences, first: $(head -n 3 <<<"$m348_bad" | tr '\n' ';')"
+
+# ---- #348: an unquoted key or value starting with a colon is refused anywhere ----------------
+# GitLab reads `extends: :.i` as the name `.i` and takes its tags; the check would see ":.i".
+# A refusal is exit 1, "tag rule: ", the reason, the offending text and the line (`# MARK`).
+m348_colon() { # m348_colon <label> <reason> <offending text> <appended text>
+  local d lines
+  d="$(m348_tree "c$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$4")"
+  m348_run "$d"
+  lines="$(grep -n 'MARK$' "$d/.gitlab-ci.yml" | cut -d: -f1 | paste -sd'|')"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- a tag-rule refusal" "$(tf grep -qF 'tag rule: ' <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the reason is: $2" "$(tf m348_has "$2$(m348_alt "$4")" "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message names $3" "$(tf m348_has "$3$(m348_alt "$4")" "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message holds the line ($lines)" "$(tf m348_line "$lines" "$m348_out" "$(m348_alt "$4")")" "output: $(head -c 200 <<<"$m348_out")"
+  [ "$2" != "starts with a colon" ] || check "#348: $1 -- the message says to put it in quotes" "$(tf m348_has quotes "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+}
+CI_=$'.m348-i:\n  tags: [responder-isolated]\n\n'
+SC='starts with a colon'
+m348_colon "extends with a colon-led value" "$SC" ':.m348-i' "$CI_"$'m348:job:\n  script: [echo hi]\n  extends: :.m348-i # MARK'
+m348_colon "extends with a colon-led list item" "$SC" ':.m348-i' "$CI_"$'m348:job:\n  script: [echo hi]\n  extends:\n    - :.m348-i # MARK'
+m348_colon "a tags item that starts with a colon" "$SC" ':responder-isolated' $'m348:job:\n  script: [echo hi]\n  tags:\n    - :responder-isolated # MARK'
+m348_colon "a colon-led item in the script list of another job" "$SC" ':echo' $'m348:job:\n  script:\n    - echo hi\n    - :echo hi # MARK'
+m348_colon "a colon-led value in a hidden template" "$SC" ':x' $'.m348-tmpl:\n  script: [echo hi]\n  variables:\n    A: :x # MARK'
+m348_colon "an unquoted key that starts with a colon" ':tags' ':tags' $'m348:job:\n  script: [echo hi]\n  :tags: [responder-isolated] # MARK'
+m348_accepted "a quoted colon-led value in a script line" $'m348:job:\n  script:\n    - ":x"\n    - \':y\''
+m348_accepted "colons elsewhere in plain values" $'m348:job:\n  script: [echo hi]\n  variables:\n    A: a:b\n    B: $X:latest\n    C: "x: y"'
+
+# ---- #348: tags and tagged nodes the check must not be blind to; jobs that start another
+# pipeline; an inherit: default that is not a boolean or a list ------------------------------
+m348_why() { # m348_why <label> <reason> <name or -> <appended text> [sed script run on the copy first]
+  local d out rc=0
+  d="$(m348_tree "w$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$4")"
+  [ -z "${5:-}" ] || { sed -i "$5" "$d/.gitlab-ci.yml"; printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$(fp "$d")" > "$work/m348-notes.json"; }
+  m348_run "$d"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- a tag-rule refusal" "$(tf grep -qF 'tag rule: ' <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the reason is: $2" "$(tf m348_has "$2$(m348_alt "$4")" "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  [ "$3" = - ] || check "#348: $1 -- the message names $3" "$(tf m348_has "$3$(m348_alt "$4")" "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+}
+m348_why "variables tagged !!pairs on a job" 'a mapping or list with the tag' - \
+$'m348:job:\n  script: [echo hi]\n  variables: !!pairs [GIT_STRATEGY: none]'
+m348_why "an odd tag on a list" 'a mapping or list with the tag' - \
+$'m348:job:\n  script: !!omap [echo: hi]'
+m348_why "a whole job written as a !reference to a template with the reserved tag" 'is itself a !reference' m348:job \
+"$ISO"$'\nm348:job: !reference [.m348-iso]'
+m348_why "tags that are a !reference to another !reference ending at the reserved tag" 'to another !reference' m348:job \
+"$ISO"$'\n.m348-mid:\n  tags: !reference [.m348-iso, tags]\n\nm348:job:\n  script: [echo hi]\n  tags: !reference [.m348-mid, tags]'
+m348_why "a job named spec carrying the reserved tag" 'spec carries the tag responder-isolated' spec \
+"$ISO"$'\nspec:\n  script: [echo hi]\n  tags: [responder-isolated]'
+
+PIPE='starts another pipeline'
+m348_why "a trigger: include: file" "$PIPE" m348:job $'m348:job:\n  trigger:\n    include: x.yml'
+m348_why "a trigger with an include list of local files" "$PIPE" m348:job $'m348:job:\n  trigger: {include: [{local: x.yml}]}'
+m348_why "a trigger naming a project" "$PIPE" m348:job $'m348:job:\n  trigger: group/project'
+m348_why "a trigger from an extends parent" "$PIPE" m348:job $'.m348-p:\n  trigger: group/project\n\nm348:job:\n  extends: .m348-p'
+m348_why "a trigger from a hidden template a job extends" "$PIPE" m348:job $'.m348-p:\n  trigger:\n    include: x.yml\n\n.m348-q:\n  extends: .m348-p\n\nm348:job:\n  extends: [.m348-q]'
+m348_why "a trigger from a leading <<" "$PIPE" m348:job $'.m348-t: &m348t\n  trigger: group/project\n\nm348:job:\n  <<: *m348t\n  stage: test'
+m348_why "a trigger in default" "$PIPE" - $'m348:job:\n  script: [echo hi]' 's/^default:$/default:\n  trigger: group\/project/'
+
+m348_accepted "inherit: default true" $'m348:job:\n  script: [echo hi]\n  inherit: {default: true}'
+m348_accepted "inherit: default false" $'m348:job:\n  script: [echo hi]\n  inherit: {default: false}'
+m348_accepted "inherit: default a list of names" $'m348:job:\n  script: [echo hi]\n  inherit: {default: [image, retry]}'
+m348_why "inherit: default written tRue" inherit m348:job $'m348:job:\n  script: [echo hi]\n  inherit: {default: tRue}'
+
+# ---- #348: tag spellings GitLab reads differently, hidden templates, the reserved text ------
+# edit_ci <name> <python editing t> [env NEWTAG]: an approved copy of the real file, edited
+m348_edit() { # m348_edit <name> <python body>: dir on stdout; the copy's fingerprint is approved
+  local d="$work/m348e-$1"
+  rm -rf "$d"; cp -a "$base" "$d"
+  python3 -I - "$d/.gitlab-ci.yml" "$2" <<'PY'
+import os, sys
+p, code = sys.argv[1], sys.argv[2]
+ns = {"t": open(p).read(), "os": os}
+exec(code, ns)
+assert ns["t"] != open(p).read(), "the edit hit nothing"
+open(p, "w").write(ns["t"])
+PY
+  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$(fp "$d")" > "$work/m348-notes.json"
+  echo "$d"
+}
+PLAIN='plain characters'
+m348_badtag() { # m348_badtag <label> <flow item> <reason alternatives>: the item as a tag, from four places
+  local item="$2" src d
+  for src in job default extends merge; do
+    case "$src" in
+      job) d="$(m348_tree "bt$src" $'m348:job:\n  script: [echo hi]\n  variables: {T: light}\n  tags: ['"$item"']')";;
+      default) d="$(NEWTAG="$item" m348_edit "bt$src" 't = t.replace("\ndefault:\n  tags: [light]\n", "\ndefault:\n  tags: [" + os.environ["NEWTAG"] + "]\n", 1) + "\nm348:job:\n  script: [echo hi]\n"')";;
+      extends) d="$(m348_tree "bt$src" $'.m348-p:\n  tags: ['"$item"$']\n\nm348:job:\n  script: [echo hi]\n  variables: {T: light}\n  extends: .m348-p')";;
+      merge) d="$(m348_tree "bt$src" $'.m348-p: &m348p\n  tags: ['"$item"$']\n\nm348:job:\n  <<: *m348p\n  script: [echo hi]\n  variables: {T: light}')";;
+    esac
+    m348_run "$d"
+    local name=m348:job; [ "$src" != default ] || name='tag'
+    check "#348: tag $1 from $src is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+    check "#348: tag $1 from $src -- a tag-rule refusal" "$(tf m348_has 'tag rule: ' "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+    check "#348: tag $1 from $src -- the reason is: $3" "$(tf m348_has "$3" "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+    [ "$src" = default ] || check "#348: tag $1 from $src -- the message names m348:job" "$(tf m348_has "m348:job$(m348_alt "$2")" "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  done
+}
+m348_badtag "set by a %T% variable" '"%T%"' "$PLAIN"
+m348_badtag "with a comma list" '"light,responder-isolated"' "$PLAIN|only e2e:poisoner"
+m348_badtag "with a leading space" '" responder-isolated"' "$PLAIN|only e2e:poisoner"
+m348_badtag "wrapped in quotes" "'\"responder-isolated\"'" "$PLAIN|only e2e:poisoner"
+m348_badtag "with a trailing newline" '"responder-isolated\n"' "$PLAIN|only e2e:poisoner"
+m348_badtag "that is empty" '""' "$PLAIN"
+m348_badtag "with a lookalike letter" $'"responder-isolat\xd0\xb5d"' "$PLAIN"
+d="$(m348_tree matrix $'m348:job:\n  script: [echo hi]\n  parallel:\n    matrix:\n      - T: [light]\n  tags: ["%T%"]')"
+m348_run "$d"
+check "#348: a tag set from a parallel matrix variable is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+check "#348: ...with the reason" "$(tf m348_tr "$m348_out" "$PLAIN")" "output: $(head -c 200 <<<"$m348_out")"
+check "#348: ...naming the job" "$(tf m348_has m348:job "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+m348_accepted "plain tags made of letters, digits, _ and -" $'m348:job:\n  script: [echo hi]\n  tags: [light, gpu_2, Big-Box]'
+
+# a hidden template carrying the reserved tag, used by no job here
+m348_why "a hidden template carrying the reserved tag that no job uses" '.m348-iso|only e2e:poisoner' .m348-iso "$ISO"
+# the reserved text anywhere but e2e:poisoner's own tags
+ONLY='only e2e:poisoner'
+m348_why "the reserved text in a variable's value" "$ONLY" - $'m348:job:\n  script: [echo hi]\n  variables:\n    WHERE: responder-isolated'
+m348_why "the reserved text in a list under a key an include could !reference" "$ONLY" - $'.m348-l:\n  names:\n    - responder-isolated'
+m348_why "the reserved text in a script line" "$ONLY" - $'m348:job:\n  script:\n    - echo responder-isolated'
+m348_accepted "the reserved text in a YAML comment" $'m348:job:\n  script: [echo hi] # runs nowhere near responder-isolated\n  # responder-isolated is the poisoner'"'"'s tag'
+
+# the fingerprint follows extends on a !reference target
+m348_fp_of() { # m348_fp_of <before_script line of .n>: fingerprint of a tree where the poisoner uses !reference [.m, before_script]
+  local d="$work/m348fp-$RANDOM"
+  rm -rf "$d"; cp -a "$base" "$d"
+  python3 -I - "$d/.gitlab-ci.yml" "$1" <<'PY'
+import sys
+p, line = sys.argv[1], sys.argv[2]
+t = open(p).read()
+i = t.index("\ne2e:poisoner:\n")
+a = "\n  before_script:\n"
+j = t.index(a, i) + len(a)
+t = t[:j] + "    - !reference [.m348-m, before_script]\n" + t[j:]
+t += "\n.m348-n:\n  before_script: [%s]\n\n.m348-m:\n  extends: .m348-n\n" % line
+open(p, "w").write(t)
+PY
+  fp "$d"
+}
+FPA="$(m348_fp_of 'echo a')"; FPB="$(m348_fp_of 'echo b')"
+check "#348: editing .n, which .m extends, changes the fingerprint of a job using !reference [.m, before_script]" \
+  "$(tf bash -c '[ -n "$1" ] && [ -n "$2" ] && [ "$1" != "$2" ]' _ "$FPA" "$FPB")" "a=[$FPA] b=[$FPB]"
+
+# rules already built, now with cases
+m348_why "a quoted \"<<\" key" 'a << written as a quoted or tagged string' - $'.m348-a: &m348a\n  stage: test\n\nm348:job:\n  script: [echo hi]\n  "<<": *m348a'
+m348_why "a !!merge key" 'a merge key not written <<' - $'.m348-a: &m348a\n  stage: test\n\nm348:job:\n  script: [echo hi]\n  !!merge x: *m348a'
+m348_why "a << that takes its whole list from an alias" 'takes its whole list from an alias' - $'.m348-a: &m348a\n  stage: test\n.m348-list: &m348lst [*m348a]\n\nm348:job:\n  script: [echo hi]\n  <<: *m348lst'
+m348_why "a mapping merged into itself" 'merges a mapping it is inside|merges a mapping into itself' - $'.m348-s: &m348s\n  a: 1\n  <<: *m348s'
+XREF='only e2e:poisoner'
+m348_why "a leading << bringing the reserved tag from a hidden template, the job's own tags [light] after it" "$XREF|.m348-iso" - \
+"$ISO"$'\nm348:job:\n  <<: *m348iso\n  script: [echo hi]\n  tags: [light]'
+m348_why "one << with a list sharing tags, the reserved tag in the second entry's hidden template" "$XREF|.m348-iso" - \
+"$ISO$LGT"$'\nm348:job:\n  <<: [*m348lgt, *m348iso]\n  script: [echo hi]'
+m348_why "a !reference to e2e:poisoner's tags from another job" 'a !reference to e2e:poisoner' - $'m348:job:\n  script: [echo hi]\n  tags: !reference [e2e:poisoner, tags]'
+m348_why "a !!binary value that decodes to the reserved text" 'a value with the tag' - $'m348:job:\n  script: [echo hi]\n  variables:\n    X: !!binary |\n      cmVzcG9uZGVyLWlzb2xhdGVk'
+m348_why "the reserved text in another letter case" "$XREF" - $'m348:job:\n  script: [echo hi]\n  variables:\n    X: Responder-Isolated'
+m348_why "a hidden template written as a whole !reference" 'is itself a !reference' .m348-t $'.m348-a:\n  tags: [gpu]\n\n.m348-t: !reference [.m348-a]'
+m348_why "a quoted colon value behind a bare ! tag" 'starts with a colon' - $'m348:job:\n  script: [echo hi]\n  extends: ! ":x"'
+m348_why "a trigger in a hidden template no job uses" 'starts another pipeline' .m348-tmpl $'.m348-tmpl:\n  trigger: group/project'
+
+# ---- #348: old-style global keys, and a job that extends e2e:poisoner ----------------------
+# GitLab gives a top-level image, services, cache, before_script or after_script to every job that
+# does not set its own, and the fingerprint does not see them. A refusal is exit 1, "tag rule: " and
+# the key, whether or not an Owner approved the fingerprint: never exit 3, which is only a warning
+# on batch branches. Inside a job, a hidden template or default: the same keys stay allowed.
+m348_global() { # m348_global <label> <key name> <appended text>
+  local d; d="$(m348_tree "g$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$3")"
+  m348_run "$d"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- a tag-rule refusal" "$(tf m348_has 'tag rule: ' "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message names the key $2" "$(tf grep -qwF -- "$2" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  printf '[]\n' > "$work/m348-notes.json"
+  m348_run "$d"
+  check "#348: $1, unapproved, exits 1, not 3" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+}
+m348_global "a top-level image" image 'image: alpine:3'
+m348_global "a top-level services" services 'services: [docker:dind]'
+m348_global "a top-level cache" cache 'cache: {key: k, paths: [x/]}'
+m348_global "a top-level before_script" before_script 'before_script: [echo hi]'
+m348_global "a top-level after_script" after_script 'after_script: [echo hi]'
+m348_global "a top-level << that brings before_script" before_script \
+$'.m348-g: &m348g\n  before_script: [echo hi]\n\n<<: *m348g'
+FIVE=$'  image: alpine:3\n  services: [docker:dind]\n  cache: {key: k, paths: [x/]}\n  before_script: [echo hi]\n  after_script: [echo hi]\n'
+m348_accepted "image, services, cache, before_script and after_script inside a job" $'m348:job:\n  script: [echo hi]\n'"$FIVE"
+m348_accepted "image, services, cache, before_script and after_script inside a hidden template" $'.m348-tmpl:\n'"$FIVE"
+m348_run "$(m348_edit default5 't = t.replace("\ndefault:\n", "\ndefault:\n  before_script: [echo hi]\n  after_script: [echo hi]\n", 1)')"
+check "#348: before_script and after_script inside default: are accepted (exit 0)" "$(tf is "$m348_rc" 0)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+
+# Only the per-job tag test catches this one: the reserved text is not in the job, and no hidden
+# template carries it.
+m348_tagref "a job that extends e2e:poisoner, with a script and no tags of its own" \
+$'m348:job:\n  extends: "e2e:poisoner"\n  script: [echo hi]'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
