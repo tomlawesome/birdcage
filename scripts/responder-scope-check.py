@@ -18,7 +18,8 @@ brings one already set, is refused) and hashed as sorted JSON of what it
 means, with the templates the blocks extend and the local `!reference` targets
 they use. Comments and spelling do not count.
 
-`check` first applies the tag rule: only e2e:poisoner carries the tag
+`check` first applies the tag rule: no << anywhere brings a key set earlier in
+its mapping (GitLab and PyYAML then read different values), only e2e:poisoner carries the tag
 responder-isolated (extends resolved, default tags applied, no tag from a
 variable), e2e:poisoner does, every include is a file from ai/agent-infra
 pinned to a full commit sha, and GIT_STRATEGY and GIT_CHECKOUT are set nowhere. Then it passes only when a note on the issue carries a line reading exactly
@@ -161,6 +162,52 @@ def check_merges(yaml, node, seen):
             check_merges(yaml, v, seen)
 
 
+def check_overrides(yaml, node, seen, holders=()):
+    """Everywhere in the file: refuse what PyYAML and GitLab read differently
+    around a <<, so the tag rule judges the value GitLab uses.
+
+    The main case is a << that brings a key set earlier in the same mapping:
+    PyYAML keeps the earlier value, GitLab takes the merged one. The others
+    would hide such a key, or the << itself, from this check. Nodes are
+    visited in file order, so an anchor is always seen before its aliases.
+    """
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, yaml.SequenceNode):
+        for v in node.value:
+            check_overrides(yaml, v, seen, holders)
+    if not isinstance(node, yaml.MappingNode):
+        return
+    holders += (id(node),)
+    keys = set()
+    for k, v in node.value:
+        where = "(line %d of %s)" % (k.start_mark.line + 1, CI)
+        if k.tag != MERGE:
+            if not isinstance(k, yaml.ScalarNode) or k.tag != "tag:yaml.org,2002:str":
+                raise Refuse("tag rule: a key that is not a plain string %s" % where)
+            if k.value == "<<":  # GitLab still merges a quoted or aliased one
+                raise Refuse("tag rule: a << written as a quoted or tagged string %s" % where)
+            if k.style is None and k.value.startswith(":"):  # Ruby reads :tags as tags
+                raise Refuse("tag rule: the unquoted key %s, which GitLab reads without its colon %s" % (k.value, where))
+            keys.add(k.value)
+            check_overrides(yaml, v, seen, holders)
+            continue
+        if k.value != "<<":  # GitLab takes `!!merge x` as a key named x
+            raise Refuse("tag rule: a merge key not written << %s" % where)
+        if isinstance(v, yaml.SequenceNode) and id(v) in seen:  # GitLab merges nothing here
+            raise Refuse("tag rule: a << that takes its whole list from an alias %s" % where)
+        sources = merge_sources(yaml, v)
+        if any(id(src) in holders for src in sources):  # GitLab merges only the part above the <<
+            raise Refuse("tag rule: a << that merges a mapping it is inside %s" % where)
+        check_overrides(yaml, v, seen, holders)
+        brought = set().union(*(all_keys(yaml, src) for src in sources))
+        if brought & keys:
+            raise Refuse("tag rule: a << sets again a key set earlier in the same mapping: %s %s; "
+                         "GitLab and this check would read different values" % (", ".join(sorted(brought & keys)), where))
+        keys |= brought
+
+
 def load_ci(root):
     try:
         import yaml
@@ -187,8 +234,7 @@ def load_ci(root):
         top = fresh.get_single_node()
     finally:
         fresh.dispose()
-    nodes = {k.value: v for k, v in top.value if k.tag != MERGE}
-    return doc, nodes, yaml
+    return doc, top, yaml
 
 
 def plain(value):
@@ -234,7 +280,8 @@ def has_ref(value):
 
 
 def ci_digest_input(root):
-    doc, nodes, yaml = load_ci(root)
+    doc, top, yaml = load_ci(root)
+    nodes = {k.value: v for k, v in top.value if k.tag != MERGE}
     seen = set()
 
     def take(name):
@@ -365,7 +412,8 @@ def commit_inputs(inputs):
 
 
 def tag_rule(root):
-    doc, _, _ = load_ci(root)
+    doc, top, yaml = load_ci(root)
+    check_overrides(yaml, top, set())
     git_overrides(doc)
     inc = doc.get("include", [])
     for entry in (inc if isinstance(inc, list) else [inc]):

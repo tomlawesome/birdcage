@@ -271,7 +271,15 @@ only the second enforces:
    `e2e:poisoner` lacks it, when an `include:` entry is anything but a file
    from `ai/agent-infra` pinned to a full commit sha, or when `GIT_STRATEGY`
    or `GIT_CHECKOUT` is set anywhere in the file (any `variables:` block,
-   rules, workflow rules or a matrix). The owner pins the job image and the
+   rules, workflow rules or a matrix). An include may carry `inputs` only
+   when every name is made of `a` to `z` and `_`, and every value is a
+   40-character lowercase commit sha. The tag rule also refuses, anywhere in
+   the file, a `<<` that brings a key set earlier in the same mapping, by the
+   mapping itself or by an earlier `<<`: GitLab would use the merged value and
+   the check the earlier one. Put the `<<` first, and the mapping's own keys
+   win in both. It also refuses the spellings that would hide such a key: a
+   quoted `"<<"`, a `<<` whose whole list is an alias or that merges a mapping
+   it is inside, and an unquoted key that starts with a colon. The owner pins the job image and the
    dind service by the digests in `.dind_isolated`, in `config.toml`'s
    `allowed_images` and `allowed_services`, so the shell and python3 it runs
    are that image's own. Nothing in the repository can change the
