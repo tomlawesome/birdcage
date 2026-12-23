@@ -599,9 +599,20 @@ in314() { # in314 <python editing b> -> path of a tree; b is the include that ha
 import re, sys
 p, code = sys.argv[1], sys.argv[2]
 t = open(p).read()
-found = re.findall(r"(?m)^  - project: .*\n    ref: .*\n    file: .*\n    inputs:\n(?:      .*\n)+", t)
-assert len(found) == 1, "expected one include with inputs, found %d" % len(found)
-b = found[0]
+# The tree may or may not have inputs on its include yet: put our own, valid ones in, in
+# place of the include that has inputs, or after the last include when none has.
+entry = r"(?m)^  - project: .*\n    ref: .*\n    file: .*\n(?:    inputs:\n(?:      .*\n)+)?"
+found = list(re.finditer(entry, t))
+assert found, "no include found"
+b = ("  - project: ai/agent-infra\n    ref: 0123456789abcdef0123456789abcdef01234567\n"
+     "    file: scripts/private-details/ci-template.yml\n"
+     "    inputs:\n      since: abcdef0123456789abcdef0123456789abcdef01\n")
+with_inputs = [m for m in found if "    inputs:" in m.group(0)]
+assert len(with_inputs) <= 1, "more than one include with inputs"
+if with_inputs:
+    t = t[:with_inputs[0].start()] + b + t[with_inputs[0].end():]
+else:
+    t = t[:found[-1].end()] + b + t[found[-1].end():]
 def inputs(text):
     """Replace the whole inputs entry of the include with this text."""
     return b[:b.index("    inputs:\n")] + text
@@ -801,6 +812,31 @@ print("\n".join(out))
 PY
 )"
 check "#348: no mapping in the real .gitlab-ci.yml sets a key again through a <<" "$(tf [ -z "$m348_bad" ])" "$(printf '%s\n' "$m348_bad" | wc -l) offences, first: $(head -n 3 <<<"$m348_bad" | tr '\n' ';')"
+
+# ---- #348: an unquoted key or value starting with a colon is refused anywhere ----------------
+# GitLab reads `extends: :.i` as the name `.i` and takes its tags; the check would see ":.i".
+# A refusal is exit 1, "tag rule: ", the reason, the offending text and the line (`# MARK`).
+m348_colon() { # m348_colon <label> <reason> <offending text> <appended text>
+  local d lines
+  d="$(m348_tree "c$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$4")"
+  m348_run "$d"
+  lines="$(grep -n 'MARK$' "$d/.gitlab-ci.yml" | cut -d: -f1 | paste -sd'|')"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- a tag-rule refusal" "$(tf grep -qF 'tag rule: ' <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the reason is: $2" "$(tf grep -qF -- "$2" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message names $3" "$(tf grep -qF -- "$3" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message holds the line ($lines)" "$(tf grep -qE "line ($lines)([^0-9]|\$)" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+}
+CI_=$'.m348-i:\n  tags: [responder-isolated]\n\n'
+SC='starts with a colon'
+m348_colon "extends with a colon-led value" "$SC" ':.m348-i' "$CI_"$'m348:job:\n  script: [echo hi]\n  extends: :.m348-i # MARK'
+m348_colon "extends with a colon-led list item" "$SC" ':.m348-i' "$CI_"$'m348:job:\n  script: [echo hi]\n  extends:\n    - :.m348-i # MARK'
+m348_colon "a tags item that starts with a colon" "$SC" ':responder-isolated' $'m348:job:\n  script: [echo hi]\n  tags:\n    - :responder-isolated # MARK'
+m348_colon "a colon-led item in the script list of another job" "$SC" ':echo' $'m348:job:\n  script:\n    - echo hi\n    - :echo hi # MARK'
+m348_colon "a colon-led value in a hidden template" "$SC" ':x' $'.m348-tmpl:\n  script: [echo hi]\n  variables:\n    A: :x # MARK'
+m348_colon "an unquoted key that starts with a colon" ':tags' ':tags' $'m348:job:\n  script: [echo hi]\n  :tags: [responder-isolated] # MARK'
+m348_accepted "a quoted colon-led value in a script line" $'m348:job:\n  script:\n    - ":x"\n    - \':y\''
+m348_accepted "colons elsewhere in plain values" $'m348:job:\n  script: [echo hi]\n  variables:\n    A: a:b\n    B: $X:latest\n    C: "x: y"'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
