@@ -761,15 +761,16 @@ m348_refused "a late override inside a mapping that is merged into a job" tags \
 "$ISO"$'\n.m348-inner: &m348inner\n  tags: [light]\n  <<: *m348iso # MARK\n\nm348:job:\n  <<: *m348inner\n  script: [echo hi]'
 
 # 5: a leading << the mapping overrides: allowed; the tag rule judges the mapping's own value
-m348_accepted "a leading << bringing the reserved tag, the job's own tags [light] after it" \
-"$ISO"$'\nm348:job:\n  <<: *m348iso\n  script: [echo hi]\n  tags: [light]'
+GPU=$'.m348-gpu: &m348gpu\n  tags: [gpu]\n'
+m348_accepted "a leading << bringing tags [gpu], the job's own tags [light] after it" \
+"$GPU"$'\nm348:job:\n  <<: *m348gpu\n  script: [echo hi]\n  tags: [light]'
 m348_tagref "a leading << bringing tags [light], the job's own tags the reserved tag after it" \
 "$LGT"$'\nm348:job:\n  <<: *m348lgt\n  script: [echo hi]\n  tags: [responder-isolated]'
 m348_accepted "a leading << that a nested mapping overrides" \
 $'.m348-vars: &m348vars\n  A: "2"\n\nm348:job:\n  script: [echo hi]\n  variables:\n    <<: *m348vars\n    A: "1"'
 # 6: one << with a list whose entries share a key: allowed; the first entry's value is read
-m348_accepted "one << with a list, the reserved tag in the second entry only" \
-"$ISO$LGT"$'\nm348:job:\n  <<: [*m348lgt, *m348iso]\n  script: [echo hi]'
+m348_accepted "one << with a list whose entries share tags, light first and gpu second" \
+"$GPU$LGT"$'\nm348:job:\n  <<: [*m348lgt, *m348gpu]\n  script: [echo hi]'
 m348_tagref "one << with a list, the reserved tag in the first entry" \
 "$ISO$LGT"$'\nm348:job:\n  <<: [*m348iso, *m348lgt]\n  script: [echo hi]'
 
@@ -967,6 +968,15 @@ m348_why "a quoted \"<<\" key" 'a << written as a quoted or tagged string' - $'.
 m348_why "a !!merge key" 'a merge key not written <<' - $'.m348-a: &m348a\n  stage: test\n\nm348:job:\n  script: [echo hi]\n  !!merge x: *m348a'
 m348_why "a << that takes its whole list from an alias" 'takes its whole list from an alias' - $'.m348-a: &m348a\n  stage: test\n.m348-list: &m348lst [*m348a]\n\nm348:job:\n  script: [echo hi]\n  <<: *m348lst'
 m348_why "a mapping merged into itself" 'merges a mapping it is inside|merges a mapping into itself' - $'.m348-s: &m348s\n  a: 1\n  <<: *m348s'
+XREF='only e2e:poisoner'
+m348_why "a leading << bringing the reserved tag from a hidden template, the job's own tags [light] after it" "$XREF|.m348-iso" - \
+"$ISO"$'\nm348:job:\n  <<: *m348iso\n  script: [echo hi]\n  tags: [light]'
+m348_why "one << with a list sharing tags, the reserved tag in the second entry's hidden template" "$XREF|.m348-iso" - \
+"$ISO$LGT"$'\nm348:job:\n  <<: [*m348lgt, *m348iso]\n  script: [echo hi]'
+m348_why "a !reference to e2e:poisoner's tags from another job" 'a !reference to e2e:poisoner' - $'m348:job:\n  script: [echo hi]\n  tags: !reference [e2e:poisoner, tags]'
+m348_why "a !!binary value that decodes to the reserved text" 'a value with the tag' - $'m348:job:\n  script: [echo hi]\n  variables:\n    X: !!binary |\n      cmVzcG9uZGVyLWlzb2xhdGVk'
+m348_why "the reserved text in another letter case" "$XREF" - $'m348:job:\n  script: [echo hi]\n  variables:\n    X: Responder-Isolated'
+m348_why "a hidden template written as a whole !reference" 'is itself a !reference' .m348-t $'.m348-a:\n  tags: [gpu]\n\n.m348-t: !reference [.m348-a]'
 m348_why "a quoted colon value behind a bare ! tag" 'starts with a colon' - $'m348:job:\n  script: [echo hi]\n  extends: ! ":x"'
 m348_why "a trigger in a hidden template no job uses" 'starts another pipeline' .m348-tmpl $'.m348-tmpl:\n  trigger: group/project'
 
