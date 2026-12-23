@@ -436,6 +436,9 @@ lint:go:
   <<: [*static_gate, *git_safe]
   script:
     - go build ./...
+    # The shared passkey browser file is gauntlet's own, unedited (#343).
+    # After the build, which downloads the module it is compared with.
+    - scripts/passkey-file.sh check
     - go vet ./...
     - |
       files=$(git ls-files '*.go')

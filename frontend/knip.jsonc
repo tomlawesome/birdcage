@@ -11,5 +11,7 @@
   ],
   "project": ["src/**/*.{ts,svelte}", "scripts/**", "e2e/**"],
   // reason: e2e/smoke.mjs starts the Go binary it tests; it is not an npm package.
-  "ignoreBinaries": ["go"]
+  "ignoreBinaries": ["go"],
+  // reason: gauntlet's shared file, copied whole (#343); birdcage uses only part of it.
+  "ignoreIssues": { "src/lib/passkey.ts": ["exports", "types"] }
 }
