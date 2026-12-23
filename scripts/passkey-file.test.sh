@@ -159,7 +159,7 @@ run ok "$repo" check
 set_orig "$ORIG"; set_copy 'keep me\n'
 before=$(cksum < "$copy")
 for argset in "" "bogus" "Check" "check copy" "copy check" "--help" "check extra"; do
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086 # $argset is split on purpose: each word is one argument
   run ok "$repo" $argset
   if [ "$rc" -eq 2 ] && [ -n "$err" ] && [ -z "$out" ]; then ok "arguments '$argset': exit 2, usage on stderr"; else bad "arguments '$argset': rc=$rc stderr '$err' stdout '$out'"; fi
   [ "$(cksum < "$copy")" = "$before" ] && ok "arguments '$argset': nothing changed" || bad "arguments '$argset': copy changed"
