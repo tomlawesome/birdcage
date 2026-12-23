@@ -283,8 +283,11 @@ only the second enforces:
    refused too, because GitLab drops the colon and the check would not
    (`extends: :.x` takes the tags of `.x`); put it in quotes. So are a mapping
    or list with a tag such as `!!pairs`, a job that is itself a `!reference`,
-   and `tags` that point at another `!reference`. The owner pins the
-   job image and the dind service by the digests in `.dind_isolated`, in `config.toml`'s
+   and `tags` that point at another `!reference`. A job,
+   hidden template or `default` with a `trigger` is refused, because the check
+   cannot see the jobs of the pipeline it starts, and so is an
+   `inherit: default` that is not `true`, `false` or a list of names. The
+   owner pins the job image and the dind service by the digests in `.dind_isolated`, in `config.toml`'s
    `allowed_images` and `allowed_services`, so the shell and python3 it runs
    are that image's own. Nothing in the repository can change the
    fixed copy. **Whenever the check or the pre-build script changes, the

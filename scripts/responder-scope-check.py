@@ -376,13 +376,21 @@ def resolved_job(doc, name, stack=()):
     return out
 
 
+def no_trigger(job, name):
+    if "trigger" in job:
+        raise Refuse("tag rule: %s starts another pipeline (trigger), whose jobs this check cannot see" % name)
+
+
 def job_tags(doc, name):
     job = resolved_job(doc, name)
+    no_trigger(job, name)
+    inherit = job.get("inherit", {})
+    inherit = inherit.get("default", True) if isinstance(inherit, dict) else True
+    if not isinstance(inherit, bool) and (type(inherit) is not list or not all(isinstance(i, str) for i in inherit)):
+        raise Refuse("tag rule: the inherit: default of %s is not true, false or a list of names" % name)
     if "tags" in job:
         tags = job["tags"]
     else:
-        inherit = job.get("inherit", {})
-        inherit = inherit.get("default", True) if isinstance(inherit, dict) else True
         default = doc.get("default") if isinstance(doc.get("default"), dict) else {}
         use = inherit is True or (isinstance(inherit, list) and "tags" in inherit)
         tags = default.get("tags", []) if use else []
@@ -454,6 +462,10 @@ def tag_rule(root):
             raise Refuse("tag rule: %s does not carry the tag %s" % (POISONER, TAG))
         if name != POISONER and has:
             raise Refuse("tag rule: %s carries the tag %s; only %s may" % (name, TAG, POISONER))
+    # After the jobs, so a job that uses one is named first. An included job could use these.
+    for name in doc:
+        if (name == "default" or name.startswith(".")) and isinstance(doc[name], dict):
+            no_trigger(doc[name], name)
 
 
 def fingerprint(root):
