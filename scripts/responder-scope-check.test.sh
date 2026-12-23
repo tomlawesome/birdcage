@@ -838,5 +838,42 @@ m348_colon "an unquoted key that starts with a colon" ':tags' ':tags' $'m348:job
 m348_accepted "a quoted colon-led value in a script line" $'m348:job:\n  script:\n    - ":x"\n    - \':y\''
 m348_accepted "colons elsewhere in plain values" $'m348:job:\n  script: [echo hi]\n  variables:\n    A: a:b\n    B: $X:latest\n    C: "x: y"'
 
+# ---- #348: tags and tagged nodes the check must not be blind to; jobs that start another
+# pipeline; an inherit: default that is not a boolean or a list ------------------------------
+m348_why() { # m348_why <label> <reason> <name or -> <appended text> [sed script run on the copy first]
+  local d out rc=0
+  d="$(m348_tree "w$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$4")"
+  [ -z "${5:-}" ] || { sed -i "$5" "$d/.gitlab-ci.yml"; printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$(fp "$d")" > "$work/m348-notes.json"; }
+  m348_run "$d"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- a tag-rule refusal" "$(tf grep -qF 'tag rule: ' <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the reason is: $2" "$(tf grep -qF -- "$2" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  [ "$3" = - ] || check "#348: $1 -- the message names $3" "$(tf grep -qF -- "$3" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+}
+m348_why "variables tagged !!pairs on a job" 'a mapping or list with the tag' - \
+$'m348:job:\n  script: [echo hi]\n  variables: !!pairs [GIT_STRATEGY: none]'
+m348_why "an odd tag on a list" 'a mapping or list with the tag' - \
+$'m348:job:\n  script: !!omap [echo: hi]'
+m348_why "a whole job written as a !reference to a template with the reserved tag" 'is itself a !reference' m348:job \
+"$ISO"$'\nm348:job: !reference [.m348-iso]'
+m348_why "tags that are a !reference to another !reference ending at the reserved tag" 'to another !reference' m348:job \
+"$ISO"$'\n.m348-mid:\n  tags: !reference [.m348-iso, tags]\n\nm348:job:\n  script: [echo hi]\n  tags: !reference [.m348-mid, tags]'
+m348_why "a job named spec carrying the reserved tag" 'spec carries the tag responder-isolated' spec \
+"$ISO"$'\nspec:\n  script: [echo hi]\n  tags: [responder-isolated]'
+
+PIPE='starts another pipeline'
+m348_why "a trigger: include: file" "$PIPE" m348:job $'m348:job:\n  trigger:\n    include: x.yml'
+m348_why "a trigger with an include list of local files" "$PIPE" m348:job $'m348:job:\n  trigger: {include: [{local: x.yml}]}'
+m348_why "a trigger naming a project" "$PIPE" m348:job $'m348:job:\n  trigger: group/project'
+m348_why "a trigger from an extends parent" "$PIPE" m348:job $'.m348-p:\n  trigger: group/project\n\nm348:job:\n  extends: .m348-p'
+m348_why "a trigger from a hidden template a job extends" "$PIPE" m348:job $'.m348-p:\n  trigger:\n    include: x.yml\n\n.m348-q:\n  extends: .m348-p\n\nm348:job:\n  extends: [.m348-q]'
+m348_why "a trigger from a leading <<" "$PIPE" m348:job $'.m348-t: &m348t\n  trigger: group/project\n\nm348:job:\n  <<: *m348t\n  stage: test'
+m348_why "a trigger in default" "$PIPE" - $'m348:job:\n  script: [echo hi]' 's/^default:$/default:\n  trigger: group\/project/'
+
+m348_accepted "inherit: default true" $'m348:job:\n  script: [echo hi]\n  inherit: {default: true}'
+m348_accepted "inherit: default false" $'m348:job:\n  script: [echo hi]\n  inherit: {default: false}'
+m348_accepted "inherit: default a list of names" $'m348:job:\n  script: [echo hi]\n  inherit: {default: [image, retry]}'
+m348_why "inherit: default written tRue" inherit m348:job $'m348:job:\n  script: [echo hi]\n  inherit: {default: tRue}'
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
