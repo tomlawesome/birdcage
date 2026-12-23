@@ -162,21 +162,37 @@ def check_merges(yaml, node, seen):
             check_merges(yaml, v, seen)
 
 
-def check_overrides(yaml, node, seen, holders=()):
-    """Everywhere in the file: refuse what PyYAML and GitLab read differently
-    around a <<, so the tag rule judges the value GitLab uses.
+def check_colon(node, what):
+    """Refuse a scalar GitLab reads as a Ruby symbol: `extends: :.i` names .i
+    there and ":.i" here. Quotes or a block prevent that, but a bare `!` tag
+    before them undoes it, so only an anchor may come first."""
+    mark = node.start_mark
+    if node.value.startswith(":") and not re.compile(r"""(&[\w-]+\s+)?["'|>]""").match(mark.buffer, mark.pointer):
+        raise Refuse("tag rule: the %s %s starts with a colon and is unquoted or tagged; "
+                     "GitLab can drop the colon (line %d of %s)" % (what, node.value[:80], mark.line + 1, CI))
+
+
+def check_readings(yaml, node, seen, holders=()):
+    """Everywhere in the file: refuse what PyYAML and GitLab read differently,
+    so the tag rule judges the value GitLab uses.
 
     The main case is a << that brings a key set earlier in the same mapping:
     PyYAML keeps the earlier value, GitLab takes the merged one. The others
-    would hide such a key, or the << itself, from this check. Nodes are
+    would hide a key, a name or the << itself from this check. Nodes are
     visited in file order, so an anchor is always seen before its aliases.
     """
     if id(node) in seen:
         return
     seen.add(id(node))
+    if isinstance(node, yaml.ScalarNode):
+        check_colon(node, "value")
+    elif node.tag not in ("tag:yaml.org,2002:map", "tag:yaml.org,2002:seq", "!reference"):
+        # GitLab ignores a tag such as !!pairs; PyYAML builds something the rules below skip.
+        raise Refuse("tag rule: a mapping or list with the tag %s (line %d of %s)" % (
+            node.tag, node.start_mark.line + 1, CI))
     if isinstance(node, yaml.SequenceNode):
         for v in node.value:
-            check_overrides(yaml, v, seen, holders)
+            check_readings(yaml, v, seen, holders)
     if not isinstance(node, yaml.MappingNode):
         return
     holders += (id(node),)
@@ -188,10 +204,9 @@ def check_overrides(yaml, node, seen, holders=()):
                 raise Refuse("tag rule: a key that is not a plain string %s" % where)
             if k.value == "<<":  # GitLab still merges a quoted or aliased one
                 raise Refuse("tag rule: a << written as a quoted or tagged string %s" % where)
-            if k.style is None and k.value.startswith(":"):  # Ruby reads :tags as tags
-                raise Refuse("tag rule: the unquoted key %s, which GitLab reads without its colon %s" % (k.value, where))
+            check_colon(k, "key")
             keys.add(k.value)
-            check_overrides(yaml, v, seen, holders)
+            check_readings(yaml, v, seen, holders)
             continue
         if k.value != "<<":  # GitLab takes `!!merge x` as a key named x
             raise Refuse("tag rule: a merge key not written << %s" % where)
@@ -200,7 +215,7 @@ def check_overrides(yaml, node, seen, holders=()):
         sources = merge_sources(yaml, v)
         if any(id(src) in holders for src in sources):  # GitLab merges only the part above the <<
             raise Refuse("tag rule: a << that merges a mapping it is inside %s" % where)
-        check_overrides(yaml, v, seen, holders)
+        check_readings(yaml, v, seen, holders)
         brought = set().union(*(all_keys(yaml, src) for src in sources))
         if brought & keys:
             raise Refuse("tag rule: a << sets again a key set earlier in the same mapping: %s %s; "
@@ -333,7 +348,7 @@ POISONER = "e2e:poisoner"
 GIT_VARS = ("GIT_STRATEGY", "GIT_CHECKOUT")
 INCLUDE_PROJECT = "ai/agent-infra"
 NOT_JOBS = {"default", "include", "stages", "variables", "workflow", "image", "services",
-            "cache", "before_script", "after_script", "spec"}
+            "cache", "before_script", "after_script"}
 
 
 def resolve_ref(doc, ref):
@@ -373,6 +388,8 @@ def job_tags(doc, name):
         tags = default.get("tags", []) if use else []
     if isinstance(tags, Ref):
         tags = resolve_ref(doc, tags)
+        if isinstance(tags, Ref):  # GitLab follows it further
+            raise Refuse("tag rule: the tags of %s are a !reference to another !reference" % name)
     if tags is None:
         tags = []
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
@@ -413,7 +430,7 @@ def commit_inputs(inputs):
 
 def tag_rule(root):
     doc, top, yaml = load_ci(root)
-    check_overrides(yaml, top, set())
+    check_readings(yaml, top, set())
     git_overrides(doc)
     inc = doc.get("include", [])
     for entry in (inc if isinstance(inc, list) else [inc]):
@@ -428,6 +445,8 @@ def tag_rule(root):
     if POISONER not in doc:
         raise Refuse("tag rule: no %s job" % POISONER)
     for name in doc:
+        if isinstance(doc[name], Ref) and not name.startswith("."):
+            raise Refuse("tag rule: %s is itself a !reference, which could bring any tag" % name)
         if name in NOT_JOBS or name.startswith(".") or not isinstance(doc[name], dict):
             continue
         has = TAG in job_tags(doc, name)

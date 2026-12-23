@@ -278,9 +278,13 @@ only the second enforces:
    mapping itself or by an earlier `<<`: GitLab would use the merged value and
    the check the earlier one. Put the `<<` first, and the mapping's own keys
    win in both. It also refuses the spellings that would hide such a key: a
-   quoted `"<<"`, a `<<` whose whole list is an alias or that merges a mapping
-   it is inside, and an unquoted key that starts with a colon. The owner pins the job image and the
-   dind service by the digests in `.dind_isolated`, in `config.toml`'s
+   quoted `"<<"`, and a `<<` whose whole list is an alias or that merges a
+   mapping it is inside. Any unquoted key or value that starts with a colon is
+   refused too, because GitLab drops the colon and the check would not
+   (`extends: :.x` takes the tags of `.x`); put it in quotes. So are a mapping
+   or list with a tag such as `!!pairs`, a job that is itself a `!reference`,
+   and `tags` that point at another `!reference`. The owner pins the
+   job image and the dind service by the digests in `.dind_isolated`, in `config.toml`'s
    `allowed_images` and `allowed_services`, so the shell and python3 it runs
    are that image's own. Nothing in the repository can change the
    fixed copy. **Whenever the check or the pre-build script changes, the
