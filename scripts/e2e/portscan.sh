@@ -50,14 +50,21 @@ sweep() { # sweep <target> <first-port> <count>
   " || fail "could not run nc from $PORTSCAN_SWEEPER against $target:$first-$last" "$PORTSCAN_SWEEPER"
 }
 
+# Only alerts the sweeper caused count: a canary's own scheduled self-test
+# also raises a port-scan alert, from the canary's own address, and can land
+# while a step below is watching the count.
+SWEEPER_IP="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$PORTSCAN_SWEEPER")" \
+  && [ -n "$SWEEPER_IP" ] || fail "could not read $PORTSCAN_SWEEPER's address" "$PORTSCAN_SWEEPER"
+FROM_SWEEPER="[.alerts[] | select(.source_ip == \"$SWEEPER_IP\")]"
+
 # portscan_alert_count reads the number of portscan-service alerts
-# birdcage holds for one canary's instance id. instance= is
+# the sweeper caused at one canary's instance id. instance= is
 # store.AlertFilter.InstanceID, set from the bearer token at ingest
 # time (internal/ingest/batch.go) -- never from the event body -- so
 # this is real proof the alert was attributed to the canary that sent
 # it, not just that *a* portscan event landed somewhere.
 portscan_alert_count() { # portscan_alert_count <canary-id>
-  helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=portscan&instance=$1' | jq '.alerts | length'"
+  helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=portscan&instance=$1' | jq '$FROM_SWEEPER | length'"
 }
 
 # portscan_seen is poll's predicate: exit 0 once at least one alert has
@@ -92,7 +99,7 @@ count="$(portscan_alert_count "$PORTSCAN_POS_CANARY_ID")"
 ok "exactly one port-scan alert"
 
 alert="$(helper "curl -sS --cacert /tls/dashboard-ca.pem $DASHBOARD_AUTH '$BIRDCAGE_URL/api/alerts?service=portscan&instance=$PORTSCAN_POS_CANARY_ID' \
-  | jq -c '.alerts[0] | {id, service, dest_port, count: (.raw | fromjson | .logdata.COUNT), proto: (.raw | fromjson | .logdata.PROTO)}'")"
+  | jq -c '${FROM_SWEEPER}[0] | {id, service, dest_port, count: (.raw | fromjson | .logdata.COUNT), proto: (.raw | fromjson | .logdata.PROTO)}'")"
 case "$alert" in
   *'"proto":"TCP"'*) ok "alert names TCP: $alert" ;;
   *) fail "the port-scan alert does not name TCP: $alert" "$PORTSCAN_POS_CANARY" ;;

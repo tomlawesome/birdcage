@@ -8,6 +8,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [0.2.1] - 2026-12-14
 
+### Security
+
+- The SMB canary image includes a security update. If you run one, replace it
+  when you upgrade.
+
 ### Changed
 
 - `birdcage agent enrol` and `agent upgrade-command` now print the published
