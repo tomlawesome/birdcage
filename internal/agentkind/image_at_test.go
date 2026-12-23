@@ -53,3 +53,35 @@ func TestProfileImageAt(t *testing.T) {
 		}
 	}
 }
+
+// Issue #338: the stamp a release build really carries is
+// `<version>+<first 8 hex of the commit>` (scripts/release-version.sh
+// --stamp, passed as the image build's VERSION; docs/configuration.md says a
+// release stamp is X.Y.Z with or without the `+` and eight hex characters).
+// It names the same published image as the bare version.
+const stampedRelease = "0.2.1+1a2b3c4d"
+
+func TestDefaultImageAtStampedReleaseNamesGHCR(t *testing.T) {
+	for _, name := range []string{"mockingbird", "nightjar", "holder", "opencanary", "smb-lure"} {
+		want := "ghcr.io/tomlawesome/" + name + ":v0.2.1"
+		if got := DefaultImageAt(name, stampedRelease); got != want {
+			t.Errorf("DefaultImageAt(%q, %q) = %q, want %q", name, stampedRelease, got, want)
+		}
+	}
+}
+
+func TestProfileImageAtStampedRelease(t *testing.T) {
+	for _, c := range []struct {
+		kind     Kind
+		env, img string
+	}{
+		{Honeypot, "MOCKINGBIRD_IMAGE", "mockingbird"},
+		{Scanner, "NIGHTJAR_IMAGE", "nightjar"},
+	} {
+		p, _ := Lookup(c.kind)
+		t.Setenv(c.env, "")
+		if got, want := p.ImageAt(stampedRelease), "ghcr.io/tomlawesome/"+c.img+":v0.2.1"; got != want {
+			t.Errorf("%s stamped release: got %q, want %q", c.img, got, want)
+		}
+	}
+}
