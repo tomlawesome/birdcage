@@ -32,6 +32,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -350,16 +351,31 @@ def git_overrides(value, where="the top level"):
             git_overrides(v, where)
 
 
+def commit_inputs(inputs):
+    """True when an include's inputs are commit shas and nothing else.
+
+    An input reaches the included template, so free text could hand it the
+    reserved tag: as a variable, or in two halves the template joins. A sha
+    can do neither.
+    """
+    return (isinstance(inputs, dict) and bool(inputs)
+            and all(isinstance(k, str) and re.fullmatch("[a-z_]+", k)
+                    and isinstance(v, str) and re.fullmatch("[0-9a-f]{40}", v)
+                    for k, v in inputs.items()))
+
+
 def tag_rule(root):
     doc, _, _ = load_ci(root)
     git_overrides(doc)
     inc = doc.get("include", [])
     for entry in (inc if isinstance(inc, list) else [inc]):
-        if not (isinstance(entry, dict) and set(entry) == {"project", "ref", "file"}
+        if not (isinstance(entry, dict) and set(entry) - {"inputs"} == {"project", "ref", "file"}
+                and ("inputs" not in entry or commit_inputs(entry["inputs"]))
                 and entry["project"] == INCLUDE_PROJECT
                 and isinstance(entry["ref"], str) and len(entry["ref"]) == 40
                 and all(c in "0123456789abcdef" for c in entry["ref"])):
-            raise Refuse("tag rule: %s includes something other than a file from %s pinned to a commit sha, "
+            raise Refuse("tag rule: %s includes something other than a file from %s pinned to a commit sha "
+                         "(with commit shas as its only inputs), "
                          "so a job tagged %s could come from outside it" % (CI, INCLUDE_PROJECT, TAG))
     if POISONER not in doc:
         raise Refuse("tag rule: no %s job" % POISONER)
