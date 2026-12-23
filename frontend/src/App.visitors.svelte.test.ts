@@ -22,7 +22,7 @@ async function openPage(hash = '#/visitors') {
   await waitFor(() => expect(entries().length + (document.body.textContent ?? '').split('No address has').length - 1).toBeGreaterThan(0))
   return r
 }
-const none = { visitors: [], next_before: null }
+const none = { visitors: [], next_cursor: null }
 const mk = (i: number, over: Partial<Visitor> = {}): Visitor => ({ ...SWEEP, source_ip: `198.51.100.${i}`, still_arriving: false, kind: 'repeat', last_at: `2026-09-12T${String(21 - (i % 20)).padStart(2, '0')}:00:00Z`, ...over })
 
 describe('route and ways in (section 2)', () => {
@@ -102,7 +102,7 @@ describe('route and ways in (section 2)', () => {
   })
 
   it('changing the chip refetches with the new range and drops a pick that is no longer listed', async () => {
-    const m = stubApi((u) => (u.searchParams.get('range') === '24h' ? { visitors: [REPEAT], next_before: null } : (night.visitors as never)))
+    const m = stubApi((u) => (u.searchParams.get('range') === '24h' ? { visitors: [REPEAT], next_cursor: null } : (night.visitors as never)))
     await openPage()
     await fireEvent.click(entries()[0]) // SWEEP
     await fireEvent.click(screen.getByRole('button', { name: '24 h' }))
@@ -149,7 +149,7 @@ describe('the words at the top (section 3)', () => {
   })
 
   it('none arriving: plain sentence with no walking clause', async () => {
-    stubApi({ visitors: [{ ...SWEEP, still_arriving: false }, REPEAT], next_before: null })
+    stubApi({ visitors: [{ ...SWEEP, still_arriving: false }, REPEAT], next_cursor: null })
     await openPage()
     const t = squash(main().textContent)
     expect(t).toMatch(/Two addresses in (a fortnight|fourteen days)\./i)
@@ -158,7 +158,7 @@ describe('the words at the top (section 3)', () => {
   })
 
   it('one address: singular', async () => {
-    stubApi({ visitors: [REPEAT], next_before: null })
+    stubApi({ visitors: [REPEAT], next_cursor: null })
     await openPage()
     const t = squash(main().textContent)
     expect(t).toMatch(/1 address · newest first/i)
@@ -188,7 +188,7 @@ describe('the words at the top (section 3)', () => {
 describe('the list (section 4)', () => {
   it('one entry per visitor, API order, never re-sorted', async () => {
     const scrambled = [nightVisitors[2], nightVisitors[0], nightVisitors[3], nightVisitors[1]]
-    stubApi({ visitors: scrambled, next_before: null })
+    stubApi({ visitors: scrambled, next_cursor: null })
     await openPage()
     expect(entries().map((e) => e.textContent?.match(/\d+\.\d+\.\d+\.\d+/)?.[0])).toEqual(scrambled.map((v) => v.source_ip))
   })
@@ -211,7 +211,7 @@ describe('the list (section 4)', () => {
   })
 
   it('last seen older than yesterday reads "ddd d mon HH:MM"', async () => {
-    stubApi({ visitors: [{ ...REPEAT, last_at: '2026-09-07T10:19:10Z' }], next_before: null })
+    stubApi({ visitors: [{ ...REPEAT, last_at: '2026-09-07T10:19:10Z' }], next_cursor: null })
     await openPage()
     expect(squash(entries()[0].textContent)).toMatch(/mon 7 sep 10:19/i)
   })
@@ -238,16 +238,16 @@ describe('the list (section 4)', () => {
     expect(pickedIp()).toBe(SWEEP.source_ip)
   })
 
-  it('"older ▸" appears only with next_before, fetches before=<cursor> with the same range, appends without duplicates, then goes', async () => {
+  it('"older ▸" appears only with next_cursor, fetches cursor=<next_cursor> with the same range, appends without duplicates, then goes', async () => {
     const page1 = Array.from({ length: 3 }, (_, i) => mk(10 + i, { last_at: `2026-09-12T1${i}:00:00Z` }))
     const page2 = [page1[2], mk(20, { last_at: '2026-09-11T09:00:00Z' }), mk(21, { last_at: '2026-09-11T08:00:00Z' })]
-    const m = stubApi((u) => (u.searchParams.get('before') ? { visitors: page2, next_before: null } : { visitors: page1, next_before: page1[2].last_at }))
+    const m = stubApi((u) => (u.searchParams.get('cursor') ? { visitors: page2, next_cursor: null } : { visitors: page1, next_cursor: page1[2].last_at }))
     await openPage()
     expect(entries()).toHaveLength(3)
     await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
     await waitFor(() => expect(entries()).toHaveLength(5))
-    const paged = m.visitorUrls().find((u) => u.searchParams.has('before'))!
-    expect(paged.searchParams.get('before')).toBe(page1[2].last_at)
+    const paged = m.visitorUrls().find((u) => u.searchParams.has('cursor'))!
+    expect(paged.searchParams.get('cursor')).toBe(page1[2].last_at)
     expect(paged.searchParams.get('range')).toBe('14d')
     const ips = entries().map((e) => e.textContent?.match(/\d+\.\d+\.\d+\.\d+/)?.[0])
     expect(ips).toEqual(['198.51.100.10', '198.51.100.11', '198.51.100.12', '198.51.100.20', '198.51.100.21'])
@@ -257,7 +257,7 @@ describe('the list (section 4)', () => {
   it('after "older ▸" the group line, hero and footer all count every loaded address', async () => {
     const page1 = Array.from({ length: 3 }, (_, i) => mk(10 + i, { last_at: `2026-09-12T1${i}:00:00Z` }))
     const page2 = [mk(20, { last_at: '2026-09-11T09:00:00Z' }), mk(21, { last_at: '2026-09-11T08:00:00Z' })]
-    stubApi((u) => (u.searchParams.get('before') ? { visitors: page2, next_before: null } : { visitors: page1, next_before: page1[2].last_at }))
+    stubApi((u) => (u.searchParams.get('cursor') ? { visitors: page2, next_cursor: null } : { visitors: page1, next_cursor: page1[2].last_at }))
     await openPage()
     await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
     await waitFor(() => expect(entries()).toHaveLength(5))
@@ -266,7 +266,7 @@ describe('the list (section 4)', () => {
     expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).toMatch(/5 addresses in/)
   })
 
-  it('no "older ▸" when next_before is null', async () => {
+  it('no "older ▸" when next_cursor is null', async () => {
     stubApi()
     await openPage()
     expect(screen.queryByRole('button', { name: /older ▸/ })).toBeNull()
@@ -294,7 +294,7 @@ describe('the dossier (section 5)', () => {
   })
 
   it('facts grid: first/last seen, hits over span, services, canaries, tried, said it was', async () => {
-    stubApi({ visitors: [{ ...SWEEP, clients: ['libssh2 1.11'], latest_client: 'libssh2 1.11' }], next_before: null })
+    stubApi({ visitors: [{ ...SWEEP, clients: ['libssh2 1.11'], latest_client: 'libssh2 1.11' }], next_cursor: null })
     await openPage()
     const t = squash(main().textContent)
     expect(t).toMatch(/first seen 21:55:39/i)
@@ -317,7 +317,7 @@ describe('the dossier (section 5)', () => {
       [at('2026-09-11T23:50:00Z', '2026-09-12T00:10:00Z', 5), /over 20 min · 2 distinct days/],
     ]
     for (const [v, re] of cases) {
-      stubApi({ visitors: [v], next_before: null })
+      stubApi({ visitors: [v], next_cursor: null })
       await openPage()
       expect(squash(main().textContent)).toMatch(re)
       cleanup()
@@ -328,13 +328,13 @@ describe('the dossier (section 5)', () => {
   })
 
   it('"said it was" row is omitted when latest_client is empty; never styled as identity', async () => {
-    stubApi({ visitors: [{ ...REPEAT, latest_client: '' }], next_before: null })
+    stubApi({ visitors: [{ ...REPEAT, latest_client: '' }], next_cursor: null })
     await openPage()
     expect(squash(main().textContent)).not.toMatch(/said it was/i)
   })
 
   it('poisoner: "answered as <name> · <protocol> · <mac>" above what it tried', async () => {
-    stubApi({ visitors: [{ ...REPEAT, poisoner: { name: 'FILESRV', protocol: 'llmnr', mac: 'aa:bb:cc:dd:ee:ff' } }], next_before: null })
+    stubApi({ visitors: [{ ...REPEAT, poisoner: { name: 'FILESRV', protocol: 'llmnr', mac: 'aa:bb:cc:dd:ee:ff' } }], next_cursor: null })
     await openPage()
     const t = squash(main().textContent)
     expect(t).toContain('answered as FILESRV · llmnr · aa:bb:cc:dd:ee:ff')
@@ -342,7 +342,7 @@ describe('the dossier (section 5)', () => {
   })
 
   it('poisoner without a mac omits the mac part', async () => {
-    stubApi({ visitors: [{ ...REPEAT, poisoner: { name: 'FILESRV', protocol: 'nbns', mac: '' } }], next_before: null })
+    stubApi({ visitors: [{ ...REPEAT, poisoner: { name: 'FILESRV', protocol: 'nbns', mac: '' } }], next_cursor: null })
     await openPage()
     expect(squash(main().textContent)).toMatch(/answered as FILESRV · nbns(?! ·)/)
   })
@@ -376,7 +376,7 @@ describe('the dossier (section 5)', () => {
 
   it('the footer never contains "blocked", with or without an arriving address', async () => {
     for (const v of [nightVisitors, [REPEAT], []]) {
-      stubApi({ visitors: v, next_before: null })
+      stubApi({ visitors: v, next_cursor: null })
       await openPage()
       expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).not.toMatch(/blocked/i)
       cleanup()
@@ -411,12 +411,12 @@ describe('states (section 6)', () => {
   it('live: a stream event refreshes the list in place and the pick is kept by address', async () => {
     let onmessage: (() => void) | undefined
     vi.stubGlobal('EventSource', class { set onmessage(f: () => void) { onmessage = f } close() {} })
-    let served = night.visitors as never as { visitors: Visitor[]; next_before: null }
+    let served = night.visitors as never as { visitors: Visitor[]; next_cursor: null }
     const m = stubApi(() => served)
     await openPage()
     await fireEvent.click(entries()[1])
     const before = m.visitorUrls().length
-    served = { visitors: [mk(99, { last_at: '2026-09-12T22:10:00Z' }), ...served.visitors], next_before: null }
+    served = { visitors: [mk(99, { last_at: '2026-09-12T22:10:00Z' }), ...served.visitors], next_cursor: null }
     onmessage?.()
     await waitFor(() => expect(entries()).toHaveLength(5))
     expect(m.visitorUrls().length).toBeGreaterThan(before)
@@ -426,12 +426,12 @@ describe('states (section 6)', () => {
 
 describe('the page never writes (section 1)', () => {
   it('load, pick, expand and page make only GETs to /api/visitors and the trace read', async () => {
-    const m = stubApi((u) => (u.searchParams.get('before') ? none : { visitors: nightVisitors, next_before: nightVisitors[3].last_at }))
+    const m = stubApi((u) => (u.searchParams.get('cursor') ? none : { visitors: nightVisitors, next_cursor: nightVisitors[3].last_at }))
     await openPage()
     await fireEvent.click(entries()[2])
     await fireEvent.click(within(main()).getByRole('button', { name: /raw lines/ }))
     await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
-    await waitFor(() => expect(m.visitorUrls().some((u) => u.searchParams.has('before'))).toBe(true))
+    await waitFor(() => expect(m.visitorUrls().some((u) => u.searchParams.has('cursor'))).toBe(true))
     expect(m.calls.filter((c) => c.method !== 'GET')).toEqual([])
     const allowed = /^\/api\/(visitors|trace|canaries|history|mail|storage|auth\/session|canary)/
     expect(m.calls.filter((c) => !allowed.test(c.url))).toEqual([])

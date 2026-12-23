@@ -277,16 +277,6 @@ the whole account.
   ledger after the kill = map[], want step 1 = 500". The same empty-ledger
   symptom as TestB30's second sighting above; the two may share a cause.
 
-## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite (internal/store) -- rows left when the 45-second budget runs out
-
-- 2026-12-09 · 1b82fab (catch-up only, !280) · `test:go` on pipeline
-  6978 (job 82881) · "disk_budget_addendum_test.go:554: 13530 rows left,
-  want only the 31 day firsts", after 50.8s against the test's 45s
-  deadline. Passed on retry (job 82996) on the same commit.
-- 2026-12-10 · 06d5ef7 (catch-up merge, !285) · `test:go` on pipeline
-  7016 (job 83404) · "54524 rows left, want only the 31 day firsts".
-  Passed on retry (job 83545) on the same commit.
-
 ## TestDownstreamTooSlow (internal/agent/receiver) -- the test's own POST gets EOF
 
 - 2026-12-10 · 400fd16 (pin bump only, !283) · `test:go` on pipeline
@@ -366,3 +356,15 @@ the whole account.
   e2e:enrol-and-hit, job 93258 · the request failed 25 s after the step
   started. Passed on retry (job 93305) on the same sha. First sighting; cause
   unknown, not touched.
+
+## check:reflow (frontend/scripts/reflow-check.mjs, test:frontend)
+
+- 2026-12-11 · 41154b1 (changelog and audit record only) · pipeline 7134,
+  job 84615 · "page.waitForSelector: Timeout 8000ms exceeded. waiting for
+  locator('.tiles .tile') to be visible" at reflow-check.mjs:446. Passed on
+  a retry of the same job (84729). The same code passed in !290's pipeline.
+  First sighting.
+- 2026-12-11 · 9d55825 (git pin bump only) · pipeline 7161, job 84969 ·
+  the same timeout at reflow-check.mjs:446 waiting for '.tiles .tile'.
+  Not retried: the branch was pushed again for another failure, and the
+  new pipeline ran test:frontend afresh. Second sighting.

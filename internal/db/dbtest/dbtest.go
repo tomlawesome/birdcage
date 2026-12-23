@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -43,7 +42,7 @@ type Target struct {
 // Every call gets its own database, isolated from every other test:
 // each engine below clones a template that is migrated once per test
 // binary (issue #138) rather than running every migration again per
-// call -- SQLite by copying a template file, Postgres with
+// call -- SQLite by writing a copy of an in-memory template, Postgres with
 // CREATE DATABASE ... TEMPLATE, which Postgres itself implements as a
 // file-level copy rather than a migration replay. A fresh Postgres
 // *database*, not merely truncated tables in a shared one, is what each
@@ -75,50 +74,69 @@ func Targets(t *testing.T) []Target {
 	return targets
 }
 
-// sqliteTemplateOnce, sqliteTemplatePath and sqliteTemplateErr hold the
-// SQLite template file migrated once per test binary process -- see
-// sqliteTemplate.
+// sqliteTemplateOnce, sqliteTemplateBytes and sqliteTemplateErr hold the
+// migrated SQLite template, kept in memory, built once per test binary
+// process -- see sqliteTemplate.
 var (
-	sqliteTemplateOnce sync.Once
-	sqliteTemplatePath string
-	sqliteTemplateErr  error
+	sqliteTemplateOnce  sync.Once
+	sqliteTemplateBytes []byte
+	sqliteTemplateErr   error
 )
 
-// sqliteTemplate returns the path of a fully migrated SQLite database
-// file, migrating it into existence on the first call and reusing that
-// same file for every later call in this process. SQLite clones it
-// per test instead of migrating from scratch each time, which is what
-// made internal/store's suite slow (issue #138): with ~25 migrations
-// and 183 call sites in that package alone, migrating twice per call
-// (SQLite and Postgres) dominated the package's runtime.
+// sqliteTemplate returns the bytes of a fully migrated SQLite database,
+// building them on the first call and reusing them for every later call
+// in this process. SQLite writes a private copy per test instead of
+// migrating from scratch each time, which is what made internal/store's
+// suite slow (issue #138): with ~25 migrations and 183 call sites in that
+// package alone, migrating twice per call (SQLite and Postgres) dominated
+// the package's runtime.
 //
-// The file is deliberately never removed by a t.Cleanup: a test's
-// Cleanup runs when that test finishes, but later tests in the same
-// binary still need to clone this file, and there is no hook that fires
-// once per binary without adding a TestMain to every package that
-// imports dbtest. It is one small SQLite file, named by this process's
-// pid so concurrent packages' test binaries never collide, and CI's
-// runner discards the whole filesystem at the end of the job.
-func sqliteTemplate(t *testing.T) string {
+// The build happens in a directory of its own, which is removed before
+// this returns, whether the build worked or not, so nothing is left in
+// the temporary directory (issue #172).
+func sqliteTemplate(t *testing.T) []byte {
 	t.Helper()
 	sqliteTemplateOnce.Do(func() {
-		path := filepath.Join(os.TempDir(), fmt.Sprintf("birdcage-dbtest-template-%d.db", os.Getpid()))
-		database, err := db.Open(path)
-		if err != nil {
-			sqliteTemplateErr = fmt.Errorf("open sqlite template: %w", err)
-			return
-		}
-		defer func() { _ = database.Close() }()
-		if err := db.Migrate(context.Background(), database); err != nil {
-			sqliteTemplateErr = fmt.Errorf("migrate sqlite template: %w", err)
-			return
-		}
-		sqliteTemplatePath = path
+		sqliteTemplateBytes, sqliteTemplateErr = buildSQLiteTemplate()
 	})
 	if sqliteTemplateErr != nil {
 		t.Fatalf("dbtest: %v", sqliteTemplateErr)
 	}
-	return sqliteTemplatePath
+	return sqliteTemplateBytes
+}
+
+// buildSQLiteTemplate migrates a new SQLite file in a private temporary
+// directory, closes it, and returns the file's bytes.
+func buildSQLiteTemplate() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "birdcage-dbtest-")
+	if err != nil {
+		return nil, fmt.Errorf("make sqlite template dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	path := filepath.Join(dir, "template.db")
+	database, err := db.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite template: %w", err)
+	}
+	if err := db.Migrate(context.Background(), database); err != nil {
+		_ = database.Close()
+		return nil, fmt.Errorf("migrate sqlite template: %w", err)
+	}
+	if err := database.Close(); err != nil {
+		return nil, fmt.Errorf("close sqlite template: %w", err)
+	}
+
+	// db.Open's SQLite driver uses the default rollback-journal mode (see
+	// internal/db's openSQLite), which leaves no -wal/-shm sidecar file
+	// once a connection has cleanly closed, so the single file's bytes
+	// are a complete database and a byte-for-byte copy is an independent
+	// clone.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read sqlite template: %w", err)
+	}
+	return data, nil
 }
 
 // SQLite returns a fresh, migrated SQLite database for the calling test,
@@ -129,7 +147,7 @@ func SQLite(t *testing.T) *db.DB {
 	template := sqliteTemplate(t)
 
 	path := filepath.Join(t.TempDir(), "birdcage-test.db")
-	if err := copyFile(template, path); err != nil {
+	if err := os.WriteFile(path, template, 0o600); err != nil {
 		t.Fatalf("dbtest: clone sqlite template: %v", err)
 	}
 
@@ -143,29 +161,6 @@ func SQLite(t *testing.T) *db.DB {
 		}
 	})
 	return database
-}
-
-// copyFile copies src to dst, overwriting dst if it already exists.
-// db.Open's SQLite driver uses the default rollback-journal mode (see
-// internal/db's openSQLite), which leaves no -wal/-shm sidecar file
-// once a connection has cleanly closed, so a plain byte-for-byte copy
-// of the template's single file is a complete, independent clone.
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return err
-	}
-	return out.Close()
 }
 
 // pgTemplateOnce, pgTemplateName and pgTemplateErr hold the name of the

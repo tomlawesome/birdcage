@@ -47,6 +47,86 @@ func TestSourceLimitersAllowBoundary(t *testing.T) {
 	}
 }
 
+// exhaust uses up addr's whole burst at t0.
+func exhaust(t *testing.T, s *sourceLimiters, addr string, t0 time.Time) {
+	t.Helper()
+	for i := 0; i < helloRequestsPerMinute; i++ {
+		if !s.allow(addr, t0) {
+			t.Fatalf("allow() call %d/%d = false, want true (still inside the burst)", i+1, helloRequestsPerMinute)
+		}
+	}
+}
+
+// TestSourceLimitersRefillFollowsCallersClock: the bucket refills at
+// 50 a second (one token per 20 ms) measured on the time the caller
+// passes, not the real clock.
+func TestSourceLimitersRefillFollowsCallersClock(t *testing.T) {
+	s := newSourceLimiters()
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	exhaust(t, s, "192.0.2.1", t0)
+
+	if s.allow("192.0.2.1", t0.Add(19*time.Millisecond)) {
+		t.Error("allow() at t0+19ms = true, want false (less than one token refilled)")
+	}
+	if !s.allow("192.0.2.1", t0.Add(20*time.Millisecond)) {
+		t.Error("allow() at t0+20ms = false, want true (one token refilled)")
+	}
+	if s.allow("192.0.2.1", t0.Add(20*time.Millisecond)) {
+		t.Error("second allow() at t0+20ms = true, want false (only one token refilled)")
+	}
+}
+
+// TestSourceLimitersBucketCapsAtBurst: after a long gap the bucket holds
+// the burst and no more.
+func TestSourceLimitersBucketCapsAtBurst(t *testing.T) {
+	s := newSourceLimiters()
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	exhaust(t, s, "192.0.2.1", t0)
+
+	later := t0.Add(10 * time.Minute)
+	for i := 0; i < helloRequestsPerMinute; i++ {
+		if !s.allow("192.0.2.1", later) {
+			t.Fatalf("allow() call %d/%d after 10 minutes = false, want true (bucket refilled to the burst)", i+1, helloRequestsPerMinute)
+		}
+	}
+	if s.allow("192.0.2.1", later) {
+		t.Errorf("allow() call %d after 10 minutes = true, want false (bucket never holds more than the burst)", helloRequestsPerMinute+1)
+	}
+}
+
+// TestLimitBySourceUsesHandlerClock: limitBySource decides on the
+// handler's own clock, never the real one. The handler's clock is held at
+// t0 for the whole burst, so the test passes however long the loop takes.
+func TestLimitBySourceUsesHandlerClock(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		h := &handler{
+			db: database, now: func() time.Time { return now },
+			logger: slog.Default(), limiters: newSourceLimiters(),
+		}
+		call := func() (bool, *httptest.ResponseRecorder) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/enrol/hello", nil)
+			return h.limitBySource(rec, req, "POST /enrol/hello", "enrolment.hello_rate_limited"), rec
+		}
+
+		for i := 0; i < helloRequestsPerMinute; i++ {
+			if ok, _ := call(); !ok {
+				t.Fatalf("limitBySource call %d/%d = false, want true (still inside the burst)", i+1, helloRequestsPerMinute)
+			}
+		}
+		ok, rec := call()
+		if ok || rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("call %d = (%v, %d), want (false, %d)", helloRequestsPerMinute+1, ok, rec.Code, http.StatusTooManyRequests)
+		}
+
+		now = now.Add(20 * time.Millisecond)
+		if ok, _ := call(); !ok {
+			t.Error("limitBySource after the handler's clock moved 20ms = false, want true (one token refilled)")
+		}
+	})
+}
+
 // TestShouldAuditCooldown proves the audit-write debounce: the first
 // refusal for an address is always auditable, a second one inside the
 // cooldown is not, and one after the cooldown is again.

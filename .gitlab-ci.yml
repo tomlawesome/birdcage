@@ -138,6 +138,16 @@ include:
   - project: ai/agent-infra
     ref: 5a0d280912edb1ab736c4576821f40c3249da3a3  # dev-landing/v2
     file: scripts/dev-landing/ci-template.yml
+  # private-details: the shared scan for personal details in the full commit
+  # history (ai/agent-infra). `sha` must equal `ref`, and both move together
+  # when the tag moves. `since` is the commit the history is scanned from:
+  # older commits hold findings that cannot be rewritten.
+  - project: ai/agent-infra
+    ref: 0f873ed021bef05bb7cdbce3e11ce90a39da27e7  # private-details/v6
+    file: scripts/private-details/ci-template.yml
+    inputs:
+      sha: 0f873ed021bef05bb7cdbce3e11ce90a39da27e7
+      since: cfb58d965176f5ff6408689b9caf4c5c513d7556
 
 # Which pipelines are created. Before the batch snippets there was no
 # `workflow:`, so GitLab's default applied: a pipeline for every source (push,
@@ -375,10 +385,10 @@ policy:promotion-hop:
 # Every other job of a promotion pipeline waits on it through
 # `needs: [{job: release_readiness, optional: true}]`. Optional: on any
 # pipeline without this job (MRs into dev or a batch, pushes, the push that
-# lands on dev) the need is ignored, so nothing else slows. Only four cheap
+# lands on dev) the need is ignored, so nothing else slows. Only five cheap
 # jobs start beside it: policy:promotion-hop, policy:release-record,
-# lint:gitleaks and lint:flake-check (#215 D6). scripts/release-readiness.test.sh
-# fails if any other job gains `needs: []`.
+# lint:gitleaks, private-details (#314) and lint:flake-check (#215 D6).
+# scripts/release-readiness.test.sh fails if any other job gains `needs: []`.
 #
 # Exit 3 (something unchecked) fails the job like 1: CI never leaves a
 # check unchecked. BIRDCAGE_READ_TOKEN (Reporter, read_api only; masked and
@@ -746,6 +756,7 @@ test:release-scripts:
         scripts/publish-image.test.sh \
         scripts/attest-tested-image.test.sh \
         scripts/mirror-image.test.sh \
+        scripts/mirror-release.test.sh \
         scripts/release-version.test.sh \
         scripts/release-candidate.test.sh \
         scripts/release-note.test.sh \
@@ -892,6 +903,19 @@ lint:gitleaks:
   script:
     - scripts/gitleaks-scan.test.sh
     - scripts/gitleaks-scan.sh .
+
+# private-details (#314): the job body comes from the include above; this only
+# sets where it runs, the same pipelines as lint:gitleaks. Nothing the template
+# owns (script, image, its variables) is set here. No *git_safe, unlike
+# lint:gitleaks: that anchor adds a before_script, and the template's image
+# needs no safe-directory step (the sibling projects run it without one).
+private-details:
+  stage: lint
+  extends: .dev-landing-check
+  <<: *fast_gate
+  tags: [light]
+  needs: []
+  timeout: 5m
 
 # Code scanning, slice 1 of #199: actionlint and zizmor over the workflow
 # files, ruff (security rules only, ruff.toml) over the tracked Python, and
@@ -1238,16 +1262,22 @@ test:frontend:
   # why quoting a figure from a single run is a mistake. The dependency
   # was simply never real.
   needs: [{job: release_readiness, optional: true}]
+  # The cache holds npm's downloads, not the installed tree (#299): `npm ci`
+  # deletes node_modules before it installs, so a cached node_modules was
+  # restored, thrown away and uploaded again on every run. `npm ci` reads
+  # its download cache instead, and --prefer-offline takes a package from
+  # there without asking the registry. The `npm-` prefix keeps a run from
+  # restoring an older archive that still holds node_modules.
   cache:
     key:
-      prefix: $CI_COMMIT_REF_PROTECTED
+      prefix: npm-$CI_COMMIT_REF_PROTECTED
       files:
         - frontend/package-lock.json
     paths:
-      - frontend/node_modules/
+      - .npm/
   script:
     - cd frontend
-    - npm ci
+    - npm ci --cache "$CI_PROJECT_DIR/.npm" --prefer-offline
     # Licence gate for the npm tree (#92). It lives here, rather than in
     # lint:licences with its Go counterpart, because it needs an
     # installed node_modules and this is the only job that has one --
@@ -3937,20 +3967,10 @@ release:mirror-release:
     # release:promote is allow_failure, and a failed allow_failure job still
     # satisfies needs:, so this job starts even when promotion failed (#171).
     - 'test -n "${RELEASE_TAG:-}" || { echo "no RELEASE_TAG: release:promote did not finish"; exit 1; }'
-    - |
-      set -eu
-      for pair in "${BIRDCAGE_RELEASE_REPO}|${BIRDCAGE_MIRROR_REPO}" "${MOCKINGBIRD_RELEASE_REPO}|${MOCKINGBIRD_MIRROR_REPO}" "${NIGHTJAR_RELEASE_REPO}|${NIGHTJAR_MIRROR_REPO}" "${SMB_LURE_RELEASE_REPO}|${SMB_LURE_MIRROR_REPO}" "${HOLDER_RELEASE_REPO}|${HOLDER_MIRROR_REPO}" "${OPENCANARY_RELEASE_REPO}|${OPENCANARY_MIRROR_REPO}"; do
-        repo="${pair%|*}"
-        mirror_repo="${pair#*|}"
-        digest="$(scripts/mirror-image.sh "$repo" "$RELEASE_TAG" "$mirror_repo")"
-        scripts/mirror-image.sh "$repo" "sha256-${digest#sha256:}" "$mirror_repo"
-        # release:promote moved `latest` to this release on GitLab; copy that
-        # move too, or GHCR's `latest` stays on an old release (#304).
-        latest_digest="$(scripts/mirror-image.sh "$repo" latest "$mirror_repo")"
-        if [ "$latest_digest" != "$digest" ]; then
-          echo "${mirror_repo}:latest is ${latest_digest}, want ${RELEASE_TAG}'s ${digest}"; exit 1
-        fi
-      done
+    # Stage, check, then switch (#235): scripts/mirror-release.sh copies every
+    # image's tags first and moves the public alias only after all of them
+    # are staged and checked.
+    - scripts/mirror-release.sh "${BIRDCAGE_RELEASE_REPO}|${BIRDCAGE_MIRROR_REPO}" "${MOCKINGBIRD_RELEASE_REPO}|${MOCKINGBIRD_MIRROR_REPO}" "${NIGHTJAR_RELEASE_REPO}|${NIGHTJAR_MIRROR_REPO}" "${SMB_LURE_RELEASE_REPO}|${SMB_LURE_MIRROR_REPO}" "${HOLDER_RELEASE_REPO}|${HOLDER_MIRROR_REPO}" "${OPENCANARY_RELEASE_REPO}|${OPENCANARY_MIRROR_REPO}"
 
 # The annotated tag and the release note, created together once the digest
 # has actually moved. The order matters: promote first, name second. If

@@ -2055,11 +2055,12 @@ done
 check "#286: scan:trivy-images does not set allow_failure: true" \
   "$(tf [ "$(pinv trivy-allow-failure)" != True ])" "allow_failure is $(pinv trivy-allow-failure)"
 
-# #304: a release must leave <mirror repo>:latest on the release tag's digest
-# for every image. release:mirror-release has to (1) call mirror-image.sh with
-# `latest` inside the loop over all the pairs and (2) fail unless the digest
-# printed for latest equals the one printed for $RELEASE_TAG.
-# mirror_analyse <ci yaml file>: prints the #304 facts about release:mirror-release.
+# #304 / #235 (P-R1, P-R2): a release must leave <mirror repo>:latest on the
+# release tag's digest for every image, moved only after every image is staged
+# and checked. That logic lives in scripts/mirror-release.sh (stage, check,
+# switch); release:mirror-release has to call it exactly once with all six
+# <release repo>|<mirror repo> pairs and must not copy `latest` itself.
+# mirror_analyse <ci yaml file>: prints facts about release:mirror-release.
 mirror_analyse() {
 python3 -I - "$1" <<'PY'
 import re, sys, yaml
@@ -2069,106 +2070,177 @@ L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
 doc = yaml.load(open(sys.argv[1]), Loader=L)
 job = doc.get("release:mirror-release")
 job = job if isinstance(job, dict) else {}
-loop = []
-for entry in job.get("script") or []:
-    if isinstance(entry, str) and re.search(r"^\s*for\s+pair\s+in\b", entry, re.M):
-        lines = [l.strip() for l in entry.splitlines()]
-        start = next(i for i, l in enumerate(lines) if re.match(r"for\s+pair\s+in\b", l))
-        end = next((i for i in range(start, len(lines)) if lines[i] == "done"), len(lines))
-        loop = [l for l in lines[start + 1:end] if l and not l.startswith("#")]
-pairs = 0
+lines = []
 for entry in job.get("script") or []:
     if isinstance(entry, str):
-        pairs += len(re.findall(r'"\$\{\w+_RELEASE_REPO\}\|\$\{\w+_MIRROR_REPO\}"', entry))
-call = re.compile(r"scripts/mirror-image\.sh\b")
-# A latest call counts only when it copies from $repo to $mirror_repo (P-F5).
-v = lambda n: r'"?\$\{?%s\}?"?' % n
-latest_re = re.compile(r"scripts/mirror-image\.sh\s+" + v("repo") + r"""\s+["']?latest["']?\s+""" + v("mirror_repo") + r"""(?=[\s)"]|$)""")
-latest = [l for l in loop if latest_re.search(l)]
-print("loop-lines=%d" % len(loop))
-print("pairs=%d" % pairs)
-print("latest-calls=%d" % len(latest))
-def assigned(l):
-    m = re.match(r"(\w+)=", l)
-    return m.group(1) if m else None
-lv = [assigned(l) for l in latest if assigned(l)]
-rv = [assigned(l) for l in loop if call.search(l) and "RELEASE_TAG" in l and assigned(l)]
-cmp_ok = False
-# Accept only a refusal that fires when the digests differ (P-F5):
-#   if [ "$a" != "$b" ]; then ... exit N ... fi
-#   [ "$a" != "$b" ] && exit N    or    [ "$a" = "$b" ] || exit N
-fail = r"\bexit\s+[1-9]"
-for i, l in enumerate(loop):
-    for a in lv:
-        for b in rv:
-            if a == b:
-                continue
-            x, y = r'"?\$\{?%s\}?"?' % a, r'"?\$\{?%s\}?"?' % b
-            pair = lambda op: r"\[\s+(?:%s\s+%s\s+%s|%s\s+%s\s+%s)\s+\]" % (x, op, y, y, op, x)
-            ne, eq = pair("!="), pair("==?")
-            m = re.search(r"^if\s+" + ne + r"\s*;\s*then\b(.*)$", l)
-            if m:
-                body = [m.group(1)]
-                for k in range(i + 1, len(loop)):
-                    if loop[k] in ("fi", "else") or loop[k].startswith(("fi ", "elif ")):
-                        break
-                    body.append(loop[k])
-                if re.search(fail, " ".join(body)):
-                    cmp_ok = True
-            if re.search(ne + r"\s*&&\s*(?:\{[^}]*)?" + fail, l) or re.search(eq + r"\s*\|\|\s*(?:\{[^}]*)?" + fail, l):
-                cmp_ok = True
-print("digest-compare=%s" % ("yes" if cmp_ok else "no"))
+        lines += [l.strip() for l in entry.splitlines() if l.strip() and not l.strip().startswith("#")]
+text = "\n".join(lines)
+pair = re.compile(r'"\$\{(\w+)_RELEASE_REPO\}\|\$\{(\w+)_MIRROR_REPO\}"')
+pairs = [m for m in pair.findall(text)]
+print("release-calls=%d" % len(re.findall(r"scripts/mirror-release\.sh\b", text)))
+print("pairs=%d" % len(pairs))
+print("pairs-matched=%s" % ("yes" if pairs and all(a == b for a, b in pairs) and len(set(a for a, _ in pairs)) == 6 else "no"))
+print("image-calls=%d" % len(re.findall(r"scripts/mirror-image\.sh\b", text)))
+print("latest-mentions=%d" % len([l for l in lines if re.search(r"\blatest\b", l)]))
+print("inline-loop=%s" % ("yes" if re.search(r"^for\s+pair\s+in\b", text, re.M) else "no"))
 PY
 }
 mirror_latest="$(mirror_analyse "$ci")"
 mlv() { grep "^$1=" <<< "$mirror_latest" | head -1 | cut -d= -f2-; }
-check "#304: release:mirror-release mirrors latest inside the per-image loop (one call, loop over all pairs)" \
-  "$(tf bash -c '[ "$1" -ge 1 ] && [ "$2" -ge 6 ]' _ "$(mlv latest-calls)" "$(mlv pairs)")" \
-  "latest calls in loop: $(mlv latest-calls), pairs: $(mlv pairs)"
-check "#304: release:mirror-release fails unless the latest digest equals the \$RELEASE_TAG digest" \
-  "$(tf [ "$(mlv digest-compare)" = yes ])" "no digest comparison that exits non-zero found (digest-compare=$(mlv digest-compare))"
+check "#304/#235: release:mirror-release runs scripts/mirror-release.sh exactly once" \
+  "$(tf [ "$(mlv release-calls)" = 1 ])" "calls to scripts/mirror-release.sh: $(mlv release-calls)"
+check "#304/#235: release:mirror-release passes all six <release repo>|<mirror repo> pairs, one per image" \
+  "$(tf bash -c '[ "$1" = 6 ] && [ "$2" = yes ]' _ "$(mlv pairs)" "$(mlv pairs-matched)")" \
+  "pairs: $(mlv pairs), each pair from one image and six distinct images: $(mlv pairs-matched)"
+check "#304/#235: release:mirror-release no longer calls scripts/mirror-image.sh itself" \
+  "$(tf [ "$(mlv image-calls)" = 0 ])" "direct calls to scripts/mirror-image.sh: $(mlv image-calls)"
+check "#304/#235: release:mirror-release no longer copies latest inline or keeps the per-image loop" \
+  "$(tf bash -c '[ "$1" = 0 ] && [ "$2" = no ]' _ "$(mlv latest-mentions)" "$(mlv inline-loop)")" \
+  "lines naming latest: $(mlv latest-mentions), inline for-loop: $(mlv inline-loop)"
 
-# #304 P-F5: self-test. The two checks above must reject a job that does not
-# really mirror latest to the right place and refuse on a differing digest.
-# mirror_accepts <ci yaml file>: 0 when the #304 checks would pass for it.
-mirror_accepts() {
-  local out; out="$(mirror_analyse "$1")"
-  [ "$(grep '^latest-calls=' <<< "$out" | cut -d= -f2-)" -ge 1 ] \
-    && [ "$(grep '^pairs=' <<< "$out" | cut -d= -f2-)" -ge 6 ] \
-    && [ "$(grep '^digest-compare=' <<< "$out" | cut -d= -f2-)" = yes ]
-}
-not() { ! "$@"; }
-mutdir="$(mktemp -d)"
-mutate() { # name, old, new: writes $mutdir/<name>.yml from $ci with old replaced by new
-  python3 -I - "$ci" "$mutdir/$1.yml" "$2" "$3" <<'PY'
-import sys
-s = open(sys.argv[1]).read()
-if s.count(sys.argv[3]) != 1:
-    sys.exit("mutation anchor not found exactly once: %r" % sys.argv[3])
-open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4]))
+
+# #314: the merge-request pipeline carries a job named exactly `private-details`
+# (the shared scan from ai/agent-infra), included at a pinned commit and
+# overridden to run wherever lint:gitleaks runs. The local parse does not
+# resolve the include, so this reads the include entry and the override as
+# written in this file.
+pd="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+text = open(sys.argv[1]).read()
+doc = yaml.load(text, Loader=L)
+COMMIT = "0f873ed021bef05bb7cdbce3e11ce90a39da27e7"
+def say(k, v):
+    print("%s=%s" % (k, "yes" if v else "no"))
+FILE = "scripts/private-details/ci-template.yml"
+inc = [e for e in (doc.get("include") or []) if isinstance(e, dict) and e.get("file") == FILE]
+say("inc-one", len(inc) == 1)
+e = inc[0] if inc else {}
+say("inc-project", e.get("project") == "ai/agent-infra")
+ref = str(e.get("ref", ""))
+say("inc-ref-hex", re.fullmatch(r"[0-9a-f]{40}", ref) is not None)
+say("inc-ref-commit", ref == COMMIT)
+inputs = e.get("inputs") if isinstance(e.get("inputs"), dict) else {}
+say("inc-sha-same", ref != "" and str(inputs.get("sha", "")) == ref)
+say("inc-since-ok", len(inc) == 1 and ("since" not in inputs or re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("since"))) is not None))
+# the entry's own text: the ref line carries the version comment
+block = re.search(r"^include:\n((?:[ \t#].*\n|\n)*)", text, re.M)
+entries = re.split(r"(?m)^  - (?=project:)", block.group(1)) if block else []
+mine = [b for b in entries if FILE in b]
+say("inc-comment", len(mine) == 1 and re.search(r"(?m)^\s+ref:\s*[0-9a-f]{40}[ \t]+# private-details/v6[ \t]*$", mine[0]) is not None)
+# the override, compared with lint:gitleaks
+j = doc.get("private-details")
+g = doc["lint:gitleaks"]
+say("job-exists", isinstance(j, dict))
+j = j if isinstance(j, dict) else {}
+def ext(x):
+    v = x.get("extends") or []
+    return [v] if isinstance(v, str) else list(v)
+say("job-stage", j.get("stage") == "lint")
+say("job-extends", bool(ext(j)) and ext(j) == ext(g))
+say("job-rules", j.get("rules") is not None and j.get("rules") == g.get("rules"))
+def raw(name):
+    m = re.search(r"(?m)^%s:\n((?:[ \t].*\n|\n)*)" % re.escape(name), text)
+    return m.group(1) if m else ""
+def anchors(name):
+    m = re.search(r"(?m)^\s+<<:\s*(.*)$", raw(name))
+    return m.group(1).strip() if m else None
+pda = anchors("private-details")
+pdt = re.findall(r"\*[A-Za-z_][A-Za-z0-9_]*", pda) if pda is not None else []
+say("job-anchors", pda is not None and "*fast_gate" in pdt and "*git_safe" not in pdt)
+say("job-tags", j.get("tags") == ["light"])
+say("job-needs", j.get("needs") == [])
+say("job-timeout", str(j.get("timeout")) == "5m")
+say("job-no-allow-failure", bool(j) and not j.get("allow_failure", False))
+say("job-no-script", bool(j) and "script" not in j and "before_script" not in j and "image" not in j)
+banned = {"GITLEAKS", "PRIVATE_DETAILS_ALLOWLIST", "PRIVATE_DETAILS_ALLOWLIST_ONLY", "PRIVATE_DETAILS_RULES",
+          "PRIVATE_DETAILS_SHA", "PRIVATE_DETAILS_REF", "PRIVATE_DETAILS_SINCE"}
+say("job-no-banned-vars", bool(j) and not (banned & set((j.get("variables") or {}).keys())) and not any(b in raw("private-details") for b in banned))
+# docs/ci-hops.md: wherever lint:gitleaks is named, private-details is too
+doc_text = open(sys.argv[1].replace(".gitlab-ci.yml", "docs/ci-hops.md")).read()
+rows = [l for l in doc_text.splitlines() if l.startswith("|") and "`lint:gitleaks`" in l]
+say("docs-row", len(rows) >= 1 and any(l.startswith("| `private-details` |") for l in doc_text.splitlines()))
+paras = [p for p in re.split(r"\n\s*\n", doc_text) if "`lint:gitleaks`" in p and not p.lstrip().startswith("|")]
+say("docs-prose", len(paras) >= 1 and all("`private-details`" in p for p in paras))
 PY
+)" || { echo "FAIL could not read $ci for #314"; exit 1; }
+pdchk() { # key, description
+  check "#314: $2" "$(tf grep -qx "$1=yes" <<< "$pd")" "not met ($1)"
 }
-cmp_if='if [ "$latest_digest" != "$digest" ]; then
-          echo "${mirror_repo}:latest is ${latest_digest}, want ${RELEASE_TAG}'"'"'s ${digest}"; exit 1
-        fi'
-check "#304 P-F5: the real release:mirror-release job is accepted" \
-  "$(tf mirror_accepts "$ci")" "the #304 checks reject the real job"
-if mutate inverted "$cmp_if" 'if [ "$latest_digest" = "$digest" ]; then
-          echo "same digest"; exit 1
-        fi'; then
-  check "#304 P-F5: an inverted digest comparison (if = ... exit 1) is rejected" \
-    "$(tf not mirror_accepts "$mutdir/inverted.yml")" "inverted comparison was accepted"
-else check "#304 P-F5: an inverted digest comparison (if = ... exit 1) is rejected" 1 "mutation failed"; fi
-if mutate andexit "$cmp_if" '[ "$latest_digest" = "$digest" ] && exit 1'; then
-  check "#304 P-F5: an inverted '[ = ] && exit 1' comparison is rejected" \
-    "$(tf not mirror_accepts "$mutdir/andexit.yml")" "inverted && exit 1 was accepted"
-else check "#304 P-F5: an inverted '[ = ] && exit 1' comparison is rejected" 1 "mutation failed"; fi
-if mutate wrongdest 'latest "$mirror_repo")"' 'latest "$repo")"'; then
-  check "#304 P-F5: a latest call with the wrong destination repo is rejected" \
-    "$(tf not mirror_accepts "$mutdir/wrongdest.yml")" "wrong-destination latest call was accepted"
-else check "#304 P-F5: a latest call with the wrong destination repo is rejected" 1 "mutation failed"; fi
-rm -rf "$mutdir"
+pdchk inc-one "the include list has exactly one scripts/private-details/ci-template.yml entry"
+pdchk inc-project "the private-details include comes from project ai/agent-infra"
+pdchk inc-ref-hex "the include ref is a full 40-character lowercase hex commit"
+pdchk inc-ref-commit "the include ref is the commit 0f873ed0"
+pdchk inc-sha-same "inputs.sha equals the include ref"
+pdchk inc-since-ok "inputs.since, if present, is 40 lowercase hex characters"
+pdchk inc-comment "the ref line carries the comment # private-details/v6"
+pdchk job-exists "a top-level job named private-details exists"
+pdchk job-stage "private-details is in the lint stage"
+pdchk job-extends "private-details extends what lint:gitleaks extends"
+pdchk job-rules "private-details has the same rules as lint:gitleaks"
+pdchk job-anchors "private-details merges *fast_gate and not *git_safe (which would add a before_script)"
+pdchk job-tags "private-details has tags: [light]"
+pdchk job-needs "private-details has needs: []"
+pdchk job-timeout "private-details has timeout: 5m"
+pdchk job-no-allow-failure "private-details is not allowed to fail"
+pdchk job-no-script "private-details sets no script, before_script or image"
+pdchk job-no-banned-vars "private-details sets none of the template-owned variables"
+pdchk docs-row "docs/ci-hops.md has a private-details row beside lint:gitleaks"
+pdchk docs-prose "every paragraph of docs/ci-hops.md naming lint:gitleaks also names private-details"
 
+# #299: test:frontend caches npm's download cache (.npm/), not node_modules/,
+# which `npm ci` deletes before it installs. The install line points npm at
+# that cache and prefers it over the network.
+npm299="$(python3 -I - "$ci" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]).read(), Loader=L)
+def say(k, v):
+    print("%s=%s" % (k, "yes" if v else "no"))
+def caches(job):
+    c = job.get("cache") if isinstance(job, dict) else None
+    if isinstance(c, dict):
+        return [c]
+    if isinstance(c, list):
+        return [x for x in c if isinstance(x, dict)]
+    return []
+j = doc.get("test:frontend")
+j = j if isinstance(j, dict) else {}
+cs = caches(j)
+say("paths", len(cs) == 1 and cs[0].get("paths") == [".npm/"])
+bad = False
+for name, job in doc.items():
+    for c in caches(job):
+        for p in (c.get("paths") or []):
+            if str(p) in ("frontend/node_modules", "frontend/node_modules/"):
+                bad = True
+say("no-node-modules", not bad)
+script = [str(s) for s in (j.get("script") or []) if isinstance(s, str)]
+ci_lines = [s for s in script if s.split()[:2] == ["npm", "ci"]]
+good = [s for s in ci_lines
+        if ('--cache "$CI_PROJECT_DIR/.npm"' in s or "--cache $CI_PROJECT_DIR/.npm" in s)
+        and "--prefer-offline" in s]
+bare = [s for s in ci_lines if "--cache" not in s]
+say("install", len(good) >= 1 and not bare)
+key = cs[0].get("key") if len(cs) == 1 else None
+key = key if isinstance(key, dict) else {}
+pre = str(key.get("prefix", ""))
+say("prefix", pre.startswith("npm-") and "$CI_COMMIT_REF_PROTECTED" in pre)
+say("files", key.get("files") == ["frontend/package-lock.json"])
+PY
+)" || { echo "FAIL could not read $ci for #299"; exit 1; }
+npmchk() { # key, description
+  check "#299: $2" "$(tf grep -qx "$1=yes" <<< "$npm299")" "not met ($1)"
+}
+npmchk paths "test:frontend caches exactly .npm/"
+npmchk no-node-modules "no job caches frontend/node_modules"
+npmchk install "test:frontend installs with npm ci --cache \$CI_PROJECT_DIR/.npm --prefer-offline and has no bare npm ci"
+npmchk prefix "the test:frontend cache key prefix starts with npm- and carries \$CI_COMMIT_REF_PROTECTED"
+npmchk files "the test:frontend cache key follows exactly frontend/package-lock.json"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

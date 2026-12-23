@@ -215,7 +215,7 @@ the promotion MR (see "The readiness check").
 
    Nothing else is re-tested on `main`. A push to `main` runs only the
    fast checks (`lint:agent-deps`, `lint:ci`, `lint:flake-check`,
-   `lint:gitleaks`, `test:release-scripts`), which must pass first, and
+   `lint:gitleaks`, `private-details`, `test:release-scripts`), which must pass first, and
    the release and mirror jobs. The full gate ran on the merge request. After those checks,
    `release:promote` moves the tested digest onto the version tag, mirrors that tag to GHCR, and
    `release:gitlab` creates the annotated tag and the release note from
@@ -288,7 +288,7 @@ are commits on the hotfix branch itself.
 `main`, and only there; every other job of a promotion
 pipeline waits on it, except the cheap policy and secret-scan jobs
 (`policy:promotion-hop`, `policy:release-record`, `lint:gitleaks`,
-`lint:flake-check`). It checks what the repository and registries can
+`private-details`, `lint:flake-check`). It checks what the repository and registries can
 show: the version is valid, new and not burnt; the change log; the review
 issues are closed; the source contains `preview`; the hop; pins are current
 (a pin counts as behind once any newer version is 14 days old; this
@@ -335,7 +335,7 @@ approval.
 | Review the change log against the issues merged since the last release | inline reviewer of the `release/vX.Y.Z` MR; the owner's approval of the promotion covers it |
 | Step 4 `release:promote`; step 5 countersign on GitHub (#169) | owner |
 | Step 6 back-merges, then completing the GitLab Release (step 2 evidence, promote job, six digests, countersign link) | agent |
-| Setup still valid: GHCR token unexpired, cosign key on the host, `birdcage-signing` runner online, GHCR packages name the repository, `BIRDCAGE_READ_TOKEN` unexpired | owner (protected variables and runners are invisible to the job and to agents) |
+| Setup still valid: GHCR token unexpired, cosign key on the host, `birdcage-signing` runner online, GHCR packages name the repository, `BIRDCAGE_READ_TOKEN` unexpired, `GITHUB_TOKEN` unexpired | owner (protected variables and runners are invisible to the job and to agents) |
 | Delete burnt registry tags (#171) | owner |
 
 ## Verifying a published image
@@ -637,9 +637,27 @@ issues, so it needs a token of its own (#215, owner answer 40a):
   get the token and the review check fails. Protect `hotfix/*` (developers
   may push), or the hotfix leg needs that check done another way.
 
-Whether a protected variable reaches a merge-request pipeline from a
-protected branch is confirmed on the first promotion MR: the job's
-"review token" line shows it.
+Protection reaching a merge-request pipeline was confirmed on the v0.2.0
+promotion (!295, pipeline 7327, 2026-12-12): "review token: present". A
+promotion pipeline gets a protected variable only when the project's CI/CD
+Variables setting lets merge-request pipelines use protected variables, and
+only when someone who can merge into the target branch started that
+pipeline. A pipeline started by an account that cannot merge there runs
+without the token, and P5 fails.
+
+### 9. The GitHub token for release-date lookups
+
+The readiness check's S1 row asks api.github.com when each pinned tool was
+released. Without a token, GitHub allows 60 such lookups an hour per
+address, shared by every pipeline on the runner host. S1 can then fail with
+"released on an unknown date" (#320). `scripts/staleness-check.py` sends
+`GITHUB_TOKEN` when it is set.
+
+- a github.com fine-grained personal access token, **public repositories
+  only**, with **no permissions granted**, and an expiry;
+- stored as the CI/CD variable `GITHUB_TOKEN`, **masked and protected**.
+
+Logged in, the limit is 5,000 an hour for that account.
 
 ## What has not been run yet
 

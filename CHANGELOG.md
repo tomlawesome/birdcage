@@ -6,6 +6,146 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `BIRDCAGE_PASSWORD_LIST_UPDATES=on` turns on a daily fetch of updates
+  to the common-password list (#247). Off, the list shipped inside the
+  release is used, and it changes only when you upgrade. Any value other
+  than `on` or `off` is refused at start-up.
+- Every list route now pages the same way (#220). Send `limit` and
+  `cursor`; each answer carries `next_cursor`, a string to send back as
+  `cursor` for the next page, or `null` on the last page. This now covers
+  `/api/alerts`, `/api/visitors`, `/api/findings`, `/api/scans` and
+  `/api/canaries/{id}/runs`, which had four different styles before. A
+  `limit` above the route's largest is cut down to it. The defaults are 100
+  (largest 1000) for alerts and visitors, 1000 (largest 5000) for findings
+  and scans, and 50 (largest 500) for scan runs. Rows that share a time no
+  longer get skipped or shown twice between pages. See `docs/api/paging.md`.
+- One canary's page is now `GET /api/canaries/{id}`, with the same body
+  `GET /api/canary?id=` gave (#221).
+- `since` and `until` on `/api/alerts` now accept times with fractional
+  seconds, such as `2026-01-02T15:04:05.123456789Z` (#220).
+- `docs/architecture.md` now says what the API promises to keep stable:
+  `/api/` has no version in its path, a minor release only adds things, and
+  a removal is announced in this file one minor release ahead. If you read
+  the API with a read token, pin the field names you use and ignore the
+  ones you do not know (#223).
+
+### Changed
+
+- Four new problem kinds for scripts that call the API:
+  `admin-writes-off` and `wrong-address` (403, the second with a
+  `public_url` member), `selftest-not-ready` and `selftest-no-ports`
+  (409). See `docs/api/errors.md` (#235).
+- birdcage no longer fetches updates to its common-password list unless
+  `BIRDCAGE_PASSWORD_LIST_UPDATES=on` is set. Before, it fetched them
+  whenever it had a data folder (#247).
+- **Breaking for scripts that call the API.** Every failure under `/api/`
+  and `/ingest/` is now an RFC 9457 problem document, sent as
+  `application/problem+json`. Before, the dashboard's read routes answered
+  `{"error": "..."}`. Now they answer `type`, `title`, `status` and
+  `detail`, as the admin routes already did, so read `detail` where you
+  read `error`. This includes the plain-text 405
+  for a wrong method, which is now a problem with an `Allow` header, and the
+  404 for an unknown path. Sign-in routes (`/api/auth/*`, `/api/tokens`)
+  keep their own problem types and `/enrol/*` keeps `{"error": ...}`. See
+  `docs/api/errors.md` (#217).
+- **Breaking for scripts that call the API.** `GET /api/scans` no longer
+  returns every scan ever recorded. It returns the newest 1000, or `limit`
+  of them up to 5000, and `next_cursor` says whether more remain. A script
+  that read the whole list must follow `next_cursor` (#219).
+- **Breaking for scripts that call the API.** `limit` on `/api/alerts` and
+  `/api/visitors` must now be a whole number of 1 or more. A `limit` of 0
+  or a negative number used to give the default page and is now a 400
+  (#220).
+- `/api/canaries/{id}/runs` used to return a fixed 50 runs; it now returns
+  50 unless you ask for another `limit`, and pages with `next_cursor`
+  (#220).
+- A canary is now named `canary` in query strings: `/api/alerts?canary=`
+  and `/api/findings?canary=`. The old names still work for one more
+  release (see Deprecated) (#221).
+- Dashboard JSON answers now carry `Cache-Control: no-store` and
+  `X-Content-Type-Options: nosniff`, so a browser or proxy does not keep
+  private data. The app's own files under `/assets/` are cached for a year
+  (`immutable`), and the page itself is always rechecked (`no-cache`)
+  (#218).
+
+### Fixed
+
+- Release mirroring copies every image's version and attestation tags
+  and checks every `latest` before it moves any public `latest`, so a
+  failure part-way no longer leaves the public registry with a mix of old
+  and new `latest` tags (#235).
+- A refused admin change on the canary page now says why: changes are
+  off until `BIRDCAGE_PUBLIC_URL` is set, or birdcage must be opened at
+  that address. Before, it said "Not allowed with this account." (#235)
+- A self-test on a canary that has not been heard from yet, or has no
+  ports, now says so; other refusals no longer suggest trying again
+  (#235).
+- The weekly staleness check no longer makes a pinned version wait out
+  the 3-day quiet period when a newer release fixes a known advisory
+  against it (#308).
+- CI: the ceiling check compares a branch with where it left its
+  target, so a ceiling the target lowered since no longer fails a branch
+  that left it alone; the tool download scripts set connect, total-time
+  and size limits on every download (#235).
+- The self-test and the canary page use the SNMP port the agent actually
+  bound, so a listener moved with `MOCKINGBIRD_SNMP_LISTEN` no longer
+  fails its self-test; an SNMP listener that failed to bind or stopped
+  shows as not answering. Upgrade birdcage before its agents: an older
+  birdcage refuses heartbeats carrying the new `snmp_port` field (#235).
+- An event row no longer names one port when the visitor touched
+  several services or canaries; it names the services and the canary
+  count instead (#245).
+- A canary tile in maintenance no longer has the critical outline (#235).
+- The queued self-test poll sends no requests while the tab is hidden and
+  resumes when it is visible again (#235).
+- A scan that birdcage refuses as too large (more than 10,000 findings,
+  for example) is no longer sent again every cycle for ever. nightjar now
+  reports it once as a failed scan, whose reason says what birdcage
+  refused (#235).
+- The first-admin setup code is written to the log only once every port
+  birdcage listens on is open. A start that fails because a port is
+  already in use no longer prints a code (#235).
+- Text that birdcage shortens to a limit (a scan's database refresh error
+  and a failed scan's reason) is now cut between characters. A cut through
+  an accented letter or other multi-byte character left text that a
+  Postgres database refuses, so a good scan could be answered with a
+  server error (#235).
+
+### Deprecated
+
+These old forms still work in this release and are removed in the next
+minor release. Move to the new form now.
+
+- `GET /api/canary?id=<id>`: use `GET /api/canaries/<id>` (#221).
+- `before=` on `/api/alerts` and `/api/visitors`, and the `next_before`
+  field they answer with: use `cursor` and `next_cursor` (#220).
+- `truncated` on `/api/findings`: it is `true` exactly when `next_cursor`
+  is not `null`, so read `next_cursor`. `/api/scans` answers with it too,
+  for the same one release only (#219, #220).
+- `instance=` on `/api/alerts` and `agent_id=` on `/api/findings`: use
+  `canary=`. birdcage logs a warning the first time one is used, and
+  sending both names with different values is a 400 (#221).
+- The `error` member on `/ingest/` failures, kept so agents one release
+  behind still read it: read `detail` instead (#217).
+
+### Security
+
+- The app shell now sends a Content-Security-Policy (`default-src 'self'`,
+  no inline script), `Referrer-Policy: no-referrer` and `frame-ancestors
+  'none'`, so the dashboard cannot be put in another site's frame. Every
+  file it serves also carries `X-Content-Type-Options: nosniff` (#218).
+- A stolen scanner token can no longer grow the database through a
+  scan's `reason`, `engine.name` or `engine.version`: over 4096, 64 and 64
+  bytes they are refused with `400` and nothing is stored (#235).
+- A payload `node_id` that disagrees with its token is now logged cut
+  to 64 bytes, so a stolen canary token cannot write very large log lines
+  (#235).
+- birdcage logs a warning, and carries on, when a secret file (sign-in
+  key, GeoIP keys, SSO client secret) can be read by group or others
+  (#235).
+
 ## [0.2.1] - 2026-12-14
 
 ### Security

@@ -38,7 +38,7 @@ sha256_of() {
 # without touching the network, the same shape as ensure-cosign.sh.
 fetch() {
   local url="$1" dest="$2"
-  curl -fsSL "$url" -o "$dest"
+  curl -fsSL --connect-timeout 20 --max-time 300 --max-filesize 100000000 "$url" -o "$dest"
 }
 
 # install_dir='' | resolved from $1, else $RUFF_INSTALL_DIR, else

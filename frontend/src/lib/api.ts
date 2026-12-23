@@ -24,23 +24,25 @@ import type {
   VisitorsResponse,
 } from './types'
 
-/** A refused or failed request. `status` is the HTTP status. From
- * sendJSON, `kind` is the problem document's class -- the text after `#`
- * in its `type` (`invalid-credentials`, `rate-limited`, `step-expired`,
- * ...) -- and `detail` its free text, never branched on. It is shown
- * where the page says a refusal's reason (the sign-in door's cases, and the
- * settings sections for people and keys), and is read for a failure at any
- * status, not only a 400; both are '' when the
- * body was not a problem document, and always '' from getJSON, which
- * does not read the body of a failure. The message is the method (from
- * sendJSON), the path and the status only: a request body never reaches
- * it. */
+/** A refused or failed request. `status` is the HTTP status. `kind` is
+ * the problem document's class -- the text after `#` in its `type`
+ * (`invalid-credentials`, `rate-limited`, `bad-request`, ...) -- and
+ * `detail` its free text, never branched on. It is shown where the page
+ * says a refusal's reason (the sign-in door's cases, and the settings
+ * sections for people and keys), and is read for a failure at any status,
+ * not only a 400. getJSON and sendJSON read both from the failure's body
+ * the same way (failureOf, #217): `detail` falls back to a legacy
+ * `{"error": ...}` body's text; both are '' when the body has neither. The
+ * message is the method (from sendJSON), the path and the status only: a
+ * request body never reaches it. */
 export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
     public kind = '',
     public detail = '',
+    /** Problem members beyond type, title, status, detail and instance. */
+    public extra: Record<string, unknown> = {},
   ) {
     super(message)
     this.name = 'ApiError'
@@ -73,20 +75,31 @@ export function notifySignedOut(): void {
 // this header with birdcage's configured value, or it is refused 403.
 const CSRF_HEADER = { 'X-Requested-With': 'birdcage' }
 
-/** The problem class and detail of a failed response, or '' for both
- * when its body is not an RFC 9457 problem document. */
-async function problemOf(res: Response): Promise<{ kind: string; detail: string }> {
+/** The problem class and detail of a failed response (RFC 9457,
+ * docs/api/errors.md): kind from the text after `#` in `type`, detail from
+ * `detail`, or from a legacy `{"error": ...}` body's text; '' for either
+ * the body does not carry. */
+async function problemOf(res: Response): Promise<{ kind: string; detail: string; extra: Record<string, unknown> }> {
   try {
-    const body = (await res.json()) as { type?: unknown; detail?: unknown }
+    const body = (await res.json()) as { type?: unknown; detail?: unknown; error?: unknown }
+    const extra: Record<string, unknown> = {}
+    if (body && typeof body === 'object' && !Array.isArray(body)) {
+      for (const [k, v] of Object.entries(body)) if (!['type', 'title', 'status', 'detail', 'instance'].includes(k)) extra[k] = v
+    }
     const type = typeof body?.type === 'string' ? body.type : ''
     const hash = type.indexOf('#')
-    return {
-      kind: hash >= 0 ? type.slice(hash + 1) : '',
-      detail: hash >= 0 && typeof body.detail === 'string' ? body.detail : '',
-    }
+    const detail = typeof body?.detail === 'string' ? body.detail : typeof body?.error === 'string' ? body.error : ''
+    return { kind: hash >= 0 ? type.slice(hash + 1) : '', detail, extra }
   } catch {
-    return { kind: '', detail: '' }
+    return { kind: '', detail: '', extra: {} }
   }
+}
+
+/** The ApiError for a failed response, shared by getJSON and sendJSON
+ * (#217). Reads a clone, so the caller may still read res. */
+async function failureOf(res: Response, label: string): Promise<ApiError> {
+  const { kind, detail, extra } = await problemOf(res.clone())
+  return new ApiError(`${label}: ${res.status}`, res.status, kind, detail, extra)
 }
 
 /** Every request that changes something goes through here: the CSRF
@@ -106,9 +119,9 @@ export async function sendJSON<T = any>(method: string, path: string, body?: unk
   if (!res.ok) {
     // The door handles its own /api/auth/ refusals.
     // The one route outside /api/auth/ that checks a typed password: its wrong-password 401 is a refusal, not an ended session.
-    const { kind, detail } = await problemOf(res.clone())
-    if (!path.startsWith('/api/auth/') && ((res.status === 401 && !(method === 'POST' && path === '/api/tokens' && kind === 'invalid-credentials')) || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
-    throw new ApiError(`${method} ${path}: ${res.status}`, res.status, kind, detail)
+    const err = await failureOf(res, `${method} ${path}`)
+    if (!path.startsWith('/api/auth/') && ((res.status === 401 && !(method === 'POST' && path === '/api/tokens' && err.kind === 'invalid-credentials')) || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
+    throw err
   }
   const text = await res.text()
   return (text ? JSON.parse(text) : null) as T
@@ -300,7 +313,7 @@ export function fixtureRange(): Range | null {
   return fixtureScene() === 'visitors-ninety' ? '90d' : null
 }
 
-// gauntlet's Protect gates (v0.4.2 docs/api/auth.yaml): a signed-in
+// gauntlet's Protect gates (v0.4.9 docs/api/auth.yaml): a signed-in
 // session that must finish a step first is refused 403 with the gate
 // named in the X-Auth-Gate header and in the problem type's fragment.
 const GATES = ['must-change-password', 'must-enrol-factor', 'must-enrol-passkey']
@@ -326,8 +339,9 @@ export async function getJSON<T = any>(path: string, background = false): Promis
   // refresh) is marked, so the server does not count it as activity.
   const res = await fetch(path, background ? { headers: { 'X-Birdcage-Background': '1' } } : undefined)
   if (!res.ok) {
+    const err = await failureOf(res, path)
     if (res.status === 401 || (res.status === 403 && (await isGate(res)))) signedOutHandler()
-    throw new ApiError(`${path}: ${res.status}`, res.status)
+    throw err
   }
   return (await res.json()) as T
 }
@@ -338,13 +352,13 @@ export async function fetchCanaries(range: Range = '14d', background = false): P
   return getJSON<CanariesResponse>(`/api/canaries?range=${range}`, background)
 }
 
-export async function fetchVisitors(range: Range = '14d', background = false, before?: string): Promise<VisitorsResponse> {
+export async function fetchVisitors(range: Range = '14d', background = false, cursor?: string): Promise<VisitorsResponse> {
   const scene = fixtureScene()
-  // A fixture is one page: asked for the page before it, it has none.
-  if (scene) return before ? { visitors: [], next_before: null } : (await loadFixture(scene)).visitors
-  // #257: `before` is the previous page's next_before, for the visitors
-  // page's "older" pill.
-  const page = before ? `&before=${encodeURIComponent(before)}` : ''
+  // A fixture is one page: asked for the page after it, it has none.
+  if (scene) return cursor ? { visitors: [], next_cursor: null } : (await loadFixture(scene)).visitors
+  // #257, #220: `cursor` is the previous page's next_cursor, for the
+  // visitors page's "older" pill (docs/api/paging.md).
+  const page = cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
   return getJSON<VisitorsResponse>(`/api/visitors?range=${range}${page}`, background)
 }
 
@@ -418,7 +432,7 @@ export async function fetchStorage(background = false): Promise<StorageStatus> {
   return getJSON<StorageStatus>('/api/storage', background)
 }
 
-/** GET /api/canary (issue #118): one canary's own page -- the canary as
+/** GET /api/canaries/{id} (issues #118, #221): one canary's own page -- the canary as
  * the fleet read already reports it, its standing facts, and every
  * self-test run in the window. A fixture scene without a `canary` block,
  * or without this canary in it, throws the same ApiError a real 404
@@ -427,10 +441,10 @@ export async function fetchCanary(id: string, range: Range = '14d', background =
   const scene = fixtureScene()
   if (scene) {
     const page = (await loadFixture(scene)).canary?.[id]
-    if (!page) throw new ApiError(`/api/canary?id=${id}: 404`, 404)
+    if (!page) throw new ApiError(`/api/canaries/${id}: 404`, 404)
     return page
   }
-  return getJSON<CanaryPageResponse>(`/api/canary?id=${encodeURIComponent(id)}&range=${range}`, background)
+  return getJSON<CanaryPageResponse>(`/api/canaries/${encodeURIComponent(id)}?range=${range}`, background)
 }
 
 /** GET /api/canaries/{id}/runs (ADR-0012 decision 11): a scanner's own

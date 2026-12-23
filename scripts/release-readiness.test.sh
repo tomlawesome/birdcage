@@ -900,7 +900,7 @@ for name in wait:
     if isinstance(j, dict):
         say("waits:" + name, int(waits(j)))
 beside = {"release_readiness", "policy:promotion-hop", "policy:release-record",
-          "lint:gitleaks", "lint:flake-check"}
+          "lint:gitleaks", "lint:flake-check", "private-details"}
 for name, j in doc.items():
     if not isinstance(j, dict) or name.startswith(".") or name in beside:
         continue

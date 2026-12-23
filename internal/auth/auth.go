@@ -113,6 +113,10 @@ type Config struct {
 	// turns the refresher off (the list built into gauntlet is used) and
 	// is refused when a country provider is configured.
 	DataDir string
+	// PasswordListUpdates turns the common-password list refresher on. False
+	// (the default): nothing is fetched, DataDir/passwords is neither made nor
+	// read, and the list built into gauntlet is used.
+	PasswordListUpdates bool
 
 	// Country lookup runs only when a provider is configured: an IPinfo
 	// token, or a MaxMind account ID with its licence key. The values are
@@ -203,7 +207,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 	// the list built into gauntlet is used and nothing is fetched.
 	var refresher *blocklist.Refresher
 	var passwordList gauntlet.PasswordList
-	if cfg.DataDir != "" {
+	if cfg.DataDir != "" && cfg.PasswordListUpdates {
 		r, err := blocklist.NewRefresher(blocklist.RefreshConfig{
 			Dir: filepath.Join(cfg.DataDir, "passwords"),
 			Log: log,
@@ -626,8 +630,14 @@ func (s *Service) adminGuard(admin http.Handler) http.Handler {
 			refuse("no X-Requested-With", "the X-Requested-With header is missing or wrong")
 			return
 		}
+		if origin == "" {
+			s.log.Warn(fmt.Sprintf("admin route refused: no public URL: %q %q", r.Method, r.URL.Path))
+			api.WriteProblemKind(w, http.StatusForbidden, "admin-writes-off", "admin changes are off until BIRDCAGE_PUBLIC_URL is set", nil)
+			return
+		}
 		if !sameOrigin(r, origin) {
-			refuse("origin", "the request did not come from this dashboard")
+			s.log.Warn(fmt.Sprintf("admin route refused: origin: %q %q", r.Method, r.URL.Path))
+			api.WriteProblemKind(w, http.StatusForbidden, "wrong-address", "the request did not come from this dashboard", map[string]any{"public_url": origin})
 			return
 		}
 		admin.ServeHTTP(w, r.WithContext(api.WithActor(r.Context(), user.Username)))

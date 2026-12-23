@@ -1,6 +1,6 @@
 // Shapes match the JSON the Go API sends -- snake_case field names, same
 // convention as internal/api's existing routes (see alertsResponse's
-// next_before). Defined here once so src/lib/api.ts and every later
+// next_cursor). Defined here once so src/lib/api.ts and every later
 // slice (the band, tiles, events) import the same types rather than
 // each guessing the shape independently.
 
@@ -288,8 +288,9 @@ export interface Visitor {
 
 export interface VisitorsResponse {
   visitors: Visitor[]
-  /** Cursor for the next page, same shape as /api/alerts' next_before. */
-  next_before: string | null
+  /** Cursor for the next page, passed back as ?cursor=; null on the last
+   *  page (docs/api/paging.md). */
+  next_cursor: string | null
 }
 
 /** One hit inside GET /api/trace's per-canary hit list (issue #35). */
@@ -482,7 +483,7 @@ export interface SelfTestRunSummary {
   failed_services?: string[]
 }
 
-/** GET /api/canary?id=&range= (issue #118): one canary's own page. The
+/** GET /api/canaries/{id}?range= (issues #118, #221): one canary's own page. The
  * canary itself is exactly the shape /api/canaries sends for it, so the
  * page and its tile can never disagree about a status. */
 export interface CanaryPageResponse {
@@ -508,6 +509,9 @@ export interface RunRecord {
 /** GET /api/canaries/{id}/runs, newest first. */
 export interface RunsResponse {
   runs: RunRecord[]
+  /** Cursor for the next page (docs/api/paging.md); the page reads only
+   *  the first. */
+  next_cursor?: string | null
 }
 
 /** GET /api/storage (#49 slice 3c-1): the one state the top-bar item and

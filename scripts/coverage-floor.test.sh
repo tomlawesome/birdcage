@@ -124,6 +124,89 @@ $(block pkg/ok 79 21)" \
 $clean_floor
   pkg/ok: 79"
 
+# expect_text <want-exit> <name> <want-text> <absent-text-or-empty> <profile> <floors>
+# Like expect, and also checks the checker's output: <want-text> must appear
+# in it (fixed string), and <absent-text> must not. The below-floor message
+# is the whole point of the ratchet, so what it prints is tested, not only
+# its exit code.
+expect_text() {
+  local want="$1" name="$2" text="$3" absent="$4" profile="$5" floors="$6"
+  local got=0 out bad=""
+  printf '%s\n' "$profile" > "$work/cover.out"
+  printf '%s\n' "$floors" > "$work/floors.yml"
+  out="$(cd "$repo_root" && python3 "$checker" "$work/cover.out" "$work/floors.yml" 2>&1)" || got=$?
+  [ "$got" = "$want" ] || bad="exit $got, want $want"
+  if ! grep -qF -- "$text" <<<"$out"; then bad="$bad; output lacks '$text'"; fi
+  if [ -n "$absent" ] && grep -qF -- "$absent" <<<"$out"; then bad="$bad; output has '$absent'"; fi
+  if [ -z "$bad" ]; then
+    echo "ok   $name"; pass=$((pass + 1))
+  else
+    echo "FAIL $name:$bad"; echo "$out" | sed 's/^/       /'
+    fail=$((fail + 1))
+  fi
+}
+
+# A package just under its whole-number floor must never print a figure
+# that reads as the floor or above. 4099 of 5000 statements is 81.98%:
+# rounding to one decimal gave "82.0%" against floor 82, which looks like a
+# pass. The figure is cut (not rounded) to two decimals on this line only.
+expect_text 1 "just under the floor prints 81.98%, not 82.0%" \
+  "got 81.98%, floor 82%" "got 82.0%" \
+"mode: set
+$clean_block
+$(block pkg/near 4099 901)" \
+"floors:
+$clean_floor
+  pkg/near: 82"
+
+# 81999 of 100000 is 81.999%: rounding to two decimals would give 82.00%.
+expect_text 1 "81.999% is cut to 81.99%, never rounded up to 82.00%" \
+  "got 81.99%, floor 82%" "got 82.0" \
+"mode: set
+$clean_block
+$(block pkg/near 81999 18001)" \
+"floors:
+$clean_floor
+  pkg/near: 82"
+
+# 4 of 9 is 44.44...%: two decimals, where one decimal gave 44.4%.
+expect_text 1 "a far-under package prints two decimals: 44.44%" \
+  "got 44.44%, floor 67%" "got 44.4%," \
+"mode: set
+$clean_block
+$(block pkg/far 4 5)" \
+"floors:
+$clean_floor
+  pkg/far: 67"
+
+# Exactly at the floor is not below it: no below-floor line at all.
+expect_text 0 "exactly at the floor (82.0% against 82) still passes" \
+  "package(s) checked" "got " \
+"mode: set
+$clean_block
+$(block pkg/at 82 18)" \
+"floors:
+$clean_floor
+  pkg/at: 82"
+
+# The other two messages keep their one-decimal text.
+expect_text 1 "a package with no floor still reads 'got 90.0%, no floor in'" \
+  "got 90.0%, no floor in" "" \
+"mode: set
+$clean_block
+$(block pkg/unlisted 9 1)" \
+"floors:
+$clean_floor"
+
+expect_text 1 "a stale floor still reads 'got 86.0%, floor 80% -- more than 5 points'" \
+  "got 86.0%, floor 80% -- more than 5 points above its floor" "" \
+"mode: set
+$clean_block
+$(block pkg/high 86 14)" \
+"floors:
+$clean_floor
+  pkg/high: 80"
+
 # The real thing must pass: a fresh coverage run against this checkout,
 # checked against the real, committed floors file.
 #
