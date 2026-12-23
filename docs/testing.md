@@ -215,10 +215,12 @@ a project Owner's own note on #187 (97a) with a line reading exactly
 `Approve responder scope <fingerprint>`. `lint:fixture-scope`
 (`scripts/responder-scope-check.py`) computes the sha256 fingerprint over whole
 files (the stack and journey scripts and the scripts they source or run --
-`agent-settings.sh`, `journey.sh`, `delivered-conf.sh` -- the egress self-test,
+`agent-settings.sh`, `journey.sh`, `delivered-conf.sh`, `stack.sh`,
+`first-admin.sh`, `totp.sh`, `ci-ensure-image.sh` -- the egress self-test,
 the fixture pull, the pin, the check and its test, and the runner's
 pre-build script) and the `e2e:poisoner`, `build:isolated-images`,
-`lint:fixture-scope`, `.dind`, `.dind_isolated` and `.gate` blocks of `.gitlab-ci.yml`, reads the project's members from the API,
+`lint:fixture-scope`, `.dind`, `.dind_isolated`, `.gate`, `.dind_ready`,
+`include`, `default`, `variables` and `workflow` blocks of `.gitlab-ci.yml`, reads the project's members from the API,
 and fails the pipeline unless an author with access level 50 wrote that line.
 No user id is kept in the repository. Agents post as Claude, so none can
 approve a scope change. The check reads #187 and the members with a read-only
@@ -299,6 +301,9 @@ only the second enforces:
    - a job, hidden template or `default` with a `trigger`, because the check
      cannot see the jobs of the pipeline it starts.
    - an `inherit: default` that is not `true`, `false` or a list of names.
+   - `image`, `services`, `cache`, `before_script` or `after_script` at the
+     top level: GitLab gives them to every job that does not set its own, and
+     the fingerprint does not hold them. Write them under `default`.
 
    The owner pins the job image and the dind service by the digests in
    `.dind_isolated`, in `config.toml`'s

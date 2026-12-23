@@ -6,8 +6,9 @@
   responder-scope-check.py check --root DIR --api-url URL --members-url URL
 
 The fingerprint is a sha256 over whole files (scripts/e2e/poisoner-stack.sh,
-poisoner.sh, egress-selftest.sh, fixture-pull.sh, agent-settings.sh, journey.sh
-and delivered-conf.sh, scripts/runner/responder-isolated-pre-build.sh, the pin,
+poisoner.sh, egress-selftest.sh, fixture-pull.sh, agent-settings.sh, journey.sh,
+delivered-conf.sh, stack.sh, first-admin.sh and totp.sh, scripts/ci-ensure-image.sh,
+scripts/runner/responder-isolated-pre-build.sh, the pin,
 this script and responder-constraints.test.sh) and the .gitlab-ci.yml top-level keys
 e2e:poisoner, build:isolated-images, lint:fixture-scope, .dind, .dind_isolated,
 .gate, .dind_ready and include, plus the pipeline-wide default, variables and workflow (default and
@@ -23,7 +24,8 @@ read differently (such as a << that brings a key set earlier in its mapping);
 only e2e:poisoner carries the tag responder-isolated (extends resolved,
 default tags applied, hidden templates included), and e2e:poisoner does; that
 text stands nowhere else in the file; every tag is plain characters; no job
-starts another pipeline; every include is a file from ai/agent-infra
+starts another pipeline; no old-style global key (image, services, cache,
+before_script, after_script) stands at the top level; every include is a file from ai/agent-infra
 pinned to a full commit sha, and GIT_STRATEGY and GIT_CHECKOUT are set nowhere. Then it passes only when a note on the issue carries a line reading exactly
 `Approve responder scope <fingerprint>`, written by a user whose id is in the
 members list with access level 50 (Owner). No user id is kept in the
@@ -57,6 +59,12 @@ FILES = (
     "scripts/e2e/journey.sh",
     "scripts/e2e/delivered-conf.sh",
     "scripts/runner/responder-isolated-pre-build.sh",
+    # #348: the job runs stack.sh itself, stack.sh hands the next two to its
+    # helper container, and poisoner-stack.sh runs the last.
+    "scripts/e2e/stack.sh",
+    "scripts/e2e/first-admin.sh",
+    "scripts/e2e/totp.sh",
+    "scripts/ci-ensure-image.sh",
 )
 CI = ".gitlab-ci.yml"
 BLOCKS = ("e2e:poisoner", "build:isolated-images", "lint:fixture-scope", ".dind", ".dind_isolated", ".gate", ".dind_ready", "include")
@@ -64,6 +72,9 @@ BLOCKS = ("e2e:poisoner", "build:isolated-images", "lint:fixture-scope", ".dind"
 # variables). default and workflow may be absent (hashed as null); variables
 # must be there.
 PIPELINE = ("default", "variables", "workflow")
+# The old spelling of `default`: GitLab gives these to every job that does not
+# set its own, and the fingerprint does not hold them, so they are refused.
+OLD_GLOBALS = ("image", "services", "cache", "before_script", "after_script")
 OWNER_LEVEL = 50
 MAX_REPLY = 1024 * 1024
 
@@ -474,6 +485,10 @@ def tag_rule(root):
     check_readings(yaml, top, set())
     check_reserved_file(yaml, top)
     git_overrides(doc)
+    for key in OLD_GLOBALS:
+        if key in doc:
+            raise Refuse("tag rule: %s at the top level of %s, which every job that does not set its own takes; "
+                         "write it under default" % (key, CI))
     inc = doc.get("include", [])
     for entry in (inc if isinstance(inc, list) else [inc]):
         if not (isinstance(entry, dict) and set(entry) - {"inputs"} == {"project", "ref", "file"}
