@@ -163,6 +163,25 @@ func SQLite(t *testing.T) *db.DB {
 	return database
 }
 
+// newDatabaseFileMode is the permission bits SQLite itself gives a database
+// file it creates (0644 before the process umask), which is what a real
+// new database gets; the copy made by CopySQLiteTemplate matches it.
+const newDatabaseFileMode os.FileMode = 0o644
+
+// CopySQLiteTemplate writes a copy of the already migrated SQLite template
+// to path, for tests that hand a path to code that opens the database
+// itself (a CLI command reading BIRDCAGE_DB_PATH, say) and only need it
+// ready, so that code finds nothing left to migrate. The file gets the
+// permissions SQLite gives a new database. Tests about migrating, or about
+// a missing or empty database, should not call it.
+func CopySQLiteTemplate(t *testing.T, path string) {
+	t.Helper()
+	template := sqliteTemplate(t)
+	if err := os.WriteFile(path, template, newDatabaseFileMode); err != nil {
+		t.Fatalf("dbtest: copy sqlite template to %s: %v", path, err)
+	}
+}
+
 // pgTemplateOnce, pgTemplateName and pgTemplateErr hold the name of the
 // Postgres template database migrated once per test binary process --
 // see pgTemplate. The template mirrors sqliteTemplate's tradeoff: it is

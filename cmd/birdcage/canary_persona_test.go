@@ -30,7 +30,7 @@ import (
 // TestCanaryEnrolScannerKindPrintsScannerCommand does.
 func personaEnrolEnv(t *testing.T) {
 	t.Helper()
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	t.Setenv(envAdvertiseHost, "192.0.2.5")
 	database, err := openCanaryDB()
 	if err != nil {
