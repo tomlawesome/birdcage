@@ -11,7 +11,8 @@
 #         scripts/e2e/poisoner-stack.sh, scripts/e2e/poisoner.sh,
 #         scripts/testdata/responder-pin.txt, scripts/responder-scope-check.py,
 #         scripts/responder-constraints.test.sh, scripts/e2e/egress-selftest.sh and
-#         scripts/e2e/fixture-pull.sh (every byte), and the
+#         scripts/e2e/fixture-pull.sh (every byte; $FILES below is the whole
+#         list), and the
 #         .gitlab-ci.yml keys e2e:poisoner, lint:fixture-scope, .dind,
 #         .dind_isolated, .gate, .dind_ready and include (round 3 onward: parsed
 #         values, so comments and spelling do not count; round 4 adds default,
@@ -77,13 +78,18 @@ check "the lint:fixture-scope job reads the members from the API" \
   "$(tf bash -c 'sed -n "/^lint:fixture-scope:/,/^[^ #]/p" "$1/.gitlab-ci.yml" | grep -q -e "--members-url"' _ "$repo_root")" "no --members-url in the job"
 
 # ---- a scoped tree: the real covered files ------------------------------------
-FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh scripts/e2e/egress-selftest.sh scripts/e2e/fixture-pull.sh scripts/e2e/agent-settings.sh scripts/e2e/journey.sh scripts/e2e/delivered-conf.sh scripts/runner/responder-isolated-pre-build.sh"
-# #258 SEC-5/SEC-7: the last four also run beside the live fixture or guard the isolated runner; the
+FILES="scripts/e2e/poisoner-stack.sh scripts/e2e/poisoner.sh scripts/testdata/responder-pin.txt scripts/responder-scope-check.py scripts/responder-constraints.test.sh scripts/e2e/egress-selftest.sh scripts/e2e/fixture-pull.sh scripts/e2e/agent-settings.sh scripts/e2e/journey.sh scripts/e2e/delivered-conf.sh scripts/runner/responder-isolated-pre-build.sh scripts/e2e/stack.sh scripts/e2e/first-admin.sh scripts/e2e/totp.sh scripts/ci-ensure-image.sh"
+# #348: the last four run on the isolated runner too: stack.sh, the two scripts it hands to the
+# helper, and ci-ensure-image.sh, which poisoner-stack.sh runs. The two in OUTSIDE do not (only the
+# synthetic job or a local build reaches them); they are in the tree so that editing them can be tested.
+OUTSIDE="scripts/e2e/live-check/attack.py scripts/release-version.sh"
+# #258 SEC-5/SEC-7: agent-settings.sh to responder-isolated-pre-build.sh also run beside the live fixture or guard the isolated runner; the
 # runner script is created in this temp tree when the repository does not have it yet.
 base="$work/base"
-mkdir -p "$base/scripts/e2e" "$base/scripts/testdata" "$base/scripts/runner"
+mkdir -p "$base/scripts/e2e/live-check" "$base/scripts/testdata" "$base/scripts/runner"
 cp "$repo_root/.gitlab-ci.yml" "$base/"
 for f in $FILES; do if [ -f "$repo_root/$f" ]; then cp "$repo_root/$f" "$base/$f"; else printf '#!/bin/sh\n# placeholder\n' > "$base/$f"; fi; done
+for f in $OUTSIDE; do cp "$repo_root/$f" "$base/$f"; done
 
 F0="$(fp "$base")"
 check "the fingerprint is 64 lower-case hex" "$(tf bash -c '[[ "$1" =~ ^[0-9a-f]{64}$ ]]' _ "$F0")" "got [$F0]"
@@ -112,6 +118,9 @@ stays() { # stays <label> <fingerprint>
 # Item 4: every covered file, byte for byte.
 for f in $FILES; do
   moved "one byte at the end of $f" "$(append_byte "b-$(basename "$f")" "$f")"
+done
+for f in $OUTSIDE; do
+  stays "one byte at the end of $f (#348)" "$(append_byte "b-$(basename "$f")" "$f")"
 done
 moved "a comment line in the pin" "$(mutate pincom scripts/testdata/responder-pin.txt 's/^# The pinned Responder invocation/# The pinned Responder invocations/')"
 moved "the pinned command line" "$(mutate cmd scripts/testdata/responder-pin.txt 's/--memory 512m/--memory 1g/')"
@@ -979,6 +988,39 @@ m348_why "the reserved text in another letter case" "$XREF" - $'m348:job:\n  scr
 m348_why "a hidden template written as a whole !reference" 'is itself a !reference' .m348-t $'.m348-a:\n  tags: [gpu]\n\n.m348-t: !reference [.m348-a]'
 m348_why "a quoted colon value behind a bare ! tag" 'starts with a colon' - $'m348:job:\n  script: [echo hi]\n  extends: ! ":x"'
 m348_why "a trigger in a hidden template no job uses" 'starts another pipeline' .m348-tmpl $'.m348-tmpl:\n  trigger: group/project'
+
+# ---- #348: old-style global keys, and a job that extends e2e:poisoner ----------------------
+# GitLab gives a top-level image, services, cache, before_script or after_script to every job that
+# does not set its own, and the fingerprint does not see them. A refusal is exit 1, "tag rule: " and
+# the key, whether or not an Owner approved the fingerprint: never exit 3, which is only a warning
+# on batch branches. Inside a job, a hidden template or default: the same keys stay allowed.
+m348_global() { # m348_global <label> <key name> <appended text>
+  local d; d="$(m348_tree "g$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$3")"
+  m348_run "$d"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- a tag-rule refusal" "$(tf m348_has 'tag rule: ' "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message names the key $2" "$(tf grep -qwF -- "$2" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  printf '[]\n' > "$work/m348-notes.json"
+  m348_run "$d"
+  check "#348: $1, unapproved, exits 1, not 3" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+}
+m348_global "a top-level image" image 'image: alpine:3'
+m348_global "a top-level services" services 'services: [docker:dind]'
+m348_global "a top-level cache" cache 'cache: {key: k, paths: [x/]}'
+m348_global "a top-level before_script" before_script 'before_script: [echo hi]'
+m348_global "a top-level after_script" after_script 'after_script: [echo hi]'
+m348_global "a top-level << that brings before_script" before_script \
+$'.m348-g: &m348g\n  before_script: [echo hi]\n\n<<: *m348g'
+FIVE=$'  image: alpine:3\n  services: [docker:dind]\n  cache: {key: k, paths: [x/]}\n  before_script: [echo hi]\n  after_script: [echo hi]\n'
+m348_accepted "image, services, cache, before_script and after_script inside a job" $'m348:job:\n  script: [echo hi]\n'"$FIVE"
+m348_accepted "image, services, cache, before_script and after_script inside a hidden template" $'.m348-tmpl:\n'"$FIVE"
+m348_run "$(m348_edit default5 't = t.replace("\ndefault:\n", "\ndefault:\n  before_script: [echo hi]\n  after_script: [echo hi]\n", 1)')"
+check "#348: before_script and after_script inside default: are accepted (exit 0)" "$(tf is "$m348_rc" 0)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+
+# Only the per-job tag test catches this one: the reserved text is not in the job, and no hidden
+# template carries it.
+m348_tagref "a job that extends e2e:poisoner, with a script and no tags of its own" \
+$'m348:job:\n  extends: "e2e:poisoner"\n  script: [echo hi]'
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
