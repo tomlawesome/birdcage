@@ -677,5 +677,100 @@ check "#314: an approval of the old scope does not cover a renamed input (exit 3
 check "#314: an approval of the old scope does not cover a changed input value (exit 3)" \
   "$(tf is "$(rcof "$dvalue" "$(notes "$(note 2 "$line" "$owner")")" "$M")" 3)" "exit was not 3: $(head -c 200 "$work/rc.out")"
 
+# ---- #348: the << rule (first in its mapping, only new keys, no two merged mappings
+# set the same key) covers the whole .gitlab-ci.yml, not only the fingerprinted blocks ----
+# Each case appends text to a copy of the real file, approves the copy's fingerprint
+# (so only the tag rule can stop it) and expects exit 1, "tag rule: ", the reason and
+# the line of the offending << (lines ending in `# MARK`; any one of them will do).
+printf '[{"id":4242,"username":"owner-example","access_level":50}]\n' > "$work/m348-members.json"
+m348_tree() { # m348_tree <name> <text appended>: the approved copy's path on stdout
+  local d="$work/m348-$1"
+  rm -rf "$d"; cp -a "$base" "$d"; printf '\n%s\n' "$2" >> "$d/.gitlab-ci.yml"
+  printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$(fp "$d")" > "$work/m348-notes.json"
+  echo "$d"
+}
+m348_run() { # m348_run <dir>: sets m348_out and m348_rc
+  m348_rc=0
+  m348_out="$(tool python3 -I "$tool" check --root "$1" --notes-file "$work/m348-notes.json" --members-file "$work/m348-members.json" 2>&1)" || m348_rc=$?
+}
+m348_refused() { # m348_refused <label> <appended text> <reason needle>
+  local d lines
+  d="$(m348_tree "$(printf '%s' "$1" | tr -c 'a-zA-Z0-9' '_')" "$2")"
+  m348_run "$d"
+  lines="$(grep -n 'MARK$' "$d/.gitlab-ci.yml" | cut -d: -f1 | paste -sd'|')"
+  check "#348: $1 is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- a tag-rule refusal" "$(tf grep -qF 'tag rule: ' <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the reason is: $3" "$(tf grep -qF -- "$3" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+  check "#348: $1 -- the message holds the line ($lines)" "$(tf grep -qE "line ($lines)([^0-9]|\$)" <<<"$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+}
+LATE='after an explicit key'
+m348_refused "a job with tags: [light] then a << bringing the reserved tag" \
+$'.m348-iso: &m348iso\n  tags: [responder-isolated]\n\nm348:job:\n  script: [echo hi]\n  tags: [light]\n  <<: *m348iso # MARK' "$LATE"
+m348_refused "a top-level << after other keys bringing an include" \
+$'.m348-top: &m348top\n  include:\n    - project: other-group/other-repo\n      ref: primary\n      file: x.yml\n\n<<: *m348top # MARK' "$LATE"
+m348_refused "a top-level << after other keys bringing e2e:poisoner" \
+$'.m348-top: &m348top\n  e2e:poisoner:\n    script: [echo x]\n    tags: [light]\n\n<<: *m348top # MARK' "$LATE"
+m348_refused "a << after an explicit key in a job's variables" \
+$'.m348-vars: &m348vars\n  EXTRA: "2"\n\nm348:job:\n  script: [echo hi]\n  variables:\n    FIRST: "1"\n    <<: *m348vars # MARK' "$LATE"
+m348_refused "a << after an explicit key in a hidden template no fingerprinted block extends" \
+$'.m348-more: &m348more\n  retry: 1\n\n.m348-tmpl:\n  script: [echo hi]\n  <<: *m348more # MARK' "$LATE"
+m348_refused "a << after an explicit key in a mapping nested in a hidden template" \
+$'.m348-more: &m348more\n  B: "2"\n\n.m348-tmpl:\n  script: [echo hi]\n  variables:\n    A: "1"\n    <<: *m348more # MARK' "$LATE"
+m348_refused "a leading << bringing a key the job also sets" \
+$'.m348-iso: &m348iso\n  tags: [responder-isolated]\n\nm348:job:\n  <<: *m348iso # MARK\n  script: [echo hi]\n  tags: [light] # MARK' 'also brought in'
+m348_refused "a leading << bringing a key a nested mapping also sets" \
+$'.m348-vars: &m348vars\n  A: "2"\n\nm348:job:\n  script: [echo hi]\n  variables:\n    <<: *m348vars # MARK\n    A: "1" # MARK' 'also brought in'
+m348_refused "two merged mappings that set the same key" \
+$'.m348-a: &m348a\n  tags: [light]\n.m348-b: &m348b\n  tags: [responder-isolated]\n\nm348:job:\n  <<: [*m348a, *m348b] # MARK\n  script: [echo hi]' 'same key'
+m348_refused "two merged mappings that set the same key, in a hidden template" \
+$'.m348-a: &m348a\n  retry: 1\n.m348-b: &m348b\n  retry: 2\n\n.m348-tmpl:\n  <<: [*m348a, *m348b] # MARK\n  script: [echo hi]' 'same key'
+
+# A leading << that brings only new keys is accepted, and the tag rule still reads what it brings.
+d="$(m348_tree okmerge $'.m348-ok: &m348ok\n  stage: test\n  tags: [light]\n.m348-vars: &m348vars\n  B: "2"\n\nm348:job:\n  <<: *m348ok\n  script: [echo hi]\n  variables:\n    <<: *m348vars\n    A: "1"\n\n.m348-tmpl:\n  <<: *m348ok\n  script: [echo hi]')"
+m348_run "$d"
+check "#348: properly placed << keys anywhere in the file are accepted (exit 0)" "$(tf is "$m348_rc" 0)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+d="$(m348_tree isomerge $'.m348-iso: &m348iso\n  tags: [responder-isolated]\n\nm348:job:\n  <<: *m348iso\n  script: [echo hi]')"
+m348_run "$d"
+check "#348: a leading << bringing the reserved tag is refused (exit 1)" "$(tf is "$m348_rc" 1)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+check "#348: ...for the reserved tag, naming the job" "$(tf bash -c 'grep -qF "tag rule: " <<<"$1" && grep -qF "m348:job carries the tag responder-isolated" <<<"$1"' _ "$m348_out")" "output: $(head -c 200 <<<"$m348_out")"
+
+# The real file: the tool accepts it (approved), and no mapping in it breaks the << rule.
+printf '[{"id":2,"body":"Approve responder scope %s","author":{"id":4242}}]\n' "$F0" > "$work/m348-notes.json"
+m348_run "$base"
+check "#348: the real .gitlab-ci.yml, approved, passes the check" "$(tf is "$m348_rc" 0)" "exit was $m348_rc: $(head -c 200 <<<"$m348_out")"
+m348_bad="$(python3 -I - "$repo_root/.gitlab-ci.yml" <<'PY'
+import sys, yaml
+M = "tag:yaml.org,2002:merge"
+def srcs(v): return [v] if isinstance(v, yaml.MappingNode) else list(v.value)
+def keys(n):
+    s = set()
+    for k, v in n.value:
+        if k.tag == M:
+            for x in srcs(v): s |= keys(x)
+        else: s.add(k.value)
+    return s
+def walk(n, path, out):
+    if isinstance(n, yaml.SequenceNode):
+        for v in n.value: walk(v, path, out)
+    elif isinstance(n, yaml.MappingNode):
+        ex, mg = set(), set()
+        for k, v in n.value:
+            ln = k.start_mark.line + 1
+            if k.tag == M:
+                if ex: out.append("line %d: %s: a << after an explicit key" % (ln, path))
+                for x in srcs(v):
+                    ks = keys(x)
+                    if ks & mg: out.append("line %d: %s: two merged mappings set %s" % (ln, path, sorted(ks & mg)))
+                    mg |= ks; walk(x, path, out)
+            else:
+                if k.value in mg: out.append("line %d: %s: %s is also brought in by a <<" % (ln, path, k.value))
+                ex.add(k.value); walk(v, path + "/" + k.value, out)
+out = []
+walk(yaml.compose(open(sys.argv[1])), "", out)
+print("\n".join(out))
+PY
+)"
+check "#348: no mapping in the real .gitlab-ci.yml breaks the << rule" "$(tf [ -z "$m348_bad" ])" "$(printf '%s\n' "$m348_bad" | wc -l) offences, first: $(head -n 3 <<<"$m348_bad" | tr '\n' ';')"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
