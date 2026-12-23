@@ -371,7 +371,8 @@ the whole account.
 
 ## persona.sh step 3, "the agent never logged that every enabled module answered" (e2e:persona) (host)
 
-- 2026-12-23 · pipeline 8227 / e2e:persona, job 98409 (`preview`, 3af643e0) ·
+- 2026-12-23 · 3af643e (the push to preview for v0.2.1) · pipeline 8227 /
+  e2e:persona, job 98409 ·
   OpenCanary took 10 s to start on a busy runner. The agent's 10-second
   readiness window ended at 08:02:58, the second in which FTP, HTTP and SSH
   started listening, so it logged one warning for `ssh` and never the line the
