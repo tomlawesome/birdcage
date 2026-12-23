@@ -15,13 +15,15 @@ workflow hash as null when absent; variables must exist). The YAML is read with
 a strict parser (a duplicate or non-string key anywhere, an unknown tag, a
 missing key, a parse error, or in a hashed mapping a << that follows a key or
 brings one already set, is refused) and hashed as sorted JSON of what it
-means, with the templates the blocks extend and the local `!reference` targets
-they use. Comments and spelling do not count.
+means, with the local `!reference` targets they use and the templates that blocks
+and targets extend, to any depth. Comments and spelling do not count.
 
-`check` first applies the tag rule: no << anywhere brings a key set earlier in
-its mapping (GitLab and PyYAML then read different values), only e2e:poisoner carries the tag
-responder-isolated (extends resolved, default tags applied, no tag from a
-variable), e2e:poisoner does, every include is a file from ai/agent-infra
+`check` first applies the tag rule: the file holds nothing GitLab and PyYAML
+read differently (such as a << that brings a key set earlier in its mapping);
+only e2e:poisoner carries the tag responder-isolated (extends resolved,
+default tags applied, hidden templates included), and e2e:poisoner does; that
+text stands nowhere else in the file; every tag is plain characters; no job
+starts another pipeline; every include is a file from ai/agent-infra
 pinned to a full commit sha, and GIT_STRATEGY and GIT_CHECKOUT are set nowhere. Then it passes only when a note on the issue carries a line reading exactly
 `Approve responder scope <fingerprint>`, written by a user whose id is in the
 members list with access level 50 (Owner). No user id is kept in the
@@ -168,8 +170,8 @@ def check_colon(node, what):
     before them undoes it, so only an anchor may come first."""
     mark = node.start_mark
     if node.value.startswith(":") and not re.compile(r"""(&[\w-]+\s+)?["'|>]""").match(mark.buffer, mark.pointer):
-        raise Refuse("tag rule: the %s %s starts with a colon and is unquoted or tagged; "
-                     "GitLab can drop the colon (line %d of %s)" % (what, node.value[:80], mark.line + 1, CI))
+        raise Refuse("tag rule: the %s %s starts with a colon, which GitLab can drop; "
+                     "put it in quotes, with no tag before them (line %d of %s)" % (what, node.value[:80], mark.line + 1, CI))
 
 
 def check_readings(yaml, node, seen, holders=()):
@@ -186,6 +188,9 @@ def check_readings(yaml, node, seen, holders=()):
     seen.add(id(node))
     if isinstance(node, yaml.ScalarNode):
         check_colon(node, "value")
+        if node.tag == "tag:yaml.org,2002:binary":  # GitLab decodes it, so its text is hidden here
+            raise Refuse("tag rule: a value with the tag %s (line %d of %s)" % (
+                node.tag, node.start_mark.line + 1, CI))
     elif node.tag not in ("tag:yaml.org,2002:map", "tag:yaml.org,2002:seq", "!reference"):
         # GitLab ignores a tag such as !!pairs; PyYAML builds something the rules below skip.
         raise Refuse("tag rule: a mapping or list with the tag %s (line %d of %s)" % (
@@ -316,23 +321,19 @@ def ci_digest_input(root):
     refs, extends = set(), set()
     for v in blocks.values():
         walk(v, refs, extends)
-    templates = {}
-    todo = sorted(extends)
+    templates, targets = {}, {}
+    todo = [(templates, n) for n in extends] + [(targets, n) for n in refs]
     while todo:
-        name = todo.pop()
-        if name in templates or name in blocks or name not in doc:
+        found, name = todo.pop()
+        # A name that is not in this file is in an included one.
+        if name in found or name not in doc or (found is templates and name in blocks):
             continue
-        templates[name] = take(name)
-        more, ext2 = set(), set()
-        walk(doc[name], more, ext2)
-        refs |= more
-        todo.extend(sorted(ext2))
-    targets = {}
-    for name in sorted(refs):
-        if name in doc:  # a target in an included file is not in this one
-            if has_ref(doc[name]):
-                raise Refuse("the !reference target %s itself holds a !reference" % name)
-            targets[name] = take(name)
+        if found is targets and has_ref(doc[name]):
+            raise Refuse("the !reference target %s itself holds a !reference" % name)
+        found[name] = take(name)
+        more_refs, more_extends = set(), set()
+        walk(doc[name], more_refs, more_extends)
+        todo += [(templates, n) for n in more_extends] + [(targets, n) for n in more_refs]
     payload = {"blocks": blocks, "extends": templates, "references": targets}
     return json.dumps(plain(payload), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
                       allow_nan=False).encode()
@@ -347,7 +348,7 @@ TAG = "responder-isolated"
 POISONER = "e2e:poisoner"
 GIT_VARS = ("GIT_STRATEGY", "GIT_CHECKOUT")
 INCLUDE_PROJECT = "ai/agent-infra"
-NOT_JOBS = {"default", "include", "stages", "variables", "workflow", "image", "services",
+NOT_JOBS = {"include", "stages", "variables", "workflow", "image", "services",
             "cache", "before_script", "after_script"}
 
 
@@ -376,14 +377,10 @@ def resolved_job(doc, name, stack=()):
     return out
 
 
-def no_trigger(job, name):
-    if "trigger" in job:
-        raise Refuse("tag rule: %s starts another pipeline (trigger), whose jobs this check cannot see" % name)
-
-
 def job_tags(doc, name):
     job = resolved_job(doc, name)
-    no_trigger(job, name)
+    if "trigger" in job:
+        raise Refuse("tag rule: %s starts another pipeline (trigger), whose jobs this check cannot see" % name)
     inherit = job.get("inherit", {})
     inherit = inherit.get("default", True) if isinstance(inherit, dict) else True
     if not isinstance(inherit, bool) and (type(inherit) is not list or not all(isinstance(i, str) for i in inherit)):
@@ -402,9 +399,45 @@ def job_tags(doc, name):
         tags = []
     if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
         raise Refuse("tag rule: the tags of %s are not a plain list of names" % name)
-    if any("$" in t for t in tags):
-        raise Refuse("tag rule: %s takes its tags from a variable, which a pipeline could set to %s" % (name, TAG))
+    if not all(re.fullmatch("[A-Za-z0-9_-]+", t) for t in tags):
+        # GitLab expands $NAME and %NAME%, splits at commas and drops outer spaces and quotes.
+        raise Refuse("tag rule: a tag of %s is not made only of plain characters (letters, digits, _ and -)" % name)
     return tags
+
+
+def check_reserved(yaml, node, seen):
+    """Refuse the reserved tag's text in any key or value, and any !reference
+    to e2e:poisoner, so that no job here or in an included file can pick the
+    tag up from this file."""
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, yaml.ScalarNode):
+        if TAG in node.value.lower():
+            raise Refuse("tag rule: the text %s at line %d of %s; only %s may hold it, in its tags" % (
+                TAG, node.start_mark.line + 1, CI, POISONER))
+        return
+    if node.tag == "!reference" and node.value and node.value[0].value == POISONER:
+        raise Refuse("tag rule: a !reference to %s at line %d of %s; only %s may use its tag" % (
+            POISONER, node.start_mark.line + 1, CI, POISONER))
+    for child in node.value:
+        for n in (child if isinstance(child, tuple) else (child,)):
+            check_reserved(yaml, n, seen)
+
+
+def check_reserved_file(yaml, top):
+    # e2e:poisoner's own tags are skipped, not marked seen: an alias to them,
+    # or to the whole job, is still refused where it is used.
+    seen = set()
+    for key, value in top.value:
+        if key.value == POISONER and isinstance(value, yaml.MappingNode):
+            for k, v in value.value:
+                check_reserved(yaml, k, seen)
+                if k.value != "tags":
+                    check_reserved(yaml, v, seen)
+        else:
+            check_reserved(yaml, key, seen)
+            check_reserved(yaml, value, seen)
 
 
 def git_overrides(value, where="the top level"):
@@ -439,6 +472,7 @@ def commit_inputs(inputs):
 def tag_rule(root):
     doc, top, yaml = load_ci(root)
     check_readings(yaml, top, set())
+    check_reserved_file(yaml, top)
     git_overrides(doc)
     inc = doc.get("include", [])
     for entry in (inc if isinstance(inc, list) else [inc]):
@@ -452,20 +486,18 @@ def tag_rule(root):
                          "so a job tagged %s could come from outside it" % (CI, INCLUDE_PROJECT, TAG))
     if POISONER not in doc:
         raise Refuse("tag rule: no %s job" % POISONER)
-    for name in doc:
-        if isinstance(doc[name], Ref) and not name.startswith("."):
+    # default and hidden templates too: a job in an included file could use them.
+    # Hidden ones go last, so a job here that uses one is named first.
+    for name in sorted(doc, key=lambda n: n.startswith(".")):
+        if isinstance(doc[name], Ref):
             raise Refuse("tag rule: %s is itself a !reference, which could bring any tag" % name)
-        if name in NOT_JOBS or name.startswith(".") or not isinstance(doc[name], dict):
+        if name in NOT_JOBS or not isinstance(doc[name], dict):
             continue
         has = TAG in job_tags(doc, name)
         if name == POISONER and not has:
             raise Refuse("tag rule: %s does not carry the tag %s" % (POISONER, TAG))
         if name != POISONER and has:
             raise Refuse("tag rule: %s carries the tag %s; only %s may" % (name, TAG, POISONER))
-    # After the jobs, so a job that uses one is named first. An included job could use these.
-    for name in doc:
-        if (name == "default" or name.startswith(".")) and isinstance(doc[name], dict):
-            no_trigger(doc[name], name)
 
 
 def fingerprint(root):

@@ -267,27 +267,41 @@ only the second enforces:
    `env -i` with only `PATH` and the token file. The job name is not a gate;
    the check always runs, and it also applies the tag rule to the checkout's
    `.gitlab-ci.yml` (extends resolved, default tags applied): it refuses when a
-   job other than `e2e:poisoner` carries the tag `responder-isolated`, when
-   `e2e:poisoner` lacks it, when an `include:` entry is anything but a file
-   from `ai/agent-infra` pinned to a full commit sha, or when `GIT_STRATEGY`
-   or `GIT_CHECKOUT` is set anywhere in the file (any `variables:` block,
-   rules, workflow rules or a matrix). An include may carry `inputs` only
-   when every name is made of `a` to `z` and `_`, and every value is a
-   40-character lowercase commit sha. The tag rule also refuses, anywhere in
-   the file, a `<<` that brings a key set earlier in the same mapping, by the
-   mapping itself or by an earlier `<<`: GitLab would use the merged value and
-   the check the earlier one. Put the `<<` first, and the mapping's own keys
-   win in both. It also refuses the spellings that would hide such a key: a
-   quoted `"<<"`, and a `<<` whose whole list is an alias or that merges a
-   mapping it is inside. Any unquoted key or value that starts with a colon is
-   refused too, because GitLab drops the colon and the check would not
-   (`extends: :.x` takes the tags of `.x`); put it in quotes. So are a mapping
-   or list with a tag such as `!!pairs`, a job that is itself a `!reference`,
-   and `tags` that point at another `!reference`. A job,
-   hidden template or `default` with a `trigger` is refused, because the check
-   cannot see the jobs of the pipeline it starts, and so is an
-   `inherit: default` that is not `true`, `false` or a list of names. The
-   owner pins the job image and the dind service by the digests in `.dind_isolated`, in `config.toml`'s
+   job, hidden template or `default` other than `e2e:poisoner` carries the
+   tag `responder-isolated`, when `e2e:poisoner` lacks it, when an `include:`
+   entry is anything but a file from `ai/agent-infra` pinned to a full commit
+   sha, or when `GIT_STRATEGY` or `GIT_CHECKOUT` is set anywhere in the file
+   (any `variables:` block, rules, workflow rules or a matrix). An include may
+   carry `inputs` only when every name is made of `a` to `z` and `_`, and
+   every value is a 40-character lowercase commit sha.
+
+   The tag rule also refuses:
+   - a tag with anything but letters, digits, `_` and `-` in it. GitLab fills
+     in variables, splits a tag at commas and drops spaces and quotes around
+     it; the check does not.
+   - the text `responder-isolated` in any key or value outside the tags of
+     `e2e:poisoner`, and any `!reference` to `e2e:poisoner`. Comments may
+     hold the text.
+   - a `<<` that brings a key set earlier in the same mapping, by the mapping
+     itself or by an earlier `<<`: GitLab would use the merged value and the
+     check the earlier one. Put the `<<` first, and the mapping's own keys win
+     in both.
+   - a `<<` written in quotes or with a string tag, `!!merge` on any other
+     key, a `<<` whose whole list is an alias, and a `<<` that merges a
+     mapping it is inside.
+   - an unquoted key or value that starts with a colon, because GitLab can
+     drop the colon (`extends: :.x` takes the tags of `.x`). Put it in quotes,
+     with no tag before them.
+   - a mapping or list with a tag such as `!!pairs` (`!reference` is fine), a
+     `!!binary` value, and a key that is not a plain string.
+   - a top-level entry that is itself a `!reference`, and `tags` that point at
+     another `!reference` or at one this file does not hold.
+   - a job, hidden template or `default` with a `trigger`, because the check
+     cannot see the jobs of the pipeline it starts.
+   - an `inherit: default` that is not `true`, `false` or a list of names.
+
+   The owner pins the job image and the dind service by the digests in
+   `.dind_isolated`, in `config.toml`'s
    `allowed_images` and `allowed_services`, so the shell and python3 it runs
    are that image's own. Nothing in the repository can change the
    fixed copy. **Whenever the check or the pre-build script changes, the
