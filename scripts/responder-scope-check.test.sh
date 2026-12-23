@@ -583,5 +583,99 @@ rm -rf "$work/s271-missing"; cp -a "$base" "$work/s271-missing"; rm -f "$work/s2
 check "#271: unapproved + a missing covered file exits 1, not 3" \
   "$(tf is "$(rcof "$work/s271-missing" "$(notes)" "$S")" 1)" "exit was not 1"
 
+
+# ---- #314: an include may carry inputs, as 40-hex values only ------------------
+# `inputs` is allowed only as a non-empty mapping whose names are lowercase
+# letters and underscores and whose values are strings of exactly 40 lowercase
+# hex characters. Anything looser could hand the reserved tag to a job in the
+# included file: whole, through a variable, or split over two inputs. The real
+# file, unedited, is covered above (approved exits 0, unapproved exits 3).
+hexa="$(printf 'a%.0s' $(seq 1 40))"
+digits="$(printf '1%.0s' $(seq 1 40))"
+in314() { # in314 <python editing b> -> path of a tree; b is the include that has inputs
+  local d; d="$(mktemp -d "$work/s314-XXXXXX")"
+  cp -a "$base/." "$d/"
+  python3 -I - "$d/.gitlab-ci.yml" "$1" <<'PY' || { echo "$work/s314-edit-failed"; return; }
+import re, sys
+p, code = sys.argv[1], sys.argv[2]
+t = open(p).read()
+found = re.findall(r"(?m)^  - project: .*\n    ref: .*\n    file: .*\n    inputs:\n(?:      .*\n)+", t)
+assert len(found) == 1, "expected one include with inputs, found %d" % len(found)
+b = found[0]
+def inputs(text):
+    """Replace the whole inputs entry of the include with this text."""
+    return b[:b.index("    inputs:\n")] + text
+ns = {"b": b, "re": re, "inputs": inputs}
+exec(code, ns)
+assert ns["b"] != b, "the edit hit nothing"
+open(p, "w").write(t.replace(b, ns["b"], 1))
+PY
+  echo "$d"
+}
+rc314() { # rc314 <tree> -> exit code of check with an Owner's approval of that tree's own fingerprint
+  local f; f="$(fp "$1")"
+  [ -n "$f" ] || { echo "no fingerprint" > "$work/rc.out"; echo none; return; }
+  rcof "$1" "$(notes "$(note 2 "Approve responder scope $f" "$owner")")" "$M"
+}
+takes() { # takes <label> <python editing b>
+  local rc; rc="$(rc314 "$(in314 "$2")")"
+  check "#314: inputs with $1, approved, exits 0" "$(tf is "$rc" 0)" "exit was $rc: $(head -c 200 "$work/rc.out")"
+}
+bars() { # bars <label> <python editing b>: exit 1 from the tag rule, though approved
+  local rc; rc="$(rc314 "$(in314 "$2")")"
+  check "#314: $1, approved, exits 1" "$(tf is "$rc" 1)" "exit was $rc: $(head -c 200 "$work/rc.out")"
+  check "#314: $1 is refused by the tag rule" "$(tf grep -qF 'tag rule: ' "$work/rc.out")" "output: $(head -c 200 "$work/rc.out")"
+}
+val() { printf 'b = inputs("    inputs:\\n      since: " + %s + "\\n")' "$1"; }  # one input, this YAML value
+nam() { printf 'b = inputs("    inputs:\\n      " + %s + ": %s\\n")' "$1" "$hexa"; }  # one input, this YAML name
+
+takes "one 40-hex value" "$(val "'$hexa'")"
+takes "a name of letters and underscores" "$(nam "'start_from'")"
+takes "a quoted all-digit value of 40 characters" "$(val "'\"$digits\"'")"
+
+bars "an input value that is a variable" "$(val "'\$RUN_ON'")"
+bars "an input value that is a braced variable" "$(val "'\${RUN_ON}'")"
+bars "an input value that is the reserved tag" "$(val "'responder-isolated'")"
+bars "the reserved tag split over two inputs" 'b = inputs("    inputs:\n      one: responder-\n      two: isolated\n")'
+bars "a bad input value after a good one" "$(val "'$hexa\\n      two: isolated'")"
+bars "an uppercase hex input value" "$(val "'${hexa^^}'")"
+bars "a 39-character input value" "$(val "'${hexa:1}'")"
+bars "a 41-character input value" "$(val "'${hexa}a'")"
+bars "a 40-character input value that is not hex" "$(val "'${hexa:1}g'")"
+bars "an input value with a trailing newline" "$(val "'\"$hexa\\\\n\"'")"
+bars "an empty string input value" "$(val "'\"\"'")"
+bars "an all-digit input value that YAML reads as a number" "$(val "'$digits'")"
+bars "a true input value" "$(val "'true'")"
+bars "a null input value" "$(val "''")"
+bars "a list input value" "$(val "'[$hexa]'")"
+bars "a list input value of 40 single hex characters" "$(val "'[' + ', '.join(['a'] * 40) + ']'")"
+bars "a nested mapping input value" "$(val "'{sha: $hexa}'")"
+bars "inputs that is a list" "b = inputs('    inputs:\\n      - $hexa\\n')"
+bars "inputs that is a string" "b = inputs('    inputs: $hexa\\n')"
+bars "inputs that is null" 'b = inputs("    inputs:\n")'
+bars "inputs that is an empty mapping" 'b = inputs("    inputs: {}\n")'
+bars "an input name with an uppercase letter" "$(nam "'Since'")"
+bars "an input name with a digit" "$(nam "'since2'")"
+bars "an input name with a hyphen" "$(nam "'since-x'")"
+bars "an input name that is the reserved tag" "$(nam "'responder-isolated'")"
+bars "an input name with a non-ASCII letter" "$(nam "'\"\\\\u00e9t\\\\u00e9\"'")"
+bars "an input name with a trailing newline" "$(nam "'\"since\\\\n\"'")"
+bars "an empty input name" "$(nam "'\"\"'")"
+bars "an extra key beside valid inputs" 'b += "    rules: []\n"'
+bars "another project with valid inputs" 'b = b.replace("project: ai/agent-infra\n", "project: other-group/other-repo\n", 1)'
+bars "a branch as the ref with valid inputs" 'b = re.sub(r"(?m)^    ref: .*$", "    ref: primary", b)'
+bars "a short sha as the ref with valid inputs" 'b = re.sub(r"(?m)^    ref: ([0-9a-f]{39})[0-9a-f]", r"    ref: \1", b)'
+bars "no ref with valid inputs" 'b = re.sub(r"(?m)^    ref: .*\n", "", b)'
+
+# A name or a value on its own moves the fingerprint, so F0's approval stops covering it.
+dname="$(in314 'b = b.replace("      since: ", "      until: ", 1)')"
+dvalue="$(in314 "b = re.sub(r'(?m)^      since: .*\$', '      since: $hexa', b)")"
+moved "only the name of an include input (#314)" "$(fp "$dname")"
+moved "only the value of an include input (#314)" "$(fp "$dvalue")"
+check "#314: an approval of the old scope does not cover a renamed input (exit 3)" \
+  "$(tf is "$(rcof "$dname" "$(notes "$(note 2 "$line" "$owner")")" "$M")" 3)" "exit was not 3: $(head -c 200 "$work/rc.out")"
+check "#314: an approval of the old scope does not cover a changed input value (exit 3)" \
+  "$(tf is "$(rcof "$dvalue" "$(notes "$(note 2 "$line" "$owner")")" "$M")" 3)" "exit was not 3: $(head -c 200 "$work/rc.out")"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
