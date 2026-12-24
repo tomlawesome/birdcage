@@ -386,3 +386,19 @@ the whole account.
   heartbeat_test.go:155. Passed five times in a row on the same code
   afterwards. First sighting; the test's fixed 5-second wait is the likely
   cause.
+
+## TestFullSniffCapStillServesTLS (internal/tlssniff) (host)
+
+- 2026-12-24 · f703beaf (!339, scripts only since the last passing run) ·
+  pipeline 8442 / test:go, job 101279 · "TLS request with the sniff cap full:
+  ... EOF" at tlssniff_test.go:367, 1.76 s in; the server's handshake limit in
+  the test is 1 s. The same Go code passed in job 101088, and this test passed
+  in job 101292. The runner was carrying many jobs. First sighting; not touched.
+
+## TestRenewRejectsTrailingData (internal/ingest, sqlite) (host)
+
+- 2026-12-24 · f703beaf (!339, scripts only since the last passing run) ·
+  pipeline 8442 / test:go, job 101292 · "context deadline exceeded
+  (Client.Timeout exceeded while awaiting headers)" at coverage_test.go:106.
+  The runner's load average was 27 to 30. The same Go code passed in jobs
+  101088 and, for this package, 101279. First sighting; not touched.
