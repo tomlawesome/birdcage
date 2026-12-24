@@ -9,6 +9,7 @@ to meet. The rules themselves are in [CONTRIBUTING.md](../CONTRIBUTING.md)
 | Layer | What runs | Where |
 | --- | --- | --- |
 | Go unit and package tests | `go test ./... -race`, against SQLite and a real Postgres (`BIRDCAGE_TEST_DATABASE_URL`) | `test:go` |
+| Dashboard API contract | `gate/contracttest` (own Go module): `docs/api/dashboard.yaml` against the real handlers on a seeded SQLite database, against `SECURITY.md`'s route table and against every file in `frontend/src/dev/fixtures`; it also checks `frontend/src/test/dashboard-schemas.json` (the document's schemas, regenerate with `go test -run TestSchemasGolden -update .` in `gate/contracttest`). `frontend/src/lib/types.contract.test.ts` reads that file and holds `types.ts` to it (#222) | `test:contract`; the types test in `test:frontend` |
 | Frontend unit tests | Vitest with coverage | `test:frontend` |
 | Dashboard smoke and pixel checks | Playwright journeys in `frontend/e2e/`, signing in through the door's screens; pixel comparisons of the band, the page below it, the canary page and the sign-in door (`npm run compare:*`) | `test:smoke`, `test:smoke:postgres`; the comparisons in `test:frontend` |
 | Image tests | Each built image started and probed on its own | `test:image:*` |

@@ -355,7 +355,7 @@ export async function fetchCanaries(range: Range = '14d', background = false): P
 export async function fetchVisitors(range: Range = '14d', background = false, cursor?: string): Promise<VisitorsResponse> {
   const scene = fixtureScene()
   // A fixture is one page: asked for the page after it, it has none.
-  if (scene) return cursor ? { visitors: [], next_cursor: null } : (await loadFixture(scene)).visitors
+  if (scene) return cursor ? { visitors: [], next_cursor: null, next_before: null } : (await loadFixture(scene)).visitors
   // #257, #220: `cursor` is the previous page's next_cursor, for the
   // visitors page's "older" pill (docs/api/paging.md).
   const page = cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
@@ -456,7 +456,7 @@ export async function fetchCanaryRuns(id: string, background = false): Promise<R
   const scene = fixtureScene()
   if (scene) {
     const runs = (await loadFixture(scene)).runs?.[id]
-    return runs ?? { runs: [] }
+    return runs ?? { runs: [], next_cursor: null }
   }
   return getJSON<RunsResponse>(`/api/canaries/${encodeURIComponent(id)}/runs`, background)
 }

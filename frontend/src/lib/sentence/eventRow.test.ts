@@ -3,6 +3,7 @@ import { buildEventRows, computeDroppedOutRow, computeEventRow, computeEventsHea
 import { plainText } from './types'
 import { canaryHref } from '../route'
 import type { Canary, Visitor, VisitorKind } from '../types'
+import { CANARY_BASE } from '../../test/canaryBase'
 
 // Hand-built canaries and visitors (like rules.test.ts's rule-3 and issue #45
 // blocks) so each test isolates one branch of eventRow's decision logic from
@@ -11,8 +12,8 @@ import type { Canary, Visitor, VisitorKind } from '../types'
 // edges below.
 
 const canaries: Canary[] = [
-  { id: 'canary-lan', name: 'canary-lan', lane: 'lan', ports: 'ssh 22 · http 80 · smb 445', status: 'ok', last_heartbeat_at: null, hits: 0 },
-  { id: 'canary-srv', name: 'canary-srv', lane: 'srv', ports: 'ssh 22 · mysql 3306 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  { id: 'canary-lan', name: 'canary-lan', ...CANARY_BASE, lane: 'lan', ports: 'ssh 22 · http 80 · smb 445', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  { id: 'canary-srv', name: 'canary-srv', ...CANARY_BASE, lane: 'srv', ports: 'ssh 22 · mysql 3306 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 0 },
 ]
 
 function visitor(overrides: Partial<Visitor> & { kind: VisitorKind }): Visitor {
@@ -398,6 +399,7 @@ describe('whoSentence: mixed rows (#245)', () => {
   const fleet: Canary[] = ['fig', 'plum', 'kiwi', 'lime', 'pear'].map((name) => ({
     id: name,
     name,
+    ...CANARY_BASE,
     lane: 'lan',
     ports: 'ssh 22 · ftp 21 · http 80 · telnet 23',
     status: 'ok',

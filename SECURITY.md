@@ -388,7 +388,8 @@ only at the point that text is displayed, per surface:
   `/api/settings/keep` (issue #49) is the one dashboard read refused to a
   read API token (404) and to any account below admin (403), both RFC 9457
   problem+json: it names the keep periods in force and where each was set.
-  A failed read is a 500 `{"error": "internal error"}`.
+  A failed read is a 500 RFC 9457 problem document
+  (`application/problem+json`: `type`, `title`, `status`, `detail`).
   `internal/api/api.go`'s `dashboardRouteSpecs` is the list this table
   mirrors, and `TestSecurityDocListsEveryDashboardRoute` fails when a
   route is registered there without a row here.

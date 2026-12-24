@@ -243,6 +243,18 @@ func DashboardRoutePaths() []string {
 	return paths
 }
 
+// DashboardRoutes returns every dashboard route as "METHOD /path", in the
+// order they are registered. The contract test (gate/contracttest, #222)
+// holds docs/api/dashboard.yaml to it.
+func DashboardRoutes() []string {
+	specs := dashboardRouteSpecs(&handler{})
+	routes := make([]string, len(specs))
+	for i, s := range specs {
+		routes[i] = s.method + " " + s.path
+	}
+	return routes
+}
+
 // dashboardRoutes registers dashboardRouteSpecs on a fresh mux. Mirrors
 // mikroview's readOnlyRoutes (internal/api/auth.go there): a caller
 // dispatched to this mux is structurally unable to reach anything but

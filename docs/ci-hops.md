@@ -79,7 +79,7 @@ the mistake this paragraph exists to prevent.
 
 ## Where the unit tests run (#272)
 
-The unit tests (`test:go` and `test:frontend`, with their coverage checks)
+The unit tests (`test:go`, `test:frontend` and `test:contract`, with their coverage checks)
 run on the merge request into a batch branch (`batch-a` or `batch-b`), as
 well as on every later hop. A failing unit test refuses the batch merge.
 A catch-up merge request into a batch skips them. The end-to-end, smoke and
@@ -110,6 +110,7 @@ of it by this issue.
 | `test:frontend` | Unit tests and the pixel gates (band, below the band, canary page, sign-in door, visitors page, account sheets and settings sections, repeat line). Head of the longest chain, so it starts immediately. |
 | `test:go` | The unit suite, against SQLite and a real Postgres; a second step runs the real-disk budget tests (`TestB23`, `TestB24`, `TestRealSpace`) without `-race` (#49). |
 | `test:go:quarantine` | #196: the tests in `scripts/quarantine.txt`, kept out of `test:go` after a third flake sighting. Does not block (`allow_failure`); not an e2e job. |
+| `test:contract` | #222: `docs/api/dashboard.yaml` held against the real handlers on a seeded SQLite database (`gate/contracttest`, its own Go module, so the OpenAPI library stays out of `go.mod`): the routes and methods match the code and `SECURITY.md`, every response validates against its schema, and every dev fixture does too. It also keeps `frontend/src/test/dashboard-schemas.json` equal to the document; `types.contract.test.ts` (in `test:frontend`) holds `types.ts` to that file. Blocking; runs wherever `test:go` does, including the merge request into a batch, because a document that has drifted from the code is a unit-level failure. |
 | `test:smoke` | The real binary driven by a browser, in Firefox (#83) -- the owner's browser, so it is the bar every change has to clear. It signs in through the door's screens first (#8): first run with the logged setup code, an authenticator app, the recovery codes, enter. #81 widened its journeys past the hero sentence and four tiles: every section rendering with no console error, the range picker actually re-querying, a live event over the real ingest path reaching the page by SSE, the status strip including the mail item, and a killed birdcage read as a message rather than a blank page. |
 | `scan:trivy-images` | #199: a HIGH or CRITICAL vulnerability in the six images `build:images` pushes (birdcage, mockingbird, nightjar, smb-lure, holder, opencanary), operating-system packages only and only where a fixed version exists. Needs `build:images` and reads the pushed digests from the registry with the job token, passed through a private `DOCKER_CONFIG` scoped to `$CI_REGISTRY` (never `TRIVY_USERNAME`/`TRIVY_PASSWORD`, which reach the DB registries too). Blocking: every image is scanned, then the job fails if any had a finding. JSON reports kept 30 days. |
 | `test:image:birdcage` | Proves the shipped image starts and answers. |

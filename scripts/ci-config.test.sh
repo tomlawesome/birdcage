@@ -1293,7 +1293,7 @@ runjob fail CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=batch-b &
 check "#271: a check exit of 1 into batch-b stays 1" "$(tf test "$rc" -eq 1)" "job exit $rc"
 
 # 9. (#272) Unit tests run on the merge into a batch. A merge request into
-#    batch-a or batch-b runs test:go and test:frontend, blocking (no
+#    batch-a or batch-b runs test:go, test:frontend and test:contract, blocking (no
 #    allow_failure, no manual); the e2e, smoke and image jobs stay off it and
 #    run only on the batch -> dev merge request; nothing else newly starts
 #    running there. Same limit as ci-needs-stops.test.sh: the .batch-intake and
@@ -1356,7 +1356,7 @@ def blocking(name):
     return not af
 
 jobs = [n for n, j in doc.items() if not n.startswith(".") and isinstance(j, dict) and rules_of(n) is not None]
-unit = ("test:go", "test:frontend")
+unit = ("test:go", "test:frontend", "test:contract")
 for t in ("batch-a", "batch-b"):
     for n in unit:
         print("unit-%s-%s=%s" % (n, t, outcome(n, mr(t), True, False)))
@@ -1384,7 +1384,7 @@ PY
 )"
 b272v() { grep "^$1=" <<< "$b272" | head -1 | cut -d= -f2-; }
 for t in batch-a batch-b; do
-  for n in test:go test:frontend; do
+  for n in test:go test:frontend test:contract; do
     check "#272: an MR into $t runs $n" "$(tf [ "$(b272v "unit-$n-$t")" = run ])" "outcome: '$(b272v "unit-$n-$t")' (run expected)"
     check "#272: a catch-up MR into $t still skips $n" "$(tf [ "$(b272v "catchup-$n-$t")" = off ])" "outcome: '$(b272v "catchup-$n-$t")'"
   done
@@ -1395,7 +1395,7 @@ for t in batch-a batch-b; do
       "$(tf [ "$(b272v "ran-$pat-$t")" = - ])" "ran: $(b272v "ran-$pat-$t")"
   done
 done
-for n in test:go test:frontend; do
+for n in test:go test:frontend test:contract; do
   check "#272: $n is blocking (no allow_failure)" "$(tf [ "$(b272v "blocking-$n")" = True ])" "allow_failure is set"
   for lbl in mr-dev mr-preview mr-main push-preview; do
     check "#272: $n still runs on $lbl" "$(tf [ "$(b272v "keep-$n-$lbl")" = run ])" "outcome: '$(b272v "keep-$n-$lbl")'"
@@ -1551,14 +1551,14 @@ def outcome(name, v):
     return "off"
 
 v = {"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main", "MIRROR_TO_GITHUB": "true"}
-for n in ("test:go", "test:frontend", "scan:trivy-images", "build:images", "e2e:poisoner", "e2e:persona",
+for n in ("test:go", "test:frontend", "test:contract", "scan:trivy-images", "build:images", "e2e:poisoner", "e2e:persona",
           "lint:agent-deps", "lint:ci", "lint:flake-check", "lint:gitleaks", "test:release-scripts",
           "release:promote", "release:mirror-release", "release:gitlab", "sync:mirror-to-github"):
     print("push-main-%s=%s" % (n, outcome(n, v) if n in doc else "missing"))
 PY
 )"
 b327v() { grep -F "push-main-$1=" <<< "$b327" | head -1 | cut -d= -f2-; }
-for n in test:go test:frontend scan:trivy-images build:images e2e:poisoner e2e:persona; do
+for n in test:go test:frontend test:contract scan:trivy-images build:images e2e:poisoner e2e:persona; do
   check "#327: $n does not run on a push to main" "$(tf [ "$(b327v "$n")" = off ])" "outcome: '$(b327v "$n")'"
 done
 for n in lint:agent-deps lint:ci lint:flake-check lint:gitleaks test:release-scripts release:promote release:mirror-release release:gitlab sync:mirror-to-github; do

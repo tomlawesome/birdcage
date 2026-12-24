@@ -60,9 +60,10 @@ type Alert struct {
 // syslog listener's own rows stay that way permanently (see
 // migrations/*/0004_canary_tokens.sql).
 //
-// JSON tags (issue #44) are for internal/stream's Hub, which marshals an
-// AlertInsert as-is onto GET /api/stream: nothing here decodes an
-// AlertInsert from JSON, so adding tags is purely additive.
+// The JSON tags (issue #44) are not used on the wire: internal/stream's Hub
+// takes an AlertInsert but sends GET /api/stream's subscribers only
+// {"type":"alert"}, so no alert field travels. Nothing decodes an
+// AlertInsert from JSON either.
 type AlertInsert struct {
 	InstanceID string    `json:"instance_id"`
 	SourceIP   string    `json:"source_ip"`

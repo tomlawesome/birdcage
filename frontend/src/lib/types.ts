@@ -4,16 +4,19 @@
 // slice (the band, tiles, events) import the same types rather than
 // each guessing the shape independently.
 
-export type Lane = 'lan' | 'srv' | 'iot' | 'guest'
+/** The server sends the lane as a plain string with no closed set; the four
+ * known ones are named so they autocomplete, and any other value is allowed. */
+export type Lane = 'lan' | 'srv' | 'iot' | 'guest' | (string & {})
+/** internal/agentkind's closed set. */
+export type AgentKind = 'honeypot' | 'scanner'
 /** issue #45's ordered health state -- worst-first: token_conflict,
  * silent, not_delivering, self_test_failed, throttled, rotation_stalled,
  * pending, ok. 'pending' (issue #47 steps 7-9) is
  * provisioned-but-not-yet-registered: not a fault, not health -- #45's
  * own third category, outside both the critical and degraded tiers.
  * 'self_test_failed' (issue #46, health.go's StateTestFailed) ranks
- * between not_delivering and throttled, the slot health.go gives it. One
- * state the issue names, agent_out_of_date, still doesn't appear here:
- * #48 hasn't shipped the frontend data it would read from.
+ * between not_delivering and throttled, the slot health.go gives it.
+ * 'agent_out_of_date' (issue #54) is in the union below.
  *
  * ADR-0012 Part B (issue #130) adds two more, ranked with the state each
  * is a twin of: 'credential_conflict' ties 'token_conflict' -- one live
@@ -107,7 +110,8 @@ export interface CanaryRun {
 export interface CanaryLastRun {
   verdict: RunVerdict
   last_stage: RunStage
-  reason: string
+  /** Left out when there is none. */
+  reason?: string
   ended_at: string
 }
 
@@ -134,18 +138,20 @@ export interface CredentialConflict {
 export interface Canary {
   id: string
   name: string
-  /** #227: end of an admin-set maintenance window; null or absent when
+  /** The agent kind (internal/agentkind). */
+  kind: AgentKind
+  /** #227: end of an admin-set maintenance window; always sent, null when
    * not in maintenance. A flag over the state, never a replacement for
    * it: `status` keeps saying what is true. */
-  maintenance_until?: string | null
-  /** #141: the lure persona (nas or server). */
-  persona?: string
+  maintenance_until: string | null
+  /** #141: the lure persona (nas or server); always sent. */
+  persona: string
   lane: Lane
   ports: string
   /** #257: when this canary was enrolled (RFC3339, UTC) -- the same value
    * GET /api/canary's facts carry. The visitors page's "the cage goes up"
-   * is the earliest of these. Absent from fixtures that predate it. */
-  enrolled_at?: string
+   * is the earliest of these. Always sent. */
+  enrolled_at: string
   status: CanaryStatus
   /** Issue #54: every state currently active on this canary, worst
    * first (internal/store.Canary's ActiveStates -- already on the wire,
@@ -178,7 +184,6 @@ export interface Canary {
    * -- past its renewal point, not yet renewed. */
   renewal_stalled?: boolean
   renewal_stalled_for_s?: number
-  renewal_stalled_escalated?: boolean
   /** ADR-0012 Part B: says why `not_delivering` is on when the agent's
    * own log-read report did not say so -- the certificate it was using
    * has expired (internal/store's CertificateExpired). */
@@ -191,15 +196,16 @@ export interface Canary {
   agent_version?: string
   /** Issue #54: birdcage's own stamped version (scripts/release-version.sh's
    * shape, e.g. "0.1.1+edc3691a") -- what `agent_version` is compared
-   * against to decide `agent_out_of_date`. */
-  birdcage_version?: string
+   * against to decide `agent_out_of_date`. Always sent. */
+  birdcage_version: string
   /** Issue #54, canary page only: true when the agent is behind and this
    * birdcage can print its upgrade command. The command itself is never
    * on the page -- each one carries a freshly minted single-use token,
    * and the dashboard API mints nothing while it is read-only (#8); the
    * operator gets it from `birdcage agent upgrade-command <id>` on the
-   * birdcage host. False or absent: nothing to run, or no command this
-   * server could print. */
+   * birdcage host. False: nothing to run, or no command this server could
+   * print. The fleet list never sends it; the canary page always does
+   * (see CanaryPageResponse). */
   upgrade_available?: boolean
   /** Issue #54: when this canary's open upgrade window ends (RFC 3339),
    * present only while 'upgrade_in_progress' holds. */
@@ -212,11 +218,11 @@ export interface Canary {
    * while the state holds. */
   credential_conflict?: CredentialConflict
   /** issue #46: the most recently *completed* self-test run, or
-   * null/undefined when none has ever completed (store/canary.go's
-   * LastSelfTestAt/LastSelfTestPassed). SelfTestFailedServices names the
+   * absent when none has ever completed (store/canary.go's
+   * LastSelfTestAt/LastSelfTestPassed; never sent as null). SelfTestFailedServices names the
    * targets that never matched, populated only when
    * last_self_test_passed is false. */
-  last_self_test_at?: string | null
+  last_self_test_at?: string
   last_self_test_passed?: boolean
   self_test_failed_services?: string[]
   /** issue #46 slice 2: the most recently completed run's per-service
@@ -291,6 +297,9 @@ export interface VisitorsResponse {
   /** Cursor for the next page, passed back as ?cursor=; null on the last
    *  page (docs/api/paging.md). */
   next_cursor: string | null
+  /** @deprecated The old cursor (the last visitor's last_at, for ?before=);
+   *  use next_cursor. Always sent, null on the last page. */
+  next_before: string | null
 }
 
 /** One hit inside GET /api/trace's per-canary hit list (issue #35). */
@@ -303,8 +312,8 @@ export interface TraceHit {
   /** What this one hit said it was (#143: USERAGENT / REMOTEVERSION), or
    * "" for a service with no client field, or an absent/odd/sentinel value. */
   client: string
-  /** How many events this row stands for (#49); absent counts as 1. */
-  repeats?: number
+  /** How many events this row stands for (#49); 1 or more, always sent. */
+  repeats: number
   /** When the last event this row stands for arrived; only with repeats above 1. */
   last_received_at?: string
 }
@@ -431,7 +440,7 @@ export interface HistoryResponse {
 interface CanaryFacts {
   kind: string
   /** #141: the lure persona chosen at enrol (nas or server). */
-  persona?: string
+  persona: string
   lane: string
   ports: string
   /** The peer address the canary's heartbeats arrive from, absent until
@@ -487,23 +496,26 @@ export interface SelfTestRunSummary {
  * canary itself is exactly the shape /api/canaries sends for it, so the
  * page and its tile can never disagree about a status. */
 export interface CanaryPageResponse {
-  canary: Canary
+  /** upgrade_available is always sent here, unlike on the fleet list. */
+  canary: Canary & { upgrade_available: boolean }
   facts: CanaryFacts
   self_test_runs: SelfTestRunSummary[]
 }
 
 /** One row of GET /api/canaries/{id}/runs (ADR-0012 decision 11): a
  * scanner's proof and manual scan history, ordered runs only -- never
- * the run id, and `ended_at`/`verdict` are null while the run is still
- * open. */
+ * the run id. Only completed runs are listed, so `ended_at` and
+ * `verdict` are always present. */
 export interface RunRecord {
   trigger: RunTrigger
   issued_at: string
-  ended_at: string | null
-  verdict: RunVerdict | null
+  ended_at: string
+  verdict: RunVerdict
   last_stage: RunStage
-  reason: string
-  snapshot_id: string | null
+  /** Omitted when empty. */
+  reason?: string
+  /** The snapshot that settled the run; omitted when no snapshot is linked to the run. */
+  snapshot_id?: number
 }
 
 /** GET /api/canaries/{id}/runs, newest first. */
@@ -511,7 +523,7 @@ export interface RunsResponse {
   runs: RunRecord[]
   /** Cursor for the next page (docs/api/paging.md); the page reads only
    *  the first. */
-  next_cursor?: string | null
+  next_cursor: string | null
 }
 
 /** GET /api/storage (#49 slice 3c-1): the one state the top-bar item and

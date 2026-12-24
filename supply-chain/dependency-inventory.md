@@ -39,6 +39,10 @@ decision:
   own approved-modules list (`github.com/boombuler/barcode` v1.1.0, MIT,
   arrived with gauntlet v0.4.7: owner, 2026-11-17, gauntlet #120); owner, 2026-10-10, #8 (answer 4a), replacing
   the narrower approval of 2026-09-26.
+- `github.com/getkin/kin-openapi` (MIT) -- test-only, in `gate/contracttest`'s
+  own Go module so it never enters `go.mod`; owner, 2026-12-24, #222. Brings
+  `go-openapi/jsonpointer`, `santhosh-tekuri/jsonschema/v6` and
+  `go.yaml.in/yaml/v4` (rows 256-258). Held at v0.153.0, not v0.154.0: see row 255.
 - `github.com/jackc/pgx/v5`, `modernc.org/sqlite` — predate the rule; listed
   for the owner's review on #73.
 
@@ -198,6 +202,10 @@ review's brief:
 | 244 | `github.com/x448/float16` | v0.8.4 | v0.8.4 (go.mod version; not checked offline) | MIT (LICENSE file in the module cache) | transitive | x448 (Montgomery Edwards448) | small utility (popularity tracks its direct parent) | Shipped -- linked into the birdcage and/or mockingbird Go binary | n/a -- transitive |
 | 245 | `golang.org/x/oauth2` | v0.38.0 | v0.38.0 (go.mod version; not checked offline) | BSD-3-Clause (LICENSE file in the module cache) | transitive | Go team (Google) | small utility (popularity tracks its direct parent) | Shipped -- linked into the birdcage and/or mockingbird Go binary | n/a -- transitive |
 | 254 | `github.com/boombuler/barcode` | v1.1.0 | v1.1.0 (go.mod version; not checked offline) | MIT (LICENSE file in the module cache) | transitive | boombuler (Florian Sundermann) | small utility (popularity tracks its direct parent) | Shipped -- linked into the birdcage and/or mockingbird Go binary | n/a -- transitive (new with gauntlet v0.4.7; approved by reference to gauntlet's list, owner, 2026-11-17, gauntlet #120; ADR-0016 decision 1) |
+| 255 | `github.com/getkin/kin-openapi` | v0.153.0 | v0.154.0 (published 2026-12-08; fixes CVE-2026-142245, a path-matching fault in `openapi3filter`; not checked from this host). Held at v0.153.0 because it is the version available offline on the build host; the fault needs hostile requests and `gate/contracttest` only sees its own; the first Renovate run (#186) raises it. | MIT (LICENSE file in the module cache) | direct (of `gate/contracttest` only) | getkin | widely used OpenAPI library for Go | Test-only -- `gate/contracttest`, its own Go module run by `test:contract`; never linked into a shipped binary | Approved -- #222, owner, 2026-12-24 |
+| 256 | `github.com/go-openapi/jsonpointer` | v1.0.3 | v1.0.3 (go.mod version; not checked offline) | Apache-2.0 (LICENSE file in the module cache) | transitive | go-openapi | small utility (popularity tracks its direct parent) | Test-only -- `gate/contracttest`, its own Go module run by `test:contract`; never linked into a shipped binary | n/a -- transitive (of kin-openapi; #222, owner, 2026-12-24) |
+| 257 | `github.com/santhosh-tekuri/jsonschema/v6` | v6.0.3 | v6.0.3 (go.mod version; not checked offline) | Apache-2.0 (LICENSE file in the module cache) | transitive | santhosh-tekuri | small utility (popularity tracks its direct parent) | Test-only -- `gate/contracttest`, its own Go module run by `test:contract`; never linked into a shipped binary | n/a -- transitive (of kin-openapi; #222, owner, 2026-12-24) |
+| 258 | `go.yaml.in/yaml/v4` | v4.0.0 | v4.0.0 (go.mod version; not checked offline) | Apache-2.0 (LICENSE file in the module cache) | transitive | YAML organisation | small utility (popularity tracks its direct parent) | Test-only -- `gate/contracttest`, its own Go module run by `test:contract`; never linked into a shipped binary | n/a -- transitive (of kin-openapi; #222, owner, 2026-12-24) |
 
 ### B. Frontend, `frontend/package.json` + `package-lock.json` -- all dev-only, never shipped, except `qrcode-generator` (row 231), which ships in the bundle (see the ledger above)
 
@@ -501,18 +509,18 @@ birdcage nor shipped in any image -- the same footing as `golangci-lint`
 
 ## Summary, by approval status
 
-253 rows, numbered 1-254 (there is no row 222; rows 232-245 are the go.mod modules added to section A later, rows 246-250 the #199 scanners and row 251 the #200 knip, row 252 the #199 squawk and row 253 the #199 Semgrep in section K, and row 254 boombuler/barcode, added to section A with gauntlet v0.4.7): section A 38, B 128, C 36, D 8,
+257 rows, numbered 1-258 (there is no row 222; rows 232-245 are the go.mod modules added to section A later, rows 246-250 the #199 scanners and row 251 the #200 knip, row 252 the #199 squawk and row 253 the #199 Semgrep in section K, row 254 boombuler/barcode, added to section A with gauntlet v0.4.7, and rows 255-258 the `gate/contracttest` test-only modules for #222): section A 42, B 128, C 36, D 8,
 E 6, F 8, G 4, H 10, I 2, J 2, K 11. Section D includes holder's and nightjar's
 golang build stages (rows 227-228) and, for #8, git in birdcage's Go build
 stage (row 230); section B includes `qrcode-generator` (row 231).
 
 | Status | Rows |
 |---|---|
-| Approved, with issue number | 22 (`Responder` #187, row 220, defensive testing only; `github.com/tomlawesome/gauntlet` #8, row 232; `golang.org/x/net`+`x/sys` #65; `go-imap/v2`+`go-msgauth` #54; `@vitest/coverage-v8` #74; `grype` #108; `samba-server` #87; `golang.org/x/vuln` #51; `gitleaks` #28; `git` in birdcage's build stage #8, row 230; `qrcode-generator` #8, row 231; `python3` in the release jobs #158, row 229; `actionlint`, `zizmor`, `ruff`, `shellcheck` #199, rows 246-249; `trivy` #199, row 250; `knip` #200, row 251; `squawk-cli` #199, row 252; `semgrep` #199, row 253) |
+| Approved, with issue number | 23 (`github.com/getkin/kin-openapi` #222, row 255, test-only; `Responder` #187, row 220, defensive testing only; `github.com/tomlawesome/gauntlet` #8, row 232; `golang.org/x/net`+`x/sys` #65; `go-imap/v2`+`go-msgauth` #54; `@vitest/coverage-v8` #74; `grype` #108; `samba-server` #87; `golang.org/x/vuln` #51; `gitleaks` #28; `git` in birdcage's build stage #8, row 230; `qrcode-generator` #8, row 231; `python3` in the release jobs #158, row 229; `actionlint`, `zizmor`, `ruff`, `shellcheck` #199, rows 246-249; `trivy` #199, row 250; `knip` #200, row 251; `squawk-cli` #199, row 252; `semgrep` #199, row 253) |
 | Predates the rule -- flagged on #73, owner decision pending | 2 (`github.com/jackc/pgx/v5`, `modernc.org/sqlite`) |
 | Predates the rule -- not individually recorded | 51 (every other **direct** dependency, including `debian:trixie-slim`, row 221, and holder's/nightjar's golang build stages, rows 227-228) |
 | Runtime feed, not a dependency | 1 (Grype's vulnerability database, row 219) |
-| n/a -- transitive | 177 |
+| n/a -- transitive | 180 |
 
 `grype` (Anchore, Apache-2.0) now appears in section I, above: #108 commit 4
 landed `build/nightjar/Dockerfile`, the manifest this row was waiting on.

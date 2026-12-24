@@ -5,9 +5,13 @@
         "id": "canary-lan",
         "name": "canary-lan",
         "lane": "lan",
+        "kind": "honeypot",
+        "persona": "nas",
         "ports": "ssh 22 · http 80 · smb 445",
         "status": "ok",
         "last_heartbeat_at": "2026-09-12T22:04:22Z",
+        "birdcage_version": "0.4.1",
+        "maintenance_until": null,
         "hits": 4,
         "enrolled_at": "2026-08-12T09:45:00Z"
       },
@@ -15,9 +19,13 @@
         "id": "canary-srv",
         "name": "canary-srv",
         "lane": "srv",
+        "kind": "honeypot",
+        "persona": "server",
         "ports": "ssh 22 · mysql 3306 · ftp 21",
         "status": "ok",
         "last_heartbeat_at": "2026-09-12T22:03:50Z",
+        "birdcage_version": "0.4.1",
+        "maintenance_until": null,
         "hits": 3,
         "enrolled_at": "2026-08-12T09:45:00Z"
       },
@@ -25,9 +33,13 @@
         "id": "canary-iot",
         "name": "canary-iot",
         "lane": "iot",
+        "kind": "honeypot",
+        "persona": "nas",
         "ports": "telnet 23 · ssh 22 · smb 445",
         "status": "ok",
         "last_heartbeat_at": "2026-09-12T22:04:09Z",
+        "birdcage_version": "0.4.1",
+        "maintenance_until": null,
         "hits": 222,
         "enrolled_at": "2026-08-12T09:45:00Z"
       },
@@ -35,9 +47,13 @@
         "id": "canary-guest",
         "name": "canary-guest",
         "lane": "guest",
+        "kind": "honeypot",
+        "persona": "server",
         "ports": "telnet 23 · ssh 22 · http 80",
         "status": "ok",
         "last_heartbeat_at": "2026-09-12T22:04:28Z",
+        "birdcage_version": "0.4.1",
+        "maintenance_until": null,
         "hits": 2,
         "enrolled_at": "2026-08-12T09:45:00Z"
       }
@@ -257,7 +273,8 @@
         "still_arriving": false
       }
     ],
-    "next_cursor": null
+    "next_cursor": null,
+    "next_before": null
   },
   "trace": {
     "now": "2026-09-12T22:04:31Z",
@@ -265,6 +282,7 @@
     "canaries": [
       {
         "id": "canary-lan",
+        "name": "canary-lan",
         "lane": "lan",
         "status": "ok",
         "last_heartbeat_at": "2026-09-12T22:04:22Z",
@@ -292,7 +310,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-12T17:09:11Z",
@@ -300,7 +319,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-12T20:16:44Z",
@@ -308,7 +328,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-12T23:24:39Z",
@@ -316,7 +337,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T02:32:56Z",
@@ -324,7 +346,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T05:37:00Z",
@@ -332,7 +355,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T08:45:06Z",
@@ -340,7 +364,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T11:53:34Z",
@@ -348,7 +373,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T14:02:00Z",
@@ -356,7 +382,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T17:09:11Z",
@@ -364,7 +391,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T20:16:44Z",
@@ -372,7 +400,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T23:24:39Z",
@@ -380,7 +409,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-14T02:32:56Z",
@@ -388,7 +418,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-14T05:37:00Z",
@@ -396,7 +427,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-14T08:45:06Z",
@@ -404,7 +436,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-14T11:53:34Z",
@@ -412,7 +445,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-14T14:02:00Z",
@@ -420,7 +454,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-14T17:09:11Z",
@@ -428,7 +463,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-14T20:16:44Z",
@@ -436,7 +472,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-14T23:24:39Z",
@@ -444,7 +481,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-15T02:32:56Z",
@@ -452,7 +490,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-15T05:37:00Z",
@@ -460,7 +499,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-15T08:45:06Z",
@@ -468,7 +508,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-15T11:53:34Z",
@@ -476,7 +517,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-15T14:02:00Z",
@@ -484,7 +526,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-15T17:09:11Z",
@@ -492,7 +535,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-15T20:16:44Z",
@@ -500,7 +544,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-15T23:24:39Z",
@@ -508,7 +553,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-16T02:32:56Z",
@@ -516,7 +562,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-16T05:37:00Z",
@@ -524,7 +571,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-16T08:45:06Z",
@@ -532,7 +580,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-16T11:53:34Z",
@@ -540,7 +589,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-16T14:02:00Z",
@@ -548,7 +598,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-16T17:09:11Z",
@@ -556,7 +607,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-16T20:16:44Z",
@@ -564,7 +616,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-16T23:24:39Z",
@@ -572,7 +625,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-17T02:32:56Z",
@@ -580,7 +634,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-17T05:37:00Z",
@@ -588,7 +643,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-17T08:45:06Z",
@@ -596,7 +652,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-17T11:53:34Z",
@@ -604,7 +661,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-17T14:02:00Z",
@@ -612,7 +670,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-17T17:09:11Z",
@@ -620,7 +679,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-17T20:16:44Z",
@@ -628,7 +688,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-17T23:24:39Z",
@@ -636,7 +697,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-18T02:32:56Z",
@@ -644,7 +706,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-18T05:37:00Z",
@@ -652,7 +715,8 @@
             "kind": "repeat",
             "service": "ssh",
             "tried": "root / root",
-            "client": "libssh 0.9"
+            "client": "libssh 0.9",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:40:12Z",
@@ -660,7 +724,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "root / admin",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:40:53Z",
@@ -668,7 +733,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "admin / 1234",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:43:09Z",
@@ -676,7 +742,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "root / admin",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:49:12Z",
@@ -684,7 +751,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "admin / 1234",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T19:11:04Z",
@@ -692,7 +760,8 @@
             "kind": "inside",
             "service": "http",
             "tried": "/",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T19:11:22Z",
@@ -700,7 +769,8 @@
             "kind": "inside",
             "service": "http",
             "tried": "/admin",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T21:55:39Z",
@@ -708,7 +778,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "ssh",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T21:55:40Z",
@@ -716,12 +787,14 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "root / root",
-            "client": ""
+            "client": "",
+            "repeats": 1
           }
         ]
       },
       {
         "id": "canary-srv",
+        "name": "canary-srv",
         "lane": "srv",
         "status": "ok",
         "last_heartbeat_at": "2026-09-12T22:03:50Z",
@@ -749,7 +822,8 @@
             "kind": "inside",
             "service": "mysql",
             "tried": "root / (empty)",
-            "client": "MySQL Workbench 8"
+            "client": "MySQL Workbench 8",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T10:05:45Z",
@@ -757,7 +831,8 @@
             "kind": "inside",
             "service": "mysql",
             "tried": "root / (empty)",
-            "client": "MySQL Workbench 8"
+            "client": "MySQL Workbench 8",
+            "repeats": 1
           },
           {
             "at": "2026-08-13T10:06:02Z",
@@ -765,7 +840,8 @@
             "kind": "inside",
             "service": "mysql",
             "tried": "root / (empty)",
-            "client": "MySQL Workbench 8"
+            "client": "MySQL Workbench 8",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:41:40Z",
@@ -773,7 +849,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "pi / raspberry",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:42:22Z",
@@ -781,7 +858,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "ubnt / ubnt",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:44:32Z",
@@ -789,7 +867,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "admin / 1234",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:47:47Z",
@@ -797,7 +876,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "root / admin",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:50:23Z",
@@ -805,7 +885,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "pi / raspberry",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T03:18:40Z",
@@ -813,7 +894,8 @@
             "kind": "touch",
             "service": "ftp",
             "tried": "anonymous / (empty)",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T21:56:58Z",
@@ -821,7 +903,8 @@
             "kind": "sweep",
             "service": "mysql",
             "tried": "root / password",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T21:57:22Z",
@@ -829,12 +912,14 @@
             "kind": "sweep",
             "service": "mysql",
             "tried": "mysql root / (empty)",
-            "client": ""
+            "client": "",
+            "repeats": 1
           }
         ]
       },
       {
         "id": "canary-iot",
+        "name": "canary-iot",
         "lane": "iot",
         "status": "ok",
         "last_heartbeat_at": "2026-09-12T22:04:09Z",
@@ -862,7 +947,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T10:39:10Z",
@@ -870,7 +956,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T10:59:10Z",
@@ -878,7 +965,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T11:19:10Z",
@@ -886,7 +974,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T11:39:10Z",
@@ -894,7 +983,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T11:59:10Z",
@@ -902,7 +992,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T12:19:10Z",
@@ -910,7 +1001,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T12:39:10Z",
@@ -918,7 +1010,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T12:59:10Z",
@@ -926,7 +1019,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T13:19:10Z",
@@ -934,7 +1028,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T13:39:10Z",
@@ -942,7 +1037,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T13:59:10Z",
@@ -950,7 +1046,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T14:19:10Z",
@@ -958,7 +1055,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T14:39:10Z",
@@ -966,7 +1064,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T14:59:10Z",
@@ -974,7 +1073,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T15:19:10Z",
@@ -982,7 +1082,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T15:39:10Z",
@@ -990,7 +1091,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T15:59:10Z",
@@ -998,7 +1100,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T16:19:10Z",
@@ -1006,7 +1109,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T16:39:10Z",
@@ -1014,7 +1118,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T16:59:10Z",
@@ -1022,7 +1127,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T17:19:10Z",
@@ -1030,7 +1136,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T17:39:10Z",
@@ -1038,7 +1145,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T17:59:10Z",
@@ -1046,7 +1154,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T18:19:10Z",
@@ -1054,7 +1163,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T18:39:10Z",
@@ -1062,7 +1172,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T18:59:10Z",
@@ -1070,7 +1181,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T19:19:10Z",
@@ -1078,7 +1190,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T19:39:10Z",
@@ -1086,7 +1199,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T19:59:10Z",
@@ -1094,7 +1208,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T20:19:10Z",
@@ -1102,7 +1217,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T20:39:10Z",
@@ -1110,7 +1226,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T20:59:10Z",
@@ -1118,7 +1235,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T21:19:10Z",
@@ -1126,7 +1244,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T21:39:10Z",
@@ -1134,7 +1253,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-07T21:59:10Z",
@@ -1142,7 +1262,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T09:59:10Z",
@@ -1150,7 +1271,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T10:19:10Z",
@@ -1158,7 +1280,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T10:39:10Z",
@@ -1166,7 +1289,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T10:59:10Z",
@@ -1174,7 +1298,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T11:19:10Z",
@@ -1182,7 +1307,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T11:39:10Z",
@@ -1190,7 +1316,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T11:59:10Z",
@@ -1198,7 +1325,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T12:19:10Z",
@@ -1206,7 +1334,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T12:39:10Z",
@@ -1214,7 +1343,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T12:59:10Z",
@@ -1222,7 +1352,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T13:19:10Z",
@@ -1230,7 +1361,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T13:39:10Z",
@@ -1238,7 +1370,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T13:59:10Z",
@@ -1246,7 +1379,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T14:19:10Z",
@@ -1254,7 +1388,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T14:39:10Z",
@@ -1262,7 +1397,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T14:59:10Z",
@@ -1270,7 +1406,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T15:19:10Z",
@@ -1278,7 +1415,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T15:39:10Z",
@@ -1286,7 +1424,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T15:59:10Z",
@@ -1294,7 +1433,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T16:19:10Z",
@@ -1302,7 +1442,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T16:39:10Z",
@@ -1310,7 +1451,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T16:59:10Z",
@@ -1318,7 +1460,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T17:19:10Z",
@@ -1326,7 +1469,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T17:39:10Z",
@@ -1334,7 +1478,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T17:59:10Z",
@@ -1342,7 +1487,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T18:19:10Z",
@@ -1350,7 +1496,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T18:39:10Z",
@@ -1358,7 +1505,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T18:59:10Z",
@@ -1366,7 +1514,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T19:19:10Z",
@@ -1374,7 +1523,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T19:39:10Z",
@@ -1382,7 +1532,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T19:59:10Z",
@@ -1390,7 +1541,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T20:19:10Z",
@@ -1398,7 +1550,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T20:39:10Z",
@@ -1406,7 +1559,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T20:59:10Z",
@@ -1414,7 +1568,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T21:19:10Z",
@@ -1422,7 +1577,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T21:39:10Z",
@@ -1430,7 +1586,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-08T21:59:10Z",
@@ -1438,7 +1595,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T09:59:10Z",
@@ -1446,7 +1604,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T10:19:10Z",
@@ -1454,7 +1613,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T10:39:10Z",
@@ -1462,7 +1622,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T10:59:10Z",
@@ -1470,7 +1631,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T11:19:10Z",
@@ -1478,7 +1640,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T11:39:10Z",
@@ -1486,7 +1649,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T11:59:10Z",
@@ -1494,7 +1658,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T12:19:10Z",
@@ -1502,7 +1667,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T12:39:10Z",
@@ -1510,7 +1676,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T12:59:10Z",
@@ -1518,7 +1685,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T13:19:10Z",
@@ -1526,7 +1694,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T13:39:10Z",
@@ -1534,7 +1703,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T13:59:10Z",
@@ -1542,7 +1712,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T14:19:10Z",
@@ -1550,7 +1721,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T14:39:10Z",
@@ -1558,7 +1730,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T14:59:10Z",
@@ -1566,7 +1739,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T15:19:10Z",
@@ -1574,7 +1748,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T15:39:10Z",
@@ -1582,7 +1757,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T15:59:10Z",
@@ -1590,7 +1766,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T16:19:10Z",
@@ -1598,7 +1775,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T16:39:10Z",
@@ -1606,7 +1784,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T16:59:10Z",
@@ -1614,7 +1793,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T17:19:10Z",
@@ -1622,7 +1802,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T17:39:10Z",
@@ -1630,7 +1811,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T17:59:10Z",
@@ -1638,7 +1820,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T18:19:10Z",
@@ -1646,7 +1829,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T18:39:10Z",
@@ -1654,7 +1838,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T18:59:10Z",
@@ -1662,7 +1847,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T19:19:10Z",
@@ -1670,7 +1856,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T19:39:10Z",
@@ -1678,7 +1865,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T19:59:10Z",
@@ -1686,7 +1874,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T20:19:10Z",
@@ -1694,7 +1883,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T20:39:10Z",
@@ -1702,7 +1892,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T20:59:10Z",
@@ -1710,7 +1901,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T21:19:10Z",
@@ -1718,7 +1910,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T21:39:10Z",
@@ -1726,7 +1919,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-09T21:59:10Z",
@@ -1734,7 +1928,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T09:59:10Z",
@@ -1742,7 +1937,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T10:19:10Z",
@@ -1750,7 +1946,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T10:39:10Z",
@@ -1758,7 +1955,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T10:59:10Z",
@@ -1766,7 +1964,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T11:19:10Z",
@@ -1774,7 +1973,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T11:39:10Z",
@@ -1782,7 +1982,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T11:59:10Z",
@@ -1790,7 +1991,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T12:19:10Z",
@@ -1798,7 +2000,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T12:39:10Z",
@@ -1806,7 +2009,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T12:59:10Z",
@@ -1814,7 +2018,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T13:19:10Z",
@@ -1822,7 +2027,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T13:39:10Z",
@@ -1830,7 +2036,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T13:59:10Z",
@@ -1838,7 +2045,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T14:19:10Z",
@@ -1846,7 +2054,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T14:39:10Z",
@@ -1854,7 +2063,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T14:59:10Z",
@@ -1862,7 +2072,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T15:19:10Z",
@@ -1870,7 +2081,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T15:39:10Z",
@@ -1878,7 +2090,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T15:59:10Z",
@@ -1886,7 +2099,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T16:19:10Z",
@@ -1894,7 +2108,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T16:39:10Z",
@@ -1902,7 +2117,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T16:59:10Z",
@@ -1910,7 +2126,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T17:19:10Z",
@@ -1918,7 +2135,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T17:39:10Z",
@@ -1926,7 +2144,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T17:59:10Z",
@@ -1934,7 +2153,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T18:19:10Z",
@@ -1942,7 +2162,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T18:39:10Z",
@@ -1950,7 +2171,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T18:59:10Z",
@@ -1958,7 +2180,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T19:19:10Z",
@@ -1966,7 +2189,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T19:39:10Z",
@@ -1974,7 +2198,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T19:59:10Z",
@@ -1982,7 +2207,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T20:19:10Z",
@@ -1990,7 +2216,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T20:39:10Z",
@@ -1998,7 +2225,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T20:59:10Z",
@@ -2006,7 +2234,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T21:19:10Z",
@@ -2014,7 +2243,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T21:39:10Z",
@@ -2022,7 +2252,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-10T21:59:10Z",
@@ -2030,7 +2261,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T09:59:10Z",
@@ -2038,7 +2270,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T10:19:10Z",
@@ -2046,7 +2279,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T10:39:10Z",
@@ -2054,7 +2288,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T10:59:10Z",
@@ -2062,7 +2297,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T11:19:10Z",
@@ -2070,7 +2306,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T11:39:10Z",
@@ -2078,7 +2315,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T11:59:10Z",
@@ -2086,7 +2324,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T12:19:10Z",
@@ -2094,7 +2333,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T12:39:10Z",
@@ -2102,7 +2342,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T12:59:10Z",
@@ -2110,7 +2351,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T13:19:10Z",
@@ -2118,7 +2360,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T13:39:10Z",
@@ -2126,7 +2369,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T13:59:10Z",
@@ -2134,7 +2378,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T14:19:10Z",
@@ -2142,7 +2387,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T14:39:10Z",
@@ -2150,7 +2396,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T14:59:10Z",
@@ -2158,7 +2405,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T15:19:10Z",
@@ -2166,7 +2414,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T15:39:10Z",
@@ -2174,7 +2423,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T15:59:10Z",
@@ -2182,7 +2432,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T16:19:10Z",
@@ -2190,7 +2441,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T16:39:10Z",
@@ -2198,7 +2450,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T16:59:10Z",
@@ -2206,7 +2459,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T17:19:10Z",
@@ -2214,7 +2468,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T17:39:10Z",
@@ -2222,7 +2477,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T17:59:10Z",
@@ -2230,7 +2486,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T18:19:10Z",
@@ -2238,7 +2495,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T18:39:10Z",
@@ -2246,7 +2504,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T18:59:10Z",
@@ -2254,7 +2513,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T19:19:10Z",
@@ -2262,7 +2522,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T19:39:10Z",
@@ -2270,7 +2531,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T19:59:10Z",
@@ -2278,7 +2540,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T20:19:10Z",
@@ -2286,7 +2549,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T20:39:10Z",
@@ -2294,7 +2558,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T20:59:10Z",
@@ -2302,7 +2567,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T21:19:10Z",
@@ -2310,7 +2576,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T21:39:10Z",
@@ -2318,7 +2585,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-11T21:59:10Z",
@@ -2326,7 +2594,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T09:59:10Z",
@@ -2334,7 +2603,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T10:19:10Z",
@@ -2342,7 +2612,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T10:39:10Z",
@@ -2350,7 +2621,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T10:59:10Z",
@@ -2358,7 +2630,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T11:19:10Z",
@@ -2366,7 +2639,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T11:39:10Z",
@@ -2374,7 +2648,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T11:59:10Z",
@@ -2382,7 +2657,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T12:19:10Z",
@@ -2390,7 +2666,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T12:39:10Z",
@@ -2398,7 +2675,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T12:59:10Z",
@@ -2406,7 +2684,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T13:19:10Z",
@@ -2414,7 +2693,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T13:39:10Z",
@@ -2422,7 +2702,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T13:59:10Z",
@@ -2430,7 +2711,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T14:19:10Z",
@@ -2438,7 +2720,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T14:39:10Z",
@@ -2446,7 +2729,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T14:59:10Z",
@@ -2454,7 +2738,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T15:19:10Z",
@@ -2462,7 +2747,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T15:39:10Z",
@@ -2470,7 +2756,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T15:59:10Z",
@@ -2478,7 +2765,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T16:19:10Z",
@@ -2486,7 +2774,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T16:39:10Z",
@@ -2494,7 +2783,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T16:59:10Z",
@@ -2502,7 +2792,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T17:19:10Z",
@@ -2510,7 +2801,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T17:39:10Z",
@@ -2518,7 +2810,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T17:59:10Z",
@@ -2526,7 +2819,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T18:19:10Z",
@@ -2534,7 +2828,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T18:39:10Z",
@@ -2542,7 +2837,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T18:59:10Z",
@@ -2550,7 +2846,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T19:19:10Z",
@@ -2558,7 +2855,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T19:39:10Z",
@@ -2566,7 +2864,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T19:59:10Z",
@@ -2574,7 +2873,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T20:19:10Z",
@@ -2582,7 +2882,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T20:39:10Z",
@@ -2590,7 +2891,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T20:59:10Z",
@@ -2598,7 +2900,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T21:19:10Z",
@@ -2606,7 +2909,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T21:39:10Z",
@@ -2614,7 +2918,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T21:59:10Z",
@@ -2622,7 +2927,8 @@
             "kind": "repeat",
             "service": "smb",
             "tried": "smb",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T22:01:47Z",
@@ -2630,12 +2936,14 @@
             "kind": "sweep",
             "service": "telnet",
             "tried": "root / toor",
-            "client": ""
+            "client": "",
+            "repeats": 1
           }
         ]
       },
       {
         "id": "canary-guest",
+        "name": "canary-guest",
         "lane": "guest",
         "status": "ok",
         "last_heartbeat_at": "2026-09-12T22:04:28Z",
@@ -2663,7 +2971,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "pi / raspberry",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:46:54Z",
@@ -2671,7 +2980,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "ubnt / ubnt",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-19T23:52:50Z",
@@ -2679,7 +2989,8 @@
             "kind": "sweep",
             "service": "ssh",
             "tried": "ubnt / ubnt",
-            "client": "SSH-2.0-Go"
+            "client": "SSH-2.0-Go",
+            "repeats": 1
           },
           {
             "at": "2026-08-24T02:12:09Z",
@@ -2687,7 +2998,8 @@
             "kind": "touch",
             "service": "telnet",
             "tried": "(banner read, no login)",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T22:04:02Z",
@@ -2695,7 +3007,8 @@
             "kind": "sweep",
             "service": "telnet",
             "tried": "admin / admin",
-            "client": ""
+            "client": "",
+            "repeats": 1
           },
           {
             "at": "2026-09-12T22:04:31Z",
@@ -2703,7 +3016,8 @@
             "kind": "sweep",
             "service": "telnet",
             "tried": "root / 123456",
-            "client": ""
+            "client": "",
+            "repeats": 1
           }
         ]
       }

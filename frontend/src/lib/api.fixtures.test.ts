@@ -35,7 +35,7 @@ describe('fixture scenes', () => {
     scene(name)
     const page = await fetchVisitors('14d')
     expect(page.visitors).toHaveLength(count)
-    expect(await fetchVisitors('14d', false, 'cursor')).toEqual({ visitors: [], next_cursor: null })
+    expect(await fetchVisitors('14d', false, 'cursor')).toEqual({ visitors: [], next_cursor: null, next_before: null })
   })
 
   it('a fixture without history, mail or runs answers as nothing recorded rather than failing', async () => {
@@ -44,7 +44,7 @@ describe('fixture scenes', () => {
     expect(h).toMatchObject({ range: '90d', periods: [], summary: [] })
     expect(h.since).toBe(h.until)
     expect(await fetchMail()).toEqual({ configured: false, last_sent_at: null, failing_since: null, last_error: null, pending: 0, suppressed: 0 })
-    expect(await fetchCanaryRuns('nobody')).toEqual({ runs: [] })
+    expect(await fetchCanaryRuns('nobody')).toEqual({ runs: [], next_cursor: null })
   })
 
   it('a canary missing from the fixture is a 404 ApiError, as a real one would be', async () => {

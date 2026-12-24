@@ -6,6 +6,7 @@ import alertsFixture from '../../dev/fixtures/alerts.json'
 import { computeFooter } from './footer'
 import { plainText } from './types'
 import type { Canary, LastHit, Visitor } from '../types'
+import { CANARY_BASE } from '../../test/canaryBase'
 
 const quiet = quietFixture as {
   canaries: { canaries: Canary[] }
@@ -39,7 +40,7 @@ describe('the footer sentence per state (issue #38)', () => {
 // health state is live. Ranked by the same worstCanary the hero uses.
 describe('the footer under issue #45 health states', () => {
   function canary(id: string, status: Canary['status']): Canary {
-    return { id, name: id, lane: 'lan', ports: '', status, last_heartbeat_at: null, hits: 0 }
+    return { id, name: id, ...CANARY_BASE, lane: 'lan', ports: '', status, last_heartbeat_at: null, hits: 0 }
   }
   const lastHit = alerts.trace.last_hit
   const now = alerts.trace.now
@@ -81,7 +82,7 @@ describe('the footer under issue #45 health states', () => {
 // footer has to agree rather than calling it "needs attention".
 describe('the footer and pending canaries (issue #155)', () => {
   function canary(id: string, status: Canary['status']): Canary {
-    return { id, name: id, lane: 'lan', ports: '', status, last_heartbeat_at: null, hits: 0 }
+    return { id, name: id, ...CANARY_BASE, lane: 'lan', ports: '', status, last_heartbeat_at: null, hits: 0 }
   }
   const lastHit = alerts.trace.last_hit
   const now = alerts.trace.now

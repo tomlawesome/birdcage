@@ -1,0 +1,1995 @@
+openapi: 3.1.0
+info:
+  title: birdcage dashboard HTTP API
+  # Always the VERSION file's value.
+  version: 0.2.1
+  license:
+    name: Birdcage Noncommercial Licence 1.0
+  description: |
+    Every route in `dashboardRouteSpecs` (internal/api/api.go): sixteen
+    `GET` routes, read-only, and nothing else. This document describes what
+    the code does today; it does not set a rule the code does not follow.
+    The sign-in routes (`/api/auth/*`, `/api/tokens`) belong to gauntlet's
+    own document (docs/api/auth.yaml in that project). Ingest, agent and
+    admin write routes are out of scope.
+
+    **Sign-in.** Every route needs a signed-in session or a read API token
+    (SECURITY.md). `GET /api/settings/keep` needs an admin session: a read
+    API token is answered `404` there, any account below admin `403`. The
+    gate in front of these routes is gauntlet's, so the responses below
+    include the ones it writes before a handler runs: `401`, `403` (a
+    forced-auth door) and `503` `setup-required`. Their `type` is gauntlet's
+    link, not birdcage's.
+
+    **Errors.** Every error a birdcage handler writes is RFC 9457 Problem
+    Details (`application/problem+json`): `type`, `title`, `status` and
+    `detail`, all always sent. `type` is the path
+    `/docs/api/errors.md#<anchor>` (docs/api/errors.md), one anchor per kind
+    of error, the same for a status whichever route answers. `title` is the
+    status text. `detail` is free text for a person and is never parsed.
+    A method the route does not take is `405` with an `Allow` header
+    (`GET, HEAD`). A path under `/api/` that no route claims is `404` with
+    the same body; this document does not list it per route.
+
+    **Headers.** Every JSON body, and every problem, is sent with
+    `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+    `GET /api/stream` sends its own headers.
+
+    **Paging.** `alerts`, `visitors`, `findings`, `scans` and
+    `canaries/{id}/runs` page by cursor (docs/api/paging.md): `limit`
+    (default and largest differ per route; a larger value is treated as the
+    largest, zero, a negative, a non-integer or a number too big for 64 bits is `400`) and `cursor` (the
+    previous page's `next_cursor`, opaque, valid only on the route that
+    issued it). `next_cursor` is `null` on the last page. No `Link` header
+    is sent.
+
+    **Old names.** Marked `deprecated`. Each still works in this release and
+    goes in the next minor release: `GET /api/canary?id=`, `before=` and
+    `next_before` on alerts and visitors, `truncated` on findings and
+    scans, `instance=` on alerts and `agent_id=` on findings. No
+    `Deprecation` header is sent for any of them; the server logs a
+    warning the first time an old query name is used.
+
+    **Ranges.** `range` takes one of `15m`, `1h`, `24h`, `14d`, `90d` and
+    defaults to `14d`; anything else is `400`.
+
+    **Times.** RFC 3339, UTC, with fractional seconds when the stored value
+    has them.
+
+    **Empty lists.** A list that is empty is sent as `[]`, never `null`.
+    Fields marked "omitted when" are absent, not `null`; a field typed
+    with `null` is always sent.
+
+security:
+  - sessionCookie: []
+  - readApiToken: []
+
+paths:
+  /api/alerts:
+    get:
+      operationId: listAlerts
+      summary: List alerts, newest first
+      description: |
+        Raw alerts, including self-test probes (`synthetic: true`), which
+        no other route returns. Ordered by id, newest first, so the cursor
+        carries the last id shown. `canary` and the old `instance` name the
+        same filter; both with different values is `400`. `cursor` and the
+        old `before` together is `400`.
+      parameters:
+        - name: canary
+          in: query
+          description: Only alerts from this canary id.
+          schema:
+            type: string
+        - name: instance
+          in: query
+          deprecated: true
+          description: Old name of `canary`.
+          schema:
+            type: string
+        - name: source_ip
+          in: query
+          description: Only alerts from this source address, matched exactly.
+          schema:
+            type: string
+        - name: service
+          in: query
+          description: Only alerts for this service, matched exactly.
+          schema:
+            type: string
+        - name: since
+          in: query
+          description: Only alerts received at or after this time. RFC 3339, fractional seconds allowed.
+          schema:
+            type: string
+            format: date-time
+        - name: until
+          in: query
+          description: Only alerts received at or before this time. RFC 3339, fractional seconds allowed.
+          schema:
+            type: string
+            format: date-time
+        - name: limit
+          in: query
+          description: Rows wanted. Default 100; a value above 1000 is treated as 1000.
+          schema:
+            type: integer
+            minimum: 1
+            default: 100
+        - $ref: "#/components/parameters/Cursor"
+        - name: before
+          in: query
+          deprecated: true
+          description: Old cursor, the id of the last alert of the previous page. Must be an integer; not an integer is `400`.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        "200":
+          description: One page of alerts.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/instances:
+    get:
+      operationId: listInstances
+      summary: One summary row per instance id
+      description: Ordered by instance id. Self-test probes are not counted.
+      responses:
+        "200":
+          description: Every instance that has an alert.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstancesResponse"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/stats:
+    get:
+      operationId: getStats
+      summary: Top-line totals
+      description: Self-test probes are not counted.
+      responses:
+        "200":
+          description: The four totals.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stats"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/canaries:
+    get:
+      operationId: listCanaries
+      summary: Every canary with its health and hit count
+      description: |
+        `hits` counts alerts inside `range`. The list carries no
+        `upgrade_available`; that is on `GET /api/canaries/{id}` only.
+      parameters:
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          description: Every enrolled canary.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CanariesResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/canary:
+    get:
+      operationId: getCanaryByQuery
+      deprecated: true
+      summary: One canary's page, by query (old name)
+      description: |
+        The old name of `GET /api/canaries/{id}`, with the same body. Goes
+        in the next minor release. A missing or empty `id` is `400`; an
+        unknown id is `404`. No `Deprecation` header is sent.
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: The canary id.
+          schema:
+            type: string
+            minLength: 1
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          description: The canary page.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CanaryPageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/canaries/{id}:
+    get:
+      operationId: getCanary
+      summary: One canary's page
+      description: |
+        The canary as `GET /api/canaries` sends it, plus `upgrade_available`,
+        its standing facts and its self-test runs in the window. An unknown
+        id is `404`.
+      parameters:
+        - $ref: "#/components/parameters/CanaryID"
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          description: The canary page.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CanaryPageResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/canaries/{id}/runs:
+    get:
+      operationId: listCanaryRuns
+      summary: A scanner's completed scan runs, newest issued first
+      description: |
+        Trigger, times, verdict, last stage, reason and the settling
+        snapshot's id. Never the run id. A canary with no scan runs (a
+        honeypot, or a scanner registered before runs existed) answers an
+        empty list. An unknown canary is `404`; a bad `limit` or `cursor`
+        is `400` and is checked first.
+      parameters:
+        - $ref: "#/components/parameters/CanaryID"
+        - name: limit
+          in: query
+          description: Rows wanted. Default 50; a value above 500 is treated as 500.
+          schema:
+            type: integer
+            minimum: 1
+            default: 50
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of runs.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CanaryRunsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/scans:
+    get:
+      operationId: listScans
+      summary: Recorded scan receipts, newest first
+      description: Ordered by id (receipt order), so the cursor carries the last id shown.
+      parameters:
+        - name: limit
+          in: query
+          description: Rows wanted. Default 1000; a value above 5000 is treated as 5000.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1000
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of scan snapshots.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScansResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/findings:
+    get:
+      operationId: listFindings
+      summary: Vulnerability findings, newest last_seen first
+      description: |
+        Newest `last_seen` first, id descending among equal times. With no
+        `state`, the standing findings (open and accepted). `agents` holds
+        one entry per agent that has ever posted a scan (or only the
+        filtered one), whether or not it has findings. `canary` and the old
+        `agent_id` name the same filter; both with different values is
+        `400`.
+      parameters:
+        - name: canary
+          in: query
+          description: Only findings of this canary id.
+          schema:
+            type: string
+        - name: agent_id
+          in: query
+          deprecated: true
+          description: Old name of `canary`.
+          schema:
+            type: string
+        - name: state
+          in: query
+          description: "`fixed` is only resolved findings, `all` every state. Leave it out for open and accepted. Any other value, `open` included, is `400`."
+          schema:
+            type: string
+            enum: [fixed, all]
+        - name: limit
+          in: query
+          description: Rows wanted. Default 1000; a value above 5000 is treated as 5000.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1000
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One page of findings.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FindingsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/visitors:
+    get:
+      operationId: listVisitors
+      summary: Visitors inside the range, newest last_at first
+      description: |
+        One entry per source address. Ordered by `last_at` descending,
+        source address descending among equal times; the cursor carries
+        both. `cursor` and the old `before` together is `400`.
+      parameters:
+        - $ref: "#/components/parameters/Range"
+        - name: limit
+          in: query
+          description: Rows wanted. Default 100; a value above 1000 is treated as 1000.
+          schema:
+            type: integer
+            minimum: 1
+            default: 100
+        - $ref: "#/components/parameters/Cursor"
+        - name: before
+          in: query
+          deprecated: true
+          description: Old cursor, the last visitor's `last_at` of the previous page. RFC 3339; anything else is `400`.
+          schema:
+            type: string
+            format: date-time
+      responses:
+        "200":
+          description: One page of visitors.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VisitorsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/trace:
+    get:
+      operationId: getTrace
+      summary: Per-canary heartbeats and hits for the band
+      description: |
+        `beats` are the heartbeats of the last 15 minutes whatever the
+        range. Each canary keeps its newest 2000 hits in the range.
+        `last_hit` is the newest alert ever recorded, whatever the range.
+      parameters:
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          description: The trace.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Trace"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/stream:
+    get:
+      operationId: streamEvents
+      summary: Server-sent events, one per stored alert
+      description: |
+        Held open. Whenever an alert is stored the server writes one event
+        and flushes. The event has no `event:` name and no `id:`; its
+        `data:` line is the JSON in `StreamEvent`, which carries no alert
+        content, so a client re-runs the read it already polls with. No
+        keep-alive comment is sent. The server ends the stream when the
+        credential it was opened with stops being valid (checked every 30
+        seconds without extending a session), when the client reads too
+        slowly (the browser's `EventSource` reconnects by itself), or when
+        a write takes longer than 10 seconds. At most 256 streams are open
+        at once; past that the answer is `503`.
+      responses:
+        "200":
+          description: The stream is open.
+          headers:
+            Cache-Control:
+              required: true
+              description: Always `no-cache`. No `X-Content-Type-Options` is sent.
+              schema:
+                type: string
+                const: no-cache
+            Connection:
+              required: true
+              schema:
+                type: string
+                const: keep-alive
+            X-Accel-Buffering:
+              required: true
+              description: Tells a buffering reverse proxy to pass each write straight through.
+              schema:
+                type: string
+                const: "no"
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: Each event is one `data:` line holding the JSON below, then a blank line.
+                contentMediaType: application/json
+                contentSchema:
+                  $ref: "#/components/schemas/StreamEvent"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          description: The stream is at capacity (class `unavailable`, detail "stream at capacity"), or no account exists yet (gauntlet class `setup-required`).
+          content:
+            application/problem+json:
+              schema:
+                anyOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/Problem"
+                      - properties:
+                          type:
+                            const: /docs/api/errors.md#unavailable
+                          title:
+                            const: Service Unavailable
+                          status:
+                            const: 503
+                  - $ref: "#/components/schemas/GateProblem"
+
+  /api/history:
+    get:
+      operationId: getHistory
+      summary: State periods and per-state totals
+      description: |
+        Every state period that overlaps the window `[since, until]`, and
+        the totals per canary and state, clipped to the window. An unknown
+        canary id is not an error: it matches no periods.
+      parameters:
+        - $ref: "#/components/parameters/Range"
+        - name: canary
+          in: query
+          description: Only this canary's periods.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The history. `range` is always sent, the default included.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HistoryResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/mail:
+    get:
+      operationId: getMail
+      summary: Whether outbound mail is configured and how sending is going
+      description: |
+        Reports the outbox whether or not mail is configured now; rows left
+        by a configuration since removed are still owed. Carries no host,
+        username or address. `last_error` is an SMTP server's own text with
+        the credential already removed.
+      responses:
+        "200":
+          description: The mail status.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MailStatus"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/storage:
+    get:
+      operationId: getStorage
+      summary: Alert storage state for the top bar and band
+      description: Any reader the sign-in layer admits may read it. No setting source, path, host or log text is returned.
+      responses:
+        "200":
+          description: The storage status.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StorageStatus"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          $ref: "#/components/responses/GateForbidden"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+  /api/settings/keep:
+    get:
+      operationId: getKeepSettings
+      summary: The keep periods in force
+      description: |
+        Admin session only. A read API token is answered `404`, as on every
+        admin route; a session below admin is `403`. The periods are read on
+        each request, so a save shows at once. The write is
+        `PUT /api/admin/settings/keep/{kind}`, outside this document.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The three periods and the alert disk limit.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KeepSettings"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          description: The caller's account is below admin (class `forbidden`, detail "this route needs an admin account"; the same class with "an API token cannot use this route" if a token is somehow in the request context), or gauntlet's forced-auth door.
+          content:
+            application/problem+json:
+              schema:
+                anyOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/Problem"
+                      - properties:
+                          type:
+                            const: /docs/api/errors.md#forbidden
+                          title:
+                            const: Forbidden
+                          status:
+                            const: 403
+                  - $ref: "#/components/schemas/GateProblem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: session
+      description: The signed-in session cookie, set by gauntlet's sign-in routes. Its real name is the application's cookie name, prefixed `__Host-` over HTTPS.
+    readApiToken:
+      type: http
+      scheme: bearer
+      description: A read API token. It reaches only the routes in this document, except `GET /api/settings/keep`, which answers it `404`.
+
+  headers:
+    CacheControlNoStore:
+      required: true
+      schema:
+        type: string
+        const: no-store
+    NoSniff:
+      required: true
+      schema:
+        type: string
+        const: nosniff
+    Allow:
+      required: true
+      description: The methods the path takes, sorted.
+      schema:
+        type: string
+        const: GET, HEAD
+    WWWAuthenticate:
+      required: true
+      schema:
+        type: string
+        const: Bearer realm="gate"
+
+  parameters:
+    Range:
+      name: range
+      in: query
+      description: How far back to look. Leave it out for `14d`; any other value is `400`.
+      schema:
+        $ref: "#/components/schemas/Range"
+    Cursor:
+      name: cursor
+      in: query
+      description: The previous page's `next_cursor`, exactly as received. Opaque; one issued by another route, or a malformed one, is `400`.
+      schema:
+        type: string
+    CanaryID:
+      name: id
+      in: path
+      required: true
+      description: The canary id.
+      schema:
+        type: string
+        minLength: 1
+
+  responses:
+    # Each carries exactly one problem kind. `type` is birdcage's own path;
+    # the 401, 403 and 503 below it are gauntlet's.
+    BadRequest:
+      description: A query value is refused (class `bad-request`). `detail` names which one.
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  type:
+                    const: /docs/api/errors.md#bad-request
+                  title:
+                    const: Bad Request
+                  status:
+                    const: 400
+    NotFound:
+      description: The canary id names no canary (class `not-found`, detail "unknown canary"), or, on `GET /api/settings/keep`, the caller is a read API token (default detail).
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  type:
+                    const: /docs/api/errors.md#not-found
+                  title:
+                    const: Not Found
+                  status:
+                    const: 404
+    MethodNotAllowed:
+      description: The path takes `GET` (and `HEAD`) only (class `method-not-allowed`).
+      headers:
+        Allow:
+          $ref: "#/components/headers/Allow"
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  type:
+                    const: /docs/api/errors.md#method-not-allowed
+                  title:
+                    const: Method Not Allowed
+                  status:
+                    const: 405
+    InternalError:
+      description: A store read failed (class `internal-error`). The cause is in the server log, never in the body. `detail` is "internal error"; on `GET /api/stream` it can also be "streaming unsupported".
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/Problem"
+              - properties:
+                  type:
+                    const: /docs/api/errors.md#internal-error
+                  title:
+                    const: Internal Server Error
+                  status:
+                    const: 500
+    SignInRequired:
+      description: Written by gauntlet's gate, not by a handler. No valid session or token (`sign-in-required`), or an invalid or revoked token (`invalid-credentials`).
+      headers:
+        WWW-Authenticate:
+          $ref: "#/components/headers/WWWAuthenticate"
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/GateProblem"
+              - properties:
+                  status:
+                    const: 401
+    GateForbidden:
+      description: Written by gauntlet's gate, not by a handler. The session is stopped at a forced-auth door (`must-change-password`, `must-enrol-factor` or `must-enrol-passkey`, also named in the `X-Auth-Gate` header), or its role is one gauntlet does not know (`forbidden`).
+      headers:
+        X-Auth-Gate:
+          description: Names the door, when the refusal is one.
+          schema:
+            type: string
+            enum: [must-change-password, must-enrol-factor, must-enrol-passkey]
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/GateProblem"
+              - properties:
+                  status:
+                    const: 403
+    SetupRequired:
+      description: Written by gauntlet's gate, not by a handler. No account exists yet (`setup-required`).
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/GateProblem"
+              - properties:
+                  status:
+                    const: 503
+
+  schemas:
+    Problem:
+      description: |
+        RFC 9457 Problem Details as birdcage's handlers write them. All four
+        members are always sent. `type` is a path into docs/api/errors.md.
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          pattern: '^/docs/api/errors\.md#[a-z-]+$'
+        title:
+          type: string
+          description: The status text.
+        status:
+          type: integer
+        detail:
+          type: string
+          description: Free text. Never parsed.
+    GateProblem:
+      description: |
+        RFC 9457 Problem Details as gauntlet's gate writes them. `type` is
+        gauntlet's link (its docs/api/errors.md), which is not birdcage's;
+        a client branches on it, never on `detail`. `detail` is absent when
+        there is nothing to add to `title`.
+      type: object
+      additionalProperties: false
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+
+    Range:
+      type: string
+      enum: ["15m", "1h", "24h", "14d", "90d"]
+      default: "14d"
+
+    HealthState:
+      description: A canary's health state, worst first as listed.
+      type: string
+      enum:
+        - token_conflict
+        - credential_conflict
+        - silent
+        - not_delivering
+        - opencanary_down
+        - hits_merged
+        - self_test_failed
+        - db_stale
+        - throttled
+        - rotation_stalled
+        - renewal_stalled
+        - upgrade_in_progress
+        - agent_out_of_date
+        - pending
+        - ok
+
+    AlertsResponse:
+      type: object
+      additionalProperties: false
+      required: [alerts, next_cursor, next_before]
+      properties:
+        alerts:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alert"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass it back as `cursor`. `null` on the last page.
+        next_before:
+          deprecated: true
+          type: [integer, "null"]
+          format: int64
+          description: Old cursor, the id of the last alert on the page, for `before`. `null` on the last page.
+    Alert:
+      type: object
+      additionalProperties: false
+      required: [id, instance_id, source_ip, dest_port, service, raw, received_at, synthetic, repeats]
+      properties:
+        id:
+          type: integer
+          format: int64
+        instance_id:
+          type: string
+          description: The canary id.
+        source_ip:
+          type: string
+          examples: ["192.0.2.7"]
+        dest_port:
+          type: integer
+        service:
+          type: string
+        raw:
+          type: string
+          description: The OpenCanary event as a JSON string, unparsed. Attacker-influenced text.
+        received_at:
+          type: string
+          format: date-time
+        synthetic:
+          type: boolean
+          description: True for one of birdcage's own self-test probes.
+        repeats:
+          type: integer
+          description: How many events the row stands for. 1 unless later repeats were folded into it.
+        last_received_at:
+          type: string
+          format: date-time
+          description: When the newest folded event arrived. Omitted until one is folded in.
+
+    InstancesResponse:
+      type: object
+      additionalProperties: false
+      required: [instances]
+      properties:
+        instances:
+          type: array
+          items:
+            $ref: "#/components/schemas/Instance"
+    Instance:
+      type: object
+      additionalProperties: false
+      required: [instance_id, count, last_seen]
+      properties:
+        instance_id:
+          type: string
+        count:
+          type: integer
+          format: int64
+          description: Events, folded repeats included.
+        last_seen:
+          type: string
+          format: date-time
+
+    Stats:
+      type: object
+      additionalProperties: false
+      required: [total, last_24h, distinct_sources, instances]
+      properties:
+        total:
+          type: integer
+          format: int64
+        last_24h:
+          type: integer
+          format: int64
+        distinct_sources:
+          type: integer
+          format: int64
+        instances:
+          type: integer
+          format: int64
+
+    CanariesResponse:
+      type: object
+      additionalProperties: false
+      required: [canaries]
+      properties:
+        canaries:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Canary"
+              - not:
+                  required: [upgrade_available]
+    Canary:
+      description: |
+        One canary as the fleet list sends it. Fields marked "only when"
+        are omitted otherwise, never `null`; a boolean so marked is never
+        sent as `false`.
+      type: object
+      additionalProperties: false
+      required: [id, name, lane, kind, persona, ports, enrolled_at, last_heartbeat_at, birdcage_version, status, maintenance_until, hits]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        lane:
+          type: string
+          description: The network lane the operator chose at enrolment. Not a closed set.
+        kind:
+          $ref: "#/components/schemas/AgentKind"
+        persona:
+          type: string
+          description: The lure persona chosen at enrolment.
+        ports:
+          type: string
+          description: Display form, for example `ssh 22 · http 80`.
+        enrolled_at:
+          type: string
+          format: date-time
+        last_heartbeat_at:
+          type: [string, "null"]
+          format: date-time
+        agent_version:
+          type: string
+          description: Omitted until a heartbeat has carried one.
+        birdcage_version:
+          type: string
+          description: The running server's own stamped version. Always sent, on every canary.
+        poisoner_names:
+          type: string
+          description: Comma-separated bait names. Omitted for a canary that reports none.
+        event_id_collisions:
+          type: integer
+          format: int64
+          description: Omitted when the agent's last heartbeat did not carry it.
+        last_self_test_at:
+          type: string
+          format: date-time
+          description: Omitted until a self-test run has completed.
+        last_self_test_passed:
+          type: boolean
+          description: Omitted until a self-test run has completed. Unlike the other booleans here, `false` is sent.
+        self_test_failed_services:
+          type: array
+          items:
+            type: string
+          description: '"service dest_port" strings. Omitted when empty.'
+        status:
+          $ref: "#/components/schemas/HealthState"
+        silent_for_s:
+          type: integer
+          format: int64
+          description: Only when `status` is `silent`.
+        beats_missed:
+          type: integer
+          format: int64
+          description: Only when `status` is `silent`.
+        not_delivering:
+          type: boolean
+          const: true
+          description: Only when true.
+        throttled_for_s:
+          type: integer
+          format: int64
+          description: Only while throttled.
+        rotation_stalled:
+          type: boolean
+          const: true
+          description: Only when true.
+        rotation_stalled_for_s:
+          type: integer
+          format: int64
+          description: Only while rotation is stalled.
+        rotation_stalled_escalated:
+          type: boolean
+          const: true
+          description: Only when true.
+        token_conflict_for_s:
+          type: integer
+          format: int64
+          description: Only while a token conflict holds.
+        credential_conflict:
+          $ref: "#/components/schemas/CredentialConflict"
+        renewal_stalled:
+          type: boolean
+          const: true
+          description: Only when true.
+        renewal_stalled_for_s:
+          type: integer
+          format: int64
+          description: Only while renewal is stalled.
+        certificate_expired:
+          type: boolean
+          const: true
+          description: Only when true.
+        upgrade_window_until:
+          type: string
+          format: date-time
+          description: Only while `upgrade_in_progress` holds.
+        run:
+          $ref: "#/components/schemas/ScanRunOpen"
+        last_run:
+          $ref: "#/components/schemas/ScanRunLast"
+        db_refresh:
+          $ref: "#/components/schemas/DBRefreshFailure"
+        maintenance_until:
+          type: [string, "null"]
+          format: date-time
+          description: End of the maintenance window, `null` when the canary is not in one.
+        active_states:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthState"
+          description: Every active state, worst first. Omitted when `status` is `ok`.
+        hits:
+          type: integer
+          format: int64
+          description: Events inside the range.
+        self_test:
+          type: array
+          items:
+            $ref: "#/components/schemas/SelfTestServiceResult"
+          description: Per-service result of the latest completed self-test run. Omitted when none has completed.
+        upgrade_available:
+          type: boolean
+          description: Sent on `GET /api/canaries/{id}` and its old alias only, always there. Absent from the fleet list.
+    AgentKind:
+      type: string
+      enum: [honeypot, scanner]
+    CredentialConflict:
+      description: Each list holds exactly two values, or is omitted.
+      type: object
+      additionalProperties: false
+      properties:
+        addresses:
+          type: array
+          items:
+            type: string
+        versions:
+          type: array
+          items:
+            type: string
+    ScanStage:
+      type: string
+      enum: [ordered, collected, mounts_checked, db_refreshed, scanning, answered]
+    ScanRunTrigger:
+      type: string
+      enum: [proof, manual]
+    ScanVerdict:
+      type: string
+      enum: [pass, fail, expired]
+    ScanRunOpen:
+      description: A scanner's open scan run. Only while a run is open.
+      type: object
+      additionalProperties: false
+      required: [trigger, stage, stage_at, issued_at]
+      properties:
+        trigger:
+          $ref: "#/components/schemas/ScanRunTrigger"
+        stage:
+          $ref: "#/components/schemas/ScanStage"
+        stage_at:
+          type: string
+          format: date-time
+        issued_at:
+          type: string
+          format: date-time
+    ScanRunLast:
+      description: A scanner's most recently completed run.
+      type: object
+      additionalProperties: false
+      required: [verdict, last_stage, ended_at]
+      properties:
+        verdict:
+          $ref: "#/components/schemas/ScanVerdict"
+        last_stage:
+          $ref: "#/components/schemas/ScanStage"
+        reason:
+          type: string
+          description: Omitted when empty.
+        ended_at:
+          type: string
+          format: date-time
+    DBRefreshFailure:
+      description: Only while the vulnerability database refresh is failing.
+      type: object
+      additionalProperties: false
+      required: [failing_since, last_error]
+      properties:
+        failing_since:
+          type: string
+          format: date-time
+        last_error:
+          type: string
+    SelfTestServiceResult:
+      type: object
+      additionalProperties: false
+      required: [service, grade, passed]
+      properties:
+        service:
+          type: string
+        grade:
+          type: string
+          enum: [marked, challenge_marked, attributed]
+        passed:
+          type: boolean
+
+    CanaryPageResponse:
+      type: object
+      additionalProperties: false
+      required: [canary, facts, self_test_runs]
+      properties:
+        canary:
+          allOf:
+            - $ref: "#/components/schemas/Canary"
+            - required: [upgrade_available]
+        facts:
+          $ref: "#/components/schemas/CanaryFacts"
+        self_test_runs:
+          type: array
+          description: Runs in the window plus any run still open, newest first.
+          items:
+            $ref: "#/components/schemas/SelfTestRunSummary"
+    CanaryFacts:
+      type: object
+      additionalProperties: false
+      required: [kind, persona, lane, ports, heartbeat_interval_s, self_test_enabled, self_test_schedule, enrolled_at]
+      properties:
+        kind:
+          $ref: "#/components/schemas/AgentKind"
+        persona:
+          type: string
+        lane:
+          type: string
+        ports:
+          type: string
+          description: Display form. The SNMP and SMB listeners are added only while the agent reports them answering.
+        address:
+          type: string
+          description: The peer address of the latest accepted heartbeat. Omitted until one has arrived.
+        heartbeat_interval_s:
+          type: integer
+        self_test_enabled:
+          type: boolean
+        self_test_schedule:
+          type: string
+          description: 24-hour UTC `HH:MM` the scheduled self-test runs at.
+        enrolled_at:
+          type: string
+          format: date-time
+        registered_at:
+          type: string
+          format: date-time
+          description: Omitted while the canary is pending.
+        agent_version:
+          type: string
+          description: Omitted until a heartbeat has carried one.
+        poisoner_names:
+          type: string
+          description: Omitted for a canary that reports none.
+        token_rotated_at:
+          type: string
+          format: date-time
+          description: When the newest live token was minted. Omitted when there is none.
+        token_rotates_at:
+          type: string
+          format: date-time
+          description: The next occurrence of the rotation schedule. Omitted when the schedule does not parse.
+        settings:
+          type: array
+          description: Omitted for a canary nothing has been pushed to.
+          items:
+            $ref: "#/components/schemas/CanarySettingFact"
+    CanarySettingFact:
+      type: object
+      additionalProperties: false
+      required: [key, value, version, updated_at, confirmed]
+      properties:
+        key:
+          type: string
+          enum: [segment_profile, bait_names, pace_floor, pace_ceiling, working_hours]
+        value:
+          type: string
+        version:
+          type: integer
+        updated_at:
+          type: string
+          format: date-time
+        confirmed:
+          type: boolean
+          description: "Whole-canary, not per key: true when the agent's last reported settings hash matches every row."
+    SelfTestRunSummary:
+      type: object
+      additionalProperties: false
+      required: [issued_at]
+      properties:
+        issued_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+          description: Omitted while the run is open.
+        passed:
+          type: boolean
+          description: Omitted while the run is open.
+        failed_services:
+          type: array
+          items:
+            type: string
+          description: '"service dest_port" strings. Omitted when empty.'
+
+    CanaryRunsResponse:
+      type: object
+      additionalProperties: false
+      required: [runs, next_cursor]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScanRunSummary"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass it back as `cursor`. `null` on the last page.
+    ScanRunSummary:
+      type: object
+      additionalProperties: false
+      required: [trigger, issued_at, ended_at, verdict, last_stage]
+      properties:
+        trigger:
+          $ref: "#/components/schemas/ScanRunTrigger"
+        issued_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: string
+          format: date-time
+        verdict:
+          $ref: "#/components/schemas/ScanVerdict"
+        last_stage:
+          $ref: "#/components/schemas/ScanStage"
+        reason:
+          type: string
+          description: Omitted when empty.
+        snapshot_id:
+          type: integer
+          format: int64
+          description: The snapshot that settled the run. Omitted when no snapshot is linked to the run.
+
+    ScansResponse:
+      type: object
+      additionalProperties: false
+      required: [scans, next_cursor, truncated]
+      properties:
+        scans:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScanSnapshot"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass it back as `cursor`. `null` on the last page.
+        truncated:
+          deprecated: true
+          type: boolean
+          description: Old flag, true exactly when `next_cursor` is not `null`.
+    ScanSnapshot:
+      type: object
+      additionalProperties: false
+      required: [id, canary_id, taken_at, received_at, engine_name, engine_version, status, finding_count, masked_paths]
+      properties:
+        id:
+          type: integer
+          format: int64
+        canary_id:
+          type: string
+        taken_at:
+          type: string
+          format: date-time
+        received_at:
+          type: string
+          format: date-time
+        engine_name:
+          type: string
+          description: Empty when unknown.
+        engine_version:
+          type: string
+          description: Empty when unknown.
+        db_built_at:
+          type: string
+          format: date-time
+          description: Omitted when the agent never loaded a vulnerability database.
+        status:
+          type: string
+          enum: [ok, failed]
+        reason:
+          type: string
+          description: Omitted when empty.
+        finding_count:
+          type: integer
+        masked_paths:
+          type: array
+          items:
+            type: string
+        db_refreshed_at:
+          type: string
+          format: date-time
+          description: Omitted for an agent that predates the field.
+        db_refresh_error:
+          type: string
+          description: Omitted when empty.
+
+    FindingsResponse:
+      type: object
+      additionalProperties: false
+      required: [findings, agents, next_cursor, truncated]
+      properties:
+        findings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Finding"
+        agents:
+          type: object
+          description: Keyed by agent (canary) id. Always an object, `{}` when no agent has posted a scan.
+          additionalProperties:
+            $ref: "#/components/schemas/AgentScanStatus"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass it back as `cursor`. `null` on the last page.
+        truncated:
+          deprecated: true
+          type: boolean
+          description: Old flag, true exactly when `next_cursor` is not `null`.
+    Finding:
+      type: object
+      additionalProperties: false
+      required: [id, agent_id, target, vulnerability_id, severity, installed_version, fixing_version, first_seen, last_seen, state]
+      properties:
+        id:
+          type: integer
+          format: int64
+        agent_id:
+          type: string
+        target:
+          type: string
+          description: Composite `<type>:<package>`.
+        vulnerability_id:
+          type: string
+        severity:
+          type: string
+        installed_version:
+          type: string
+        fixing_version:
+          type: string
+          description: Empty when no fix is known.
+        first_seen:
+          type: string
+          format: date-time
+        last_seen:
+          type: string
+          format: date-time
+        state:
+          type: string
+          enum: [open, accepted, fixed]
+        accepted_by:
+          type: string
+          description: Omitted when empty.
+        accepted_at:
+          type: string
+          format: date-time
+          description: Omitted unless accepted.
+    AgentScanStatus:
+      type: object
+      additionalProperties: false
+      required: [stale]
+      properties:
+        stale:
+          type: boolean
+          description: True when the agent's latest scan failed, so what is on record is unconfirmed.
+        last_ok_scan:
+          type: string
+          format: date-time
+          description: Omitted when the agent has never completed an ok scan.
+
+    VisitorsResponse:
+      type: object
+      additionalProperties: false
+      required: [visitors, next_cursor, next_before]
+      properties:
+        visitors:
+          type: array
+          items:
+            $ref: "#/components/schemas/Visitor"
+        next_cursor:
+          type: [string, "null"]
+          description: Pass it back as `cursor`. `null` on the last page.
+        next_before:
+          deprecated: true
+          type: [string, "null"]
+          format: date-time
+          description: Old cursor, the last visitor's `last_at`, for `before`. It cannot split visitors last seen at the same instant. `null` on the last page.
+    VisitorKind:
+      type: string
+      enum: [inside, sweep, repeat, touch]
+    Visitor:
+      type: object
+      additionalProperties: false
+      required: [source_ip, kind, first_at, last_at, hits, canaries, services, tried, clients, latest_client, still_arriving]
+      properties:
+        source_ip:
+          type: string
+          examples: ["192.0.2.7"]
+        kind:
+          $ref: "#/components/schemas/VisitorKind"
+        first_at:
+          type: string
+          format: date-time
+        last_at:
+          type: string
+          format: date-time
+        hits:
+          type: integer
+          format: int64
+        canaries:
+          type: array
+          items:
+            $ref: "#/components/schemas/VisitorCanaryHits"
+        services:
+          type: array
+          items:
+            type: string
+        tried:
+          type: array
+          description: At most four, deduplicated, in the order tried.
+          items:
+            type: string
+        clients:
+          type: array
+          description: At most four, deduplicated, empties skipped, in time order.
+          items:
+            type: string
+        latest_client:
+          type: string
+          description: The newest hit's client, empty if none.
+        still_arriving:
+          type: boolean
+          description: A hit in the last five minutes.
+        burst:
+          $ref: "#/components/schemas/VisitorBurst"
+        poisoner:
+          $ref: "#/components/schemas/VisitorPoisoner"
+    VisitorCanaryHits:
+      type: object
+      additionalProperties: false
+      required: [id, hits]
+      properties:
+        id:
+          type: string
+        hits:
+          type: integer
+          format: int64
+    VisitorBurst:
+      description: The visitor's largest folded burst in range. Omitted when there is none.
+      type: object
+      additionalProperties: false
+      required: [hits, canary, service, until]
+      properties:
+        hits:
+          type: integer
+          format: int64
+        canary:
+          type: string
+        service:
+          type: string
+        until:
+          type: string
+          format: date-time
+    VisitorPoisoner:
+      description: Omitted unless the visitor has a poisoner hit.
+      type: object
+      additionalProperties: false
+      required: [name, protocol, mac]
+      properties:
+        name:
+          type: string
+        protocol:
+          type: string
+          description: "`llmnr`, `nbt-ns` or `mdns`."
+        mac:
+          type: string
+          description: Empty when the canary's neighbour table had no entry.
+
+    Trace:
+      type: object
+      additionalProperties: false
+      required: [now, range, canaries, last_hit]
+      properties:
+        now:
+          type: string
+          format: date-time
+        range:
+          $ref: "#/components/schemas/Range"
+        canaries:
+          type: array
+          items:
+            $ref: "#/components/schemas/TraceCanary"
+        last_hit:
+          oneOf:
+            - $ref: "#/components/schemas/LastHit"
+            - type: "null"
+          description: The newest alert ever recorded. `null` when there is none.
+    TraceCanary:
+      type: object
+      additionalProperties: false
+      required: [id, name, lane, status, last_heartbeat_at, beats, hits]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        lane:
+          type: string
+        status:
+          $ref: "#/components/schemas/HealthState"
+        last_heartbeat_at:
+          type: [string, "null"]
+          format: date-time
+        beats:
+          type: array
+          description: Heartbeats of the last 15 minutes.
+          items:
+            type: string
+            format: date-time
+        hits:
+          type: array
+          items:
+            $ref: "#/components/schemas/TraceHit"
+    TraceHit:
+      type: object
+      additionalProperties: false
+      required: [at, visitor, kind, service, tried, client, repeats]
+      properties:
+        at:
+          type: string
+          format: date-time
+        visitor:
+          type: string
+          description: The source address.
+        kind:
+          $ref: "#/components/schemas/VisitorKind"
+        service:
+          type: string
+        tried:
+          type: string
+        client:
+          type: string
+          description: Empty when the service has no client field.
+        repeats:
+          type: integer
+          description: How many events the row stands for, at least 1.
+        last_received_at:
+          type: string
+          format: date-time
+          description: Only for a folded row (`repeats` above 1).
+    LastHit:
+      type: object
+      additionalProperties: false
+      required: [at, visitor, canary, port, service, kind]
+      properties:
+        at:
+          type: string
+          format: date-time
+        visitor:
+          type: string
+        canary:
+          type: string
+        port:
+          type: integer
+        service:
+          type: string
+        kind:
+          $ref: "#/components/schemas/VisitorKind"
+
+    StreamEvent:
+      description: The JSON on each event's `data:` line.
+      type: object
+      additionalProperties: false
+      required: [type]
+      properties:
+        type:
+          type: string
+          const: alert
+
+    HistoryResponse:
+      type: object
+      additionalProperties: false
+      required: [range, since, until, periods, summary]
+      properties:
+        range:
+          $ref: "#/components/schemas/Range"
+        since:
+          type: string
+          format: date-time
+        until:
+          type: string
+          format: date-time
+        periods:
+          type: array
+          items:
+            $ref: "#/components/schemas/StatePeriod"
+        summary:
+          type: array
+          items:
+            $ref: "#/components/schemas/StateSummary"
+    HistoryState:
+      description: A health state other than `ok` (a period is recorded for each active state), or `unobserved` for time birdcage was not running.
+      type: string
+      enum:
+        - token_conflict
+        - credential_conflict
+        - silent
+        - not_delivering
+        - opencanary_down
+        - hits_merged
+        - self_test_failed
+        - db_stale
+        - throttled
+        - rotation_stalled
+        - renewal_stalled
+        - upgrade_in_progress
+        - agent_out_of_date
+        - pending
+        - unobserved
+    StatePeriod:
+      type: object
+      additionalProperties: false
+      required: [canary_id, canary_name, state, started_at, ended_at, flap_count, end_reason]
+      properties:
+        canary_id:
+          type: string
+        canary_name:
+          type: string
+          description: Empty when the canary has since been deleted.
+        state:
+          $ref: "#/components/schemas/HistoryState"
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type: [string, "null"]
+          format: date-time
+          description: "`null` while the period is still open."
+        flap_count:
+          type: integer
+          format: int64
+        end_reason:
+          type: [string, "null"]
+          enum: [cleared, quiet_period, unobserved, null]
+          description: "`null` exactly when `ended_at` is."
+    StateSummary:
+      type: object
+      additionalProperties: false
+      required: [canary_id, canary_name, state, count, longest_s, total_s]
+      properties:
+        canary_id:
+          type: string
+        canary_name:
+          type: string
+        state:
+          $ref: "#/components/schemas/HistoryState"
+        count:
+          type: integer
+          format: int64
+        longest_s:
+          type: integer
+          format: int64
+        total_s:
+          type: integer
+          format: int64
+
+    MailStatus:
+      type: object
+      additionalProperties: false
+      required: [configured, last_sent_at, failing_since, last_error, pending, suppressed]
+      properties:
+        configured:
+          type: boolean
+          description: Whether this server found a complete outbound mail configuration at start-up.
+        last_sent_at:
+          type: [string, "null"]
+          format: date-time
+        failing_since:
+          type: [string, "null"]
+          format: date-time
+          description: When the oldest unsent message that has a failed attempt was queued.
+        last_error:
+          type: [string, "null"]
+          description: The error of that same message.
+        pending:
+          type: integer
+        suppressed:
+          type: integer
+          format: int64
+          description: Alerts the server's own rate limits deliberately did not send.
+
+    StorageStatus:
+      type: object
+      additionalProperties: false
+      required: [show, storage, protected, used_bytes, limit_bytes, protected_used_bytes, protected_limit_bytes, keep_days, removed, removed_since, removed_step]
+      properties:
+        show:
+          type: [string, "null"]
+          enum: [close, removed, keep-broken, over, protected, protected-full, null]
+          description: The one state to draw. `null` draws nothing.
+        storage:
+          type: string
+          enum: [room, close, removed, keep-broken, over, no-limit]
+        protected:
+          type: string
+          enum: [ok, protected, protected-full]
+        used_bytes:
+          type: integer
+          format: int64
+        limit_bytes:
+          type: integer
+          format: int64
+          description: 0 means no limit.
+        protected_used_bytes:
+          type: integer
+          format: int64
+        protected_limit_bytes:
+          type: integer
+          format: int64
+          description: 0 means warnings are off.
+        keep_days:
+          type: integer
+          description: The alert keep period in force, 0 for good.
+        removed:
+          type: [integer, "null"]
+          format: int64
+          description: Alerts removed in the open clean-up episode. `null` when no episode is open.
+        removed_since:
+          type: [string, "null"]
+          format: date-time
+          description: When the open episode began. `null` when none is open.
+        removed_step:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 6
+          description: The highest clean-up step reached in the open episode. `null` when none is open.
+
+    KeepSettings:
+      type: object
+      additionalProperties: false
+      required: [alerts, mail, history, limit_bytes]
+      properties:
+        alerts:
+          $ref: "#/components/schemas/KeepPeriod"
+        mail:
+          $ref: "#/components/schemas/KeepPeriod"
+        history:
+          $ref: "#/components/schemas/KeepPeriod"
+        limit_bytes:
+          type: integer
+          format: int64
+          description: The alert disk limit in force, 0 for no limit.
+    KeepPeriod:
+      type: object
+      additionalProperties: false
+      required: [days, source, variable]
+      properties:
+        days:
+          type: integer
+          description: Whole days, 0 for good.
+        source:
+          type: string
+          enum: [host, saved, default]
+          description: Where the period in force came from.
+        variable:
+          type: string
+          description: The host environment variable that sets this period.
