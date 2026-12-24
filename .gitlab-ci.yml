@@ -1247,6 +1247,57 @@ audit:banner-currency:
     - python3 scripts/banner-currency-check.py --personas build/opencanary/personas --suites scripts/banner-currency-suites.json
 
 # ---------------------------------------------------------------------------
+# RENOVATE (#186): dependency updates, replacing Dependabot on the GitHub
+# mirror. renovate.json at the repo root holds the policy; this job only runs
+# it. It runs only for RENOVATE=true on a pipeline schedule (daily; the
+# schedule's "Run" button also works). Every other job already stops a
+# schedule pipeline (the `never` rule in each gate, and audit:* need their own
+# schedule description), so nothing else starts in one. There is no web/API
+# path on purpose: a web or API run on dev would start the whole gate, and
+# stopping it would mean editing `.gate` and e2e:poisoner, which the fixture
+# scope fingerprint (lint:fixture-scope, #187) holds to an Owner's approval.
+# RENOVATE_TOKEN is a masked CI/CD variable the owner sets (docs/ci-hops.md,
+# "Dependency updates"); the job fails at once, without printing anything
+# secret, when it is missing. Never echo it.
+#
+# Go modules: github.com/tomlawesome/* must never reach proxy.golang.org or
+# sum.golang.org (ADR-0016 decision 1). Checked against Renovate's
+# documentation: its go datasource uses no proxy when GOPROXY=direct is set
+# in the environment, so that is set for the whole run (every module is then
+# looked up at its source host; the cost is a GitHub token for the rate
+# limit, GITHUB_COM_TOKEN, optional). `customEnvVariables` is documented as
+# the environment given to child processes, so GOPRIVATE, GONOPROXY and
+# GONOSUMDB reach `go mod tidy` that way, where Go itself honours them.
+# Renovate's documentation does not say that its datasource reads GOPRIVATE,
+# so nothing here relies on that.
+# ---------------------------------------------------------------------------
+renovate:run:
+  stage: lint
+  # Tag AND index digest, as the other pins here (checked 2026-12-24:
+  # 44.264.1 is what the `44` tag points at; Docker Hub, read without
+  # credentials). Renovate bumps both itself. Kept out of `variables:` so the
+  # fixture-scope fingerprint is not touched.
+  image: renovate/renovate:44.264.1@sha256:35777dd4aa87beee05ba64c7728a2c5e3c70687fdb654909710bac93c697efd1
+  needs: []
+  # Opens and updates merge requests through the API: never cut mid-write.
+  interruptible: false
+  rules:
+    - if: '$RENOVATE == "true" && $CI_PIPELINE_SOURCE == "schedule"'
+    - when: never
+  variables:
+    GOPROXY: direct
+    GOPRIVATE: "github.com/tomlawesome/*"
+    GONOPROXY: "github.com/tomlawesome/*"
+    GONOSUMDB: "github.com/tomlawesome/*"
+    RENOVATE_CONFIG: '{"customEnvVariables":{"GOPRIVATE":"github.com/tomlawesome/*","GONOPROXY":"github.com/tomlawesome/*","GONOSUMDB":"github.com/tomlawesome/*"}}'
+    RENOVATE_ONBOARDING: "false"
+    RENOVATE_REQUIRE_CONFIG: "required"
+    LOG_LEVEL: info
+  script:
+    - 'test -n "${RENOVATE_TOKEN:-}" || { echo "RENOVATE_TOKEN is not set: add it under Settings > CI/CD > Variables (docs/ci-hops.md, Dependency updates)"; exit 1; }'
+    - renovate --platform gitlab --endpoint "$CI_API_V4_URL" "$CI_PROJECT_PATH"
+
+# ---------------------------------------------------------------------------
 # TEST
 # ---------------------------------------------------------------------------
 

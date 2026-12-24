@@ -340,3 +340,41 @@ cannot reach -- is recorded in `supply-chain/staleness.yml`, under
 again) or `unchecked:` (for a pin this check has no route to at all).
 Nothing is accepted there speculatively: an entry exists only for a lag
 the report actually found and the owner actually chose to hold.
+
+## Dependency updates (#186)
+
+Renovate on GitLab proposes dependency updates; Dependabot on the GitHub
+mirror is gone. `renovate.json` at the repository root is the policy, and the
+`renovate:run` job in `.gitlab-ci.yml` runs it. Merge requests it opens go to
+`dev`, labelled `dependencies`. Ordinary updates are proposed only on
+Mondays (Europe/London), only once a release is 3 days old, minor and patch
+together per kind of dependency; nothing merges by itself. Go modules are
+fetched straight from their source, never through proxy.golang.org or
+sum.golang.org (see the comment on `renovate:run`). It watches go.mod,
+`frontend/`, Dockerfiles, the images and `go install` pins in
+`.gitlab-ci.yml`, the tool versions in `scripts/ensure-*.sh` and the
+GitHub workflow actions. It does not touch the hash-locked Python
+requirements. A tool bump leaves its checksums to be updated by hand, so that
+merge request's pipeline fails until they are.
+
+The job runs only when `RENOVATE` is `true` on a scheduled pipeline, and no
+other job starts in such a pipeline. What the owner sets up
+(nothing here does it):
+
+1. A project access token on this project: role Developer, scope `api`,
+   nothing else, with an expiry date (Renovate's GitLab documentation asks
+   for at least Developer and the `api` scope for real runs). Developer lets
+   it open merge requests and branches; it cannot change settings or merge
+   into a protected branch.
+2. A CI/CD variable `RENOVATE_TOKEN` holding that token: masked, protected
+   (the schedule runs on `dev`, a protected branch), environment scope all.
+   Without it the job fails at once with one line saying so.
+3. A pipeline schedule on `dev`, daily (for example 04:17 Europe/London),
+   with the variable `RENOVATE` set to `true`. Daily means a missed
+   Monday is retried; Renovate acts only inside its Monday window.
+4. Optional: a CI/CD variable `GITHUB_COM_TOKEN`, a read-only GitHub token
+   with no scopes, so release lookups are not rate-limited. Needed because
+   every Go module is looked up at its source host.
+
+To run it at once, use the schedule's play button (a web or API run is
+deliberately not supported).

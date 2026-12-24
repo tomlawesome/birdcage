@@ -1,0 +1,273 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "description": [
+    "Dependency updates for birdcage (#186), run by the renovate:run job in .gitlab-ci.yml (docs/ci-hops.md, Dependency updates). Dependabot on the GitHub mirror is retired.",
+    "Policy: base branch dev; nothing is proposed until it is 3 days old (minimumReleaseAge); ordinary updates only on Mondays (Europe/London), and an update already open is not touched on other days (updateNotScheduled false); no automerge; no dependency dashboard (owner, 2026-09-10: a bot-written issue with no done state); minor and patch updates are grouped per manager, majors come one at a time; the Go toolchain pins (go.mod, golang images, ensure-go.sh) move together.",
+    "Security updates: vulnerabilityAlerts is left at Renovate's own default, which is not overridden anywhere here, and osvVulnerabilityAlerts is on because GitLab has no vulnerability-alert feed for Renovate to read. Per Renovate's documentation OSV alerts cover direct dependencies only. That the default skips the age wait and the Monday window is Renovate's documented default as the author knows it, not something re-checked while writing this file.",
+    "Go: github.com/tomlawesome/* must never be looked up through proxy.golang.org or sum.golang.org (ADR-0016 decision 1). The job sets GOPROXY=direct, which Renovate's go datasource documents as using no proxy, plus GOPRIVATE, GONOPROXY and GONOSUMDB for the go commands it runs. See the comment on renovate:run in .gitlab-ci.yml."
+  ],
+  "dependencyDashboard": false,
+  "baseBranches": [
+    "dev"
+  ],
+  "timezone": "Europe/London",
+  "schedule": [
+    "on monday"
+  ],
+  "updateNotScheduled": false,
+  "minimumReleaseAge": "3 days",
+  "platformAutomerge": false,
+  "automerge": false,
+  "osvVulnerabilityAlerts": true,
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 0,
+  "labels": [
+    "dependencies"
+  ],
+  "commitMessagePrefix": "chore(deps):",
+  "branchPrefix": "renovate/",
+  "enabledManagers": [
+    "gomod",
+    "npm",
+    "dockerfile",
+    "gitlabci",
+    "github-actions",
+    "custom.regex"
+  ],
+  "ignorePaths": [
+    "**/node_modules/**"
+  ],
+  "ignoreDeps": [
+    "poisoner-fixture"
+  ],
+  "gomod": {
+    "postUpdateOptions": [
+      "gomodTidy"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The *_IMAGE variables in .gitlab-ci.yml (tag, and the digest where pinned). The gitlabci manager reads only `image:` keys, so these are not seen by it. A bump moves tag and digest together, as the comments there ask. Variables that hold another variable ($...) do not match.",
+      "managerFilePatterns": [
+        "/^\\.gitlab-ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "^\\s+[A-Z0-9_]+_IMAGE: (?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\\s*$"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "`go install <module>@vX.Y.Z` in .gitlab-ci.yml. depName is the module root (host/owner/repo, then a /vN suffix if any), not the cmd path.",
+      "managerFilePatterns": [
+        "/^\\.gitlab-ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "go install (?<depName>[^/@\\s]+/[^/@\\s]+/[^/@\\s]+(?:/v\\d+)?)(?:/[^@\\s]*)?@(?<currentValue>v\\d[^\\s]*)"
+      ],
+      "datasourceTemplate": "go"
+    },
+    {
+      "customType": "regex",
+      "description": "ensure-go.sh's GO_VERSION (go1.X.Y): the same Go toolchain as go.mod and the golang images, so the packageRule below groups them. Its GO_ARCHIVE_SHA256 is not templated: a bump needs the new checksum by hand, so the pipeline fails until it is changed.",
+      "managerFilePatterns": [
+        "/^scripts/ensure-go\\.sh$/"
+      ],
+      "matchStrings": [
+        "GO_VERSION=\"go(?<currentValue>\\d[^\"]*)\""
+      ],
+      "datasourceTemplate": "golang-version",
+      "depNameTemplate": "go"
+    },
+    {
+      "customType": "regex",
+      "description": "Nightjar's grype download. GRYPE_SHA256 is not templated: a bump needs the checksum by hand.",
+      "managerFilePatterns": [
+        "/^build/nightjar/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "ARG GRYPE_VERSION=(?<currentValue>\\d[^\\s]*)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "anchore/grype",
+      "extractVersionTemplate": "^v?(?<version>.+)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/ensure-actionlint\\.sh$/"
+      ],
+      "matchStrings": [
+        "ACTIONLINT_VERSION=\"(?<currentValue>v[0-9][^\"]*)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "rhysd/actionlint",
+      "description": "scripts/ensure-<tool>.sh pins one release with SHA-256 checksums (one entry per tool, from here to the end of this list). The checksums are not templated: a version bump fails the script's check until the owner or an agent updates them from the release's own checksum file. ensure-trivy.sh also names the version in its cosign identity line; that line needs the same edit."
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/ensure-cosign\\.sh$/"
+      ],
+      "matchStrings": [
+        "COSIGN_VERSION=\"(?<currentValue>v[0-9][^\"]*)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "sigstore/cosign"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/ensure-gitleaks\\.sh$/"
+      ],
+      "matchStrings": [
+        "GITLEAKS_VERSION=\"(?<currentValue>v[0-9][^\"]*)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "gitleaks/gitleaks"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/ensure-ruff\\.sh$/"
+      ],
+      "matchStrings": [
+        "RUFF_VERSION=\"(?<currentValue>[0-9][^\"]*)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "astral-sh/ruff"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/ensure-shellcheck\\.sh$/"
+      ],
+      "matchStrings": [
+        "SHELLCHECK_VERSION=\"(?<currentValue>v[0-9][^\"]*)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "koalaman/shellcheck"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/ensure-trivy\\.sh$/"
+      ],
+      "matchStrings": [
+        "TRIVY_VERSION=\"(?<currentValue>v[0-9][^\"]*)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "aquasecurity/trivy"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^scripts/ensure-zizmor\\.sh$/"
+      ],
+      "matchStrings": [
+        "ZIZMOR_VERSION=\"(?<currentValue>v[0-9][^\"]*)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "zizmorcore/zizmor"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "go modules minor and patch"
+    },
+    {
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "npm minor and patch"
+    },
+    {
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "dockerfile minor and patch"
+    },
+    {
+      "matchManagers": [
+        "gitlabci"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "ci images minor and patch"
+    },
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "ci images minor and patch"
+    },
+    {
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "github-releases",
+        "go"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "ci tools minor and patch"
+    },
+    {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "github actions minor and patch"
+    },
+    {
+      "matchDepNames": [
+        "go",
+        "golang"
+      ],
+      "matchDatasources": [
+        "golang-version",
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "go toolchain",
+      "description": "go.mod's go directive, the golang images (Dockerfiles and .gitlab-ci.yml) and ensure-go.sh move together. Listed after the per-manager groups so this name wins."
+    }
+  ]
+}
