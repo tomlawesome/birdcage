@@ -1656,7 +1656,7 @@ components:
             type: string
         latest_client:
           type: string
-          description: The newest hit's client, empty if none.
+          description: The client of the newest hit that has one, empty if none has.
         still_arriving:
           type: boolean
           description: A hit in the last five minutes.
