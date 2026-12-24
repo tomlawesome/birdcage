@@ -126,7 +126,7 @@ of it by this issue.
 | `e2e:dashboard-own-ca` | The minted-certificate default. TLS setup is easy to break and hard to notice. |
 | `e2e:snmp` | Our own UDP parser, not a third party's. Parser changes are source changes. |
 | `e2e:portscan` | The capability and the BPF filter only prove anything against the real image -- #65's own trap was a filter that passed every unit test and matched nothing. `test:image:mockingbird` deliberately cannot cover this: it runs the agent under `--init` with `--security-opt no-new-privileges`, which together turn the feature off (docs/enrolment.md has why). |
-| `e2e:poisoner` | #86: the real Responder fixture answering a real canary's real bait lookups, proving a poisoner alert reaches birdcage and the canary never connects to the address it was offered. #124 widens the same job rather than adding a second one: it also pushes a live settings change (the segment profile, via `birdcage agent settings set`) and proves it reaches the already-running canary within one heartbeat -- no container restart, and the bait lookups actually stop -- since that push has nothing to prove without this job's already-baiting canary and fixture. |
+| `e2e:poisoner-synthetic` | #86, #187: a synthetic answerer replying to a real canary's real bait lookups, proving a poisoner alert reaches birdcage and the canary never connects to the address it was offered. #124 widens the same job rather than adding a second one: it also pushes a live settings change (the segment profile, via `birdcage agent settings set`) and proves it reaches the already-running canary within one heartbeat -- no container restart, and the bait lookups actually stop -- since that push has nothing to prove without this job's already-baiting canary. Real Responder runs the same journey outside this pipeline (docs/testing.md, "Attack-tool fixtures"). |
 | `e2e:postgres-requires-tls` | #84's refusal, watched fire against the real binary. Needs no Postgres server, so it is cheap enough for every merge request. |
 | `e2e:scanner` | Nightjar's own host-mount covering (#108) is enforced by the agent, not only by the printed command -- a regression there is a real exposure, not a cosmetic one. |
 | `e2e:crowdsec` | ADR-0014 (#4): the real `birdcage crowdsec add` against a real CrowdSec Local API (the official image, pinned by digest, over TLS), and CrowdSec itself asked what it holds afterwards. This is the one check that can disagree with our reading of the LAPI's API; the unit tests run against a fake we wrote. It also proves every refusal -- the never-block floor, CrowdSec's own allowlist, a wrong CA, an `http://` URL, a wrong password -- leaves nothing on the LAPI, which is what makes birdcage safe to hand a credential that could, on the CrowdSec side, do more than add. |
@@ -377,10 +377,6 @@ Monday; close it if the batch already has everything in it.
 
 - A tool bump leaves its checksums to be updated by hand, so that merge
   request's pipeline fails until they are.
-- Bumping an image under `variables:` in `.gitlab-ci.yml` changes the
-  fixture-scope fingerprint, which needs the owner's approval note
-  (`lint:fixture-scope`, docs/testing.md). On a batch the job only warns;
-  into `dev` it blocks.
 
 **What it watches.** go.mod, `frontend/`, Dockerfiles, the images and
 `go install` pins in `.gitlab-ci.yml`, the tool versions in
