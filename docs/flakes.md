@@ -402,3 +402,15 @@ the whole account.
   (Client.Timeout exceeded while awaiting headers)" at coverage_test.go:106.
   The runner's load average was 27 to 30. The same Go code passed in jobs
   101088 and, for this package, 101279. First sighting; not touched.
+
+## lint:scripts -- ci-ensure-image.test.sh, "a failing registry pull is a loud failure naming the digest"
+
+- 2026-12-14 · 307e151 (!318) · lint:scripts, job 89764 · the check stopped at
+  "could not log in to registry.example". Passed on retry (job 89806) on the
+  same sha. First sighting; not touched.
+
+## lint:scripts -- staleness-check.test.sh, "--deadline: the lookup after the deadline is unverifiable"
+
+- date not recorded · (!320) · lint:scripts, job 93319 · the 2-second deadline was
+  reached on the first fixture lookup on a loaded runner. Passed on retry
+  (job 93402) on the same commit. First sighting; not touched.
