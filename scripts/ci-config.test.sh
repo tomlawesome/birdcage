@@ -1370,7 +1370,7 @@ for n in unit:
 # Pinned: every job but the unit tests that the batch-intake stop keeps off an MR
 # into a batch (36 today without them), and no heavy job newly runs there.
 heavy = re.compile(r"^(e2e:|test:|build:|scan:)")
-free = set(unit) | {"test:release-scripts", "test:release-scripts:slow"}
+free = set(unit) | {"test:contract", "test:release-scripts", "test:release-scripts:slow"}
 for t in ("batch-a", "batch-b"):
     ran = sorted(n for n in jobs if outcome(n, mr(t), True, False) != "off")
     leaked = [n for n in ran if heavy.match(n) and n not in free and n not in unit]

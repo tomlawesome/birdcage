@@ -889,7 +889,7 @@ rules = " ".join(str((r or {}).get("if", "")) for r in (job.get("rules") or []) 
 say("rule_promotion", int("merge_request_event" in rules and '"preview"' in rules and '"main"' in rules))
 wait = ["lint:go", "lint:licences", "lint:licences-python", "lint:ci", "lint:scripts",
         "test:release-scripts", "lint:agent-deps", "lint:govulncheck", "test:frontend",
-        "test:go", "test:go:quarantine", "build:images", "e2e:postgres-requires-tls"]
+        "test:go", "test:go:quarantine", "test:contract", "build:images", "e2e:postgres-requires-tls"]
 def waits(j):
     for n in (j.get("needs") or []):
         if isinstance(n, dict) and n.get("job") == "release_readiness" and n.get("optional") is True:

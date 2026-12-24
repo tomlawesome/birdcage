@@ -1487,6 +1487,22 @@ test:go:quarantine:
       [ -n "$pattern" ] || { echo "scripts/quarantine.txt lists no test; nothing to run"; exit 0; }
       go test ./... -race -run "$pattern" -timeout=20m
 
+# The dashboard API document against the real handlers (#222). Its own Go
+# module (gate/contracttest) so the OpenAPI library never enters go.mod;
+# docs/ci-hops.md. SQLite only; the document and the handlers do not differ
+# by engine. Same rules as test:go, so a change to the document alone is
+# also checked.
+test:contract:
+  stage: test
+  image: $GOLANG_IMAGE
+  <<: [*unit_gate, *git_safe]
+  needs: [{job: release_readiness, optional: true}]
+  timeout: 15m
+  script:
+    - cd gate/contracttest
+    - go vet ./...
+    - go test ./... -race -count=1
+
 # The real binary, with the frontend build embedded, seeded from the
 # night fixture and driven by Playwright (frontend/e2e/smoke.mjs). Node
 # image plus the checksum-pinned Go toolchain that scripts/ensure-go.sh
