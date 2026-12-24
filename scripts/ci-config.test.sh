@@ -1898,6 +1898,83 @@ pdchk job-no-banned-vars "private-details sets none of the template-owned variab
 pdchk docs-row "docs/ci-hops.md has a private-details row beside lint:gitleaks"
 pdchk docs-prose "every paragraph of docs/ci-hops.md naming lint:gitleaks also names private-details"
 
+# #351: every include is a project include of ai/agent-infra at a full commit.
+# include_refs <ci yaml file>: "count=<n>", then "bad <where> <why>" for each
+# entry that breaks the rule. Reads the top-level include, as a list or a
+# single entry, and the include of any job's trigger.
+include_refs() {
+python3 -I - "$1" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]).read(), Loader=L)
+def entries(v):
+    return v if isinstance(v, list) else [v]
+top = entries(doc["include"]) if doc.get("include") is not None else []
+found = [("include[%d]" % i, e) for i, e in enumerate(top)]
+for name, job in doc.items():
+    trig = job.get("trigger") if isinstance(job, dict) else None
+    if isinstance(trig, dict) and "include" in trig:
+        found += [("%s:trigger[%d]" % (name, i), e) for i, e in enumerate(entries(trig["include"]))]
+print("count=%d" % len(top))
+for where, e in found:
+    if not isinstance(e, dict):
+        print("bad %s not a project include" % where)
+        continue
+    kinds = sorted({"remote", "local", "template", "component", "artifact"} & set(e))
+    if kinds:
+        print("bad %s is a %s include" % (where, "/".join(kinds)))
+    elif e.get("project") != "ai/agent-infra":
+        print("bad %s project is not ai/agent-infra" % where)
+    elif "ref" not in e:
+        print("bad %s has no ref" % where)
+    elif not (isinstance(e["ref"], str) and re.fullmatch(r"[0-9a-f]{40}", e["ref"])):
+        print("bad %s ref is not a full 40-character commit" % where)
+PY
+}
+includes_ok() { # <include_refs output>: at least one include and none bad
+  grep -qE '^count=[1-9]' <<< "$1" && ! grep -q '^bad ' <<< "$1"
+}
+inc_real="$(include_refs "$ci")" || inc_real="bad: could not read $ci"
+check "#351: every include is ai/agent-infra at a full 40-character commit, and there is at least one" \
+  "$(tf includes_ok "$inc_real")" "$(tr '\n' ';' <<< "$inc_real")"
+
+# Planted defects: the real file with one entry added to its list, or with its
+# whole include replaced.
+inc_add() { sed "s|^include:\$|&\\n  - $1|" "$ci"; }  # <entry, a flow mapping or string>
+inc_set() { sed -e '/^include:$/,/^[^ #]/{/^include:$/d;/^ /d;}' "$ci"; printf '%s\n' "$1"; }  # <include text>
+inc_refused() { ! includes_ok "$1" && grep -qE "$2" <<< "$1"; }  # <include_refs output>, <reason>
+inc_caught() { # <what>, <reason, a regex>, <yaml text>
+  local got; got="$(include_refs <(printf '%s\n' "$3"))" || got="did not parse"
+  check "#351 planted defect: $1 is refused" \
+    "$(tf inc_refused "$got" "$2")" "got: $(tr '\n' ';' <<< "$got")"
+}
+inc_sha="$(printf '%040d' 0 | tr 0 a)"
+inc_p="project: ai/agent-infra, file: x.yml"
+inc_caught "a branch ref" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: primary}")"
+inc_caught "a tag ref" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: private-details/v6}")"
+inc_caught "a short commit" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: ${inc_sha:0:12}}")"
+inc_caught "a commit one character too long" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: ${inc_sha}a}")"
+inc_caught "a variable as the ref" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: \$SOME_REF}")"
+inc_caught "a missing ref" 'include\[0\] has no ref' "$(inc_add "{$inc_p}")"
+inc_caught "another project" 'include\[0\] project is not' "$(inc_add "{project: ai/other, file: x.yml, ref: $inc_sha}")"
+inc_caught "a remote include" 'include\[0\] is a remote include' "$(inc_add "{remote: 'https://ci.example.com/x.yml'}")"
+inc_caught "a local include" 'include\[0\] is a local include' "$(inc_add "{local: /ci/x.yml}")"
+inc_caught "a template include" 'include\[0\] is a template include' "$(inc_add "{template: Some.gitlab-ci.yml}")"
+inc_caught "a component include" 'include\[0\] is a component include' "$(inc_add "{component: ci.example.com/ai/agent-infra/x@$inc_sha}")"
+inc_caught "a local key beside a good project include" 'include\[0\] is a local include' "$(inc_add "{$inc_p, ref: $inc_sha, local: /ci/x.yml}")"
+inc_caught "a bare string include" 'include\[0\] not a project include' "$(inc_add "/ci/x.yml")"
+inc_caught "a branch ref on a later entry" 'include\[1\] ref is not a full' \
+  "$(inc_set "include: [{$inc_p, ref: $inc_sha}, {$inc_p, ref: primary}]")"
+inc_caught "a branch ref on a single mapping" 'include\[0\] ref is not a full' "$(inc_set "include: {$inc_p, ref: primary}")"
+inc_caught "a local include in a job's trigger" 'planted:trigger\[0\] is a local' \
+  "$(cat "$ci"; printf '%s\n' 'planted:' '  trigger:' '    include: [{local: /ci/x.yml}]')"
+inc_caught "a file with no include" '^count=0$' "$(inc_set "")"
+inc_caught "an empty include list" '^count=0$' "$(inc_set "include: []")"
+check "#351: a single mapping at a full commit passes" \
+  "$(tf includes_ok "$(include_refs <(inc_set "include: {$inc_p, ref: $inc_sha}"))")" "refused"
+
 # #299: test:frontend caches npm's download cache (.npm/), not node_modules/,
 # which `npm ci` deletes before it installs. The install line points npm at
 # that cache and prefers it over the network.
