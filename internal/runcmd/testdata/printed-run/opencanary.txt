@@ -1,0 +1,18 @@
+cat > opencanary.conf <<'EOF'
+{
+  "ftp.banner": "fixture"
+}
+EOF
+chmod 644 opencanary.conf
+docker run -d --name opencanary --restart unless-stopped --init \
+  --network container:holder \
+  --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+  --read-only \
+  --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --pids-limit 32 \
+  --memory 128m \
+  --tmpfs /var/tmp:size=8m \
+  -v mockingbird-log:/var/log/opencanary \
+  -v "$PWD/opencanary.conf":/etc/opencanaryd/opencanary.conf:ro \
+  fixture-opencanary:1
