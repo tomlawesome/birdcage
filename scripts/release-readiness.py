@@ -10,6 +10,7 @@ A green run never replaces the owner's approval of a promotion.
 Usage:
   scripts/release-readiness.py --target preview|main [--source REF]
       [--remote NAME] [--description-file PATH] [--cooldown-days N]
+      [--record-check PATH]
 
   --source            the commit being promoted (default HEAD)
   --remote            where preview, main and the tags are read (default
@@ -19,6 +20,9 @@ Usage:
   --cooldown-days     a pin counts as behind once its oldest newer version
                       is N days old (default 14, owner answer 49b); a newer
                       image: version always counts (Docker Hub dates move)
+  --record-check      by hand: the path to ai/agent-infra's
+                      scripts/release-record/release-record.sh; R1 and M8 then
+                      run it too
 
 Release dates (staleness-check): a pin's date is its oldest newer
 version's. npm and PyPI dates come from the registry; Go modules, actions
@@ -39,7 +43,9 @@ buildable, K1 signing key, R1 release record. Main leg (preview -> main):
 M1 hop, M2 lands preview exactly, M3 version (P1-P3), M4 preview
 published, M5 evidence fresh, M6 change log, M7 review closed, M8 release
 record, M9 manual test recorded, S1 (INFO only on this leg, 49b), S2, K1.
-The spec, with every message, is the #215 final specification.
+The spec, with every message, is the #215 final specification. R1 and M8
+check only that the record is there and its review: line names an issue; the
+shared `release-record` job checks the rest (#353), or --record-check by hand.
 
 Exit codes: 0 every check passed; 1 at least one FAIL; 3 no FAIL but
 something UNCHECKED (a local run without a credential -- does not clear a
@@ -49,9 +55,10 @@ not be checked is a FAIL, so CI never exits 3.
 Time limits: 10 s per network call and per git command, an overall
 deadline of 8 minutes (inside the job's 10), staleness-check's own
 --deadline 300. A lookup that runs out of time is UNCHECKED locally and
-FAIL in CI, never a hang. Two child processes get longer, fixed limits
-because each makes several network calls: installing cosign (120 s, once)
-and verifying one image's evidence (30 s).
+FAIL in CI, never a hang. Three child processes get longer, fixed limits:
+installing cosign (120 s, once) and verifying one image's evidence (30 s),
+which make several network calls each, and --record-check's script (120 s;
+out of time is a FAIL here too).
 
 Secrets: BIRDCAGE_READ_TOKEN (CI; read_api, masked and protected) is sent
 from inside Python as a request header and never printed, put in a URL or
@@ -71,6 +78,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -90,7 +98,11 @@ COSIGN_INSTALL_TIMEOUT = 120
 EVIDENCE_TIMEOUT = 30
 EVIDENCE_MAX_AGE_DAYS = 7
 EVIDENCE_MIN_LEFT = datetime.timedelta(days=1)
-GUIDE = "docs/releasing.md"
+# The shared release-record check (--record-check): the heading of
+# docs/releasing.md that holds the steps, as .gitlab-ci.yml gives it.
+RECORD_STEPS = "Cutting a release"
+RECORD_CHECK_TIMEOUT = 120
+RECORD_CHECK_LINES = 40
 KEEP_A_CHANGELOG = {"Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"}
 MANIFEST_ACCEPT = ", ".join([
     "application/vnd.oci.image.index.v1+json",
@@ -227,10 +239,6 @@ class Tree:
     def show(self, path):
         out = git("show", f"{self.sha}:{path}", check=False)
         return out.stdout if out.returncode == 0 else None
-
-    def blob(self, path, commit=None):
-        out = git("rev-parse", "--verify", "-q", f"{commit or self.sha}:{path}", check=False)
-        return out.stdout.strip() if out.returncode == 0 else None
 
 
 # ---------------------------------------------------------------------------
@@ -711,39 +719,25 @@ def check_changelog(ctx):
 
 
 def read_record(ctx):
-    """(path, parsed-or-None). The whole file is read: the record is
-    immutable and ends at its sign-off (#215 design note 63905)."""
+    """(path, text-or-None) of the release record at the source."""
     v, _ = version_info(ctx)
     path = f"docs/releases/v{v}.md" if v else None
-    text = ctx.tree.show(path) if path else None
-    if text is None:
-        return path, None
-    rec = {"fields": {}, "steps": [], "signoffs": [], "text": text}
-    for line in text.splitlines():
-        m = re.match(r"^(version|guide-commit|guide-blob|review):(.*)$", line)
-        if m and m.group(1) not in rec["fields"]:
-            rec["fields"][m.group(1)] = m.group(2).strip()
-            continue
-        m = re.match(r"^step\s+(\d+):(.*)$", line)
-        if m:
-            rec["steps"].append((int(m.group(1)), m.group(2).strip()))
-            continue
-        if line.startswith("Signed-off-by:"):
-            rec["signoffs"].append(line[len("Signed-off-by:"):].strip())
-    return path, rec
+    return path, ctx.tree.show(path) if path else None
 
 
-def review_issues(rec):
-    return re.findall(r"#(\d+)", rec["fields"].get("review", "")) if rec else []
+def review_issues(text):
+    """The issue numbers on the record's first `review:` line."""
+    line = next((x for x in text.splitlines() if x.startswith("review:")), "")
+    return re.findall(r"#(\d+)", line)
 
 
 def check_review(ctx):
-    path, rec = read_record(ctx)
-    if rec is None:
+    path, text = read_record(ctx)
+    if text is None:
         return Result(FAIL, f"no release record {path or 'docs/releases/vX.Y.Z.md'}, so no "
                             f"review: line naming the review issue: commit the record first "
                             f"(see the release-record check).")
-    iids = review_issues(rec)
+    iids = review_issues(text)
     if not iids:
         return Result(FAIL, f"the review: line in {path} is missing or names no issue: name the "
                             f"closed review issue(s) of this release, e.g. `review: #206`.")
@@ -919,91 +913,71 @@ def check_signing_key(ctx):
     return Result(PASS, "cosign.pub is a PEM public key")
 
 
-def guide_steps(text):
-    steps, inside = [], False
-    for line in (text or "").splitlines():
-        if re.match(r"^##\s", line):
-            inside = line.strip() == "## Cutting a release"
-            continue
-        if inside:
-            m = re.match(r"^(\d+)\.\s", line)
-            if m:
-                steps.append(int(m.group(1)))
-    return steps
+def output_lines(text):
+    """The record check's output as safe text: no blank lines, control
+    characters made `?`, RECORD_CHECK_LINES at most."""
+    lines = ["".join(c if c.isprintable() else "?" for c in x)
+             for x in text.split("\n") if x.strip()]
+    return lines[:RECORD_CHECK_LINES]
+
+
+def shared_record_check(ctx, version):
+    """The problems found by the shared release-record.sh named by
+    --record-check, [] when it accepts the record. Anything but its exit 0 or 1
+    is a problem too: it could not run, which never passes."""
+    could_not = "the shared release-record check could not run"
+    script = os.path.abspath(ctx.record_check)
+    # Some shells read a folder as an empty script, which would exit 0.
+    if not (os.path.isfile(script) and os.access(script, os.R_OK)):
+        return [f"{could_not}: --record-check does not name a readable file"]
+    try:
+        limit = DEADLINE.limit(RECORD_CHECK_TIMEOUT)
+        proc = subprocess.Popen(["sh", script, "check", "--version", f"v{version}",
+                                 "--ref", ctx.tree.sha, "--steps", RECORD_STEPS],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                                env=child_env(), start_new_session=True)
+    except (LookupFailed, OSError) as e:
+        return [f"{could_not}: {e}"]
+    try:
+        out, err = proc.communicate(timeout=limit)
+    except BaseException as e:
+        # The whole group: a git left behind would hold the pipes open.
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        if isinstance(e, subprocess.TimeoutExpired):
+            return [f"{could_not}: it timed out"]
+        raise
+    if proc.returncode == 0:
+        return []
+    lines = output_lines(out + "\n" + err)
+    if proc.returncode == 1:
+        return lines or ["the shared release-record check refused it without saying why"]
+    return [f"{could_not} (exit {proc.returncode})", *lines]
 
 
 def check_record(ctx):
     v, bad = needs_version(ctx)
     if bad:
         return bad
-    t = f"v{v}"
-    path, rec = read_record(ctx)
-    if rec is None:
-        return Result(FAIL, f"{path} is missing: read docs/releasing.md, copy "
-                            f"docs/releases/TEMPLATE.md, one line per step, commit with "
-                            f"--trailer 'Signed-off-by: <name>', open the release/{t} MR into dev.")
-    f = rec["fields"]
+    path, text = read_record(ctx)
     p = []
-    if f.get("version") != t:
-        p.append(f"version: is {f.get('version') or 'missing'}, not {t}")
-    tree_blob = ctx.tree.blob(GUIDE)
-    if not tree_blob:
-        p.append(f"{GUIDE} is missing from the tree")
-    elif f.get("guide-blob") != tree_blob:
-        p.append(f"guide-blob: is not the blob of {GUIDE} in the tree being promoted ({tree_blob}): "
-                 "the guide changed: re-read it and redo the record")
-    gc = f.get("guide-commit", "")
-    if not re.fullmatch(r"[0-9a-f]{40}", gc) or not git_ok("cat-file", "-e", f"{gc}^{{commit}}"):
-        p.append("guide-commit: is not the full sha of a commit")
-    elif not git_ok("merge-base", "--is-ancestor", gc, ctx.tree.sha):
-        p.append(f"guide-commit {gc[:12]} is not an ancestor of the source")
-    elif ctx.tree.blob(GUIDE, gc) != f.get("guide-blob"):
-        p.append(f"guide-commit {gc[:12]}'s {GUIDE} is not guide-blob:")
-    want = guide_steps(ctx.tree.show(GUIDE))
-    got = [n for n, _ in rec["steps"]]
-    if got != want:
-        missing = [n for n in want if n not in got]
-        extra = sorted({n for n in got if n not in want})
-        doubled = sorted({n for n in got if got.count(n) > 1})
-        if missing:
-            p.append("missing " + ", ".join(f"step {n}" for n in missing))
-        if extra:
-            p.append(", ".join(f"step {n}" for n in extra) + " is not a step of the guide")
-        if doubled:
-            p.append(", ".join(f"step {n}" for n in doubled) + " listed more than once")
-        if not (missing or extra or doubled):
-            p.append("steps are not in the guide's order (" + ", ".join(map(str, want)) + ")")
-    for n, value in rec["steps"]:
-        if "<" in value and ">" in value and re.search(r"<[^>]*>", value):
-            p.append(f"step {n} still holds a <...> placeholder")
-        elif not (value == "after-merge" or re.fullmatch(r"(done|not-needed):\s*\S.*", value)):
-            p.append(f"step {n} is not 'done: <evidence>', 'not-needed: <owner decision>' "
-                     f"or 'after-merge'")
-    signs = rec["signoffs"]
-    name = None
-    if len(signs) != 1:
-        p.append(f"there must be exactly one Signed-off-by: line (found {len(signs)})")
-    elif not signs[0] or re.search(r"[@<>]", signs[0]):
-        p.append("the Signed-off-by: line must hold a name only, no email")
-    else:
-        name = signs[0]
-    if name:
-        out = git("log", "-1", "--format=%an%x00%(trailers:key=Signed-off-by,valueonly)",
-                  ctx.tree.sha, "--", path, check=False)
-        author, _, trailers = out.stdout.partition("\x00")
-        trailers = [x.strip() for x in trailers.splitlines() if x.strip()]
-        if author.strip() != name:
-            p.append(f"the last commit touching {path} is by {author.strip() or 'nobody'}, "
-                     f"not the signer {name}")
-        if name not in trailers:
-            p.append(f"the last commit touching {path} has no 'Signed-off-by: {name}' trailer "
-                     f"(commit with --trailer 'Signed-off-by: {name}')")
-    if not review_issues(rec):
-        p.append("review: is missing or empty")
+    if text is None:
+        p.append(f"{path} is missing: read docs/releasing.md, copy "
+                 f"docs/releases/TEMPLATE.md, one line per step, commit with "
+                 f"--trailer 'Signed-off-by: <name>', open the release/v{v} MR into dev.")
+    elif not review_issues(text):
+        p.append(f"{path}: the review: line is missing or names no issue "
+                 f"(see docs/releases/TEMPLATE.md)")
+    if ctx.record_check is not None:
+        p += shared_record_check(ctx, v)
     if p:
-        return Result(FAIL, f"{path}: " + "; ".join(p) + ". See docs/releases/TEMPLATE.md.")
-    return Result(PASS, f"{path} covers steps {', '.join(map(str, want))} of the guide at "
-                        f"{tree_blob[:12]}, signed off by {name}")
+        return Result(FAIL, "; ".join(p))
+    if ctx.record_check is not None:
+        return Result(PASS, f"{path} names its review issue(s) and the shared release-record "
+                            f"check accepts it")
+    return Result(PASS, f"{path} names its review issue(s); the release-record job checks the "
+                        f"rest (by hand: --record-check)")
 
 
 def staleness_rows(ctx):
@@ -1191,6 +1165,7 @@ def main(argv):
     parser.add_argument("--remote")
     parser.add_argument("--description-file")
     parser.add_argument("--cooldown-days", type=int, default=14)
+    parser.add_argument("--record-check", metavar="PATH")
     parser.add_argument("--stub", help=argparse.SUPPRESS)
     args = parser.parse_args(argv[1:])
     if args.cooldown_days < 0:
@@ -1223,6 +1198,7 @@ def main(argv):
     ctx.ci, ctx.target, ctx.remote, ctx.tree = ci, args.target, remote, Tree(sha)
     ctx.branch = source_branch(ci, args.source)
     ctx.cooldown_days = args.cooldown_days
+    ctx.record_check = args.record_check
     ctx.lookups = StubLookups(args.stub) if args.stub else RealLookups(ci, remote_url)
     if ci:
         ctx.description = os.environ.get("CI_MERGE_REQUEST_DESCRIPTION") or None

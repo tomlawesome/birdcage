@@ -254,10 +254,22 @@ One record per release, `docs/releases/vX.Y.Z.md`, copied from
 It names the guide it followed (`guide-commit:`, `guide-blob:`), the
 review issues that cover the release, one line per step above, and a
 name-only `Signed-off-by:`. The sign-off is a DCO-style attestation, not a
-signature. It is committed once, before the `preview` leg, and the
-readiness check re-verifies it on both legs: present in the tree being
-promoted, matching this guide (#215, D9). Editing this guide after the
-record is written fails the check until the record is redone.
+signature. It is committed once, before the `preview` leg.
+
+Two CI jobs check it, both from the shared release-record check in
+ai/agent-infra, pinned by commit in `.gitlab-ci.yml` (#353):
+
+- `release-record`, on both promotion legs: the record is in the tree being
+  promoted and its version, steps and sign-off are right. `guide-blob:` must
+  be this guide as it stands in that tree, so editing this guide after the
+  record is written fails the check until the record is redone.
+  `guide-commit:` is only checked for its form;
+- `release-record-policy`, on the `release/vX.Y.Z` merge request below: what
+  that merge request changes.
+
+`release_readiness` checks only that the record is there and that its
+`review:` line names closed issues. To run the shared check by hand as
+well, see "The readiness check".
 
 How it reaches `dev`: features go through a batch, but the record and the
 change-log rename go through **one `release/vX.Y.Z` merge request per
@@ -267,7 +279,7 @@ release**, straight into `dev` (central exception, owner answer 41b):
   has merged and its review issue is closed;
 - add `docs/releases/v<VERSION>.md` and, in `CHANGELOG.md`, rename
   `## [Unreleased]` to `## [<VERSION>] - <date>` with a new empty
-  Unreleased above it. Nothing else: `policy:release-record` fails the MR
+  Unreleased above it. Nothing else: `release-record-policy` fails the MR
   if the target is not `dev`, the name does not match `VERSION` on `dev`,
   or it changes any other path. A `VERSION` bump goes through a batch;
 - green pipeline and inline review as for any MR into `dev`, then open
@@ -287,13 +299,13 @@ are commits on the hotfix branch itself.
 `release_readiness` runs first on every merge request into `preview` or
 `main`, and only there; every other job of a promotion
 pipeline waits on it, except the cheap policy and secret-scan jobs
-(`policy:promotion-hop`, `policy:release-record`, `lint:gitleaks`,
-`private-details`, `lint:flake-check`). It checks what the repository and registries can
+(`policy:promotion-hop`, `release-record`, `release-record-policy`,
+`lint:gitleaks`, `private-details`, `lint:flake-check`). It checks what the repository and registries can
 show: the version is valid, new and not burnt; the change log; the review
 issues are closed; the source contains `preview`; the hop; pins are current
 (a pin counts as behind once any newer version is 14 days old; this
 fails on the `preview` leg and is information only on `main`); apk pins can build;
-`cosign.pub`; the release record; on the `main` leg also that the merge
+`cosign.pub`; the release record's `review:` line; on the `main` leg also that the merge
 lands `preview` exactly, `preview`'s images are published and their
 evidence has at least a day left, and the step 2 line. It prints one line
 per check and a `Failed:` list saying what to do.
@@ -313,6 +325,18 @@ Run it locally before opening a promotion:
 scripts/release-readiness.py --target preview
 scripts/release-readiness.py --target main --description-file mr.txt
 ```
+
+To check the whole release record too, as the `release-record` job does, add
+`--record-check` with the path to the shared script in a checkout of
+ai/agent-infra at the commit `.gitlab-ci.yml` pins:
+
+```sh
+scripts/release-readiness.py --target preview \
+  --record-check <agent-infra>/scripts/release-record/release-record.sh
+```
+
+Without it, the release record line passes on the `review:` line alone and
+says that the job checks the rest.
 
 Exit 0 passed, 1 something failed, 3 nothing failed but something could
 not be checked. A local run exits 3 as a rule, and that is expected: the

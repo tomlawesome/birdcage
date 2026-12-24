@@ -189,15 +189,21 @@ name may use only letters, digits, `.`, `_` and `-`. Back-merge
 `release_readiness` (#215) runs first on every merge request into
 `preview` or `main`: the release-readiness check in
 [releasing.md](releasing.md#the-readiness-check) -- version, change log,
-review issues closed, pins, the release record and, on the `main` leg,
+review issues closed, pins, the record's `review:` line and, on the `main` leg,
 published images with evidence that still has a day left. Every other job
 of those pipelines waits on it through an optional `needs`, so nothing
 expensive starts on a promotion that cannot ship; on pipelines without the
 job the optional need is dropped and nothing waits. Only
-`policy:promotion-hop`, `policy:release-record`, `lint:gitleaks`,
-`private-details` and `lint:flake-check` start beside it, being seconds each.
+`policy:promotion-hop`, `release-record`, `release-record-policy`,
+`lint:gitleaks`, `private-details` and `lint:flake-check` start beside it,
+being seconds each.
 
-`policy:release-record` is the fence on the one `release/vX.Y.Z` merge
+`release-record` (#353) checks the release record itself on the same merge
+requests: its version, guide, steps and sign-off. It and
+`release-record-policy` come from ai/agent-infra, pinned by commit in
+`.gitlab-ci.yml`, which only starts them at once.
+
+`release-record-policy` is the fence on the one `release/vX.Y.Z` merge
 request per release that may go straight into `dev`: it fails unless the
 target is `dev`, the name matches `VERSION`, and only `CHANGELOG.md` and
 `docs/releases/v<VERSION>.md` change.
