@@ -63,7 +63,7 @@ PY
 expect() {
   local out bad=0
   out="$(report "$2")"
-  if printf '%s\n' "$out" | grep -q '^bad'; then bad=1; printf '%s\n' "$out" | grep '^bad' | sed 's/^/     /'; fi
+  if grep -q '^bad' <<<"$out"; then bad=1; printf '%s\n' "$out" | grep '^bad' | sed 's/^/     /'; fi
   if [ "$3" = pass ]; then
     check "$1" "$bad" "build:images does not label every image with the commit"
   else
