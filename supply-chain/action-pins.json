@@ -13,8 +13,8 @@
     },
     {
       "name": "github/codeql-action/init",
-      "commit": "915412ff23e8b7659517e607487dbeae018f2934",
-      "version": "v4.39.5",
+      "commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+      "version": "v4.39.7",
       "licence": "MIT",
       "source": "https://github.com/github/codeql-action",
       "updateOwner": "Birdcage maintainers",
@@ -22,8 +22,8 @@
     },
     {
       "name": "github/codeql-action/analyze",
-      "commit": "915412ff23e8b7659517e607487dbeae018f2934",
-      "version": "v4.39.5",
+      "commit": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+      "version": "v4.39.7",
       "licence": "MIT",
       "source": "https://github.com/github/codeql-action",
       "updateOwner": "Birdcage maintainers",
