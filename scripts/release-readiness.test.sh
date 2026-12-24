@@ -705,85 +705,171 @@ newcase; git -C "$wt" rm -q docs/releases/v0.2.0.md && git -C "$wt" commit -q -m
 expect "K1 rule 1: a missing record fails, naming the template" 1 \
   '^FAIL R1 ' '=docs/releases/TEMPLATE.md' '=Signed-off-by'
 
+# #353: the record's version, guide, steps and sign-off are judged by the
+# shared script (the `release-record` job, or --record-check by hand), not
+# here. A record wrong only in those passes R1; the message must say who
+# checks the rest and must not claim the record is complete.
 newcase; R_VERSION=v0.1.9 rec
-expect "K2 rule 2: version: not v0.2.0 fails" 1 '^FAIL R1 '
+expect "K2 S4: version: not v0.2.0 passes here (shared script judges it)" 0 '^PASS R1 '
 newcase; R_NO_VERSION=1 rec
-expect "K3 rule 2: version: missing fails" 1 '^FAIL R1 '
+expect "K3 S4: version: missing passes here" 0 '^PASS R1 '
 
 newcase
 printf '%s\n\n7. A new step.\n' "$GUIDE" > "$wt/docs/releasing.md"
 git -C "$wt" commit -q -am "guide gains a step" && push_fetch dev; stub; prev
-expect "K4 rule 3: guide changed after the record: fails" 1 '^FAIL R1 ' '=re-read'
+expect "K4 S4: guide changed after the record passes here" - '^PASS R1 '
 
 newcase
 git -C "$wt" checkout -q -b side main && echo x > "$wt/side.txt" && git -C "$wt" add side.txt \
   && git -C "$wt" commit -q -m side
 side="$(git -C "$wt" rev-parse HEAD)"; git -C "$wt" checkout -q dev
 R_COMMIT="$side" rec
-expect "K5 rule 4: guide-commit not an ancestor of the source fails" 1 '^FAIL R1 '
+expect "K5 S4: guide-commit not an ancestor of the source passes here" - '^PASS R1 '
 
 newcase; first="$(git -C "$wt" rev-list --max-parents=0 HEAD)"
-R_COMMIT="$first" rec
-expect "K6 rule 4: guide-commit whose guide blob differs fails" 1 '^FAIL R1 '
+R_COMMIT="$first" R_BLOB="0000000000000000000000000000000000000000" rec
+expect "K6 S4: wrong guide-commit and guide-blob pass here" - '^PASS R1 '
 
 newcase; R_STEPS="$(grep -v '^step 4:' <<<"$STEPS_GOOD")" rec
-expect "K7 rule 5: a missing step fails" 1 '^FAIL R1 ' '=step 4'
-newcase; R_STEPS="$STEPS_GOOD
-step 6: after-merge" rec
-expect "K8 rule 5: a doubled step fails" 1 '^FAIL R1 '
-newcase; R_STEPS='step 1: done: pipeline 9001
-step 3: after-merge
-step 2: after-merge
-step 4: after-merge
-step 5: after-merge
-step 6: after-merge' rec
-expect "K9 rule 5: steps out of order fail" 1 '^FAIL R1 '
-newcase; R_STEPS="$STEPS_GOOD
-step 7: after-merge" rec
-expect "K10 rule 5: a step the guide lacks fails" 1 '^FAIL R1 ' '=step 7'
-
+expect "K7 S4: a missing step passes here" - '^PASS R1 '
 newcase; R_STEPS="${STEPS_GOOD/step 2: after-merge/step 2: maybe later}" rec
-expect "K11 rule 6: a value not done/not-needed/after-merge fails" 1 '^FAIL R1 '
-newcase; R_STEPS="${STEPS_GOOD/step 1: done: pipeline 9001/step 1: done:}" rec
-expect "K12 rule 6: done: with no evidence fails" 1 '^FAIL R1 '
-newcase; R_STEPS="${STEPS_GOOD/step 2: after-merge/step 2: not-needed:}" rec
-expect "K13 rule 6: not-needed: with no decision fails" 1 '^FAIL R1 '
+expect "K11 S4: a bad step value passes here" - '^PASS R1 '
 newcase; R_STEPS="${STEPS_GOOD/step 1: done: pipeline 9001/step 1: done: <link or job id>}" rec
-expect "K14 rule 6: a <...> placeholder left in fails" 1 '^FAIL R1 '
+expect "K14 S4: a <...> placeholder in a step passes here" - '^PASS R1 '
 newcase; R_STEPS="${STEPS_GOOD/step 2: after-merge/step 2: not-needed: owner decision #168}" rec
 expect "K15 rule 6: not-needed with a decision passes" 0 '^PASS R1 '
 
 newcase; R_NO_SIGN=1 rec
-expect "K16 rule 7: no Signed-off-by line (unsigned) fails" 1 '^FAIL R1 '
-newcase; R_SIGN='Signed-off-by: Fixture Bot
-Signed-off-by: Fixture Bot' rec
-expect "K17 rule 7: two Signed-off-by lines fail" 1 '^FAIL R1 '
+expect "K16 S4: no Signed-off-by line passes here" - '^PASS R1 '
 newcase; R_SIGN='Signed-off-by: Fixture Bot <fixture-bot@example.invalid>' rec
-expect "K18 rule 7: an email in the sign-off fails" 1 '^FAIL R1 '
-newcase; R_SIGN='Signed-off-by: fixture-bot@example.invalid' rec
-expect "K19 rule 7: an @ in the sign-off fails" 1 '^FAIL R1 '
-
+expect "K18 S4: an email in the sign-off passes here" - '^PASS R1 '
 newcase; AUTHOR="Other Bot" TRAILER="Fixture Bot" rec
-expect "K20 rule 8: commit author differs from the sign-off name: fails" 1 '^FAIL R1 '
-newcase; AUTHOR="Fixture Bot" TRAILER="Other Bot" rec
-expect "K21 rule 8: commit trailer differs from the sign-off name: fails" 1 '^FAIL R1 '
+expect "K20 S4: commit author differs from the sign-off name: passes here" - '^PASS R1 '
 newcase; AUTHOR="Fixture Bot" TRAILER="-" rec
-expect "K22 rule 8: commit without a Signed-off-by trailer fails" 1 '^FAIL R1 '
+expect "K22 S4: commit without a Signed-off-by trailer passes here" - '^PASS R1 '
+
+newcase; R_VERSION=v0.1.9 R_NO_SIGN=1 R_STEPS="step 1: done: x" rec
+expect "K22b S4: everything but review wrong at once still passes here" 0 '^PASS R1 '
 
 newcase; R_REVIEW="" rec
-expect "K23 rule 9: empty review: fails R1 too" 1 '^FAIL R1 '
+expect "K23 S4: empty review: fails R1, naming the review line" 1 '^FAIL R1 ' '=review:'
+newcase; R_NO_REVIEW=1 rec
+expect "K23b S4: no review: line fails R1, naming the review line" 1 '^FAIL R1 ' '=review:'
+newcase; R_REVIEW=" none" rec
+expect "K23c S4: review: naming no #N fails R1" 1 '^FAIL R1 ' '=review:'
+newcase; R_REVIEW=" #206" rec
+expect "K23d S4: review: naming one #N passes" 0 '^PASS R1 '
 
 newcase; stub; prev
-expect "K24 the good record passes R1" 0 '^PASS R1 '
+expect "K24 the good record passes R1; says the release-record job checks the rest, not that it is complete" 0 \
+  '^PASS R1 ' '^PASS R1 .*release-record' '!^PASS R1 .*omplete'
 
-newcase; to_main_leg; R_VERSION=v0.1.9 write_record "$wt"; commit_record "$wt"; push_fetch preview
+newcase; to_main_leg; R_NO_REVIEW=1 write_record "$wt"; commit_record "$wt"; push_fetch preview
 stub; mainleg
-expect "K25 M8 fails on the main leg when the record on the preview tip is wrong" 1 '^FAIL M8 '
+expect "K25 M8 fails on the main leg when the record on the preview tip has no review: line" 1 '^FAIL M8 ' '=review:'
 
-newcase; to_main_leg
-printf '%s\n\n7. A new step.\n' "$GUIDE" > "$wt/docs/releasing.md"
-git -C "$wt" commit -q -am "guide gains a step" && push_fetch preview; stub; mainleg
-expect "K26 M8 checks against the guide on the preview tip" 1 '^FAIL M8 '
+newcase; to_main_leg; R_VERSION=v0.1.9 R_NO_SIGN=1 write_record "$wt"; commit_record "$wt"; push_fetch preview
+stub; mainleg
+expect "K26 S4: M8 passes on the main leg when the record is wrong only in the shared script's rules" - '^PASS M8 '
+
+# --------------------------------------------------------------------------
+# #353 S5: --record-check PATH runs the shared check as an argument list.
+# The fakes record their arguments and directory, print, and exit as told.
+# --------------------------------------------------------------------------
+rc_log="$work/rc.log"
+mkfake() { # path exit [stdout-line] [stderr-line]
+  mkdir -p "$(dirname "$1")"
+  {
+    echo "{ printf 'ARGS|'; printf '%s|' \"\$@\"; echo; echo \"CWD=\$(pwd -P)\"; } > '$rc_log'"
+    [ -z "${3:-}" ] || echo "echo '$3'"
+    [ -z "${4:-}" ] || echo "echo '$4' >&2"
+    echo "exit $2"
+  } > "$1"
+}
+# rcrun <leg> <path> -- run with --record-check; the fake's log joins out.
+rcrun() {
+  rm -f "$rc_log"
+  if [ "$1" = main ]; then mainleg --record-check "$2"; else prev --record-check "$2"; fi
+  if [ -f "$rc_log" ]; then out="$out"$'\n'"$(cat "$rc_log")"; fi
+}
+
+newcase; stub; src="$(git -C "$wt" rev-parse HEAD)"
+mkfake "$work/rc/ok.sh" 0 "release-record: v0.2.0 is complete"
+rcrun prev "$work/rc/ok.sh"
+expect "RCa S5 exit 0: PASS, arguments are check --version V --ref <source sha> --steps 'Cutting a release'" 0 \
+  '^PASS R1 ' "^ARGS\|check\|--version\|v?0\.2\.0\|--ref\|$src\|--steps\|Cutting a release\|\$" \
+  "^CWD=$(cd "$wt" && pwd -P)\$"
+
+newcase; stub
+mkfake "$work/rc/one.sh" 1 "release-record: step 4 is missing" "release-record: the sign-off is wrong"
+rcrun prev "$work/rc/one.sh"
+expect "RCb S5 exit 1: FAIL R1 carrying the script's problem lines" 1 \
+  '^FAIL R1 ' '=step 4 is missing' '!^PASS R1 '
+
+for rcode in 2 3 64 127 255; do
+  newcase; stub
+  mkfake "$work/rc/x$rcode.sh" "$rcode" "release-record: something"
+  rcrun prev "$work/rc/x$rcode.sh"
+  expect "RCc S5 exit $rcode: FAIL saying the check could not run, never PASS" 1 \
+    '^FAIL R1 ' '=could not run' '!^PASS R1 '
+done
+
+newcase; stub; rcrun prev "$work/rc/does-not-exist.sh"
+expect "RCd S5 a path that does not exist: FAIL, could not run" 1 '^FAIL R1 ' '=could not run' '!^PASS R1 '
+
+newcase; stub
+mkfake "$work/rc/noread.sh" 0
+chmod 000 "$work/rc/noread.sh"
+rcrun prev "$work/rc/noread.sh"
+if [ "$(id -u)" != 0 ]; then
+  expect "RCe S5 an unreadable path: FAIL, could not run" 1 '^FAIL R1 ' '=could not run' '!^PASS R1 '
+fi
+chmod 600 "$work/rc/noread.sh"
+
+newcase; stub
+mkfake "$work/rc dir/with space.sh" 0
+rcrun prev "$work/rc dir/with space.sh"
+expect "RCf S5 a path holding a space is passed whole: PASS, fake ran" 0 '^PASS R1 ' '^ARGS\|check\|'
+
+newcase; stub
+mkdir -p "$work/pwned-dir"
+mkfake "$work/rc;touch $work/pwned-dir/p;x.sh" 0
+rcrun prev "$work/rc;touch $work/pwned-dir/p;x.sh"
+expect "RCg S5 no shell: shell characters in the path are not run" 0 '^PASS R1 ' '^ARGS\|check\|'
+if [ -e "$work/pwned-dir/p" ]; then echo "FAIL RCg2 S5 the path was run through a shell"; fail=$((fail + 1))
+else echo "ok   RCg2 S5 the path was not run through a shell"; pass=$((pass + 1)); fi
+
+newcase; R_NO_REVIEW=1 rec
+mkfake "$work/rc/both.sh" 1 "release-record: the steps are wrong"
+rcrun prev "$work/rc/both.sh"
+expect "RCh S5 review problem and shared problem are reported together" 1 \
+  '^FAIL R1 ' '=review:' '=the steps are wrong'
+
+newcase; R_NO_REVIEW=1 rec
+mkfake "$work/rc/ok2.sh" 0
+rcrun prev "$work/rc/ok2.sh"
+expect "RCi S5 exit 0 does not rescue a missing review: line" 1 '^FAIL R1 ' '=review:'
+
+newcase; R_VERSION=v0.1.9 rec
+mkfake "$work/rc/ok3.sh" 0
+rcrun prev "$work/rc/ok3.sh"
+expect "RCj S5 the shared check, not this script, judges a wrong version: PASS" 0 '^PASS R1 '
+
+newcase; stub
+rm -f "$rc_log"; prev
+if [ -f "$rc_log" ]; then echo "FAIL RCk S5 without --record-check nothing is run"; fail=$((fail + 1))
+else echo "ok   RCk S5 without --record-check nothing is run"; pass=$((pass + 1)); fi
+
+newcase; to_main_leg; stub; msrc="$(git -C "$wt" rev-parse HEAD)"
+mkfake "$work/rc/m1.sh" 1 "release-record: step 2 is missing"
+rcrun main "$work/rc/m1.sh"
+expect "RCl S5 main leg: M8 runs it with the source commit; exit 1 is FAIL M8" 1 \
+  '^FAIL M8 ' '=step 2 is missing' "^ARGS\|check\|--version\|v?0\.2\.0\|--ref\|$msrc\|--steps\|Cutting a release\|\$"
+
+newcase; to_main_leg; stub
+mkfake "$work/rc/m2.sh" 2
+rcrun main "$work/rc/m2.sh"
+expect "RCm S5 main leg: exit 2 is FAIL M8, could not run" 1 '^FAIL M8 ' '=could not run' '!^PASS M8 '
 
 # ==========================================================================
 # Group L: S1 and S2 (staleness, owner answers 42c and 49)
@@ -899,7 +985,7 @@ for name in wait:
     j = doc.get(name)
     if isinstance(j, dict):
         say("waits:" + name, int(waits(j)))
-beside = {"release_readiness", "policy:promotion-hop", "policy:release-record",
+beside = {"release_readiness", "policy:promotion-hop", "release-record", "release-record-policy",
           "lint:gitleaks", "lint:flake-check", "private-details"}
 for name, j in doc.items():
     if not isinstance(j, dict) or name.startswith(".") or name in beside:
@@ -908,13 +994,9 @@ for name, j in doc.items():
         continue
     if j.get("needs") == []:
         say("starts_beside:" + name, 1)
-rr = doc.get("policy:release-record")
-say("fence_exists", int(isinstance(rr, dict)))
-if isinstance(rr, dict):
-    s = "\n".join(str(x) for x in (rr.get("script") or []))
-    say("fence_runs_script", int("scripts/release-record-policy.py" in s))
-    r = " ".join(str((x or {}).get("if", "")) for x in (rr.get("rules") or []) if isinstance(x, dict))
-    say("fence_rule_release", int(re.search(r"=~\s*/\^release\\?/", r) is not None and "merge_request_event" in r))
+for name in ("release-record", "release-record-policy"):
+    j = doc.get(name)
+    say("starts_at_once:" + name, int(isinstance(j, dict) and j.get("needs") == []))
 PY
 )"
 out="$ci_report"; code=0
@@ -927,8 +1009,8 @@ expect "M6 the job runs on MRs into preview and main" - '^rule_promotion=1$'
 expect "M7 every listed fast job waits on release_readiness (optional need)" - \
   '^waits:' '!^waits:.*=0$'
 expect "M8 no other job starts beside it (needs: [])" - '!^starts_beside:'
-expect "M9 policy:release-record job exists, on release/* MRs, running its script" - \
-  '^fence_exists=1$' '^fence_runs_script=1$' '^fence_rule_release=1$'
+expect "M9 release-record and release-record-policy start at once (needs: [])" - \
+  '^starts_at_once:release-record=1$' '^starts_at_once:release-record-policy=1$'
 
 # ==========================================================================
 # #215 review (note 63831): the Medium and Low fixes. Written from the
