@@ -148,6 +148,15 @@ include:
     inputs:
       sha: 0f873ed021bef05bb7cdbce3e11ce90a39da27e7
       since: cfb58d965176f5ff6408689b9caf4c5c513d7556
+  # release-record (#353): the shared check of docs/releases/v<VERSION>.md
+  # (ai/agent-infra). `sha` must equal `ref`, and both move together. `steps`
+  # is the heading of docs/releasing.md that holds the numbered steps.
+  - project: ai/agent-infra
+    ref: f1562302d231378e6d11187ae096b95a150cfda4
+    file: scripts/release-record/ci-template.yml
+    inputs:
+      sha: f1562302d231378e6d11187ae096b95a150cfda4
+      steps: Cutting a release
 
 # Which pipelines are created. Before the batch snippets there was no
 # `workflow:`, so GitLab's default applied: a pipeline for every source (push,
@@ -358,15 +367,17 @@ policy:promotion-hop:
 # Every other job of a promotion pipeline waits on it through
 # `needs: [{job: release_readiness, optional: true}]`. Optional: on any
 # pipeline without this job (MRs into dev or a batch, pushes, the push that
-# lands on dev) the need is ignored, so nothing else slows. Only five cheap
-# jobs start beside it: policy:promotion-hop, policy:release-record,
-# lint:gitleaks, private-details (#314) and lint:flake-check (#215 D6).
+# lands on dev) the need is ignored, so nothing else slows. Only six cheap
+# jobs start beside it: policy:promotion-hop, release-record and
+# release-record-policy (#353), lint:gitleaks, private-details (#314) and
+# lint:flake-check (#215 D6).
 # scripts/release-readiness.test.sh fails if any other job gains `needs: []`.
 #
 # Exit 3 (something unchecked) fails the job like 1: CI never leaves a
 # check unchecked. BIRDCAGE_READ_TOKEN (Reporter, read_api only; masked and
 # protected) lets it read the review issues; the script never prints it.
-# GIT_DEPTH 0: the record's guide-commit and sign-off are checked in history.
+# GIT_DEPTH 0: what the source contains is checked in history. Of the release
+# record it checks only the review: line; the release-record job checks the rest.
 # A green job never replaces the owner's approval of the promotion.
 # ---------------------------------------------------------------------------
 release_readiness:
@@ -390,24 +401,18 @@ release_readiness:
     - git fetch --quiet --tags origin "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
     - python3 scripts/release-readiness.py --target "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --remote origin
 
-# The fence on the one release/vX.Y.Z MR per release (#215, owner answer
-# 41b; the exception is recorded centrally): straight into dev, changing only
-# CHANGELOG.md and docs/releases/v<VERSION>.md. Starts at once (seconds).
-policy:release-record:
-  stage: lint
-  image: $PYTHON_ALPINE_IMAGE
+# The release record (#353). Both job bodies come from the include above; this
+# only starts them at once, so a bad record fails before the slow stages.
+# release-record checks the record on an MR into preview or main.
+# release-record-policy is the fence on the one release/vX.Y.Z MR per release
+# (#215, owner answer 41b; the exception is recorded centrally): straight into
+# dev, changing only CHANGELOG.md and docs/releases/v<VERSION>.md. Set nothing
+# else here: the template owns the rest, its empty before_script included.
+release-record:
   needs: []
-  interruptible: true
-  variables:
-    GIT_DEPTH: 0
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//'
-  before_script:
-    - apk add --no-cache git >/dev/null
-    - git config --global --add safe.directory "$CI_PROJECT_DIR"
-  script:
-    - git fetch --quiet origin "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
-    - python3 scripts/release-record-policy.py --remote origin
+
+release-record-policy:
+  needs: []
 
 # ---------------------------------------------------------------------------
 # LINT

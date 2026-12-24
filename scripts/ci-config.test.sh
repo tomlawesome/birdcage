@@ -1975,6 +1975,65 @@ inc_caught "an empty include list" '^count=0$' "$(inc_set "include: []")"
 check "#351: a single mapping at a full commit passes" \
   "$(tf includes_ok "$(include_refs <(inc_set "include: {$inc_p, ref: $inc_sha}"))")" "refused"
 
+# #353: the release-record check comes from ai/agent-infra, included at a
+# pinned commit; this file only sets `needs: []` on its two jobs. The local
+# parse does not resolve the include, so this reads the entry as written.
+rr="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]).read(), Loader=L)
+P = "f1562302d231378e6d11187ae096b95a150cfda4"
+def say(k, v):
+    print("%s=%s" % (k, "yes" if v else "no"))
+FILE = "scripts/release-record/ci-template.yml"
+inc = [e for e in (doc.get("include") or []) if isinstance(e, dict) and e.get("file") == FILE]
+say("inc-one", len(inc) == 1)
+e = inc[0] if inc else {}
+say("inc-project", e.get("project") == "ai/agent-infra")
+say("inc-ref", str(e.get("ref", "")) == P)
+say("inc-inputs", e.get("inputs") == {"sha": P, "steps": "Cutting a release"})
+say("inc-same", str(e.get("ref", "")) != "" and str(e.get("ref")) == str((e.get("inputs") or {}).get("sha")))
+for name in ("release-record", "release-record-policy"):
+    j = doc.get(name)
+    say(name + "-only-needs", isinstance(j, dict) and j == {"needs": []})
+    say(name + "-no-hooks", isinstance(j, dict) and "before_script" not in j and "after_script" not in j)
+say("old-job-gone", "policy:release-record" not in doc)
+PY
+)" || { echo "FAIL could not read $ci for #353"; exit 1; }
+rrchk() { # key, description
+  check "#353: $2" "$(tf grep -qx "$1=yes" <<< "$rr")" "not met ($1)"
+}
+rrchk inc-one "exactly one scripts/release-record/ci-template.yml include"
+rrchk inc-project "the release-record include comes from project ai/agent-infra"
+rrchk inc-ref "the include ref is f1562302d231378e6d11187ae096b95a150cfda4"
+rrchk inc-inputs "the inputs are exactly sha: <that commit> and steps: Cutting a release"
+rrchk inc-same "inputs.sha equals the include ref"
+rrchk release-record-only-needs "release-record is set to needs: [] and nothing else"
+rrchk release-record-policy-only-needs "release-record-policy is set to needs: [] and nothing else"
+rrchk release-record-no-hooks "release-record has no before_script or after_script"
+rrchk release-record-policy-no-hooks "release-record-policy has no before_script or after_script"
+rrchk old-job-gone "the job policy:release-record is gone"
+
+# #353: the old job, its script and its test are gone, and no tracked file
+# still names them (records, the changelog and .agents/ keep history). The
+# names are built here so this file does not name them whole; this file is
+# also excluded from the search.
+old_job="policy:release-"; old_job="${old_job}record"
+old_scr="scripts/release-record-"; old_scr="${old_scr}policy"
+for f in "$old_scr.py" "$old_scr.test.sh"; do
+  check "#353: $f is gone" "$(tf test ! -e "$repo_root/$f")" "still exists"
+done
+if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  left="$(git -C "$repo_root" grep -nIF -e "$old_job" -e "$old_scr" -- . \
+    ':!docs/releases' ':!CHANGELOG.md' ':!.agents' ':!scripts/ci-config.test.sh' || true)"
+  check "#353: nothing tracked still names the old job, script or test" \
+    "$(tf test -z "$left")" "still named: $(head -3 <<<"$left" | tr '\n' ' ')"
+else
+  echo "skip #353: nothing tracked still names the old job (not a git work tree)"
+fi
+
 # #299: test:frontend caches npm's download cache (.npm/), not node_modules/,
 # which `npm ci` deletes before it installs. The install line points npm at
 # that cache and prefers it over the network.
