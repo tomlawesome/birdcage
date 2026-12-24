@@ -2170,5 +2170,57 @@ else check "#304 P-F5: a latest call with the wrong destination repo is rejected
 rm -rf "$mutdir"
 
 
+# 10. (#351, statement S42) build:isolated-base also builds the
+#     helper and pushes it as isolated/helper:sha-<commit>, printing
+#     ISOLATED_HELPER_DIGEST=sha256:<64 hex>. The job's own script is run with a
+#     stub docker and a stub publish-image.sh: what it pushes, and what it prints
+#     and writes to isolated-base.env, are read back.
+s42="$(mktemp -d)"; scratch+=("$s42")
+mkdir -p "$s42/bin" "$s42/scripts"
+python3 -I - "$ci" "$s42/job.sh" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)
+job = yaml.load(open(sys.argv[1]), Loader=L)["build:isolated-base"]
+open(sys.argv[2], "w").write("\n".join(str(l) for l in job["script"]) + "\n")
+PY
+cat > "$s42/bin/docker" <<'STUB'
+#!/bin/sh
+# Records the call; `image inspect` prints an image id, `build` reads its stdin.
+echo "docker $*" >> "$S42_LOG"
+case "$1" in
+  build) cat > "$S42_DIR/build.$$" ;;
+  image) echo "sha256:$(printf '%064d' 7)" ;;
+esac
+exit 0
+STUB
+cat > "$s42/scripts/publish-image.sh" <<'STUB'
+#!/bin/sh
+echo "publish $1" >> "$S42_LOG"
+printf 'sha256:%s\n' "$(printf '%s' "$1" | od -An -tx1 | tr -d ' \n' | cut -c1-64 | sed 's/$/0000000000000000000000000000000000000000000000000000000000000000/' | cut -c1-64)"
+STUB
+chmod +x "$s42/bin/docker" "$s42/scripts/publish-image.sh"
+sha42=0123456789abcdef0123456789abcdef01234567
+: > "$s42/log"
+s42_rc=0
+( cd "$s42" && env -i PATH="$s42/bin:/usr/bin:/bin" HOME="$s42" S42_LOG="$s42/log" S42_DIR="$s42" \
+    CI_REGISTRY=reg.example.test CI_REGISTRY_USER=u CI_REGISTRY_PASSWORD=fake-pass \
+    CI_REGISTRY_IMAGE=reg.example.test/g/p CI_COMMIT_SHA="$sha42" CI_PIPELINE_ID=1 \
+    CI_IMAGE_CACHE_DOCKERHUB=cache.example.test ALPINE_IMAGE=alpine:3.25 \
+    sh job.sh > out.txt 2> err.txt ) || s42_rc=$?
+check "#351 S42: build:isolated-base's script runs to the end with stubs" "$(tf test "$s42_rc" -eq 0)" "exit $s42_rc: $(head -c 200 "$s42/err.txt" | tr '\n' ' ')"
+# The helper has the packages stack.sh's own helper has: the RUN line is read
+# from stack.sh, so the two cannot differ.
+want_run="$(sed -n 's/.*\(RUN apk add[^\\]*\)\\n.*/\1/p' "$repo_root/scripts/e2e/stack.sh" | head -1)"
+check "#351 S42: the helper is built from ALPINE_IMAGE with stack.sh's RUN line [$want_run]" \
+  "$(tf bash -c '[ -n "$2" ] && grep -lxF "$2" "$1"/build.* | xargs grep -l "^FROM alpine:3.25$" | grep -q .' _ "$s42" "$want_run")" "Dockerfiles built: $(cat "$s42"/build.* 2>/dev/null | tr '\n' '|')"
+check "#351 S42: it publishes isolated/helper:sha-<commit>" \
+  "$(tf grep -qxF "publish reg.example.test/g/p/isolated/helper:sha-$sha42" "$s42/log")" "publish calls: $(grep '^publish' "$s42/log" | tr '\n' ' ')"
+check "#351 S42: it prints ISOLATED_HELPER_DIGEST=sha256:<64 hex>" \
+  "$(tf grep -qE '^ISOLATED_HELPER_DIGEST=sha256:[0-9a-f]{64}$' "$s42/out.txt")" "output: $(tr '\n' ' ' < "$s42/out.txt" | head -c 300)"
+check "#351 S42: isolated-base.env carries it, with the other two digests" \
+  "$(tf bash -c 'grep -qE "^ISOLATED_HELPER_DIGEST=sha256:[0-9a-f]{64}$" "$1" && grep -q "^ISOLATED_CLI_DIGEST=" "$1" && grep -q "^ISOLATED_DIND_DIGEST=" "$1"' _ "$s42/isolated-base.env")" "isolated-base.env: $(tr '\n' ' ' < "$s42/isolated-base.env" 2>/dev/null)"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

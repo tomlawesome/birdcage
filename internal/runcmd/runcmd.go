@@ -13,6 +13,8 @@
 // matching cmd/birdcage's own rule for every value it prints to a
 // terminal -- even a value already narrowed by a validator upstream,
 // because a rule with an exception is a rule somebody forgets.
+//
+// A flag added here also needs its line in printed_run's table (scripts/e2e/delivered-conf.sh).
 package runcmd
 
 import (
