@@ -923,11 +923,11 @@ def output_lines(text):
 
 def shared_record_check(ctx, version):
     """The problems found by the shared release-record.sh named by
-    --record-check, [] when it accepts the record. Anything but its exit 0 or 1
-    is a problem too: it could not run, which never passes."""
+    --record-check, [] when it accepts the record: exit 0 and its own line
+    saying this version is complete. Exit 1 is a refusal. Anything else could
+    not run, which never passes."""
     could_not = "the shared release-record check could not run"
     script = os.path.abspath(ctx.record_check)
-    # Some shells read a folder as an empty script, which would exit 0.
     if not (os.path.isfile(script) and os.access(script, os.R_OK)):
         return [f"{could_not}: --record-check does not name a readable file"]
     try:
@@ -948,9 +948,13 @@ def shared_record_check(ctx, version):
         if isinstance(e, subprocess.TimeoutExpired):
             return [f"{could_not}: it timed out"]
         raise
-    if proc.returncode == 0:
-        return []
     lines = output_lines(out + "\n" + err)
+    if proc.returncode == 0:
+        # An empty file or another script exits 0 too.
+        healthy = f"release-record: v{version} is complete: "
+        if any(x.startswith(healthy) for x in out.split("\n")):
+            return []
+        return [f"{could_not}: it exited 0 without saying v{version} is complete", *lines]
     if proc.returncode == 1:
         return lines or ["the shared release-record check refused it without saying why"]
     return [f"{could_not} (exit {proc.returncode})", *lines]

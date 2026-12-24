@@ -206,7 +206,9 @@ requests: its version, guide, steps and sign-off. It and
 `release-record-policy` is the fence on the one `release/vX.Y.Z` merge
 request per release that may go straight into `dev`: it fails unless the
 target is `dev`, the name matches `VERSION`, and only `CHANGELOG.md` and
-`docs/releases/v<VERSION>.md` change.
+`docs/releases/v<VERSION>.md` change. It also refuses a merge request that
+does not add the record, that deletes either file, or that makes either
+anything but a regular file.
 
 ## Hop 3 -- publishing, on `preview` and on a `v*` tag
 

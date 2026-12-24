@@ -281,7 +281,9 @@ release**, straight into `dev` (central exception, owner answer 41b):
   `## [Unreleased]` to `## [<VERSION>] - <date>` with a new empty
   Unreleased above it. Nothing else: `release-record-policy` fails the MR
   if the target is not `dev`, the name does not match `VERSION` on `dev`,
-  or it changes any other path. A `VERSION` bump goes through a batch;
+  it changes any other path, it does not add the record, it deletes either
+  file, or it makes either anything but a regular file. A `VERSION` bump goes
+  through a batch;
 - green pipeline and inline review as for any MR into `dev`, then open
   `dev` -> `preview`. A mistake found after it merges is a question for the
   owner, not a second release MR.
