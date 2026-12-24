@@ -48,7 +48,8 @@ info:
     `next_before` on alerts and visitors, `truncated` on findings and
     scans, `instance=` on alerts and `agent_id=` on findings. No
     `Deprecation` header is sent for any of them; the server logs a
-    warning the first time an old query name is used.
+    warning the first time `instance=` or `agent_id=` is used; the other old
+    names are accepted without a log line.
 
     **Ranges.** `range` takes one of `15m`, `1h`, `24h`, `14d`, `90d` and
     defaults to `14d`; anything else is `400`.
