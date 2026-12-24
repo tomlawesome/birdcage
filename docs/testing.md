@@ -123,12 +123,14 @@ pipeline must control nothing the check runs on. `build:isolated-base`
 (manual, ordinary lane, not fingerprinted, since its output is untrusted until
 pinned) builds a candidate: `.dind`'s pinned docker cli plus bash, curl,
 python3 and PyYAML, and `.dind_service`'s pinned dind image rebuilt as one platform. It
-pushes both under `sha-<commit>` tags (outside the cleanup policy's `ci-.*`
-sweep, so a pinned digest is never collected) and prints
-`ISOLATED_CLI_DIGEST=` and `ISOLATED_DIND_DIGEST=` (also kept as the
-`isolated-base.env` artifact for 30 days). To promote a candidate:
+also builds the e2e helper. It pushes all three under `sha-<commit>` tags
+(outside the cleanup policy's `ci-.*` sweep, so a pinned digest is never
+collected) and prints `ISOLATED_CLI_DIGEST=`, `ISOLATED_DIND_DIGEST=` and
+`ISOLATED_HELPER_DIGEST=` (also kept as the `isolated-base.env` artifact for 30
+days). `e2e:poisoner` itself still takes its helper from
+`build:isolated-images`. To promote a job image and dind candidate:
 
-1. write the two digests into `.dind_isolated` (`isolated/cli@sha256:...` and
+1. write the CLI and dind digests into `.dind_isolated` (`isolated/cli@sha256:...` and
    `isolated/dind@sha256:...`) in a merge request;
 2. the owner writes the same two into the runner's `config.toml`:
    `allowed_images = ["<registry-host>/<project-path>/isolated/cli@sha256:<cli digest>"]`
@@ -183,6 +185,12 @@ isolated runner. `poisoner.sh`'s detector checks are the same in both modes;
 `live` is the default, and any other mode is refused before docker is
 touched. `scripts/ci-e2e-guard.py` allows `e2e:poisoner` to be manual only
 while this stand-in runs at the `.gate` hop.
+
+`stack.sh` and `poisoner-stack.sh` run the `docker run` commands birdcage
+prints through `printed_run` (`scripts/e2e/delivered-conf.sh`), which accepts
+only the flags and values in its table. A flag added to `internal/runcmd`
+needs its line there in the same change; `scripts/e2e/printed-run.test.sh`
+checks the two agree.
 
 **Responder v3.2.2.0 is approved by the owner (96a, 2026-11-25, #187) for
 defensive testing only**: the `e2e:poisoner` journey, which checks that

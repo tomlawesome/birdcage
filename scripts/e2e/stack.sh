@@ -667,7 +667,7 @@ start_holder() {
 # then (since #132) OpenCanary's, then optionally the SMB lure's -- and
 # matching the first `docker run` line unconditionally would now capture
 # the holder's block instead. A range that did not quit even then would
-# print more than one block and eval a concatenation of them. Found by
+# print more than one block and run a concatenation of them. Found by
 # running this, not by reading it: the first stack.sh run after the lure
 # landed failed with docker's own usage message and nothing pointing at
 # why.
@@ -683,13 +683,9 @@ sed -n '/^docker run -d --name mockingbird /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work
         -e '/MOCKINGBIRD_SMB_AUDIT_PATH/d'
 ")" || die "could not read the printed docker run command"
 
-  case "$command" in
-    docker\ run\ *"$CANARY"*"$MOCKINGBIRD_IMAGE"*) ;;
-    *) die "the printed docker run command did not look the way this harness expects; got: $(printf '%s' "$command" | sed 's/MOCKINGBIRD_DEPLOY_TOKEN=[^ ]*/MOCKINGBIRD_DEPLOY_TOKEN=<redacted>/')" ;;
-  esac
-
-  log "running the printed command: $(printf '%s' "$command" | tr -d '\\' | tr -s ' \n' ' ' | sed 's/MOCKINGBIRD_DEPLOY_TOKEN=[^ ]*/MOCKINGBIRD_DEPLOY_TOKEN=<redacted>/')"
-  eval "$command" >/dev/null || die "the printed docker run command failed to start the canary"
+  printed_run mockingbird "$command" "$CANARY" "$HOLDER" "$MOCKINGBIRD_IMAGE" \
+    "-v $STATE_VOL:/var/lib/mockingbird" "-v $LOG_VOL:/var/log/opencanary:ro" >/dev/null \
+    || die "the printed docker run command failed to start the canary"
 }
 
 # ---------------------------------------------------------------------
@@ -722,13 +718,9 @@ sed -n '/^docker run -d --name opencanary /,/[^\\\\]\$/{p;/[^\\\\]\$/q;}' /work/
 ")" || die "could not read OpenCanary's printed docker run command"
   delivered_conf_check "$command"
 
-  case "$command" in
-    docker\ run\ *"$OPENCANARY"*"$OPENCANARY_IMAGE"*) ;;
-    *) die "OpenCanary's printed docker run command did not look the way this harness expects; got: $command" ;;
-  esac
-
-  log "running OpenCanary's printed command: $(printf '%s' "$command" | tr -d '\\' | tr -s ' \n' ' ')"
-  eval "$command" >/dev/null || die "OpenCanary's printed docker run command failed to start"
+  printed_run opencanary "$command" "$OPENCANARY" "$HOLDER" "$OPENCANARY_IMAGE" \
+    "-v $LOG_VOL:/var/log/opencanary" "$(delivered_conf_mount "$WORK_VOL" "opencanary-$OPENCANARY.conf")" >/dev/null \
+    || die "OpenCanary's printed docker run command failed to start"
 }
 
 # wait_for_enrolment blocks until the session reaches "provisioned" --
@@ -743,7 +735,7 @@ wait_for_enrolment() {
       *state=provisioned*)
         log "the canary enrolled on attempt $attempt"
         CANARY_ID="$(printf '%s\n' "$status" | sed -n 's/.*[[:space:]]canary=\([^[:space:]]*\).*/\1/p' | tail -1)"
-        [ -n "$CANARY_ID" ] || die "the session is provisioned but --status printed no canary id"
+        canary_id_ok "$CANARY_ID" || die "the session is provisioned but --status printed no usable canary id"
         return 0
         ;;
     esac
