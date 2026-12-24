@@ -13,6 +13,9 @@
 #  6 the inventory row and docs/testing.md state the approval
 #  7 smallest scope: servers on, RespondTo, interface, and the exact command
 #    line and config, pinned in scripts/testdata/responder-pin.txt
+# 10 (#351) e2e:poisoner-synthetic sets the synthetic mode and no other, calls
+#    only poisoner-stack.sh's run and down, and no other CI job names that
+#    job, the mode or poisoner-stack.sh
 #
 # The behavioural checks run scripts/e2e/poisoner-stack.sh with a stub
 # `docker` first on PATH; nothing here starts Responder or any container.
@@ -107,6 +110,8 @@ if len(digs) != 1 or not img:
 class L(yaml.SafeLoader):
     pass
 L.add_multi_constructor("!", lambda loader, suffix, node: None)
+# kept, not dropped, so that a !reference to a job counts as naming it (10)
+L.add_constructor("!reference", lambda loader, node: {"!reference": loader.construct_sequence(node, deep=True)})
 doc = yaml.load(read(".gitlab-ci.yml"), Loader=L) or {}
 # The journey's one CI job here, on the synthetic answerer (4b holds it to that).
 SYN_JOB = "e2e:poisoner-synthetic"
@@ -179,6 +184,33 @@ if isinstance(syn, dict):
     syn_text = json.dumps(syn, default=str)
     if re.search(r"poisoner-fixture|FIXTURE_IMAGE|fixture-pull|birdcage-fixtures|responder|lgandx|DEPLOY_TOKEN", syn_text, re.I):
         flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture or Responder" % SYN_JOB)
+    # 10. the synthetic mode only, set in the job's own variables; anywhere
+    # else in the job it may only be set to synthetic again.
+    MODE = "E2E_POISONER_MODE"
+    if (syn.get("variables") or {}).get(MODE) != "synthetic":
+        flag("C10", ".gitlab-ci.yml", 0, "%s's variables do not set the synthetic mode" % SYN_JOB)
+    def walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == MODE:
+                    if v != "synthetic":
+                        flag("C10", ".gitlab-ci.yml", 0, "%s sets a mode other than synthetic" % SYN_JOB)
+                else:
+                    yield str(k)
+                    yield from walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from walk(v)
+        elif isinstance(node, str):
+            yield from node.split("\n")
+    call = re.compile(r"(E2E_POISONER_MODE=synthetic )?(bash )?scripts/e2e/poisoner-stack\.sh (run|down)")
+    for line in walk(syn):
+        if re.search(MODE + r"(?!=synthetic(\s|;|$))", line):
+            flag("C10", ".gitlab-ci.yml", 0, "%s's commands touch the mode other than to set synthetic" % SYN_JOB)
+        if "pinned-ref" in line:
+            flag("C10", ".gitlab-ci.yml", 0, "%s uses pinned-ref" % SYN_JOB)
+        if "poisoner-stack" in line and not call.fullmatch(line.strip()):
+            flag("C10", ".gitlab-ci.yml", 0, "%s calls poisoner-stack.sh other than as run or down" % SYN_JOB)
 # 4. no CI job references it (#351): a job, template or default that names the
 # fixture, Responder or a tag holding its name, or starts the journey, is refused.
 ref4 = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|agent-settings\.sh|birdcage-fixtures|responder", re.I)
@@ -187,6 +219,12 @@ for name, j in doc.items():
         continue
     if ref4.search(json.dumps(j, default=str)):
         flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture" % name)
+    # 10. nor does any extend, reference or need the synthetic job, set its
+    # mode, or run the stack script.
+    for what, rx in (("the synthetic job", re.escape(SYN_JOB)), ("the poisoner mode", "E2E_POISONER_MODE"),
+                     ("poisoner-stack.sh", "poisoner-stack")):
+        if re.search(rx, json.dumps(j, default=str)):
+            flag("C10", ".gitlab-ci.yml", 0, "%s names %s" % (name, what))
 allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|printed-run\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/ci-config\.test\.sh|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
@@ -621,6 +659,8 @@ check "3 the script refuses to start the fixture on a network that is not intern
   "$(clean "$N" 'STARTED')" "started on a non-internal network: [$(tr '\n' ' ' <<< "$N")]"
 check "3 the script refuses to start the fixture on the host network" "$(clean "$H" 'STARTED')" "started with E2E_NET=host"
 check "4 no CI job and no script outside the journey references the fixture" "$(clean "$S" '^C4:')" "$(grep '^C4:' <<< "$S" | head -5 | tr '\n' ';')"
+check "10 the synthetic job runs only the synthetic mode, and no other job names it, its mode or its script (#351)" \
+  "$(clean "$S" '^C10:')" "$(grep '^C10:' <<< "$S" | head -5 | tr '\n' ';')"
 check "5 the starting script traps EXIT and removes container and network" "$(clean "$S" '^C5:')" "$(grep '^C5:' <<< "$S" | head -5 | tr '\n' ';')"
 check "5 a failed start leaves no container or network behind" \
   "$(if has "$F" 'NOT_REMOVED'; then echo 1; else echo 0; fi)" "left behind: [$(tr '\n' ' ' <<< "$F")]"
@@ -889,6 +929,40 @@ plant r7b docs/testing.md 's/^changing its scope is a reviewed change\./&\nThe l
 check "self-test 7: docs saying the live check does NOT use Responder pass" "$(clean "$(static_tags "$work/p-r7b")" '^C6:.*live check')" "flagged"
 plant r7c .gitlab-ci.yml -e '/^e2e:poisoner-synthetic:/i # The live check runs Responder too.' -e 's/^# same journey in the owner.s private project .*/# same journey elsewhere./'
 check "self-test 7: an e2e:poisoner-synthetic comment saying a live check uses Responder is caught" "$(caught "$(static_tags "$work/p-r7c")" '^C6:.*comment')" "not caught"
+
+# 10 (#351): the synthetic job keeps to the synthetic mode, and stands alone
+ci10() { # ci10 <name> <what> <reason, a regex> <sed-args...>: edits the reference CI file
+  local name="$1" what="$2" why="$3" got; shift 3
+  plant "$name" .gitlab-ci.yml "$@"
+  got="$(static_tags "$work/p-$name")"
+  check "self-test 10: $what is refused" "$(caught "$got" "^C10:.*$why")" "got [$(tr '\n' ';' <<< "$got")]"
+}
+in_syn='/^e2e:poisoner-synthetic:/,/^[^ #]/'
+run_='^    - bash scripts/e2e/poisoner-stack.sh run$'
+ci10 m1 "another mode in variables" 'sets a mode other' 's|^    E2E_POISONER_MODE: synthetic|    E2E_POISONER_MODE: live|'
+ci10 m2 "an unset mode" 'do not set the synthetic mode' '/^    E2E_POISONER_MODE: synthetic/d'
+ci10 m3 "an empty mode" 'sets a mode other' 's|^    E2E_POISONER_MODE: synthetic|    E2E_POISONER_MODE: ""|'
+ci10 m4 "another mode in a rule's variables" 'sets a mode other' "$in_syn s|^  variables:\$|  rules: [{variables: {E2E_POISONER_MODE: live}}]\n&|"
+ci10 m5 "another mode exported in the script" 'commands touch the mode' "s|$run_|    - export E2E_POISONER_MODE=live\n&|"
+ci10 m6 "another mode inline before the command" 'commands touch the mode' "s|$run_|    - E2E_POISONER_MODE=live bash scripts/e2e/poisoner-stack.sh run|"
+ci10 m7 "another mode in before_script" 'commands touch the mode' "$in_syn s|^  before_script:\$|&\n    - export E2E_POISONER_MODE=live|"
+ci10 m8 "the mode unset in the script" 'commands touch the mode' "s|$run_|    - unset E2E_POISONER_MODE\n&|"
+ci10 m9 "a mode that only starts with synthetic" 'commands touch the mode' "s|$run_|    - export E2E_POISONER_MODE=synthetic-x\n&|"
+ci10 m10 "a run with a cleared environment" 'other than as run or down' "s|$run_|    - env -i bash scripts/e2e/poisoner-stack.sh run\n&|"
+ci10 m11 "pinned-ref" 'uses pinned-ref' "s|$run_|    - scripts/e2e/poisoner-stack.sh pinned-ref registry.example.com\n&|"
+ci10 m12 "pinned-ref through a variable" 'uses pinned-ref' "s|$run_|    - bash \"\$STACK\" pinned-ref registry.example.com\n&|"
+ci10 m13 "any other poisoner-stack.sh command" 'other than as run or down' "s|$run_|    - scripts/e2e/poisoner-stack.sh verify-digest x\n&|"
+ci10 j1 "a job that extends the synthetic job" 'planted names the synthetic job' '$a planted:\n  extends: e2e:poisoner-synthetic'
+ci10 j2 "a job that extends it in a list" 'planted names the synthetic job' '$a planted:\n  extends: [.dind, "e2e:poisoner-synthetic"]'
+ci10 j3 "a job that takes its script by !reference" 'planted names the synthetic job' '$a planted:\n  script:\n    - !reference ["e2e:poisoner-synthetic", script]'
+ci10 j4 "a job that needs it" 'planted names the synthetic job' '$a planted:\n  needs: ["e2e:poisoner-synthetic"]\n  script: ["true"]'
+ci10 j5 "a job that merges it by anchor" 'planted names poisoner-stack.sh' -e 's|^e2e:poisoner-synthetic:|& \&syn|' -e '$a planted:\n  <<: *syn'
+ci10 j6 "another job that runs poisoner-stack.sh" 'planted names poisoner-stack.sh' '$a planted:\n  script: [bash scripts/e2e/poisoner-stack.sh down]'
+ci10 j7 "another job that runs it in after_script" 'planted names poisoner-stack.sh' '$a planted:\n  script: ["true"]\n  after_script: [cd scripts/e2e \&\& ./poisoner-stack.sh run]'
+ci10 j8 "the mode set for the whole pipeline" 'variables names the poisoner mode' 's|^variables:$|&\n  E2E_POISONER_MODE: synthetic|'
+ci10 j9 "the mode set in a template" 'planted names the poisoner mode' '$a .planted:\n  variables: {E2E_POISONER_MODE: live}'
+plant m14 .gitlab-ci.yml "s|$run_|    - E2E_POISONER_MODE=synthetic bash scripts/e2e/poisoner-stack.sh run|"
+check "self-test 10: the synthetic mode set inline passes" "$(clean "$(static_tags "$work/p-m14")" '^C')" "flagged"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
