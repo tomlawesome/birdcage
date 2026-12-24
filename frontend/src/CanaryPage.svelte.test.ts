@@ -103,7 +103,7 @@ describe('the thread\'s dots', () => {
 // timeline and the Runs list, shown only on a scanner's own page.
 describe('ADR-0012: a scanner\'s stage timeline and Runs list', () => {
   it('a honeypot page never draws the scan section, even with a runs prop', () => {
-    const { container } = mount('quiet', () => {}, { runs: [] })
+    const { container } = mount('quiet', () => {}, { runs: [], next_cursor: null })
     expect(container.querySelector('.scan-col')).toBeNull()
   })
 
@@ -120,7 +120,7 @@ describe('ADR-0012: a scanner\'s stage timeline and Runs list', () => {
           issued_at: input.trace.now,
         }
       },
-      { runs: [] },
+      { runs: [], next_cursor: null },
     )
     const steps = [...container.querySelectorAll('.scan-col .stage')]
     expect(steps).toHaveLength(6)
@@ -166,9 +166,10 @@ describe('ADR-0012: a scanner\'s stage timeline and Runs list', () => {
             verdict: 'fail',
             last_stage: 'scanning',
             reason: 'masked_paths incomplete',
-            snapshot_id: 'snap-1',
+            snapshot_id: 1,
           },
         ],
+        next_cursor: null,
       },
     )
     const row = container.querySelector('.run-row')
@@ -186,7 +187,7 @@ describe('ADR-0012: a scanner\'s stage timeline and Runs list', () => {
       (input) => {
         input.page.facts.kind = 'scanner'
       },
-      { runs: [] },
+      { runs: [], next_cursor: null },
     )
     expect(container.querySelector('.runs')).toBeNull()
     expect([...container.querySelectorAll('.scan-col .none')].some((n) => n.textContent?.includes('No scan has been ordered'))).toBe(

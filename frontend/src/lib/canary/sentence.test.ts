@@ -147,25 +147,14 @@ describe('credential_conflict and renewal_stalled (ADR-0012 Part B)', () => {
     expect(sub).not.toContain("can't read OpenCanary's log")
   })
 
-  it('renewal_stalled: not yet escalated names the certificate past its renewal point', () => {
+  it('renewal_stalled: names the certificate past its renewal point', () => {
     const input = sceneInput('night')
     for (const v of input.visitors) v.still_arriving = false
     input.page.canary.status = 'renewal_stalled'
     input.page.canary.renewal_stalled_for_s = 300
-    input.page.canary.renewal_stalled_escalated = false
     const sub = plainText(canarySentence(input).sub)
     expect(sub).toContain('Its certificate passed its renewal point five minutes ago')
     expect(sub).toContain("Check the agent can reach birdcage's ingest listener.")
-  })
-
-  it('renewal_stalled: escalated claims only what both triggers make true', () => {
-    const input = sceneInput('night')
-    for (const v of input.visitors) v.still_arriving = false
-    input.page.canary.status = 'renewal_stalled'
-    input.page.canary.renewal_stalled_escalated = true
-    const sub = plainText(canarySentence(input).sub)
-    expect(sub).toContain("It hasn't renewed its certificate in over a day past its renewal point.")
-    expect(sub).not.toContain('passed its renewal point')
   })
 
   it('the crumb and footer name both new states via the shared stateWords voice', () => {

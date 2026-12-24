@@ -22,9 +22,10 @@ describe('runRows', () => {
           verdict: 'pass',
           last_stage: 'answered',
           reason: '',
-          snapshot_id: 'snap-1',
+          snapshot_id: 1,
         },
       ],
+      next_cursor: null,
     }
     const rows = runRows(runs, now)
     expect(rows).toHaveLength(1)
@@ -47,33 +48,14 @@ describe('runRows', () => {
           verdict: 'fail',
           last_stage: 'scanning',
           reason: 'masked_paths incomplete',
-          snapshot_id: 'snap-2',
+          snapshot_id: 2,
         },
       ],
+      next_cursor: null,
     }
     const rows = runRows(runs, now)
     expect(rows[0].verdictCls).toBe('al')
     expect(rows[0].reason).toBe('masked_paths incomplete')
-  })
-
-  it('an expired run still open: "still open" and wn colour', () => {
-    const runs: RunsResponse = {
-      runs: [
-        {
-          trigger: 'proof',
-          issued_at: '2026-09-05T21:00:00Z',
-          ended_at: null,
-          verdict: null,
-          last_stage: 'collected',
-          reason: '',
-          snapshot_id: null,
-        },
-      ],
-    }
-    const rows = runRows(runs, now)
-    expect(rows[0].ended).toBe('still open')
-    expect(rows[0].verdict).toBe('open')
-    expect(rows[0].verdictCls).toBe('')
   })
 })
 

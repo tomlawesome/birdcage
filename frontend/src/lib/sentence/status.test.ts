@@ -4,6 +4,7 @@ import silentFixture from '../../dev/fixtures/silent.json'
 import nightFixture from '../../dev/fixtures/night.json'
 import { computeStatus } from './status'
 import type { Canary, Visitor } from '../types'
+import { CANARY_BASE } from '../../test/canaryBase'
 
 const quiet = quietFixture as { canaries: { canaries: Canary[] }; visitors: { visitors: Visitor[] } }
 const silent = silentFixture as typeof quiet
@@ -43,6 +44,7 @@ function canary(id: string, status: Canary['status'], extra: Partial<Canary> = {
   return {
     id,
     name: id,
+    ...CANARY_BASE,
     lane: 'lan',
     ports: '',
     status,
