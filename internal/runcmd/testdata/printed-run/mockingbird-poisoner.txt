@@ -1,0 +1,13 @@
+docker run -d --name mockingbird --restart unless-stopped \
+  --cap-add NET_RAW \
+  --security-opt no-new-privileges \
+  -v mockingbird-state:/var/lib/mockingbird -v mockingbird-log:/var/log/opencanary:ro \
+  --network container:holder \
+  -v smb-audit:/audit:ro \
+  -e MOCKINGBIRD_SMB_AUDIT_PATH=/audit/smb.log \
+  -e MOCKINGBIRD_BIRDCAGE_URL=https://birdcage.example.test:8444 \
+  -e MOCKINGBIRD_CA_PIN=sha256/AbCdEf0123+/= \
+  -e MOCKINGBIRD_DEPLOY_TOKEN=fake-token_A.b-1 \
+  -e MOCKINGBIRD_POISONER_NAMES=e2e-oldfs-01,e2e-oldfs-02 \
+  -e MOCKINGBIRD_POISONER_PROFILE=office-lan \
+  fixture-mockingbird:1

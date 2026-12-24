@@ -548,6 +548,10 @@ this repository; no manual linking is needed. Do check it: after the first
 Without that link the countersigning workflow's `GITHUB_TOKEN` cannot write
 the signature beside the image.
 
+Each image also carries `org.opencontainers.image.revision`, the commit it was
+built from, set the same way. A promoted image keeps the label of the commit
+that built it, not the commit of the release.
+
 ### 5. The `countersign` GitHub Environment (the approval step)
 
 `countersign.yml` runs its job in the Environment `countersign`
