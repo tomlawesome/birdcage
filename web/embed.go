@@ -67,6 +67,10 @@ func Handler() (http.Handler, error) {
 // style-src has no 'unsafe-inline': Vite emits the component CSS as an
 // external file, and Svelte 5 applies dynamic styles (style: directives
 // and a dynamic style attribute) through the CSSOM, which CSP allows.
+// A static style="..." attribute is not one of those: it stays in the
+// component's template markup and Firefox refuses it under this policy, so
+// components use style:prop or a class
+// (frontend/src/inline-style.test.ts checks every component).
 // index.html has no inline script, so script-src is 'self' only.
 const shellCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
 	"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
