@@ -411,6 +411,13 @@ the whole account.
 
 ## lint:scripts -- staleness-check.test.sh, "--deadline: the lookup after the deadline is unverifiable"
 
-- date not recorded · (!320) · lint:scripts, job 93319 · the 2-second deadline was
+- 2026-12-19 · 0258af7 (!320) · lint:scripts, job 93319 · the 2-second deadline was
   reached on the first fixture lookup on a loaded runner. Passed on retry
   (job 93402) on the same commit. First sighting; not touched.
+
+## internal/auth -- TestSessionIdleLimit, the sign-in helper's second step answers 401
+
+- 2026-12-24 · local run on cd2090a0, not CI · `helpers_test.go`, signIn:
+  "second-factor step: status 401 ... invalid code", before the idle check
+  began. Passed in 3 later runs on the same code. Cause not established.
+  First sighting; not touched.
