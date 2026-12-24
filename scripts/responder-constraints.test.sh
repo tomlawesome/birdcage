@@ -41,9 +41,6 @@ root = sys.argv[1]
 files = [f for f in subprocess.check_output(["git", "-C", root, "ls-files"], text=True).split("\n") if f]
 SELF = "scripts/responder-constraints.test.sh"
 GOLD = "scripts/testdata/responder-pin.txt"
-# spec 98 item 6: the scope check, its test and the CI job that runs it name Responder by necessity
-SCOPE_CHECK = re.compile(r"^(scripts/responder-scope-check(\.test)?\.(py|sh)|scripts/runner/responder-isolated-pre-build(\.test)?\.sh)$")
-SCOPE_JOB = "lint:fixture-scope"
 # round 2: the offline test of the pin apply holds sample Responder.conf lines by necessity; this one file only
 APPLY = "scripts/responder-apply-pin.test.sh"
 # round 4: the digest-pin test names the fixture and holds sample pin lines by necessity; this one file only
@@ -73,7 +70,7 @@ conf = re.compile(r"^\s*\[Responder Core\]|^\s*(RespondTo|RespondToName|DontResp
 for f in files:
     if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST):
         continue
-    if re.search(r"responder", f, re.I) and not SCOPE_CHECK.match(f):
+    if re.search(r"responder", f, re.I):
         flag("C1", f, 0, "path names Responder")
     for n, line in code_lines(f) if not f.endswith(".md") else ((i, l) for i, l in enumerate(read(f).split("\n"), 1)):
         if who.search(line) and fetch.search(line):
@@ -97,7 +94,7 @@ for f in files:
             if re.search(r"birdcage-fixtures/[\w./-]+:[\w.-]+", line):
                 flag("C2", f, n, "tag reference in docs")
             continue
-        if "FIXTURE_DIGEST" in line and not f.endswith(".test.sh") and f != "scripts/responder-scope-check.py":
+        if "FIXTURE_DIGEST" in line and not f.endswith(".test.sh"):
             flag("C2", f, n, "reference other than the digest pin (a digest variable)")
         elif "birdcage-fixtures" in line or re.search(r"[\w.-]+/[\w./-]*poisoner-fixture|poisoner-fixture:[\w.-]+", line):
             if f == ".gitlab-ci.yml" and alias.match(line):
@@ -174,10 +171,9 @@ if not any("docker inspect" in l and "IPAddress" in l for _, l in code_lines(AS)
     flag("C9", AS, 0, "never reads the holder's address")
 
 # 8 (round 1, item 3). no user id is kept in the repository.
-for f in (".gitlab-ci.yml", "scripts/responder-scope-check.py"):
-    for n, line in enumerate(read(f).split("\n"), 1):
-        if re.search(r"owner[-_]id", line, re.I):
-            flag("C8", f, n, "a hard-coded owner id")
+for n, line in enumerate(read(".gitlab-ci.yml").split("\n"), 1):
+    if re.search(r"owner[-_]id", line, re.I):
+        flag("C8", ".gitlab-ci.yml", n, "a hard-coded owner id")
 
 # 4c. (#187, registry-only runner) the isolated template reaches nothing but
 # the project registry: no mirror, no insecure-registry flag, no docker.io.
@@ -212,14 +208,14 @@ else:
 # 4. only e2e:poisoner references it.
 ref4 = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|agent-settings\.sh|birdcage-fixtures|responder", re.I)
 for name, j in doc.items():
-    if name in ("e2e:poisoner", SCOPE_JOB, SYN_JOB):
+    if name in ("e2e:poisoner", SYN_JOB):
         continue
     if ref4.search(json.dumps(j, default=str)):
         flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture" % name)
-allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|printed-run\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/ci-config\.test\.sh|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
+allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|printed-run\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/ci-config\.test\.sh|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
-    if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST) or allow4.match(f) or SCOPE_CHECK.match(f):
+    if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST) or allow4.match(f):
         continue
     for n, line in code_lines(f):
         if ref4s.search(line):
@@ -665,16 +661,13 @@ check "7 the exact command line and config match scripts/testdata/responder-pin.
 ref="$work/ref"
 mkdir -p "$ref/scripts/e2e" "$ref/scripts/testdata" "$ref/docs" "$ref/supply-chain"
 cp "$repo_root/.gitlab-ci.yml" "$ref/"
-# The reference CI is the repo's with round-1 items 3 and 6 applied (no owner id,
-# one `poisoner-stack.sh run` line), so each self-test plants exactly one violation
+# The reference CI is the repo's with round-1 item 6 applied (one
+# `poisoner-stack.sh run` line), so each self-test plants exactly one violation
 # whatever state the real file is in. A no-op once the repo's file already has them.
 python3 -I - "$ref/.gitlab-ci.yml" <<'PY2'
 import re, sys
 p = sys.argv[1]
 t = open(p).read().replace("\r", "")
-t = re.sub(r" --owner-id \S+", "", t)
-if "--members-url" not in t:
-    t = t.replace("--api-url ", "--members-url \"$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all\" --api-url ", 1)
 ls = t.split("\n"); out = []; inside = False; done = False
 for l in ls:
     if l.startswith("e2e:poisoner:"): inside = True
@@ -823,15 +816,10 @@ addfile c4e scripts/e2e/live-check.sh 'docker run -d --name "$X" "$IMG" python3 
 check "self-test 4: live-check.sh running Responder is caught" "$(caught "$(static_tags "$work/p-c4e")" '^C4:.*live-check.sh')" "not caught"
 addfile c4f scripts/e2e/live-check.sh '# the answerer is a stand-in for the tool, not the tool'
 check "self-test 4: a live-check.sh that names no fixture passes" "$(clean "$(static_tags "$work/p-c4f")" '^C[14]:.*live-check.sh')" "flagged"
-# spec 98 item 6: the scope check's own files and its CI job may name Responder
-check "self-test 4: the reference tree's lint:fixture-scope job is allowed to name it" "$(clean "$(static_tags "$ref")" 'lint:fixture-scope')" "flagged"
-addfile c4g scripts/responder-scope-check.py 'FIXTURE = "poisoner-fixture"  # the scope it fingerprints'
-printf 'x\n' > "$work/p-c4g/scripts/responder-scope-check.test.sh"; git -C "$work/p-c4g" add -A
-check "self-test 4: the scope check and its test may name Responder" "$(clean "$(static_tags "$work/p-c4g")" '^C[14]:')" "$(static_tags "$work/p-c4g")"
 addfile c4i scripts/responder-apply-pin2.test.sh 'FIXTURE = "poisoner-fixture"; RespondTo = x'
 check "self-test 4: a look-alike of the pin-apply test file is not exempt" "$(caught "$(static_tags "$work/p-c4i")" '^C[14]:')" "not caught"
-addfile c4h scripts/responder-scope-checker.py 'FIXTURE = "poisoner-fixture"'
-check "self-test 4: a look-alike file name is not allowed" "$(caught "$(static_tags "$work/p-c4h")" '^C[14]:')" "not caught"
+addfile c4h scripts/other-check.py 'FIXTURE = "poisoner-fixture"'
+check "self-test 4: another script that names the fixture is not allowed" "$(caught "$(static_tags "$work/p-c4h")" '^C[14]:')" "not caught"
 # 5
 plant c5 "$S_" '/^trap cleanup EXIT/d'
 check "self-test 5: a missing EXIT trap is caught (static)" "$(caught "$(static_tags "$work/p-c5")" '^C5:')" "not caught"
@@ -902,10 +890,8 @@ check "self-test 2: never reading the holder's address is caught" "$(caught "$(g
 plant r2e "$S_" 's|docker run --detach --name "\$HOLDER" --network "\$NET"|docker run --detach --name "$HOLDER" --network bridge|'
 check "self-test 2: a holder that is not on the sealed network is caught" "$(caught "$(good_tags "$work/p-r2e")" 'HOLDER_NOT_ON_NET')" "not caught"
 # 3: no hard-coded owner id
-plant r3a .gitlab-ci.yml 's|--members-url|--owner-id 2 --members-url|'
+plant r3a .gitlab-ci.yml 's|^variables:|&\n  OWNER_ID: "2"|'
 check "self-test 3: an owner id in the CI job is caught" "$(caught "$(static_tags "$work/p-r3a")" '^C8:')" "not caught"
-addfile r3b scripts/responder-scope-check.py 'OWNER_ID = 4242'
-check "self-test 3: an owner id in the scope check is caught" "$(caught "$(static_tags "$work/p-r3b")" '^C8:')" "not caught"
 # 5: every start of the fixture image names the internal network
 plant r5a "$S_" '/^docker start/i docker run -d "$IMG" sleep 1'
 check "self-test 5: a second docker run of the fixture with no --network is caught (static)" "$(caught "$(static_tags "$work/p-r5a")" '^C3:.*does not name the internal network')" "not caught"
