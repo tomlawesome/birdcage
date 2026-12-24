@@ -12,21 +12,21 @@ set -euo pipefail
 # protected CI/CD variable is settable outside the repository entirely.
 # --version/--sha256/--binary-sha256/--url are flags, written at the call
 # site, and every call site lives in .gitlab-ci.yml or a test under scripts/.
-RUFF_VERSION="0.17.7"
+RUFF_VERSION="0.17.8"
 # SHA-256 of ruff-x86_64-unknown-linux-musl.tar.gz, copied from the
 # release's own per-asset checksum file:
-#   https://github.com/astral-sh/ruff/releases/download/0.17.7/ruff-x86_64-unknown-linux-musl.tar.gz.sha256
-# fetched 2026-12-12. Cross-checked the same day against the SHA-256 GitHub
+#   https://github.com/astral-sh/ruff/releases/download/0.17.8/ruff-x86_64-unknown-linux-musl.tar.gz.sha256
+# fetched 2026-12-24. Cross-checked the same day against the SHA-256 GitHub
 # records for the asset (release API "digest" field) and by hashing a
 # separate local download -- the published value and the GitHub digest
 # matched the local hash. Attestations were not re-read for this version.
 # Not installed with pip.
-RUFF_ARCHIVE_SHA256="f1be1196d663ca7cb4809fdb9fa1739987e6b4bde5a34b3b699d489199cdc212"
+RUFF_ARCHIVE_SHA256="fdd7fac9ac7658db5c045c6683438e08e3f524f9bad68ed7e898b96e3915b96e"
 # SHA-256 of the `ruff` binary extracted from that same archive, computed
 # locally the same day. Used only as the idempotency check below (if a
 # binary is already at the target path with this hash, the archive is not
 # re-fetched); the archive checksum above is what gates what gets installed.
-RUFF_BINARY_SHA256="044abdc4ad7ba7006f3a628605dd955bebe5c720256c65fa074628f4fa652f74"
+RUFF_BINARY_SHA256="688999d40ef0c32544a73aee045aefa8e83014908c00bafbc9e0dd2ca161f5d2"
 
 RUFF_URL=""
 sha256_of() {
