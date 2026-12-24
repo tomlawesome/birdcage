@@ -140,6 +140,7 @@ describe('the passkey key status line', () => {
     ['unset', 'No public address is set. Passkeys need one.'],
     ['ip', 'The public address is an IP. Passkeys need a domain name.'],
     ['insecure', 'The public address is http. Passkeys need https.'],
+    ['host-refused', 'Passkeys cannot use this host name. They need a full domain name.'],
     ['something-new', 'Passkeys need an https web address.'],
   ]
   it.each(lines)('%s', (status, line) => {
