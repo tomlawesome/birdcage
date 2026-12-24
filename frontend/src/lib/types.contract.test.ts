@@ -70,6 +70,8 @@ const typeToSchema: Record<string, string> = {
   RunRecord: 'ScanRunSummary',
   RunsResponse: 'CanaryRunsResponse',
   StorageStatus: 'StorageStatus',
+  KeepPeriod: 'KeepPeriod',
+  KeepStatus: 'KeepSettings',
 }
 
 /** Types in types.ts that are not an API answer, with why. */

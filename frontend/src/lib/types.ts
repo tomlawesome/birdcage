@@ -545,3 +545,17 @@ export interface StorageStatus {
   removed_since: string | null
   removed_step: number | null
 }
+
+/** One period as GET /api/settings/keep answers it (K6). `days` 0 is kept for good. */
+export interface KeepPeriod {
+  days: number
+  source: 'host' | 'saved' | 'default'
+  variable: string
+}
+export interface KeepStatus {
+  alerts: KeepPeriod
+  mail: KeepPeriod
+  history: KeepPeriod
+  /** The alert budget in force, 0 for no limit. */
+  limit_bytes: number
+}
