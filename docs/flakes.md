@@ -378,3 +378,11 @@ the whole account.
   started listening, so it logged one warning for `ssh` and never the line the
   step waits for. The self-test a minute later reached all three. The same
   code passed the job in pipelines 8174 and 8187.
+
+## TestRunHeartbeatLoopSendsImmediatelyThenOnEachTick (cmd/nightjar)
+
+- 2026-12-24 · d10eb8bf · local run of the Go tests with `-race` on a busy host ·
+  "expected at least three heartbeats within 5s, got 0" at
+  heartbeat_test.go:155. Passed five times in a row on the same code
+  afterwards. First sighting; the test's fixed 5-second wait is the likely
+  cause.
