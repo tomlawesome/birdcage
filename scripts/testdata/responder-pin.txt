@@ -1,9 +1,9 @@
-# The pinned Responder invocation for e2e:poisoner (#187, constraint 7).
+# The pinned Responder invocation for the poisoner journey (#187, constraint 7).
 # scripts/responder-constraints.test.sh compares the journey's real
 # `docker create` for the fixture, and the config it ends up with, against
 # this file. Any difference fails CI. Changing this file widens or narrows
-# what the tool does: it is a scope change and needs a project Owner's
-# `Approve responder scope <fingerprint>` line on #187 (constraints 8, 97a).
+# what the tool does: it is a scope change and needs the owner's
+# approval (docs/testing.md, "Attack-tool fixtures").
 #
 # [command]: the argument vector after `docker`, one line. @NAME@ is the
 # container name, @NET@ the network it joins, @IMAGE@ the fixture image
