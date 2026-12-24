@@ -395,6 +395,8 @@ Monday; close it if the batch already has everything in it.
   merge request.
 - npm packages that are only in `package-lock.json`, not in `package.json`.
   Renovate proposes nothing for them, security fixes included.
+- Go modules marked `// indirect` in `go.mod`. They move only when a module
+  that needs them does.
 
 The job runs only when `RENOVATE` is `true` on a scheduled pipeline, and no
 other job starts in such a pipeline. What the owner sets up
