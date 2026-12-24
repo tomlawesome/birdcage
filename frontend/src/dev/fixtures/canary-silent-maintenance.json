@@ -38,6 +38,9 @@
         "ports": "telnet 23 \u00b7 ssh 22 \u00b7 smb 445",
         "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "silent",
+        "active_states": [
+          "silent"
+        ],
         "last_heartbeat_at": "2026-09-05T21:58:19Z",
         "birdcage_version": "0.4.1",
         "hits": 0,
@@ -251,6 +254,9 @@
         "ports": "telnet 23 \u00b7 ssh 22 \u00b7 smb 445",
         "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "silent",
+        "active_states": [
+          "silent"
+        ],
         "last_heartbeat_at": "2026-09-05T21:58:19Z",
         "birdcage_version": "0.4.1",
         "hits": 0,

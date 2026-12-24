@@ -513,7 +513,7 @@ export interface RunRecord {
   last_stage: RunStage
   /** Omitted when empty. */
   reason?: string
-  /** The snapshot that settled the run; omitted for an expired run. */
+  /** The snapshot that settled the run; omitted when no snapshot is linked to the run. */
   snapshot_id?: number
 }
 

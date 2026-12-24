@@ -38,6 +38,9 @@
         "ports": "telnet 23 · ssh 22 · smb 445",
         "enrolled_at": "2026-05-01T09:00:00Z",
         "status": "token_conflict",
+        "active_states": [
+          "token_conflict"
+        ],
         "last_heartbeat_at": "2026-09-17T08:59:47Z",
         "birdcage_version": "0.4.1",
         "maintenance_until": null,

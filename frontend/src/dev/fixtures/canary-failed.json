@@ -38,6 +38,9 @@
         "ports": "telnet 23 · ssh 22 · smb 445",
         "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "self_test_failed",
+        "active_states": [
+          "self_test_failed"
+        ],
         "last_heartbeat_at": "2026-09-05T22:04:09Z",
         "birdcage_version": "0.4.1",
         "maintenance_until": null,
@@ -276,6 +279,9 @@
         "ports": "telnet 23 · ssh 22 · smb 445",
         "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "self_test_failed",
+        "active_states": [
+          "self_test_failed"
+        ],
         "last_heartbeat_at": "2026-09-05T22:04:09Z",
         "birdcage_version": "0.4.1",
         "maintenance_until": null,

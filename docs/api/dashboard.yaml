@@ -38,7 +38,7 @@ info:
     **Paging.** `alerts`, `visitors`, `findings`, `scans` and
     `canaries/{id}/runs` page by cursor (docs/api/paging.md): `limit`
     (default and largest differ per route; a larger value is treated as the
-    largest, zero, a negative or a non-integer is `400`) and `cursor` (the
+    largest, zero, a negative, a non-integer or a number too big for 64 bits is `400`) and `cursor` (the
     previous page's `next_cursor`, opaque, valid only on the route that
     issued it). `next_cursor` is `null` on the last page. No `Link` header
     is sent.
@@ -1460,7 +1460,7 @@ components:
         snapshot_id:
           type: integer
           format: int64
-          description: The snapshot that settled the run. Omitted for an expired run.
+          description: The snapshot that settled the run. Omitted when no snapshot is linked to the run.
 
     ScansResponse:
       type: object

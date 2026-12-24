@@ -38,6 +38,9 @@
         "ports": "",
         "enrolled_at": "2026-09-05T21:55:00Z",
         "status": "pending",
+        "active_states": [
+          "pending"
+        ],
         "last_heartbeat_at": "2026-09-05T22:04:09Z",
         "birdcage_version": "0.4.1",
         "maintenance_until": null,
@@ -210,6 +213,9 @@
         "ports": "",
         "enrolled_at": "2026-09-05T21:55:00Z",
         "status": "pending",
+        "active_states": [
+          "pending"
+        ],
         "last_heartbeat_at": "2026-09-05T22:04:09Z",
         "birdcage_version": "0.4.1",
         "maintenance_until": null,
