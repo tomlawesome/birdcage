@@ -285,6 +285,8 @@ the whole account.
 
 ## TestB23 and TestB24, the disk-budget flood tests (internal/store, sqlite) (host) -- #312
 
+TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
+
 - 2026-12-13 · ca71d66 (!307, preview to main) · pipeline 7406 / test:go,
   job 88111 · TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite:
   "read alerts: context deadline exceeded", one run removed 3498 rows in
@@ -415,7 +417,7 @@ the whole account.
   reached on the first fixture lookup on a loaded runner. Passed on retry
   (job 93402) on the same commit. First sighting; not touched.
 
-## internal/auth -- TestSessionIdleLimit, the sign-in helper's second step answers 401
+## internal/auth -- TestSessionIdleLimitIsTheConfiguredOne, the sign-in helper's second step answers 401
 
 - 2026-12-24 · local run on cd2090a0, not CI · `helpers_test.go`, signIn:
   "second-factor step: status 401 ... invalid code", before the idle check

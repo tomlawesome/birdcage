@@ -251,7 +251,9 @@ only at the point that text is displayed, per surface:
   kind and the certificate's OU must agree with the route's allowed set,
   checked independently, so a compromised registry row and a stolen
   certificate each have to defeat a different check. A kind refusal is
-  a `403` problem document (`type`, `title`, `status`, `detail` of `forbidden`, and the same text again as `error`, which ingest answers still carry), deliberately not the uniform 401 above --
+  a `403` problem document (`type`, `title`, `status`, and `forbidden` as
+  both `detail` and `error`, which ingest answers still carry),
+  deliberately not the uniform 401 above --
   the credential is fine, it is simply not this route's -- audited as
   `ingest.kind_refused` (the route disallows this canary's registered
   kind) or `ingest.kind_mismatch` (the certificate's OU is absent,
