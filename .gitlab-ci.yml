@@ -1690,6 +1690,7 @@ build:images:
         docker build --provenance=false --sbom=false \
           --build-arg VERSION="$stamp" \
           --label org.opencontainers.image.source=https://github.com/tomlawesome/birdcage \
+          --label org.opencontainers.image.revision="$CI_COMMIT_SHA" \
           --file "build/${name}/Dockerfile" --tag "$local_tag" .
         # The config ID is the identity later jobs check back against. It is
         # not the registry digest -- that only exists once something is
