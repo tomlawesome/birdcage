@@ -794,7 +794,7 @@ rcrun() {
 }
 
 newcase; stub; src="$(git -C "$wt" rev-parse HEAD)"
-mkfake "$work/rc/ok.sh" 0 "release-record: v0.2.0 is complete"
+mkfake "$work/rc/ok.sh" 0 "release-record: v0.2.0 is complete: 6 steps"
 rcrun prev "$work/rc/ok.sh"
 expect "RCa S5 exit 0: PASS, arguments are check --version V --ref <source sha> --steps 'Cutting a release'" 0 \
   '^PASS R1 ' "^ARGS\|check\|--version\|v?0\.2\.0\|--ref\|$src\|--steps\|Cutting a release\|\$" \
@@ -814,6 +814,18 @@ for rcode in 2 3 64 127 255; do
     '^FAIL R1 ' '=could not run' '!^PASS R1 '
 done
 
+# Exit 0 counts only with the shared script's own line for this version, so an
+# empty file or another script never passes as the check.
+rcn=0
+for line in "" "all good" "release-record: v0.1.9 is complete: 6 steps" "note: release-record: v0.2.0 is complete: 6 steps"; do
+  rcn=$((rcn + 1))
+  newcase; stub
+  mkfake "$work/rc/zero$rcn.sh" 0 "$line"
+  rcrun prev "$work/rc/zero$rcn.sh"
+  expect "RCn S5 exit 0 but not the healthy line ('$line'): FAIL, could not run" 1 \
+    '^FAIL R1 ' '=could not run' '!^PASS R1 '
+done
+
 newcase; stub; rcrun prev "$work/rc/does-not-exist.sh"
 expect "RCd S5 a path that does not exist: FAIL, could not run" 1 '^FAIL R1 ' '=could not run' '!^PASS R1 '
 
@@ -827,13 +839,13 @@ fi
 chmod 600 "$work/rc/noread.sh"
 
 newcase; stub
-mkfake "$work/rc dir/with space.sh" 0
+mkfake "$work/rc dir/with space.sh" 0 "release-record: v0.2.0 is complete: 6 steps"
 rcrun prev "$work/rc dir/with space.sh"
 expect "RCf S5 a path holding a space is passed whole: PASS, fake ran" 0 '^PASS R1 ' '^ARGS\|check\|'
 
 newcase; stub
 mkdir -p "$work/pwned-dir"
-mkfake "$work/rc;touch $work/pwned-dir/p;x.sh" 0
+mkfake "$work/rc;touch $work/pwned-dir/p;x.sh" 0 "release-record: v0.2.0 is complete: 6 steps"
 rcrun prev "$work/rc;touch $work/pwned-dir/p;x.sh"
 expect "RCg S5 no shell: shell characters in the path are not run" 0 '^PASS R1 ' '^ARGS\|check\|'
 if [ -e "$work/pwned-dir/p" ]; then echo "FAIL RCg2 S5 the path was run through a shell"; fail=$((fail + 1))
@@ -846,12 +858,12 @@ expect "RCh S5 review problem and shared problem are reported together" 1 \
   '^FAIL R1 ' '=review:' '=the steps are wrong'
 
 newcase; R_NO_REVIEW=1 rec
-mkfake "$work/rc/ok2.sh" 0
+mkfake "$work/rc/ok2.sh" 0 "release-record: v0.2.0 is complete: 6 steps"
 rcrun prev "$work/rc/ok2.sh"
 expect "RCi S5 exit 0 does not rescue a missing review: line" 1 '^FAIL R1 ' '=review:'
 
 newcase; R_VERSION=v0.1.9 rec
-mkfake "$work/rc/ok3.sh" 0
+mkfake "$work/rc/ok3.sh" 0 "release-record: v0.2.0 is complete: 6 steps"
 rcrun prev "$work/rc/ok3.sh"
 expect "RCj S5 the shared check, not this script, judges a wrong version: PASS" 0 '^PASS R1 '
 
