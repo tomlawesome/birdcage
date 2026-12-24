@@ -1324,18 +1324,8 @@ else echo "FAIL T2 the manual-step table still says to open only when the local 
 # `Signed-off-by:`. Post-release evidence lives on the GitLab Release and
 # the tag, so nothing edits docs/releases/ after the release MR and the
 # exception is not widened. The check no longer knows a `post-release:`
-# block: whatever follows the sign-off is read like any other line.
+# block; what may follow the sign-off is the shared script's rule (#353).
 # ==========================================================================
-newcase; R_SIGN=$'Signed-off-by: Fixture Bot\n\npost-release:\nSigned-off-by: Other Person' rec
-expect "U1 text after the sign-off is no longer skipped: a second Signed-off-by fails rule 7" 1 \
-  '^FAIL R1 '
-newcase; R_SIGN=$'Signed-off-by: Fixture Bot\n\npost-release:\nstep 7: done: later' rec
-expect "U2 a step line after the sign-off is read: a step the guide lacks fails rule 5" 1 '^FAIL R1 '
-newcase; to_main_leg; R_SIGN=$'Signed-off-by: Fixture Bot\n\npost-release:\nSigned-off-by: Other Person' write_record "$wt"
-commit_record "$wt"; push_fetch dev; git -C "$wt" checkout -q preview; git -C "$wt" merge -q --ff-only dev; push_fetch preview
-stub; mainleg
-expect "U3 main leg: M8 reads the whole record too" 1 '^FAIL M8 '
-
 if grep -q 'post-release' "$script"; then
   echo "FAIL U4 scripts/release-readiness.py still mentions post-release:"; fail=$((fail + 1))
 else echo "ok   U4 release-readiness.py has no post-release: handling"; pass=$((pass + 1)); fi
