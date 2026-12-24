@@ -33,7 +33,7 @@ const (
 	// envAuthAdminPasskey overrides the admin-passkey rule: required or
 	// optional. Optional.
 	envAuthAdminPasskey = "BIRDCAGE_AUTH_ADMIN_PASSKEY"
-	// envPasswordListUpdates is on (default) or off; off stops the daily
+	// envPasswordListUpdates is off (default) or on; on enables the daily
 	// fetch of the common-password list. Optional.
 	envPasswordListUpdates = "BIRDCAGE_PASSWORD_LIST_UPDATES"
 
