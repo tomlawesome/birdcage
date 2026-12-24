@@ -123,7 +123,8 @@ func pagedRoutes() []pagedRoute {
 						issued = t0 // every run issued at the same instant
 					}
 					_, runID := mintScanRun(t, database, "scanner-a", store.TriggerProof, issued, issued.Add(30*time.Minute))
-					at := issued.Add(time.Duration(i+1) * time.Minute)
+					// Inside the run's 30-minute deadline however many runs are seeded.
+					at := issued.Add(time.Duration(i%29+1) * time.Minute)
 					settleScanRun(t, database, "scanner-a", runID, store.ScanSnapshot{
 						CanaryID: "scanner-a", TakenAt: at, ReceivedAt: at, Status: store.ScanStatusFailed, Reason: "x",
 					}, at)
@@ -301,6 +302,34 @@ func TestListRoutesClampHugeLimit(t *testing.T) {
 			keys, next := r.page(t, h, "limit=999999999")
 			if len(keys) != 3 || next != nil {
 				t.Errorf("%d rows, next_cursor %v; want 3 rows and null", len(keys), next)
+			}
+		})
+	}
+}
+
+// The clamp is proved to cut, not just to allow: with one row more than
+// the route's maximum, a huge limit gives exactly the maximum and a cursor
+// for the rest. The test above passes with no maximum at all. alerts and
+// scans are proved in TestAlertsClampCutsAtTheMaximum and
+// TestHandleScansLimitClampsAtMaximum; this covers the other routes.
+func TestListRoutesClampCutsAtTheMaximum(t *testing.T) {
+	maxima := map[string]int{
+		"visitors": visitorsPageLimits.max,
+		"findings": findingsPageLimits.max,
+		"runs":     runsPageLimits.max,
+	}
+	for _, r := range pagedRoutes() {
+		max, ok := maxima[r.name]
+		if !ok {
+			continue
+		}
+		t.Run(r.name, func(t *testing.T) {
+			database := openTempDB(t)
+			r.seed(t, database, max+1, false)
+			h := newHandler(database, fixedNow(pagingNow), nil)
+			keys, next := r.page(t, h, "limit=999999999")
+			if len(keys) != max || next == nil {
+				t.Errorf("%d rows, next_cursor %v; want exactly %d rows and a cursor", len(keys), next, max)
 			}
 		})
 	}
