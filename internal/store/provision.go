@@ -191,6 +191,7 @@ func Provision(ctx context.Context, database *db.DB, secretHash string, now time
 		Persona:            found.Persona,
 		LureHostname:       found.LureHostname,
 		LureAddress:        found.LureAddress,
+		LureNetwork:        found.LureNetwork,
 		Ports:              ports,
 		HeartbeatIntervalS: DefaultHeartbeatIntervalS,
 		EnrolledAt:         now,
