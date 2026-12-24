@@ -356,8 +356,9 @@ request.
 an image digest, and never one for `golang.org/x` modules or GitLab's
 `release-cli` image. It would hold those back for ever, so they skip its age
 check (not the Monday window). Do the waiting by hand: do not merge one until
-its merge request has been open for 3 days, unless it fixes a published
-vulnerability. Renovate's own image is pinned to a full version, so it gets
+3 days after the last commit on its merge request, unless it fixes a published
+vulnerability. The day it was opened does not count: Renovate can add a newer
+version to an open one. Renovate's own image is pinned to a full version, so it gets
 version updates (with the new digest) but never a digest on its own: that
 would mean a tag was pushed again.
 
@@ -395,8 +396,9 @@ Monday; close it if the batch already has everything in it.
   merge request.
 - npm packages that are only in `package-lock.json`, not in `package.json`.
   Renovate proposes nothing for them, security fixes included.
-- Go modules marked `// indirect` in `go.mod`. They move only when a module
-  that needs them does.
+- Go modules marked `// indirect` in `go.mod`. Ordinary updates move them only
+  when a module that needs them moves; a security fix for one may still come
+  on its own.
 
 The job runs only when `RENOVATE` is `true` on a scheduled pipeline, and no
 other job starts in such a pipeline. What the owner sets up
