@@ -3,11 +3,15 @@
   "extends": [
     "config:recommended"
   ],
+  "ignorePresets": [
+    "mergeConfidence:age-confidence-badges"
+  ],
   "description": [
     "Dependency updates for birdcage (#186), run by the renovate:run job in .gitlab-ci.yml (docs/ci-hops.md, Dependency updates). Dependabot on the GitHub mirror is retired.",
-    "Policy: base branch dev; nothing is proposed until it is 3 days old (minimumReleaseAge; the two exceptions are the packageRules that set minimumReleaseAgeBehaviour); ordinary updates only on Mondays (Europe/London), and an update already open is not touched on other days (updateNotScheduled false); no automerge; no dependency dashboard (owner, 2026-09-10: a bot-written issue with no done state); minor and patch updates are grouped per manager, majors come one at a time; the Go toolchain pins (go.mod, golang images, ensure-go.sh) move together.",
+    "Policy: base branch dev; nothing is proposed until it is 3 days old (minimumReleaseAge; the exceptions are the packageRules that set minimumReleaseAgeBehaviour, and docs/ci-hops.md says how long those merge requests wait); ordinary updates only on Mondays (Europe/London), and an update already open is not touched on other days (updateNotScheduled false); no automerge; no dependency dashboard (owner, 2026-09-10: a bot-written issue with no done state); minor and patch updates are grouped per manager, majors come one at a time; the Go toolchain pins (go.mod, golang images, ensure-go.sh) move together.",
     "Security updates: osvVulnerabilityAlerts is on because GitLab has no vulnerability-alert feed for Renovate to read. Each fix gets Renovate's vulnerabilityAlerts defaults, not overridden here: no age wait, no Monday window, no group, its own merge request with [SECURITY] in the title. The advisory data covers Go and npm packages, not images or tools.",
-    "Go: github.com/tomlawesome/* must never be looked up through proxy.golang.org or sum.golang.org (ADR-0016 decision 1). The job's environment does that; see the comment on renovate:run in .gitlab-ci.yml."
+    "Go: github.com/tomlawesome/* must never be looked up through proxy.golang.org or sum.golang.org (ADR-0016 decision 1). The job's environment does that; see the comment on renovate:run in .gitlab-ci.yml.",
+    "ignorePresets: the badges config:recommended adds are images from an outside service whose addresses name each package, the owner's modules included."
   ],
   "dependencyDashboard": {
     "enabled": false
@@ -291,7 +295,7 @@
         "digest"
       ],
       "minimumReleaseAgeBehaviour": "timestamp-optional",
-      "description": "A digest carries no release date, so with minimumReleaseAge alone Renovate would hold every digest update back for ever."
+      "description": "Many image digests come with no date Renovate can read (it has one only for a version tag on Docker Hub), and with minimumReleaseAge alone it would hold those updates back for ever."
     },
     {
       "matchDatasources": [
@@ -302,6 +306,29 @@
       ],
       "minimumReleaseAgeBehaviour": "timestamp-optional",
       "description": "The Go project's own modules, read from go.googlesource.com, whose tags Renovate sees without a date: held back for ever otherwise."
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "registry.gitlab.com/gitlab-org/release-cli"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "description": "release:gitlab's image. GitLab's registry gives no dates for its tags, so a new version would be held back for ever otherwise."
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "renovate/renovate"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "enabled": false,
+      "description": "Pinned to a full version, so a new digest on an unchanged version means the tag was pushed again. A version update still brings its own digest."
     },
     {
       "matchDatasources": [

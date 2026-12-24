@@ -1273,7 +1273,14 @@ renovate:run:
   # credentials). Renovate bumps both itself. Kept out of `variables:` so the
   # fixture-scope fingerprint is not touched.
   image: renovate/renovate:44.264.1@sha256:35777dd4aa87beee05ba64c7728a2c5e3c70687fdb654909710bac93c697efd1
-  needs: []
+  needs: [{job: release_readiness, optional: true}]
+  # The two tokens are CI/CD variables scoped to this environment, so only this
+  # job gets them: otherwise every job on a protected branch, npm install
+  # scripts included, would hold an api token. `access` reads the variables and
+  # records no deployment.
+  environment:
+    name: renovate
+    action: access
   # Opens and updates merge requests through the API: never cut mid-write.
   interruptible: false
   rules:

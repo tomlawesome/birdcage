@@ -350,19 +350,51 @@ mirror is gone. `renovate.json` at the repository root is the policy, and the
 Mondays (Europe/London), only once a release is 3 days old, minor and patch
 together per kind of dependency; nothing merges by itself. A security fix for
 a Go or npm package skips the age and the Monday window and gets its own merge
-request. Image digests and `golang.org/x` modules carry no release date
-Renovate can read, so those skip the age (not the window): check how new they
-are before merging. Go modules are looked up at their source, never through
+request.
+
+**Updates without a readable date.** Renovate often finds no release date for
+an image digest, and never one for `golang.org/x` modules or GitLab's
+`release-cli` image. It would hold those back for ever, so they skip its age
+check (not the Monday window). Do the waiting by hand: do not merge one until
+its merge request has been open for 3 days, unless it fixes a published
+vulnerability. Renovate's own image is pinned to a full version, so it gets
+version updates (with the new digest) but never a digest on its own: that
+would mean a tag was pushed again.
+
+Go modules are looked up at their source, never through
 proxy.golang.org, and the owner's own modules never reach sum.golang.org
 either (see the comment on `renovate:run`). Pins held in
 `supply-chain/staleness.yml` are held in `renovate.json` too; lift both
-together. It watches go.mod, `frontend/`, Dockerfiles, the images and `go install` pins in
-`.gitlab-ci.yml`, the tool versions in `scripts/ensure-*.sh` and the
-GitHub workflow actions. It does not touch the hash-locked Python
-requirements, the `apk` package pins or images with no version in their tag;
-`audit:staleness` still reports the first two. A tool bump leaves its
-checksums to be updated by hand, so that merge request's pipeline fails until
-they are.
+together.
+
+**What to do with one of its merge requests.** It targets `dev`, but do not
+merge it there. Merge its branch into whichever batch is open (`batch-a` or
+`batch-b`) through the usual merge request, then close Renovate's own one.
+Until the batch reaches `dev`, Renovate may open a grouped one again on a
+Monday; close it if the batch already has everything in it.
+
+- A tool bump leaves its checksums to be updated by hand, so that merge
+  request's pipeline fails until they are.
+- Bumping an image under `variables:` in `.gitlab-ci.yml` changes the
+  fixture-scope fingerprint, which needs the owner's approval note
+  (`lint:fixture-scope`, docs/testing.md). On a batch the job only warns;
+  into `dev` it blocks.
+
+**What it watches.** go.mod, `frontend/`, Dockerfiles, the images and
+`go install` pins in `.gitlab-ci.yml`, the tool versions in
+`scripts/ensure-*.sh` and the GitHub workflow actions.
+
+**What it does not touch:**
+
+- The hash-locked Python requirements and the `apk` package pins;
+  `audit:staleness` still reports both.
+- Images with no version in their tag.
+- The Playwright image pinned in `scripts/e2e/persona.sh`,
+  `scripts/e2e/pw-run.sh` and `scripts/e2e/live-check.sh`. An update of the
+  npm package `playwright` leaves it behind: change all three in the same
+  merge request.
+- npm packages that are only in `package-lock.json`, not in `package.json`.
+  Renovate proposes nothing for them, security fixes included.
 
 The job runs only when `RENOVATE` is `true` on a scheduled pipeline, and no
 other job starts in such a pipeline. What the owner sets up
@@ -374,15 +406,20 @@ other job starts in such a pipeline. What the owner sets up
    it open merge requests and branches; it cannot change settings or merge
    into a protected branch.
 2. A CI/CD variable `RENOVATE_TOKEN` holding that token: masked, protected
-   (the schedule runs on `dev`, a protected branch), environment scope all.
-   Without it the job fails at once with one line saying so.
+   (the schedule runs on `dev`, a protected branch), environment scope
+   `renovate`. Not "all": every job on a protected branch would then hold
+   this token, the ones that run npm install scripts included. With the scope
+   only `renovate:run` gets it, because only that job names the environment
+   (`action: access`, which records no deployment). Without the variable the
+   job fails at once with one line saying so.
 3. A pipeline schedule on `dev`, daily (for example 04:17 Europe/London),
    with the variable `RENOVATE` set to `true` and the description
    `renovate` (other jobs start on the descriptions `staleness` and
    `banner-currency`). Daily so that a security fix arrives within a day;
    ordinary updates wait for Monday.
-4. A CI/CD variable `GITHUB_COM_TOKEN`, masked and protected: a GitHub token
-   with no scopes (it only reads public repositories). Without it the job
+4. A CI/CD variable `GITHUB_COM_TOKEN`, masked, protected, environment scope
+   `renovate` for the same reason: a GitHub token with no scopes (it only
+   reads public repositories). Without it the job
    still passes, but Renovate skips the GitHub actions, every tool in
    `scripts/ensure-*.sh`, grype and every Go module hosted on github.com,
    with only a warning in the log.
