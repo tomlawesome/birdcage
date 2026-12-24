@@ -231,6 +231,8 @@ OPENCANARY="${E2E_PREFIX}-poisoner-opencanary"
 # (E2E_HOLDER) the same way MOCKINGBIRD_IMAGE below is read off the base
 # canary.
 HOLDER_IMAGE=""
+# Filled in by enrol, read off the base canary (E2E_CANARY).
+MOCKINGBIRD_IMAGE=""
 FIXTURE="${E2E_PREFIX}-poisoner-fixture"
 # The fixture's own sealed network (#187, owner 96a): created --internal, so
 # nothing on it has a route out, and verified so before anything attack-shaped
@@ -274,11 +276,11 @@ helper() { "$E2E_STACK" helper "$@"; }
 # stack.sh's own `up` export of the exact tag it built or was handed
 # (#132).
 enrol() { # enrol <name> <lane> <work-file>
-  local name="$1" lane="$2" work_file="$3" image output
-  image="$(docker inspect --format '{{.Config.Image}}' "$E2E_CANARY")" \
+  local name="$1" lane="$2" work_file="$3" output
+  MOCKINGBIRD_IMAGE="$(docker inspect --format '{{.Config.Image}}' "$E2E_CANARY")" \
     || die "could not read the image $E2E_CANARY is running"
 
-  output="$(docker exec --env "MOCKINGBIRD_IMAGE=$image" --env "OPENCANARY_IMAGE=$E2E_OPENCANARY_IMAGE_REF" "$E2E_BIRDCAGE" \
+  output="$(docker exec --env "MOCKINGBIRD_IMAGE=$MOCKINGBIRD_IMAGE" --env "OPENCANARY_IMAGE=$E2E_OPENCANARY_IMAGE_REF" "$E2E_BIRDCAGE" \
     /birdcage canary enrol --address 192.0.2.20 --name "$name" --lane "$lane" --bait-names "$BAIT_NAMES")" \
     || die "birdcage canary enrol ($name) failed"
 
@@ -345,10 +347,6 @@ run_canary() { # run_canary <work-file> <container> <holder> <state-vol> <log-vo
     -e '/MOCKINGBIRD_SMB_AUDIT_PATH/d' \
     -e "s|--cap-add NET_RAW \\\\|$pacing|")"
 
-  case "$command" in
-    docker\ run\ *"$container"*) ;;
-    *) die "the printed docker run command for $container did not look the way this harness expects; got: $(printf '%s' "$command" | sed 's/MOCKINGBIRD_DEPLOY_TOKEN=[^ ]*/MOCKINGBIRD_DEPLOY_TOKEN=<redacted>/')" ;;
-  esac
   local want
   for want in "MOCKINGBIRD_POISONER_FLOOR=$POISONER_FLOOR" \
               "MOCKINGBIRD_POISONER_CEILING=$POISONER_CEILING" \
@@ -356,7 +354,7 @@ run_canary() { # run_canary <work-file> <container> <holder> <state-vol> <log-vo
               "container:$holder"; do
     case "$command" in
       *"$want"*) ;;
-      *) die "the docker run command for $container is missing $want after editing -- got: $(printf '%s' "$command" | sed 's/MOCKINGBIRD_DEPLOY_TOKEN=[^ ]*/MOCKINGBIRD_DEPLOY_TOKEN=<redacted>/')" ;;
+      *) die "the docker run command for $container is missing $want after editing" ;;
     esac
   done
 
@@ -372,8 +370,9 @@ run_canary() { # run_canary <work-file> <container> <holder> <state-vol> <log-vo
       || die "could not ensure $MOCKINGBIRD_BUILD_IMAGE is present before starting $container"
   fi
 
-  log "running ($container): $(printf '%s' "$command" | tr -d '\\' | tr -s ' \n' ' ' | sed -e 's/MOCKINGBIRD_DEPLOY_TOKEN=[^ ]*/MOCKINGBIRD_DEPLOY_TOKEN=<redacted>/' -e 's/MOCKINGBIRD_POISONER_NAMES=[^ ]*/MOCKINGBIRD_POISONER_NAMES=<names>/')"
-  eval "$command" >/dev/null || die "the docker run command for $container failed to start"
+  printed_run mockingbird "$command" "$container" "$holder" "$MOCKINGBIRD_IMAGE" \
+    "-v $state_vol:/var/lib/mockingbird" "-v $log_vol:/var/log/opencanary:ro" >/dev/null \
+    || die "the docker run command for $container failed to start"
 }
 
 # run_opencanary is run's own twin for OpenCanary's printed block (#132):
@@ -401,11 +400,6 @@ run_opencanary() { # run_opencanary <work-file> <container> <holder> <log-vol>
     -e "$(delivered_conf_mount_sed "$E2E_PREFIX-work" "opencanary-$container.conf")")"
   delivered_conf_check "$command"
 
-  case "$command" in
-    docker\ run\ *"$container"*"$E2E_OPENCANARY_IMAGE_REF"*) ;;
-    *) die "OpenCanary's printed docker run command for $container did not look the way this harness expects; got: $command" ;;
-  esac
-
   # Second use of the opencanary build tag in this job, the same #112
   # concurrent-prune risk run_canary()'s own comment names for mockingbird --
   # stack.sh's own `up` already used this tag once, to start the base
@@ -415,8 +409,9 @@ run_opencanary() { # run_opencanary <work-file> <container> <holder> <log-vol>
       || die "could not ensure $OPENCANARY_BUILD_IMAGE is present before starting $container"
   fi
 
-  log "running opencanary ($container): $(printf '%s' "$command" | tr -d '\\' | tr -s ' \n' ' ')"
-  eval "$command" >/dev/null || die "the OpenCanary docker run command for $container failed to start"
+  printed_run opencanary "$command" "$container" "$holder" "$E2E_OPENCANARY_IMAGE_REF" \
+    "-v $log_vol:/var/log/opencanary" "$(delivered_conf_mount "$E2E_PREFIX-work" "opencanary-$container.conf")" >/dev/null \
+    || die "the OpenCanary docker run command for $container failed to start"
 }
 
 # wait_for_provision polls --status for one session by name, the same way
@@ -435,7 +430,7 @@ wait_for_provision() { # wait_for_provision <name> <container> -> prints canary 
       *state=provisioned*)
         log "$container enrolled on attempt $attempt"
         id="$(printf '%s\n' "$line" | sed -n 's/.*[[:space:]]canary=\([^[:space:]]*\).*/\1/p')"
-        [ -n "$id" ] || die "$container's session is provisioned but --status printed no canary id"
+        canary_id_ok "$id" || die "$container's session is provisioned but --status printed no usable canary id"
         printf '%s' "$id"
         return 0
         ;;
@@ -575,7 +570,9 @@ up() {
   enrol "$CANARY_NAME" "$CANARY_LANE" poisoner-enrol-output.txt
   run_canary poisoner-enrol-output.txt "$CANARY" "$HOLDER" "$STATE_VOL" "$LOG_VOL"
   run_opencanary poisoner-enrol-output.txt "$OPENCANARY" "$HOLDER" "$LOG_VOL"
-  CANARY_ID="$(wait_for_provision "$CANARY_NAME" "$CANARY")"
+  # The || exit is needed: run_journey calls up inside $(up) || die, where bash
+  # switches set -e off, so a die inside this $( ) would not stop up.
+  CANARY_ID="$(wait_for_provision "$CANARY_NAME" "$CANARY")" || exit 1
   wait_for_line "$CANARY" "poisoner detection active"
   UP_OK=1
 
@@ -610,13 +607,25 @@ down() {
   [ "$MODE" != synthetic ] || docker image rm --force "$ANSWER_IMAGE" >/dev/null 2>&1 || true
 }
 
+# load_exports <output of up>: export up's five variables, and stop on any line
+# that is not one of them. A here-string, not a pipe: the exports and the die
+# must act on this shell.
+load_exports() {
+  local LC_ALL=C line
+  local export_ok='^export POISONER_(CANARY|CANARY_ID|HOLDER|OPENCANARY|FIXTURE)=[A-Za-z0-9._-]+$'
+  while IFS= read -r line; do
+    [[ "$line" =~ $export_ok ]] || die "up printed a line that is not one of its five exports"
+    export "${line#export }"
+  done <<< "$1"
+}
+
 # run is the whole journey under one EXIT trap (#187): nothing outlives it,
 # locally or in CI, whether it passes, fails or is interrupted.
 run_journey() {
   trap 'down >/dev/null 2>&1 || true' EXIT
   local exports
   exports="$(up)" || die "bringing up the poisoner stack failed"
-  eval "$exports"
+  load_exports "$exports"
   "$REPO_ROOT/scripts/e2e/poisoner.sh" || die "poisoner.sh failed"
   "$REPO_ROOT/scripts/e2e/agent-settings.sh" || die "agent-settings.sh failed"
 }

@@ -696,7 +696,7 @@ lint:scripts:
         rm -rf "$suite_tmp"
       done
       [ "$found" -gt 0 ] || { echo "no scripts/*.test.sh found at all"; exit 1; }
-      # Two scripts/e2e suites run here too. The authenticator-code maths
+      # Three scripts/e2e suites run here too. The authenticator-code maths
       # every journey's sign-in rests on (#8), which needs no docker. The
       # rest of scripts/e2e/*.test.sh drive a real stack.
       found=$((found + 1))
@@ -706,6 +706,10 @@ lint:scripts:
       found=$((found + 1))
       echo "--- scripts/e2e/fixture-pull.test.sh"
       if bash scripts/e2e/fixture-pull.test.sh; then :; else failed="$failed scripts/e2e/fixture-pull.test.sh"; fi
+      # #351: how the stacks run the printed commands, with a fake docker; no stack.
+      found=$((found + 1))
+      echo "--- scripts/e2e/printed-run.test.sh"
+      if bash scripts/e2e/printed-run.test.sh; then :; else failed="$failed scripts/e2e/printed-run.test.sh"; fi
       if [ -n "$failed" ]; then
         echo "failed suites:$failed"
         exit 1
@@ -1764,7 +1768,8 @@ build:isolated-images:
 # digest). On demand only, on the ordinary lane: .dind's pinned docker cli
 # plus bash, curl, python3 and PyYAML (the scope check's interpreter, so the
 # pre-build script installs nothing), and .dind_service's pinned dind image,
-# rebuilt as a single-platform image. Each is pushed under a sha-<commit>
+# rebuilt as a single-platform image; and the e2e helper, so that its digest
+# can be pinned too. Each is pushed under a sha-<commit>
 # tag (scripts/image-tag-policy.sh), outside the cleanup policy's ci-.*
 # sweep, so a pinned digest is never collected. Nothing here
 # is trusted until the owner writes the printed digests into .dind_isolated
@@ -1810,6 +1815,11 @@ build:isolated-base:
         "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" \
         | docker build --provenance=false --sbom=false --tag isolated-dind:local -
       push_base dind ISOLATED_DIND_DIGEST
+      # The same two lines as build:isolated-images and scripts/e2e/stack.sh's
+      # build_helper_image; keep them the same.
+      printf 'FROM %s\nRUN apk add --no-cache curl openssl sqlite jq\n' "$ALPINE_IMAGE" \
+        | docker build --provenance=false --sbom=false --tag isolated-helper:local -
+      push_base helper ISOLATED_HELPER_DIGEST
   artifacts:
     paths: [isolated-base.env]
     expire_in: 30 days
