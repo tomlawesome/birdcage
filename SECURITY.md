@@ -251,7 +251,9 @@ only at the point that text is displayed, per surface:
   kind and the certificate's OU must agree with the route's allowed set,
   checked independently, so a compromised registry row and a stolen
   certificate each have to defeat a different check. A kind refusal is
-  `403 {"error":"forbidden"}`, deliberately not the uniform 401 above --
+  a `403` problem document (`type`, `title`, `status`, and `forbidden` as
+  both `detail` and `error`, which ingest answers still carry),
+  deliberately not the uniform 401 above --
   the credential is fine, it is simply not this route's -- audited as
   `ingest.kind_refused` (the route disallows this canary's registered
   kind) or `ingest.kind_mismatch` (the certificate's OU is absent,
@@ -449,7 +451,7 @@ only at the point that text is displayed, per surface:
   method (405), no signed-in account (401) and no step-up on this server
   (503) are RFC 9457 problem+json, as on the other admin routes; a refused
   step-up is the sign-in library's own refusal; and the route's own errors
-  are `{"error": ...}` JSON: 400 `invalid days` (a bad `days` or `from`, or
+  are problem documents too, the text in `detail`: 400 `invalid days` (a bad `days` or `from`, or
   any other field), 409 `set on the host`, 409 `changed` (`from` is no
   longer in force; nothing stored), 500 `internal error`.
 

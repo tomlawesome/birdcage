@@ -1631,7 +1631,7 @@
         "type": "string"
       },
       "latest_client": {
-        "description": "The newest hit's client, empty if none.",
+        "description": "The client of the newest hit that has one, empty if none has.",
         "type": "string"
       },
       "poisoner": {

@@ -385,7 +385,7 @@ func TestB23_AStatementPastTheLimitFailsTheBatchAndRemovesNothing(t *testing.T) 
 // can wait only on a row lock inside the server, e.g. the alert_storage
 // running total), and WaitCount sees none of that; a Postgres version would
 // need the server's own wait state (pg_stat_activity), not this signal.
-func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
+func TestB23_FloodIngestIsNotBlockedAndOneRunFinishes(t *testing.T) {
 	if raceEnabled {
 		t.Skip("slow real-disk test; run without -race by the test:go CI job (#49, owner 126a)")
 	}

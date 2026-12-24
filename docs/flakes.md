@@ -285,6 +285,8 @@ the whole account.
 
 ## TestB23 and TestB24, the disk-budget flood tests (internal/store, sqlite) (host) -- #312
 
+TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
+
 - 2026-12-13 · ca71d66 (!307, preview to main) · pipeline 7406 / test:go,
   job 88111 · TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite:
   "read alerts: context deadline exceeded", one run removed 3498 rows in
@@ -402,3 +404,22 @@ the whole account.
   (Client.Timeout exceeded while awaiting headers)" at coverage_test.go:106.
   The runner's load average was 27 to 30. The same Go code passed in jobs
   101088 and, for this package, 101279. First sighting; not touched.
+
+## lint:scripts -- ci-ensure-image.test.sh, "a failing registry pull is a loud failure naming the digest"
+
+- 2026-12-14 · 307e151 (!318) · lint:scripts, job 89764 · the check stopped at
+  "could not log in to registry.example". Passed on retry (job 89806) on the
+  same sha. First sighting; not touched.
+
+## lint:scripts -- staleness-check.test.sh, "--deadline: the lookup after the deadline is unverifiable"
+
+- 2026-12-19 · 0258af7 (!320) · lint:scripts, job 93319 · the 2-second deadline was
+  reached on the first fixture lookup on a loaded runner. Passed on retry
+  (job 93402) on the same commit. First sighting; not touched.
+
+## internal/auth -- TestSessionIdleLimitIsTheConfiguredOne, the sign-in helper's second step answers 401
+
+- 2026-12-24 · local run on cd2090a0, not CI · `helpers_test.go`, signIn:
+  "second-factor step: status 401 ... invalid code", before the idle check
+  began. Passed in 3 later runs on the same code. Cause not established.
+  First sighting; not touched.

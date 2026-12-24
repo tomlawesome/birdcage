@@ -438,7 +438,7 @@ export interface HistoryResponse {
  * has no operator identity yet (issue #8), so the API does not claim
  * one. */
 interface CanaryFacts {
-  kind: string
+  kind: 'honeypot' | 'scanner'
   /** #141: the lure persona chosen at enrol (nas or server). */
   persona: string
   lane: string
@@ -475,7 +475,7 @@ interface CanaryFacts {
  * reads true only when the agent's most recently reported hash matches
  * every row shown here, this one included. */
 interface CanarySettingFact {
-  key: string
+  key: 'segment_profile' | 'bait_names' | 'pace_floor' | 'pace_ceiling' | 'working_hours'
   value: string
   version: number
   updated_at: string
@@ -544,4 +544,18 @@ export interface StorageStatus {
   removed: number | null
   removed_since: string | null
   removed_step: number | null
+}
+
+/** One period as GET /api/settings/keep answers it (K6). `days` 0 is kept for good. */
+export interface KeepPeriod {
+  days: number
+  source: 'host' | 'saved' | 'default'
+  variable: string
+}
+export interface KeepStatus {
+  alerts: KeepPeriod
+  mail: KeepPeriod
+  history: KeepPeriod
+  /** The alert budget in force, 0 for no limit. */
+  limit_bytes: number
 }
