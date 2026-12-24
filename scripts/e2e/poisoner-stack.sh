@@ -33,8 +33,8 @@
 # registry.
 #
 # E2E_POISONER_MODE picks what answers the canary (#187, owner decision 103a):
-#   live       (the default) the pinned fixture image above; no job in this
-#              repository runs it, only the owner's private project does;
+#   live       (the default) the pinned fixture image above; only the manual
+#              e2e:poisoner job on the dedicated isolated runner runs it;
 #   synthetic  the helper image's `attack.py answer` (scripts/e2e/live-check/,
 #              as live-check.sh runs it): it answers the bait names with its
 #              own address and serves nothing. It pulls no fixture and needs
@@ -63,7 +63,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # and / are safe), then every pinned key is read back and must hold its
 # pinned value. @HOLDER_IP@ in a value becomes the holder's Docker-assigned
 # address on the sealed network. Changing the pin is a scope change that needs
-# the owner's approval (docs/testing.md, "Attack-tool fixtures").
+# a project Owner's approval line on #187 (97a).
 apply_pin_file() {
   local conf="${1:-}" ip="${2:-}" pin="${3:-$REPO_ROOT/scripts/testdata/responder-pin.txt}"
   [ -n "$conf" ] && [ -n "$ip" ] || { echo "poisoner-stack: apply-pin needs <conf-file> <holder-ip>" >&2; return 2; }
