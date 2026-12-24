@@ -10,8 +10,8 @@ answerer (`scripts/e2e/live-check/attack.py answer`), not Responder: its own
 container on the internal network (`--memory 128m --cpus 0.5 --cap-drop ALL`),
 UDP 5355 and 137 only, answering the bait name `wpad` with its own address and
 serving nothing. The step passes when a poisoner alert arrives within the
-900 s watch whose `source_ip` is that address. Responder runs only in the CI
-test `e2e:poisoner`.
+900 s watch whose `source_ip` is that address. Responder never runs
+in this repository's pipelines (docs/testing.md, "Attack-tool fixtures").
 
 ## Banner currency (monthly, #141)
 

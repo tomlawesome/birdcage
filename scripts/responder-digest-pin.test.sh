@@ -16,9 +16,6 @@
 #       that is only a prefix, no RepoDigests at all, a failing inspect, a pin
 #       with no digest line, a pin with two digest lines, an unreadable pin.
 #   - `up` calls `verify_digest "$FIXTURE_IMAGE"` before the first `docker create`.
-#   - the e2e:poisoner script runs `env -i <explicit VAR=value list> bash
-#     scripts/e2e/poisoner-stack.sh run`, and neither BASH_ENV nor ENV is in
-#     the list, so nothing from the dotenv or the project settings reaches it.
 # Runs in lint:scripts (every scripts/*.test.sh).
 set -uo pipefail
 
@@ -42,18 +39,6 @@ check "the CI file holds no copy of the fixture digest" \
   "$(tf bash -c '! grep -q "poisoner-fixture@sha256" "$1"' _ "$ci")" "a poisoner-fixture@sha256 reference is still in .gitlab-ci.yml"
 check "no script under scripts/e2e reads E2E_POISONER_FIXTURE_DIGEST" \
   "$(tf bash -c '! grep -rq "E2E_POISONER_FIXTURE_DIGEST" "$1"/scripts/e2e' _ "$repo_root")" "a script reads it"
-
-# ---- static: the job runs the stack under env -i with an explicit list ------------
-joined="$(sed -n '/^e2e:poisoner:/,/^[^ #]/p' "$ci" | sed -e ':a' -e '/\\$/{N;s/\\\n[[:space:]]*/ /;ba}')"
-line="$(grep -E 'poisoner-stack\.sh run' <<<"$joined" | grep -v '^[[:space:]]*#' | head -1)"
-check "the e2e:poisoner job runs poisoner-stack.sh run" "$(tf [ -n "$line" ])" "no such line"
-check "...under env -i" "$(tf grep -qE '(^|[ -])env -i( |$)' <<<"$line")" "line: $line"
-check "...with an explicit VAR=value list before bash" "$(tf bash -c 'echo "$1" | grep -qE "env -i( +[A-Za-z_][A-Za-z0-9_]*=[^ ]*)+ +(/bin/|/usr/bin/)?bash +(\./)?scripts/e2e/poisoner-stack\.sh run"' _ "$line")" "line: $line"
-check "...and neither BASH_ENV nor ENV is in the list" "$(tf bash -c '! echo "$1" | grep -qE "(^|[^A-Za-z_])(BASH_ENV|ENV)="' _ "$line")" "line: $line"
-check "...and no token or password is in the list (the pull happens before run)" \
-  "$(tf bash -c '! echo "$1" | grep -qE "(^|[^A-Za-z_])[A-Za-z0-9_]*(TOKEN|PASSWORD|PASSWD|SECRET)[A-Za-z0-9_]*="' _ "$line")" "line: $line"
-check "...and the job does not export BASH_ENV or ENV itself" \
-  "$(tf bash -c '! echo "$1" | grep -qE "^[[:space:]]*(BASH_ENV|ENV):|export +(BASH_ENV|ENV)\b"' _ "$joined")" "the job sets one"
 
 # ---- static: up verifies before it creates ----------------------------------------
 v="$(grep -nE '^[[:space:]]+verify_digest "\$FIXTURE_IMAGE"' "$stack" | head -1 | cut -d: -f1)"

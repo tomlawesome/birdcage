@@ -1121,7 +1121,7 @@ def image_ci_vars(ci_doc):
     in the file's top-level `variables:` block.
 
     Deliberately scoped to that one block, not every `*_IMAGE:`-shaped key
-    anywhere in the file: a job's own `variables:` carries things like
+    anywhere in the file: a job's own `variables:` can carry things like
     `E2E_POISONER_FIXTURE_IMAGE: poisoner-fixture:pinned`, a purely local
     retag name (scripts/ci-ensure-image.sh's own bookkeeping), not an
     upstream pin -- it looks exactly like one from a bare regex over the
