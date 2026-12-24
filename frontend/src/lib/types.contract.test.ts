@@ -91,6 +91,12 @@ const leftOut: Record<string, string> = {
 }
 const usedLeftOut = new Set<string>()
 
+/** Members that types.ts writes as a plain `string` where the document has a
+ * fixed list of values, as "Owner.member" (the path the failure message
+ * prints), each with why. Anything not listed here fails. */
+const plainStringForEnum: Record<string, string> = {}
+const usedPlainString = new Set<string>()
+
 const schemas = JSON.parse(readFileSync(schemasPath, 'utf8')) as Record<string, Schema>
 const source = ts.createSourceFile(typesPath, readFileSync(typesPath, 'utf8'), ts.ScriptTarget.Latest, true)
 
@@ -228,7 +234,14 @@ function compareType(n: ts.TypeNode, schema: Schema, at: string): void {
   }
   const inner = ts.isParenthesizedTypeNode(node) ? node.type : node
 
-  if (inner.kind === ts.SyntaxKind.StringKeyword) return need(inner, at, target, 'string')
+  if (inner.kind === ts.SyntaxKind.StringKeyword) {
+    const fixed = (target.enum ?? []).filter((x) => x !== null)
+    if (fixed.length > 0) {
+      if (at in plainStringForEnum) usedPlainString.add(at)
+      else fail(inner, `${at}: a plain string, but the document has a fixed list ${JSON.stringify(fixed)} (narrow the type, or list it in plainStringForEnum with a reason)`)
+    }
+    return need(inner, at, target, 'string')
+  }
   if (inner.kind === ts.SyntaxKind.NumberKeyword) {
     if (target.type !== 'integer' && target.type !== 'number') fail(inner, `${at}: number, but the document says ${JSON.stringify(target.type)}`)
     return
@@ -342,7 +355,7 @@ describe('types.ts matches docs/api/dashboard.yaml', () => {
     for (const table of [typeToSchema, notAPIShape, openUnions]) {
       for (const name of Object.keys(table)) if (!decls.has(name)) wrong.push(`a table names ${name}, which types.ts does not declare`)
     }
-    for (const [name, why] of [...Object.entries(notAPIShape), ...Object.entries(openUnions), ...Object.entries(leftOut)]) {
+    for (const [name, why] of [...Object.entries(notAPIShape), ...Object.entries(openUnions), ...Object.entries(leftOut), ...Object.entries(plainStringForEnum)]) {
       if (!why.trim()) wrong.push(`${name} has no reason`)
     }
     for (const [name, schema] of Object.entries(typeToSchema)) {
@@ -372,6 +385,11 @@ describe('types.ts matches docs/api/dashboard.yaml', () => {
 
   it('keeps leftOut to members that are still left out', () => {
     const stale = Object.keys(leftOut).filter((k) => !usedLeftOut.has(k))
+    expect(stale).toEqual([])
+  })
+
+  it('keeps plainStringForEnum to members that are still a plain string', () => {
+    const stale = Object.keys(plainStringForEnum).filter((k) => !usedPlainString.has(k))
     expect(stale).toEqual([])
   })
 })
