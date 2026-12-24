@@ -51,6 +51,13 @@ var notDriven = map[string]string{
 	"GET /api/stream 500": "only for a ResponseWriter that cannot flush; every real one can, so no request reaches it",
 }
 
+// alwaysThere names optional members that every response happens to carry,
+// each with why that is not a missing "required".
+var alwaysThere = map[string]string{
+	"CanaryFacts.token_rotates_at": "one global schedule setting: it is omitted only when the setting does not parse, which would hide it from every canary page",
+	"GateProblem.detail":           "gauntlet's gate refusals this test can reach all carry a detail; omitted only when it has nothing to add to the title",
+}
+
 func loadDoc(t *testing.T) *openapi3.T {
 	t.Helper()
 	loader := openapi3.NewLoader()
@@ -204,13 +211,13 @@ var cases = map[string]opCase{
 	},
 	"GET /api/canaries/{id}": {
 		path:    "/api/canaries/" + canaryOK,
-		ok:      []string{"/api/canaries/" + canarySilent, "/api/canaries/" + canaryScanner, "/api/canaries/" + canaryPending, "/api/canaries/" + canaryConflict, "?range=15m"},
+		ok:      []string{"/api/canaries/" + canarySilent, "/api/canaries/" + canaryScanner, "/api/canaries/" + canaryPending, "/api/canaries/" + canaryConflict, "/api/canaries/" + canaryClean, "/api/canaries/" + canaryTrouble, "/api/canaries/" + canaryRenewal, "/api/canaries/" + scannerOld, "/api/canaries/" + scannerBare, "?range=15m"},
 		bad:     []string{"?range=2h"},
 		missing: "/api/canaries/no-such-canary",
 	},
 	"GET /api/canaries/{id}/runs": {
 		path:    "/api/canaries/" + canaryScanner + "/runs",
-		ok:      []string{"?limit=1", "/api/canaries/" + canaryOK + "/runs"},
+		ok:      []string{"?limit=1", "/api/canaries/" + canaryOK + "/runs", "/api/canaries/" + scannerOld + "/runs", "/api/canaries/" + scannerBare + "/runs"},
 		bad:     []string{"?limit=0", "?cursor=garbage"},
 		missing: "/api/canaries/no-such-canary/runs",
 	},
@@ -418,10 +425,12 @@ func truncate(b []byte) string {
 type memberWalker struct {
 	seen     map[string]bool // "Schema.member" present in some response
 	optional map[string]bool // "Schema.member" the document allows to be absent
+	objects  map[string]int  // "Schema.member" -> objects that could carry an optional member
+	present  map[string]int  // "Schema.member" -> of those, how many did
 }
 
 func newMemberWalker() *memberWalker {
-	return &memberWalker{seen: map[string]bool{}, optional: map[string]bool{}}
+	return &memberWalker{seen: map[string]bool{}, optional: map[string]bool{}, objects: map[string]int{}, present: map[string]int{}}
 }
 
 type flat struct {
@@ -459,8 +468,13 @@ func (w *memberWalker) walk(ref *openapi3.SchemaRef, v any, path string) []strin
 				addl = f.schema.AdditionalProperties.Schema
 			}
 			for name := range f.schema.Properties {
-				if f.schema.Properties[name] != nil && !slices.Contains(f.schema.Required, name) {
-					w.optional[f.name+"."+name] = true
+				if f.schema.Properties[name] != nil && !requiredAnywhere(fl, name) {
+					key := f.name + "." + name
+					w.optional[key] = true
+					w.objects[key]++
+					if _, ok := val[name]; ok {
+						w.present[key]++
+					}
 				}
 			}
 		}
@@ -497,6 +511,31 @@ func (w *memberWalker) walk(ref *openapi3.SchemaRef, v any, path string) []strin
 		}
 	}
 	return problems
+}
+
+// requiredAnywhere: some schema in the group requires name. A refinement that
+// only restates a member's type does not make it optional.
+func requiredAnywhere(fl []flat, name string) bool {
+	for _, f := range fl {
+		if slices.Contains(f.schema.Required, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// alwaysPresent lists optional members that every object carried: the
+// document allows them to be absent, but nothing sent one without. A name
+// wrongly taken out of a schema's required list shows up here.
+func (w *memberWalker) alwaysPresent() []string {
+	var out []string
+	for m, n := range w.objects {
+		if n > 0 && w.present[m] == n {
+			out = append(out, m)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // unseen lists optional members that no response carried.
@@ -672,6 +711,18 @@ func TestContract(t *testing.T) {
 	}
 	for _, m := range c.walk.unseen() {
 		t.Errorf("optional member never sent by any response: %s", m)
+	}
+	for _, m := range c.walk.alwaysPresent() {
+		if reason, ok := alwaysThere[m]; ok {
+			_ = reason
+			continue
+		}
+		t.Errorf("optional member present in every object that could carry it: %s (a name wrongly left out of required, or seed data that never omits it)", m)
+	}
+	for m := range alwaysThere {
+		if !slices.Contains(c.walk.alwaysPresent(), m) {
+			t.Errorf("alwaysThere lists %s, which is no longer always present: remove it", m)
+		}
 	}
 }
 
