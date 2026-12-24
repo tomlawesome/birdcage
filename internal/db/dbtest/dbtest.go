@@ -141,7 +141,9 @@ func buildSQLiteTemplate() ([]byte, error) {
 
 // SQLite returns a fresh, migrated SQLite database for the calling test,
 // for tests that need only that engine: a copy of the template, so the
-// migrations are not run again. It is closed when the test ends.
+// migrations are not run again. It is closed when the test ends. It runs
+// with synchronous=OFF (see openNoSyncSQLite), so a test of what survives a
+// power cut must open its own database with db.Open instead.
 func SQLite(t *testing.T) *db.DB {
 	t.Helper()
 	template := sqliteTemplate(t)
@@ -151,7 +153,7 @@ func SQLite(t *testing.T) *db.DB {
 		t.Fatalf("dbtest: clone sqlite template: %v", err)
 	}
 
-	database, err := db.Open(path)
+	database, err := openNoSyncSQLite(path)
 	if err != nil {
 		t.Fatalf("dbtest: open sqlite: %v", err)
 	}
@@ -161,6 +163,22 @@ func SQLite(t *testing.T) *db.DB {
 		}
 	})
 	return database
+}
+
+// openNoSyncSQLite opens the SQLite file at path the way db.Open does (same
+// driver, same busy_timeout, one pooled connection) with one addition:
+// PRAGMA synchronous=OFF, passed in the DSN so every connection the pool
+// makes gets it. A test database does not need to survive a power cut, and
+// waiting for the disk on every write made internal/store's suite hit its CI
+// time limit on a busy host (issue #347). The server's own opener is not
+// touched. If db.openSQLite changes, change this to match.
+func openNoSyncSQLite(path string) (*db.DB, error) {
+	sqlDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=synchronous(OFF)")
+	if err != nil {
+		return nil, err
+	}
+	sqlDB.SetMaxOpenConns(1)
+	return &db.DB{DB: sqlDB, Engine: db.SQLite}, nil
 }
 
 // newDatabaseFileMode is the permission bits SQLite itself gives a database
