@@ -5,12 +5,14 @@
   ],
   "description": [
     "Dependency updates for birdcage (#186), run by the renovate:run job in .gitlab-ci.yml (docs/ci-hops.md, Dependency updates). Dependabot on the GitHub mirror is retired.",
-    "Policy: base branch dev; nothing is proposed until it is 3 days old (minimumReleaseAge); ordinary updates only on Mondays (Europe/London), and an update already open is not touched on other days (updateNotScheduled false); no automerge; no dependency dashboard (owner, 2026-09-10: a bot-written issue with no done state); minor and patch updates are grouped per manager, majors come one at a time; the Go toolchain pins (go.mod, golang images, ensure-go.sh) move together.",
-    "Security updates: vulnerabilityAlerts is left at Renovate's own default, which is not overridden anywhere here, and osvVulnerabilityAlerts is on because GitLab has no vulnerability-alert feed for Renovate to read. Per Renovate's documentation OSV alerts cover direct dependencies only. That the default skips the age wait and the Monday window is Renovate's documented default as the author knows it, not something re-checked while writing this file.",
-    "Go: github.com/tomlawesome/* must never be looked up through proxy.golang.org or sum.golang.org (ADR-0016 decision 1). The job sets GOPROXY=direct, which Renovate's go datasource documents as using no proxy, plus GOPRIVATE, GONOPROXY and GONOSUMDB for the go commands it runs. See the comment on renovate:run in .gitlab-ci.yml."
+    "Policy: base branch dev; nothing is proposed until it is 3 days old (minimumReleaseAge; the two exceptions are the packageRules that set minimumReleaseAgeBehaviour); ordinary updates only on Mondays (Europe/London), and an update already open is not touched on other days (updateNotScheduled false); no automerge; no dependency dashboard (owner, 2026-09-10: a bot-written issue with no done state); minor and patch updates are grouped per manager, majors come one at a time; the Go toolchain pins (go.mod, golang images, ensure-go.sh) move together.",
+    "Security updates: osvVulnerabilityAlerts is on because GitLab has no vulnerability-alert feed for Renovate to read. Each fix gets Renovate's vulnerabilityAlerts defaults, not overridden here: no age wait, no Monday window, no group, its own merge request with [SECURITY] in the title. The advisory data covers Go and npm packages, not images or tools.",
+    "Go: github.com/tomlawesome/* must never be looked up through proxy.golang.org or sum.golang.org (ADR-0016 decision 1). The job's environment does that; see the comment on renovate:run in .gitlab-ci.yml."
   ],
-  "dependencyDashboard": false,
-  "baseBranches": [
+  "dependencyDashboard": {
+    "enabled": false
+  },
+  "baseBranchPatterns": [
     "dev"
   ],
   "timezone": "Europe/London",
@@ -38,7 +40,8 @@
     "custom.regex"
   ],
   "ignorePaths": [
-    "**/node_modules/**"
+    "**/node_modules/**",
+    "scripts/scan-fixtures/**"
   ],
   "ignoreDeps": [
     "poisoner-fixture"
@@ -51,12 +54,13 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "The *_IMAGE variables in .gitlab-ci.yml (tag, and the digest where pinned). The gitlabci manager reads only `image:` keys, so these are not seen by it. A bump moves tag and digest together, as the comments there ask. Variables that hold another variable ($...) do not match.",
+      "description": "The *_IMAGE variables in .gitlab-ci.yml (tag, and the digest where pinned), and docker's own image where it is named through the runner's image cache (.dind, .dind_service, build:isolated-base), which must carry the same tag and digest. The gitlabci manager reads only `image:` and `services:` keys and skips any with a variable in it. No ^ or $ here: Renovate compiles these without the multiline flag, so they would match only the start and end of the file.",
       "managerFilePatterns": [
         "/^\\.gitlab-ci\\.yml$/"
       ],
       "matchStrings": [
-        "^\\s+[A-Z0-9_]+_IMAGE: (?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\\s*$"
+        "\\s[A-Z0-9_]+_IMAGE: (?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?\\s",
+        "\\$\\{CI_IMAGE_CACHE_DOCKERHUB\\}/library/(?<depName>docker):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker"
     },
@@ -268,6 +272,91 @@
       ],
       "groupName": "go toolchain",
       "description": "go.mod's go directive, the golang images (Dockerfiles and .gitlab-ci.yml) and ensure-go.sh move together. Listed after the per-manager groups so this name wins."
+    },
+    {
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepTypes": [
+        "golang"
+      ],
+      "rangeStrategy": "bump",
+      "description": "Without this Renovate reads `go 1.X.Y` in go.mod as a minimum any newer Go satisfies, and never moves it."
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "description": "A digest carries no release date, so with minimumReleaseAge alone Renovate would hold every digest update back for ever."
+    },
+    {
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "golang.org/x/**"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "description": "The Go project's own modules, read from go.googlesource.com, whose tags Renovate sees without a date: held back for ever otherwise."
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "docker",
+        "python"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
+      "enabled": false,
+      "description": "From here down: the holds in supply-chain/staleness.yml, where each reason and review date is. Lift both together. Digest updates of the held tags still come."
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "postgres"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "matchDatasources": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "pixelmatch"
+      ],
+      "allowedVersions": "<8"
+    },
+    {
+      "matchDatasources": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "typescript"
+      ],
+      "allowedVersions": "<7"
+    },
+    {
+      "matchDatasources": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "vite"
+      ],
+      "allowedVersions": "<8.4"
     }
   ]
 }

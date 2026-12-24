@@ -348,14 +348,21 @@ mirror is gone. `renovate.json` at the repository root is the policy, and the
 `renovate:run` job in `.gitlab-ci.yml` runs it. Merge requests it opens go to
 `dev`, labelled `dependencies`. Ordinary updates are proposed only on
 Mondays (Europe/London), only once a release is 3 days old, minor and patch
-together per kind of dependency; nothing merges by itself. Go modules are
-fetched straight from their source, never through proxy.golang.org or
-sum.golang.org (see the comment on `renovate:run`). It watches go.mod,
-`frontend/`, Dockerfiles, the images and `go install` pins in
+together per kind of dependency; nothing merges by itself. A security fix for
+a Go or npm package skips the age and the Monday window and gets its own merge
+request. Image digests and `golang.org/x` modules carry no release date
+Renovate can read, so those skip the age (not the window): check how new they
+are before merging. Go modules are looked up at their source, never through
+proxy.golang.org, and the owner's own modules never reach sum.golang.org
+either (see the comment on `renovate:run`). Pins held in
+`supply-chain/staleness.yml` are held in `renovate.json` too; lift both
+together. It watches go.mod, `frontend/`, Dockerfiles, the images and `go install` pins in
 `.gitlab-ci.yml`, the tool versions in `scripts/ensure-*.sh` and the
 GitHub workflow actions. It does not touch the hash-locked Python
-requirements. A tool bump leaves its checksums to be updated by hand, so that
-merge request's pipeline fails until they are.
+requirements, the `apk` package pins or images with no version in their tag;
+`audit:staleness` still reports the first two. A tool bump leaves its
+checksums to be updated by hand, so that merge request's pipeline fails until
+they are.
 
 The job runs only when `RENOVATE` is `true` on a scheduled pipeline, and no
 other job starts in such a pipeline. What the owner sets up
@@ -370,11 +377,15 @@ other job starts in such a pipeline. What the owner sets up
    (the schedule runs on `dev`, a protected branch), environment scope all.
    Without it the job fails at once with one line saying so.
 3. A pipeline schedule on `dev`, daily (for example 04:17 Europe/London),
-   with the variable `RENOVATE` set to `true`. Daily means a missed
-   Monday is retried; Renovate acts only inside its Monday window.
-4. Optional: a CI/CD variable `GITHUB_COM_TOKEN`, a read-only GitHub token
-   with no scopes, so release lookups are not rate-limited. Needed because
-   every Go module is looked up at its source host.
+   with the variable `RENOVATE` set to `true` and the description
+   `renovate` (other jobs start on the descriptions `staleness` and
+   `banner-currency`). Daily so that a security fix arrives within a day;
+   ordinary updates wait for Monday.
+4. A CI/CD variable `GITHUB_COM_TOKEN`, masked and protected: a GitHub token
+   with no scopes (it only reads public repositories). Without it the job
+   still passes, but Renovate skips the GitHub actions, every tool in
+   `scripts/ensure-*.sh`, grype and every Go module hosted on github.com,
+   with only a warning in the log.
 
 To run it at once, use the schedule's play button (a web or API run is
 deliberately not supported).
