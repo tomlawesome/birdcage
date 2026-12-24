@@ -47,9 +47,6 @@
     "**/node_modules/**",
     "scripts/scan-fixtures/**"
   ],
-  "ignoreDeps": [
-    "poisoner-fixture"
-  ],
   "gomod": {
     "postUpdateOptions": [
       "gomodTidy"

@@ -926,130 +926,78 @@ PY
 check "e2e:persona installs playwright (npm ci) or sets E2E_PLAYWRIGHT for persona.sh" \
   "$(tf bash -c 'grep -qx "npm-ci" <<< "$1" || grep -qx "var" <<< "$1"' _ "$pers")" "neither npm ci in the job nor E2E_PLAYWRIGHT; persona.sh needs frontend/node_modules/playwright"
 
-# 9. (#187, owner decision 103a) Real Responder is an on-demand job on the
-#    protected runner; a synthetic stand-in runs in every pipeline.
-#    e2e:poisoner: manual, allow_failure, only in pipelines that reach the
-#    protected runner (batch to dev MRs; dev, preview, main pushes), still on
-#    the responder-isolated tag and .dind_isolated.
-#    e2e:poisoner-synthetic: no responder-isolated tag, not .dind_isolated,
-#    runs the poisoner journey (scripts/e2e/poisoner.sh, through
-#    poisoner-stack.sh run) in synthetic mode (E2E_POISONER_MODE=synthetic),
-#    with no fixture pull or fixture image, on the same rules as the other
-#    e2e journeys (e2e:persona).
+# 9. (#187, #351) Real Responder runs in the owner's private project, never in
+#    this pipeline: there is no e2e:poisoner job, and the tag
+#    responder-isolated appears nowhere in the file, comments included
+#    (statement S27). e2e:poisoner-synthetic runs the poisoner journey
+#    (scripts/e2e/poisoner.sh, through poisoner-stack.sh run) in synthetic mode
+#    (E2E_POISONER_MODE=synthetic), with no fixture image, on the same rules
+#    as the other e2e journeys (e2e:persona).
 pz="$(python3 -I - "$ci" <<'PY'
 import json, sys, yaml
 class L(yaml.SafeLoader):
     pass
 L.add_multi_constructor("!", lambda loader, suffix, node: None)
 doc = yaml.load(open(sys.argv[1]), Loader=L)
-def ext(j):
-    e = j.get("extends") or []
-    return [e] if isinstance(e, str) else list(e)
 def text(j):
     return "\n".join(l for k in ("before_script", "script") for l in (j.get(k) or []) if isinstance(l, str)) + json.dumps(j.get("variables") or {})
-j = doc.get("e2e:poisoner") or {}
-rules = [r for r in (j.get("rules") or []) if isinstance(r, dict)]
-live = [r for r in rules if r.get("when") != "never"]
-print("live-rules=%s" % ("yes" if live else "no"))
-print("live-all-manual=%s" % ("yes" if live and all(r.get("when") == "manual" for r in live) else "no"))
-print("live-allow-failure=%s" % ("yes" if j.get("allow_failure") is True else "no"))
-rt = json.dumps(rules)
-print("live-protected-only=%s" % ("yes" if all(b in rt for b in ("dev", "preview", "main")) and "CI_MERGE_REQUEST_TARGET_BRANCH_NAME" in rt else "no"))
-print("live-tag=%s" % ("yes" if j.get("tags") == ["responder-isolated"] else "no"))
-print("live-isolated=%s" % ("yes" if ".dind_isolated" in ext(j) else "no"))
+print("no-live-job=%s" % ("no" if "e2e:poisoner" in doc else "yes"))
+print("no-live-tag=%s" % ("no" if "responder-isolated" in open(sys.argv[1]).read() else "yes"))
 z = doc.get("e2e:poisoner-synthetic")
 print("syn-exists=%s" % ("yes" if isinstance(z, dict) else "no"))
 z = z if isinstance(z, dict) else {}
-print("syn-no-tag=%s" % ("yes" if z and "responder-isolated" not in (z.get("tags") or []) else "no"))
-print("syn-not-isolated=%s" % ("yes" if z and ".dind_isolated" not in ext(z) else "no"))
 zt = text(z)
 print("syn-journey=%s" % ("yes" if "poisoner.sh" in zt or "poisoner-stack.sh run" in zt else "no"))
 print("syn-mode=%s" % ("yes" if "E2E_POISONER_MODE" in zt and "synthetic" in zt else "no"))
-print("syn-no-fixture=%s" % ("yes" if z and "fixture-pull" not in zt and "E2E_POISONER_FIXTURE_IMAGE" not in zt else "no"))
+print("syn-no-fixture=%s" % ("yes" if z and "E2E_POISONER_FIXTURE_IMAGE" not in zt else "no"))
 pr = (doc.get("e2e:persona") or {}).get("rules")
 print("syn-rules-as-e2e=%s" % ("yes" if z and pr is not None and z.get("rules") == pr else "no"))
 PY
 )" || pz=""
-for k in live-rules live-all-manual live-allow-failure live-protected-only live-tag live-isolated syn-exists syn-no-tag syn-not-isolated syn-journey syn-mode syn-no-fixture syn-rules-as-e2e; do
-  check "poisoner jobs (103a): $k" "$(tf grep -qx "$k=yes" <<< "$pz")" "$(grep "^$k=" <<< "$pz" || echo "no report")"
+for k in no-live-job no-live-tag syn-exists syn-journey syn-mode syn-no-fixture syn-rules-as-e2e; do
+  check "poisoner jobs (#351): $k" "$(tf grep -qx "$k=yes" <<< "$pz")" "$(grep "^$k=" <<< "$pz" || echo "no report")"
 done
 
-# 10. (#187, owner 2026-11-26) The Responder runner reaches GitLab and its
-#     registry only, so e2e:poisoner gets every image from the project
-#     registry by digest: .dind_isolated names no docker.io, CI_IMAGE_CACHE_*,
-#     --registry-mirror or --insecure-registry and takes its images from
-#     $CI_REGISTRY_IMAGE; build:isolated-images (ordinary lane, build:images'
-#     rules, a dotenv artifact) builds only the e2e helper (the job image and
-#     dind are literal pins from build:isolated-base, note 71929); e2e:poisoner needs it, has no `apk add`, takes
-#     E2E_HELPER_IMAGE_SOURCE and EGRESS_SELFTEST_IMAGE from the dotenv, and
-#     refuses E2E_BACKEND=postgres.
+# 10. (#187, #351) build:isolated-base builds the images the owner's private
+#     project pins: manual, with no dotenv report, from the digests .dind and
+#     .dind_service are pinned to.
 ei="$(python3 -I - "$ci" <<'PY'
 import json, re, sys, yaml
 class L(yaml.SafeLoader):
     pass
 L.add_multi_constructor("!", lambda loader, suffix, node: None)
 doc = yaml.load(open(sys.argv[1]), Loader=L)
-def ext(j):
-    e = j.get("extends") or []
-    return [e] if isinstance(e, str) else list(e)
-def text(j):
-    return "\n".join(l for k in ("before_script", "script", "after_script") for l in (j.get(k) or []) if isinstance(l, str))
 def yn(name, ok): print("%s=%s" % (name, "yes" if ok else "no"))
-d = json.dumps(doc.get(".dind_isolated") or {})
-yn("tpl-no-docker-io", d != "{}" and "docker.io" not in d)
-yn("tpl-no-image-cache", "CI_IMAGE_CACHE" not in d)
-yn("tpl-no-registry-mirror", "registry-mirror" not in d)
-yn("tpl-no-insecure-registry", "insecure-registry" not in d)
-yn("tpl-from-project-registry", "CI_REGISTRY_IMAGE" in d)
-b = doc.get("build:isolated-images")
-yn("build-exists", isinstance(b, dict))
-b = b if isinstance(b, dict) else {}
-yn("build-ordinary-lane", bool(b) and ".dind_isolated" not in ext(b) and "responder-isolated" not in (b.get("tags") or []))
-yn("build-rules-as-build-images", bool(b) and b.get("rules") is not None and b.get("rules") == (doc.get("build:images") or {}).get("rules"))
-yn("build-dotenv", bool(b) and "dotenv" in ((b.get("artifacts") or {}).get("reports") or {}))
-bt = text(b) + json.dumps(b.get("variables") or {})
-yn("build-helper-only", bool(b) and "helper" in bt.lower() and "ISOLATED_CLI_DIGEST" not in bt and "ISOLATED_DIND_DIGEST" not in bt and "isolated/dind" not in bt and "isolated/cli" not in bt)
-e = doc.get("e2e:poisoner") or {}
-needs = [(n.get("job") if isinstance(n, dict) else n) for n in (e.get("needs") or [])]
-yn("poisoner-needs-build", "build:isolated-images" in needs)
-yn("poisoner-no-apk-add", "apk add" not in text(e))
-# docker refuses a tag target that is a digest reference, so no pull/tag pair
-# in an isolated job may tag to one: not "$X=$X" (same on both sides), not a
-# target variable named *DIGEST or *SOURCE, not a literal docker tag ... @sha256.
-bad = []
-for jn in ("e2e:poisoner", "build:isolated-images", "build:isolated-base"):
-    jt = text(doc.get(jn) or {})
-    for m in re.finditer(r'"\$\{?([A-Z0-9_]+)\}?=\$\{?([A-Z0-9_]+)\}?"', jt):
-        if m.group(1) == m.group(2) or re.search(r"(DIGEST|SOURCE)$", m.group(1)):
-            bad.append("%s: pair %s=%s" % (jn, m.group(1), m.group(2)))
-    for m in re.finditer(r"docker tag \S+ \S*@(sha256:|\$\{?[A-Z_]*DIGEST)", jt):
-        bad.append("%s: %s" % (jn, m.group(0)))
-yn("no-digest-tag-target", not bad)
-_bt = text(doc.get("build:isolated-base") or {})
+def dig(s): return (re.findall(r"@(sha256:[0-9a-f]{64})", s) or ["none"])[0]
+b = doc.get("build:isolated-base") or {}
+bt = "\n".join(l for k in ("before_script", "script", "after_script") for l in (b.get(k) or []) if isinstance(l, str))
+yn("base-exists", b)
+live = [r for r in b.get("rules") or [] if isinstance(r, dict) and r.get("when") != "never"]
+yn("base-manual", live and all(r.get("when") == "manual" for r in live))
+yn("base-no-dotenv", b and "dotenv" not in json.dumps(b.get("artifacts") or {}))
+yn("base-cli-from-dind-pin", dig(doc[".dind"]["image"]["name"]) in bt)
+yn("base-dind-from-service-pin", dig(doc[".dind_service"]["services"][0]["name"]) in bt)
+# docker refuses a tag target that is a digest reference.
+yn("no-digest-tag-target", bt and not re.search(r"docker tag \S+ \S*@(sha256:|\$\{?[A-Z_]*DIGEST)", bt))
 # both local images come from `docker build` (a retagged multi-platform index
 # is pushed as a single-platform manifest, so publish-image.sh's round trip
 # by local Id fails, job 67995); no `docker tag` may create an isolated-*:local.
-yn("base-both-built", all(re.search(r"docker build\b[^\n]*--tag isolated-%s:local\b" % n, _bt) for n in ("cli", "dind")))
-yn("base-no-tag-local", not re.search(r"docker tag\b[^\n]*isolated-[a-z]+:local", _bt))
-_m = re.search(r'tag="[^"\s]*/isolated/\$\{?1\}?:([^"\s]+)"', _bt)
+yn("base-both-built", all(re.search(r"docker build\b[^\n]*--tag isolated-%s:local\b" % n, bt) for n in ("cli", "dind")))
+yn("base-no-tag-local", bt and not re.search(r"docker tag\b[^\n]*isolated-[a-z]+:local", bt))
+_m = re.search(r'tag="[^"\s]*/isolated/\$\{?1\}?:([^"\s]+)"', bt)
 print("BASE_TAG=%s" % (_m.group(1) if _m else ""))
-if bad: print("digest-tag-detail=" + "; ".join(bad))
-v = e.get("variables") or {}
-yn("poisoner-helper-source-from-dotenv", "$" in str(v.get("E2E_HELPER_IMAGE_SOURCE", "")))
-yn("poisoner-selftest-image-from-dotenv", "$" in str(v.get("EGRESS_SELFTEST_IMAGE", "")))
-yn("poisoner-refuses-postgres", "E2E_BACKEND" in text(e) and "postgres" in text(e))
 PY
 )" || ei=""
-for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add no-digest-tag-target base-both-built base-no-tag-local poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
-  check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
+for k in base-exists base-manual base-no-dotenv base-cli-from-dind-pin base-dind-from-service-pin no-digest-tag-target base-both-built base-no-tag-local; do
+  check "build:isolated-base (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
 done
 
 # build:isolated-base's tag must be sha-<commit sha> and pass the tag policy
 # (job 67939: base-<pipeline> was refused by scripts/image-tag-policy.sh).
 bt="$(sed -n 's/^BASE_TAG=//p' <<< "$ei")"
 bt_sub="${bt//\$\{CI_COMMIT_SHA\}/0123456789abcdef0123456789abcdef01234567}"; bt_sub="${bt_sub//\$CI_COMMIT_SHA/0123456789abcdef0123456789abcdef01234567}"
-check "registry-only runner (#187): build:isolated-base pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
-check "registry-only runner (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
+check "build:isolated-base (#187): it pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
+check "build:isolated-base (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
 
 # 9. (#272) Unit tests run on the merge into a batch. A merge request into
 #    batch-a or batch-b runs test:go, test:frontend and test:contract, blocking (no
@@ -1134,7 +1082,7 @@ for t in ("batch-a", "batch-b"):
     ran = sorted(n for n in jobs if outcome(n, mr(t), True, False) != "off")
     leaked = [n for n in ran if heavy.match(n) and n not in free and n not in unit]
     print("leaked-%s=%s" % (t, ",".join(leaked) or "-"))
-    for pat in ("e2e:", "test:smoke", "build:images", "scan:trivy-images", "test:image:", "test:go:quarantine", "e2e:poisoner"):
+    for pat in ("e2e:", "test:smoke", "build:images", "scan:trivy-images", "test:image:", "test:go:quarantine"):
         hit = [n for n in ran if n.startswith(pat)]
         print("ran-%s-%s=%s" % (pat, t, ",".join(hit) or "-"))
     # the batch -> dev merge request still has the heavy jobs
@@ -1163,8 +1111,9 @@ for n in test:go test:frontend test:contract; do
   check "#272: $n does not run on a push to main (#327)" "$(tf [ "$(b272v "keep-$n-push-main")" = off ])" "outcome: '$(b272v "keep-$n-push-main")'"
   check "#272: $n still does not run on a push to dev (dev-landing)" "$(tf [ "$(b272v "keep-$n-push-dev")" = off ])" "outcome: '$(b272v "keep-$n-push-dev")'"
 done
+# 17 since #351 took e2e:poisoner out of this pipeline.
 check "#272: the batch -> dev merge request still runs the e2e, smoke and image jobs" \
-  "$(tf [ "$(b272v dev-mr-heavy)" -ge 18 ])" "jobs that run: $(b272v dev-mr-heavy)"
+  "$(tf [ "$(b272v dev-mr-heavy)" -ge 17 ])" "jobs that run: $(b272v dev-mr-heavy)"
 check "#272: docs/ci-hops.md says the unit tests run on the merge into a batch" \
   "$(tf bash -c 'grep -iE "batch" "$1" | grep -qiE "unit test|test:go"' _ "$repo_root/docs/ci-hops.md")" "no line names a batch and the unit tests"
 
@@ -1310,14 +1259,14 @@ def outcome(name, v):
     return "off"
 
 v = {"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main", "MIRROR_TO_GITHUB": "true"}
-for n in ("test:go", "test:frontend", "test:contract", "scan:trivy-images", "build:images", "e2e:poisoner", "e2e:persona",
+for n in ("test:go", "test:frontend", "test:contract", "scan:trivy-images", "build:images", "e2e:poisoner-synthetic", "e2e:persona",
           "lint:agent-deps", "lint:ci", "lint:flake-check", "lint:gitleaks", "test:release-scripts",
           "release:promote", "release:mirror-release", "release:gitlab", "sync:mirror-to-github"):
     print("push-main-%s=%s" % (n, outcome(n, v) if n in doc else "missing"))
 PY
 )"
 b327v() { grep -F "push-main-$1=" <<< "$b327" | head -1 | cut -d= -f2-; }
-for n in test:go test:frontend test:contract scan:trivy-images build:images e2e:poisoner e2e:persona; do
+for n in test:go test:frontend test:contract scan:trivy-images build:images e2e:poisoner-synthetic e2e:persona; do
   check "#327: $n does not run on a push to main" "$(tf [ "$(b327v "$n")" = off ])" "outcome: '$(b327v "$n")'"
 done
 for n in lint:agent-deps lint:ci lint:flake-check lint:gitleaks test:release-scripts release:promote release:mirror-release release:gitlab sync:mirror-to-github; do

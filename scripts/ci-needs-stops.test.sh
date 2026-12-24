@@ -2,10 +2,10 @@
 # Tests that a job which needs a gated job is never offered in a pipeline the
 # needed job is left out of (#264). GitLab refuses to create the pipeline at
 # all ("'X' job needs 'Y' job, but 'Y' does not exist in the pipeline"), so on
-# a push to dev, where `.gate` stops the heavy jobs, e2e:poisoner (manual, with
-# rules of its own) broke every dev push pipeline.
+# a push to dev, where `.gate` stops the heavy jobs, a manual job with rules of
+# its own broke every dev push pipeline.
 #
-# 1. General rule (form chosen: structural). Every job whose rules are
+# The rule (form chosen: structural). Every job whose rules are
 #    `.gate`'s rules (`<<: *gate`, or extends) is a "gated" job. Any job with a
 #    non-optional `needs` entry on a gated job must have a rules list that
 #    starts with `.gate`'s three stop references, in order: `.dev-landing`,
@@ -15,10 +15,6 @@
 #    and starting with the same references is the cheap, exact way to be
 #    absent wherever `.gate` jobs are. `needs` entries marked `optional: true`
 #    are exempt (GitLab accepts those when the needed job is absent).
-# 2. e2e:poisoner specifically: the three stops, then exactly its own four
-#    `if:` rules (never on a push to main, #327: it needs build:images, which
-#    does not run there; never on schedule; manual on merge requests into dev,
-#    preview or main; manual on dev, preview and main pushes).
 #
 # The `!reference` tags are read as markers, not resolved: the templates live
 # in another project, so the test compares the references themselves, as
@@ -101,30 +97,11 @@ def violations(doc):
                 out.append("%s needs %s without the gate's three stops first" % (n, dep))
     return out
 
-def poisoner(doc):
-    r = rules_of(doc["e2e:poisoner"])
-    out = []
-    if r[:3] != STOPS:
-        out.append("rules do not start with the three stop references")
-    own = [(x.get("if"), x.get("when")) for x in r[3:] if isinstance(x, dict) and "__ref__" not in x]
-    mr = '$CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main")'
-    want = [
-        ('$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"', "never"),
-        ('$CI_PIPELINE_SOURCE == "schedule"', "never"),
-        (mr, "manual"),
-        ('$CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH == "main"', "manual"),
-    ]
-    if len(r) != 3 + len(own) or own != want:
-        out.append("own rules after the stops are not the expected four if: rules: %r" % (r[3:],))
-    return out
-
-mode, path = sys.argv[1], sys.argv[2]
-doc = load(path)
-for line in (violations(doc) if mode == "needs" else poisoner(doc)):
+for line in violations(load(sys.argv[1])):
     print(line)
 PY
 
-run() { python3 -I "$work/stops.py" "$1" "$2"; }
+run() { python3 -I "$work/stops.py" "$1"; }
 
 # --- self-tests: the check can fail, and does not fail on good input ---
 stops='    - !reference [.dev-landing, job_rule]
@@ -143,19 +120,15 @@ YML
 { cat "$work/head.yml"; printf 'user:\n  rules:\n    - if: $CI_COMMIT_BRANCH == "dev"\n      when: manual\n  needs: [{job: build, artifacts: true}]\n'; } > "$work/bad.yml"
 { cat "$work/head.yml"; printf 'user:\n  rules:\n%s\n    - if: $CI_COMMIT_BRANCH == "dev"\n  needs: [{job: build}]\n' "$(printf '%s\n' "$stops" | awk 'NR==1{a=$0;next} NR==2{print;print a;next} {print}')"; } > "$work/bad-order.yml"
 { cat "$work/head.yml"; printf 'user:\n  rules:\n    - if: $CI_COMMIT_BRANCH == "dev"\n  needs: [{job: build, optional: true}]\n'; } > "$work/optional.yml"
-check "self-test: a job on the gate's rules passes" "$(tf [ -z "$(run needs "$work/good.yml")" ])" "$(run needs "$work/good.yml")"
-check "self-test: a job with the three stops then its own rules passes" "$(tf [ -z "$(run needs "$work/good2.yml")" ])" "$(run needs "$work/good2.yml")"
-check "self-test: a job with its own rules and no stops is caught" "$(tf bash -c 'grep -q "user needs build" <<< "$1"' _ "$(run needs "$work/bad.yml")")" "not caught"
-check "self-test: the stops in the wrong order are caught" "$(tf bash -c 'grep -q "user needs build" <<< "$1"' _ "$(run needs "$work/bad-order.yml")")" "not caught"
-check "self-test: an optional need is exempt" "$(tf [ -z "$(run needs "$work/optional.yml")" ])" "$(run needs "$work/optional.yml")"
+check "self-test: a job on the gate's rules passes" "$(tf [ -z "$(run "$work/good.yml")" ])" "$(run "$work/good.yml")"
+check "self-test: a job with the three stops then its own rules passes" "$(tf [ -z "$(run "$work/good2.yml")" ])" "$(run "$work/good2.yml")"
+check "self-test: a job with its own rules and no stops is caught" "$(tf bash -c 'grep -q "user needs build" <<< "$1"' _ "$(run "$work/bad.yml")")" "not caught"
+check "self-test: the stops in the wrong order are caught" "$(tf bash -c 'grep -q "user needs build" <<< "$1"' _ "$(run "$work/bad-order.yml")")" "not caught"
+check "self-test: an optional need is exempt" "$(tf [ -z "$(run "$work/optional.yml")" ])" "$(run "$work/optional.yml")"
 
-# --- 1. the general rule, on the real file ---
-v="$(run needs "$ci")"
+# --- the rule, on the real file ---
+v="$(run "$ci")"
 check "every job that needs a gated job starts with the gate's three stops (#264)" "$(tf [ -z "$v" ])" "$(tr '\n' ';' <<< "$v")"
-
-# --- 2. e2e:poisoner ---
-p="$(run poisoner "$ci")"
-check "e2e:poisoner has the three stops, then its own four if: rules, the main-push stop first (#264, #327)" "$(tf [ -z "$p" ])" "$(tr '\n' ';' <<< "$p")"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
