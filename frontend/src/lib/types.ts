@@ -110,7 +110,8 @@ export interface CanaryRun {
 export interface CanaryLastRun {
   verdict: RunVerdict
   last_stage: RunStage
-  reason: string
+  /** Left out when there is none. */
+  reason?: string
   ended_at: string
 }
 
