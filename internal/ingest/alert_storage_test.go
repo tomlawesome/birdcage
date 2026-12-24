@@ -2,13 +2,10 @@ package ingest
 
 import (
 	"context"
-	"database/sql"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
-	"github.com/tomlawesome/birdcage/internal/db/dbtest"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
@@ -83,15 +80,11 @@ func TestAlertStorageIngest_NewAlertsAndDuplicates(t *testing.T) {
 // stored whole and the rest are counted into the last of them, so the totals
 // stand at five rows and do not move with the rest.
 //
-// The SQLite database here does not wait for the disk on each write
-// (synchronous=OFF, set through the DSN so every pooled connection gets it):
-// 15,000 events in 150 batches is otherwise dominated by fsync, and nothing
-// in the test depends on surviving a crash.
+// The SQLite database from dbtest does not wait for the disk on each write
+// (synchronous=OFF), which 15,000 events in 150 batches would otherwise be
+// dominated by.
 func TestAlertStorageIngest_BurstThatFolds(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
-		if database.Engine == db.SQLite {
-			database = noSyncSQLite(t)
-		}
 		f := newFoldHarness(t, database)
 		token := mintToken(t, database, "canary-a")
 		h := f.handler(nil)
@@ -117,25 +110,4 @@ func TestAlertStorageIngest_BurstThatFolds(t *testing.T) {
 			t.Errorf("SUM(repeats) = %d, want %d: the burst was not folded as expected", sum, batches*perBatch)
 		}
 	})
-}
-
-// noSyncSQLite returns a copy of the migrated SQLite template opened with
-// PRAGMA synchronous=OFF on every connection the pool makes. It mirrors
-// db.Open's SQLite settings (one connection, busy timeout) and differs
-// only in that pragma.
-func noSyncSQLite(t *testing.T) *db.DB {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "birdcage-nosync.db")
-	dbtest.CopySQLiteTemplate(t, path)
-	sqlDB, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=synchronous(OFF)")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	sqlDB.SetMaxOpenConns(1)
-	t.Cleanup(func() {
-		if err := sqlDB.Close(); err != nil {
-			t.Errorf("close sqlite: %v", err)
-		}
-	})
-	return &db.DB{DB: sqlDB, Engine: db.SQLite}
 }
