@@ -14,19 +14,29 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
-	"path/filepath"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/tomlawesome/gauntlet/gauntlettest"
+
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/api"
 	"github.com/tomlawesome/birdcage/internal/auth"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/db/dbtest"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
+
+// TestMain makes every password hash this package creates cheap (gauntlet
+// ADR-0020); no test here is about the hash cost itself.
+func TestMain(m *testing.M) {
+	gauntlettest.UseCheapPasswordHashes(m)
+	os.Exit(m.Run())
+}
 
 const (
 	testAdminName     = "erebus-admin"
@@ -61,18 +71,10 @@ var dashboardPaths = []string{
 	"/api/storage",
 }
 
-// openDatabase opens and migrates a fresh SQLite database.
+// openDatabase returns a fresh, migrated SQLite database.
 func openDatabase(t *testing.T) *db.DB {
 	t.Helper()
-	database, err := db.Open(filepath.Join(t.TempDir(), "birdcage-auth-test.db"))
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = database.Close() })
-	if err := db.Migrate(context.Background(), database); err != nil {
-		t.Fatalf("db.Migrate: %v", err)
-	}
-	return database
+	return dbtest.SQLite(t)
 }
 
 // seedCanary inserts the canary the two per-canary routes read.
