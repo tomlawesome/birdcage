@@ -76,6 +76,12 @@ type UpgradeInput struct {
 	SMBLure      *bool
 	SMBWorkgroup string
 	SMBShares    []string
+
+	// HolderNetwork and HolderAddress (#334) are the Docker network and
+	// address on the holder's line (HolderConfig.Network/Address) --
+	// honeypot only. An empty HolderNetwork prints the holder with neither.
+	HolderNetwork string
+	HolderAddress string
 }
 
 // Placeholders for a legacy canary's never-recorded SMB workgroup and
@@ -124,6 +130,13 @@ func Upgrade(w io.Writer, in UpgradeInput) error {
 	}
 	if !validUpgradeToken(in.UpgradeToken) {
 		return fmt.Errorf("runcmd: Upgrade: upgrade token must be %d lowercase hex characters", upgradeTokenLen)
+	}
+	// Checked before the first line is written, so a stored network that
+	// cannot be used never leaves half a script behind.
+	if in.Kind == agentkind.Honeypot && in.HolderNetwork != "" {
+		if err := CheckHolderNetwork(in.HolderNetwork, in.HolderAddress); err != nil {
+			return fmt.Errorf("runcmd: Upgrade: %w", err)
+		}
 	}
 	if err := writeLines(w, []string{
 		"( set -e",
@@ -344,7 +357,7 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 	if err := step(w, "start the address holder"); err != nil {
 		return err
 	}
-	if err := WriteHolderRun(w, HolderConfig{Image: in.HolderImage, SMBLure: lureOn}); err != nil {
+	if err := WriteHolderRun(w, HolderConfig{Image: in.HolderImage, SMBLure: lureOn, Network: in.HolderNetwork, Address: in.HolderAddress}); err != nil {
 		return err
 	}
 	if err := blank(w); err != nil {
