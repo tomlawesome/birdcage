@@ -72,8 +72,11 @@ func runStartup(t *testing.T, httpAddr, ingestAddr, enrolAddr string, wantServin
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("starting birdcage: %v", err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // it is killed or fails on purpose; the output is what counts
+		close(done)
+	}()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {

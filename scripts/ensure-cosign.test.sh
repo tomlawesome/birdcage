@@ -133,7 +133,7 @@ while IFS= read -r dl_l; do
   [ -n "$dl_l" ] || continue
   dl_n=$((dl_n + 1))
   for dl_o in connect-timeout max-time max-filesize; do
-    printf '%s\n' "$dl_l" | grep -qE -- "--${dl_o}[ =][1-9][0-9]*([[:space:]]|\$)" || dl_bad=1
+    grep -qE -- "--${dl_o}[ =][1-9][0-9]*([[:space:]]|\$)" <<< "$dl_l" || dl_bad=1
   done
 done <<<"$dl_lines"
 if [ "$dl_n" -ge 1 ] && [ "$dl_bad" = 0 ]; then

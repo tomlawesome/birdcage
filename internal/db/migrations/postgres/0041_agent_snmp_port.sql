@@ -4,7 +4,7 @@
 -- then showed self_test_failed, and a new one never left pending. The
 -- agent now reports the UDP port it really bound on every heartbeat.
 --
--- Nullable INTEGER, stored as reported on each heartbeat, and a NULL
+-- Nullable BIGINT, stored as reported on each heartbeat, and a NULL
 -- overwrites, like agent_snmp_up (0031): NULL means no port is known --
 -- SNMP off, the bind failed, or the agent predates the field -- and the
 -- readers then use 161, so an older agent behaves as before.
@@ -13,4 +13,4 @@
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '10min';
 
-ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_snmp_port INTEGER;
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS agent_snmp_port BIGINT;

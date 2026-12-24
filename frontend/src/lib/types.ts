@@ -8,7 +8,7 @@
  * known ones are named so they autocomplete, and any other value is allowed. */
 export type Lane = 'lan' | 'srv' | 'iot' | 'guest' | (string & {})
 /** internal/agentkind's closed set. */
-export type AgentKind = 'honeypot' | 'scanner'
+type AgentKind = 'honeypot' | 'scanner'
 /** issue #45's ordered health state -- worst-first: token_conflict,
  * silent, not_delivering, self_test_failed, throttled, rotation_stalled,
  * pending, ok. 'pending' (issue #47 steps 7-9) is
