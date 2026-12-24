@@ -368,10 +368,10 @@
     >
   <span
     >a rise is a visitor:
-    <i style="background:var(--sweep)"></i>sweep
-    <i style="background:var(--repeat)"></i>repeat
-    <i style="background:var(--inside)"></i>from inside
-    <i style="background:var(--touch)"></i>one touch</span
+    <i style:background="var(--sweep)"></i>sweep
+    <i style:background="var(--repeat)"></i>repeat
+    <i style:background="var(--inside)"></i>from inside
+    <i style:background="var(--touch)"></i>one touch</span
   >
   <span class="nw">— the brink &middot; now</span>
 </div>
