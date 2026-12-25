@@ -547,7 +547,7 @@ export interface StorageStatus {
 }
 
 /** One period as GET /api/settings/keep answers it (K6). `days` 0 is kept for good. */
-export interface KeepPeriod {
+interface KeepPeriod {
   days: number
   source: 'host' | 'saved' | 'default'
   variable: string

@@ -64,8 +64,12 @@ accepted:
     review-by: "2026-12-27"
   - pin: "npm:typescript"
     held-at: "6.0.3"
-    reason: "svelte-check 4.7.6, the newest release, accepts TypeScript 5 or 6 only; lift when it supports 7"
+    reason: "7 is a major version; svelte-check accepts 7.1 and later since 4.8.2, so nothing upstream blocks it now, but the move has not been tried here yet; staying misses 7.x fixes in a dev-only tool; move once the type check, the contract test and the build pass on it"
     review-by: "2026-12-27"
+  - pin: "npm:jsdom"
+    held-at: "31.2.0"
+    reason: "31.3.0 adds the package character-entities, which the owner has not approved; staying misses 31.3 features and fixes in a test-only tool; move when it is approved or a later release drops it"
+    review-by: "2027-01-08"
   # opencanary 0.9.10 pins its dependencies exactly (#204 comment,
   # 2026-11-14). pyasn1, urllib3, twisted and zope-interface are overridden
   # past those pins in build/opencanary/overrides.txt (#236), so none is held.
