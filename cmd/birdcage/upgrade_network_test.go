@@ -224,6 +224,7 @@ func TestUpgradeCommandNetworkWithTheLureIdentityFlags(t *testing.T) {
 // token is minted or anything is recorded.
 func TestUpgradeCommandRefusesABadNetworkName(t *testing.T) {
 	for name, value := range map[string]string{
+		"empty":            "",
 		"space":            "a b",
 		"quote":            `a"b`,
 		"dollar":           "a$b",

@@ -233,6 +233,7 @@ func boolToInt(b bool) int {
 // refused before anything is minted or stored.
 func TestEnrolRefusesABadNetworkName(t *testing.T) {
 	cases := map[string]string{
+		"empty":            "",
 		"space":            "a b",
 		"leading space":    " lan",
 		"double quote":     `a"b`,

@@ -36,7 +36,7 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   longer edit it by hand. birdcage records the network, and `birdcage agent
   upgrade-command` prints it again. For a canary you already have, add
   `--network <name>` to `agent upgrade-command` once, at its next upgrade.
-  Without the flag, both commands print what they did before. See
+  Until you use the flag, both commands print what they did before. See
   `docs/enrolment.md`.
 
 ### Changed

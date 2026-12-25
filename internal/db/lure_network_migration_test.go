@@ -13,7 +13,7 @@ import (
 // #334: one migration per engine, after 0041, adds a nullable lure_network
 // to agents and enrolment_sessions. As in fold_migration_test.go, dbtest
 // databases arrive migrated, so the test rewinds: it drops the two columns,
-// forgets every migration after 0041, holds a row the old way, and runs
+// forgets that migration, holds a row the old way, and runs
 // db.Migrate again. On Postgres this runs when BIRDCAGE_TEST_DATABASE_URL is
 // set, as for every other migration test.
 func TestLureNetworkMigrationAddsNullableColumns(t *testing.T) {
@@ -29,12 +29,12 @@ func TestLureNetworkMigrationAddsNullableColumns(t *testing.T) {
 			sort.Strings(names)
 			var added []string
 			for _, n := range names {
-				if n > "0041_agent_snmp_port.sql" {
+				if strings.HasSuffix(n, "_lure_network.sql") {
 					added = append(added, n)
 				}
 			}
 			if len(added) != 1 {
-				t.Fatalf("migrations after 0041 in the %s directory = %v, want exactly one (the lure_network migration)", database.Engine, added)
+				t.Fatalf("lure_network migrations in the %s directory = %v, want exactly one", database.Engine, added)
 			}
 
 			for _, table := range []string{"agents", "enrolment_sessions"} {
