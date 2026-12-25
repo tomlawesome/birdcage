@@ -340,7 +340,7 @@ floors:
                              # is reading a shifted line as a good one,
                              # and every branch that decides that is
                              # covered.
-  internal/agent/snmp: 81
+  internal/agent/snmp: 86    # 80.59% in pipeline 8552, then 87.1% with the node id, port and running tests, 2026-12-25.
   internal/agent/tailer: 74
   internal/agent/upgradetoken: 79 # New package (#54): the agent-side
                               # upgrade-token subcommand the printed upgrade
@@ -432,6 +432,9 @@ floors:
                               # loader and renderer); first floor. The
                               # persona-file tests drive the real personas,
                               # errors_test.go the Names/Load/Render refusals.
+  internal/problem: 95       # New package (#217). 8.8% in pipeline 8552's test:go,
+                             # 2026-12-25, before its own tests; they reach all
+                             # but the failed-write log line.
   internal/retentionsched: 75 # New package (#49 slice 1): the in-process
                               # retention scheduler. 75.6% measured by test:go
                               # (with -race and Postgres) in pipeline 5835, 2026-11-28.
@@ -486,4 +489,4 @@ floors:
   internal/term: 100
   internal/tlsconfig: 82
   internal/tlssniff: 98      # 100% measured 2026-11-19 on golang:1.27.4 after eba0dee (#231); 2 below to allow for the timing-dependent backoff branch.
-  web: 77
+  web: 91                    # 91.2% measured in pipeline 8552's test:go, 2026-12-25.
