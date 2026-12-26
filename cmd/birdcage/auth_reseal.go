@@ -73,6 +73,13 @@ func runAuthResealCommand(args []string, stdin io.Reader, stdout, stderr io.Writ
 		_, _ = fmt.Fprintf(stdout, "re-sealed the %s store in the current format\n", name)
 	}
 	if err != nil {
+		// Stores rewritten before the failure are accepted data now, so
+		// they are on record even though the command failed.
+		if len(rewritten) > 0 {
+			if auditErr := recordAuthReseal(ctx, database, rewritten); auditErr != nil {
+				return fmt.Errorf("%w; the audit entry could not be written: %w", err, auditErr)
+			}
+		}
 		return err
 	}
 	if len(rewritten) == 0 {
