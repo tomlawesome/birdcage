@@ -448,7 +448,7 @@ func writeHolderNetworkCheck(w io.Writer, in UpgradeInput) error {
 		fmt.Sprintf("if ! docker create --name %s \\", HolderPrecheckContainerName),
 		holderNetworkLine(in.HolderNetwork, in.HolderAddress),
 		fmt.Sprintf("  %s >/dev/null; then", term.Escape(in.HolderImage)),
-		fmt.Sprintf(`  echo "birdcage upgrade: Docker will not put a container at %s on the network %s (its reason is on the line above), so nothing has been removed. If the canary has moved to a different subnet, revoke it and enrol it again with its new address." >&2`, in.HolderAddress, in.HolderNetwork),
+		fmt.Sprintf(`  echo "birdcage upgrade: Docker will not put a container at %s on the network %s (its reason is on the line above), so nothing has been removed. If the canary has moved to a different subnet, revoke it and enrol it again with its new address: see 'Enrolling again on the same host' in docs/enrolment.md." >&2`, in.HolderAddress, in.HolderNetwork),
 		"  exit 1",
 		"fi",
 		fmt.Sprintf("docker rm %s >/dev/null", HolderPrecheckContainerName),

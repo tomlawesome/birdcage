@@ -101,7 +101,7 @@ func precheckBlockFor(name, address string) string {
 		"if ! docker create --name holder-precheck \\",
 		"  --network " + name + " " + ipFlag + " " + address + " \\",
 		"  " + holderImage() + " >/dev/null; then",
-		`  echo "birdcage upgrade: Docker will not put a container at ` + address + ` on the network ` + name + ` (its reason is on the line above), so nothing has been removed. If the canary has moved to a different subnet, revoke it and enrol it again with its new address." >&2`,
+		`  echo "birdcage upgrade: Docker will not put a container at ` + address + ` on the network ` + name + ` (its reason is on the line above), so nothing has been removed. If the canary has moved to a different subnet, revoke it and enrol it again with its new address: see 'Enrolling again on the same host' in docs/enrolment.md." >&2`,
 		"  exit 1",
 		"fi",
 		"docker rm holder-precheck >/dev/null",
