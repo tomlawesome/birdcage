@@ -262,3 +262,49 @@ func TestOtherOpenFailuresKeepTodaysText(t *testing.T) {
 		})
 	}
 }
+
+// #350: a store sealed under another key in the current format stops
+// start-up with persist.ErrUnknownKey before any store is rewritten, so the
+// other stores, still in version 1 under the configured key, stay byte for
+// byte as they were. With the right key for all three, they are re-sealed.
+func TestUnknownKeyStoreLeavesVersion1StoresUntouched(t *testing.T) {
+	for _, bad := range allStores {
+		t.Run(bad, func(t *testing.T) {
+			database := openDatabase(t)
+			key, other := testKey('y'), testKey('z')
+			seedV1Stores(t, database, key)
+			otherKeyStore(t, database, other, bad)
+			before := docRows(t, database)
+
+			capture, err := openAndClose(t, database, key)
+			if !errors.Is(err, persist.ErrUnknownKey) {
+				t.Fatalf("auth.Open with the %s store sealed under another key: error = %v, want persist.ErrUnknownKey", bad, err)
+			}
+			if codes := capture.setupCodes(); len(codes) != 0 {
+				t.Errorf("setup codes logged by a refused start = %v, want none", codes)
+			}
+			sameRows(t, "refused start, "+bad+" under another key", before, docRows(t, database))
+			for _, s := range allStores {
+				if s != bad {
+					if v := storedVersion(t, database, s); v != 1 {
+						t.Errorf("the %s document is envelope version %d, want it left at 1", s, v)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestRightKeyForAllStoresResealsVersion1(t *testing.T) {
+	database := openDatabase(t)
+	key := testKey('y')
+	seedV1Stores(t, database, key)
+	if _, err := openAndClose(t, database, key); err != nil {
+		t.Fatalf("auth.Open with the right key: %v", err)
+	}
+	for _, s := range allStores {
+		if v := storedVersion(t, database, s); v != 2 {
+			t.Errorf("the %s document is envelope version %d, want 2", s, v)
+		}
+	}
+}
