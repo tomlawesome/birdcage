@@ -147,7 +147,7 @@ include:
     file: scripts/private-details/ci-template.yml
     inputs:
       sha: 0f873ed021bef05bb7cdbce3e11ce90a39da27e7
-      since: cfb58d965176f5ff6408689b9caf4c5c513d7556
+      since: 35911eb446cd5ae09d58c09fee9f6f159d7b8117
   # release-record (#353): the shared check of docs/releases/v<VERSION>.md
   # (ai/agent-infra). `sha` must equal `ref`, and both move together. `steps`
   # is the heading of docs/releasing.md that holds the numbered steps.
