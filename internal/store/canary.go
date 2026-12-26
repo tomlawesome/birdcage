@@ -45,8 +45,12 @@ type Canary struct {
 	// LureHostname and LureAddress (#141) are what the lure conf was
 	// rendered with at enrol, kept so an upgrade can render it again.
 	// Empty when none was recorded. Never serialised.
-	LureHostname       string     `json:"-"`
-	LureAddress        string     `json:"-"`
+	LureHostname string `json:"-"`
+	LureAddress  string `json:"-"`
+	// LureNetwork (#334) is the Docker network this canary's address holder
+	// joins, kept so an upgrade can print it again. Empty when none was
+	// recorded. Never serialised.
+	LureNetwork        string     `json:"-"`
 	Ports              string     `json:"ports"` // display form, e.g. "ssh 22 · http 80 · smb 445"
 	HeartbeatIntervalS int        `json:"-"`
 	EnrolledAt         time.Time  `json:"-"`
@@ -645,10 +649,10 @@ func InsertCanary(ctx context.Context, database db.Conn, c Canary) error {
 		storedSMBShares = c.SMBShares
 	}
 	_, err := database.ExecContext(ctx, `
-		INSERT INTO agents (id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, registered_at, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO agents (id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, registered_at, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address, lure_network)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Name, c.Lane, string(c.Kind), persona, c.Ports, interval, c.EnrolledAt.UTC().Format(receivedAtLayout), registeredAt,
-		storedSMBLure, storedSMBWorkgroup, storedSMBShares, nullIfEmpty(c.LureHostname), nullIfEmpty(c.LureAddress))
+		storedSMBLure, storedSMBWorkgroup, storedSMBShares, nullIfEmpty(c.LureHostname), nullIfEmpty(c.LureAddress), nullIfEmpty(c.LureNetwork))
 	if err != nil {
 		return fmt.Errorf("insert canary: %w", err)
 	}

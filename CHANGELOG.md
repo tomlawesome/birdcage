@@ -30,6 +30,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   a removal is announced in this file one minor release ahead. If you read
   the API with a read token, pin the field names you use and ignore the
   ones you do not know (#223).
+- `birdcage agent enrol` takes `--network <name>`, the Docker network that
+  gives the canary its own address on your LAN (#334). The address holder's
+  command then prints with `--network` and `--ip`, ready to run, so you no
+  longer edit it by hand. birdcage records the network, and `birdcage agent
+  upgrade-command` prints it again. For a canary you already have, add
+  `--network <name>` to `agent upgrade-command` once, at its next upgrade.
+  The upgrade block checks that network on the canary's host, and stops
+  before removing anything if it is missing or does not take the address.
+  Until you use the flag, both commands print what they did before. See
+  `docs/enrolment.md`.
 
 ### Changed
 

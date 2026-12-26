@@ -50,10 +50,10 @@ this birdcage instance on -- see
 in birdcage's own environment before starting it.
 
 **3. A LAN address for the canary, on the canary's own host.** A decoy
-only catches anything if the rest of your network can reach it, and as
-printed it cannot: the holder line has no `--network` or `--ip`, so the
-decoy sits on Docker's internal bridge, where nothing on your LAN can
-see it. Give it its own address on the LAN with a macvlan network.
+only catches anything if the rest of your network can reach it. Unless
+you name a network when you enrol it, the decoy sits on Docker's internal
+bridge, where nothing on your LAN can see it. Give it its own address on
+the LAN with a macvlan network.
 Three things to know first:
 
 - **Run the canary on a different host from birdcage, and use rootful
@@ -74,10 +74,11 @@ Three things to know first:
   `canary-lan` is the name you choose; `eth0` is the host's interface on
   that LAN. Keep the addresses you hand to canaries outside your DHCP
   range, and unused by anything else.
-- **Add `--network` and `--ip` to the holder's line** when you run it
-  (see ["The address holder"](#the-address-holder)). The `--ip` is the
-  same address you gave `--address` to `agent enrol`: the lure's banners
-  show it, and it is where the canary is actually reachable.
+- **Pass `--network canary-lan` to `agent enrol`**, with the canary's own
+  address as `--address`. The holder's line then prints with both, ready
+  to run, and every later upgrade prints them again (see ["The address
+  holder"](#the-address-holder)). The lure's banners show that address,
+  and it is where the canary is actually reachable.
 
 ## Enrolling a canary
 
@@ -86,11 +87,12 @@ to -- both are required:
 
 ```
 docker exec birdcage /birdcage agent enrol --name office-nas --lane front-door \
-  --persona nas --address 192.0.2.30
+  --persona nas --address 192.0.2.30 --network canary-lan
 ```
 
 `--address` is the address the lure's banners show (the FTP banner prints
-it); `--persona` is `nas` (the default) or `server`. This prints a `docker run` command and one line underneath it saying how
+it); `--network` is the network you created above, and is optional;
+`--persona` is `nas` (the default) or `server`. This prints a `docker run` command and one line underneath it saying how
 long the token is valid. Since issue #132, OpenCanary is always its own
 container, so there are always at least three blocks: the address holder
 first (see ["The address holder"](#the-address-holder) below for what it
@@ -105,6 +107,7 @@ docker volume create --driver local \
   smb-audit
 
 docker run -d --name holder --restart unless-stopped \
+  --network canary-lan --ip 192.0.2.30 \
   --read-only \
   --cap-drop ALL \
   --security-opt no-new-privileges \
@@ -186,7 +189,7 @@ joining its own namespace; now OpenCanary always does.
 Run it **first**, before the canary, OpenCanary or the lure: all of them
 join its network namespace, so it has to exist before they do. With the
 SMB lure on it also holds the lure's audit volume (below); without the
-lure it prints with no volume at all:
+lure, and with no `--network`, it prints like this:
 
 ```
 docker run -d --name holder --restart unless-stopped \
@@ -198,11 +201,12 @@ docker run -d --name holder --restart unless-stopped \
   holder:latest
 ```
 
-**Giving it its own LAN address.** The line `agent enrol` prints does not
-choose a network, so edit the holder's line before you run it, adding
-`--network` (your macvlan network, from "Before the first canary" above)
-and `--ip` (the address you passed to `--address`). Edit nothing else; the
-other containers join the holder, so they share its address:
+**Giving it its own LAN address.** Pass `--network` to `agent enrol` with
+the name of your macvlan network (from "Before the first canary" above).
+The holder's command then gains one line, with `--network` and `--ip`
+(`--ip6` for an IPv6 address), using the address you passed to
+`--address`. Nothing else changes; the other containers join the holder,
+so they share its address:
 
 ```
 docker run -d --name holder --restart unless-stopped \
@@ -215,10 +219,25 @@ docker run -d --name holder --restart unless-stopped \
   holder:latest
 ```
 
-Leave the `--network container:holder` on the other containers as
-printed. When you later upgrade the canary, make the same edit to the
-holder's line in the upgrade command (see ["Upgrading a
-canary"](#upgrading-a-canary)).
+birdcage records the network and prints it again when you upgrade the
+canary (see ["Upgrading a canary"](#upgrading-a-canary)). It does not
+check that the network exists, because that network is on the canary's
+host: if the name is wrong, `docker run` says so there. If the holder's
+command fails, fix the network on that host and run the block again. If
+the address or the network's name was wrong, enrol again with the right
+one: birdcage keeps what you gave it here for later upgrades.
+
+The name may have up to 63 letters, digits, `_`, `.` and `-`, and starts
+with a letter or digit. Docker's built-in `bridge`, `host`, `none` and
+`default` are refused, because Docker does not give a container a fixed
+address on them. So is an address with a zone (`%eth0`) or an IPv4
+address written as IPv6 (`::ffff:...`). `--network` is for honeypots only.
+
+If you enrolled without `--network`, you can still add that second line to
+the holder's command by hand before you run it. birdcage does not know
+about an edit made by hand, so record the network at the next upgrade with
+`agent upgrade-command --network`, or make the same edit every time. Leave
+the `--network container:holder` on the other containers as printed.
 
 It never needs restarting, upgrading only when a new birdcage release
 says so, and answers nothing on the network itself -- the canary,
@@ -1012,6 +1031,26 @@ They are recorded only when the command succeeds (and only if none are
 recorded yet), so after a failed run you can run it again with corrected
 values. A canary enrolled since needs neither flag.
 
+A canary enrolled without `--network`, or whose network has since been
+renamed or re-created, can be given its network here. The network's subnet
+must contain the canary's recorded address:
+
+```
+docker exec birdcage /birdcage agent upgrade-command <agent-id> --network canary-lan
+```
+
+The holder's command in the block then carries that network and the
+canary's recorded address. The network is recorded, in place of any
+recorded before, and later upgrades print it without the flag. Like the
+two flags above, it is recorded only when the command succeeds, so only
+for a canary that is due an upgrade. If the recorded network is ever
+unusable, the command refuses and asks you for `--network`.
+
+A canary moving to a network with a different subnet needs a new address,
+and an upgrade never changes a canary's address. Revoke it and enrol it
+again with the new `--address` and `--network` (see ["Revoking a canary's
+credentials"](#revoking-a-canarys-credentials)).
+
 Run it the way you run `birdcage agent enrol` (with `docker exec` into
 the birdcage container, as above). It prints one block: copy all of it, and paste
 it on the agent's host in one go. The block is one grouped shell
@@ -1019,6 +1058,13 @@ command, `( set -e` to `)`, so the shell reads the whole paste before
 running any of it, runs every step in order, stops at the first step
 that fails and names it ("birdcage upgrade stopped at: ..."), and ends
 with "birdcage upgrade: done". It runs the same in bash or plain sh.
+
+If the canary has a recorded network, the block first checks that the
+network exists on this host and that Docker accepts the canary's address
+on it. If either check fails, it stops with nothing removed and says why.
+On Docker older than 25 only the name is checked first; a wrong address
+still stops the block, but later, when it starts the holder. The check
+cannot tell whether another machine already uses the address.
 
 **It carries a single-use upgrade token, valid for 15 minutes.** The
 note above the block says until when. Each run of the command mints a
@@ -1079,8 +1125,9 @@ and only tells birdcage the change of build is expected.)
 
 **The order matters for a honeypot**, which can run up to four
 containers sharing one network namespace (owned by the address holder,
-"The address holder" above): every image is pulled first, then every
-container is removed -- the three that joined the holder's namespace
+"The address holder" above): every image is pulled first, then the
+recorded network, if there is one, is checked, then every container is
+removed -- the three that joined the holder's namespace
 before the holder itself, since removing a namespace something is still
 attached to fails outright -- and then each is re-run in the same order
 enrolment used: holder, Mockingbird, OpenCanary, the SMB lure -- with
@@ -1092,10 +1139,12 @@ present the token, re-run.
 
 **Anything you added to the enrolment lines by hand, add again.** The
 upgrade command reprints what `birdcage agent enrol` printed, nothing
-more. If you edited those lines when you first ran them -- a
-`--network` or `--ip` on the holder to give the canary its own address
-on your network, say -- make the same edit to the holder's line here,
-or the canary comes back on a different address.
+more. A network given with `--network` is recorded, so it is reprinted
+too. If instead you added `--network` and `--ip` to the holder's command
+by hand, run `agent upgrade-command` with `--network <name>`: it prints
+both and records the network for every later upgrade. Otherwise make the
+same edit to the holder's command here, or the canary comes back on a
+different address.
 
 **A canary enrolled before this shipped may have an SMB lure birdcage
 never recorded.** Issue #54 is the first thing that ever wrote a
