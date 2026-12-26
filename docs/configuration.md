@@ -888,6 +888,10 @@ docker run --rm -it \
   ghcr.io/tomlawesome/birdcage:latest auth reset
 ```
 
+If your server uses Postgres, or its own `BIRDCAGE_DB_PATH`, add the same
+`DATABASE_URL` or `BIRDCAGE_DB_PATH` here. Without it the command opens the
+default SQLite file, which is not the server's database.
+
 Then start birdcage again (`docker start birdcage`).
 
 `birdcage auth reset` and `birdcage auth reseal` are the exceptions: both

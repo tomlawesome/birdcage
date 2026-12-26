@@ -51,9 +51,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   sign-in data in the old sealed format, the one releases before 0.2.1
   wrote. If you have run 0.2.1, your data was already rewritten and there
   is nothing to do. If you upgrade straight from 0.2.0 or older, or put
-  back a database backup made by one, birdcage refuses to start, changes
-  nothing, and tells you to run `birdcage auth reseal` once in a one-off
-  container. Upgrading through 0.2.1 first avoids the step. This stops
+  back a database backup made by one, birdcage refuses to start, leaves
+  the sign-in data as it was, and tells you to run `birdcage auth reseal`
+  once in a one-off container. By then it has already updated the
+  database's tables, so going back to the older release needs the backup
+  you took before upgrading. Upgrading through 0.2.1 first avoids the step. This stops
   someone who can write to the database, but does not have the key, from
   putting back sign-in data from before 0.2.1. It does not stop a newer
   old copy being put back. See "Sign-in data in the old format" in

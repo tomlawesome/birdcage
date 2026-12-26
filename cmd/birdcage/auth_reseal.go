@@ -50,6 +50,11 @@ func runAuthResealCommand(args []string, stdin io.Reader, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
+	if len(seals.Old)+len(seals.Current) == 0 {
+		// Most likely the wrong database: saying "nothing to re-seal"
+		// would leave the operator with a server that still refuses.
+		return fmt.Errorf("no sign-in data in this database: check that this command uses the same %s or %s as the server", envDBPath, envDatabaseURL)
+	}
 	if len(seals.Old) == 0 {
 		_, _ = fmt.Fprintln(stdout, authResealNothing)
 		return nil
