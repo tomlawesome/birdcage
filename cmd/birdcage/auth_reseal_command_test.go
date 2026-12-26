@@ -614,3 +614,56 @@ func TestHelpListsAuthReseal(t *testing.T) {
 		t.Errorf("birdcage --help exit %d, want 0 and \"auth reseal\" listed:\n%s", r.exitCode, r.stdout)
 	}
 }
+
+// A database no sign-in store was ever written to is most likely the wrong
+// one, so the command says so instead of reporting nothing to do.
+func TestAuthResealOverADatabaseWithNoSignInDataIsAnError(t *testing.T) {
+	const want = "no sign-in data in this database: check that this command uses the same BIRDCAGE_DB_PATH or DATABASE_URL as the server"
+	for name, prepare := range map[string]func(*testing.T, authResetEnv){
+		"empty migrated database": func(t *testing.T, e authResetEnv) { e.seed(t, func(*db.DB) {}) },
+		"path that did not exist": func(t *testing.T, e authResetEnv) {
+			if _, err := os.Stat(e.dbPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("precondition: stat %s = %v, want it missing", e.dbPath, err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthResetEnv(t)
+			prepare(t, e)
+			stdout, err := confirmReseal(t)
+			if err == nil || err.Error() != want {
+				t.Errorf("error = %v, want %q", err, want)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want nothing", stdout)
+			}
+			if r := runAuthCLI(t, "reseal\n", "reseal"); r.code != 1 || r.stdout != "" {
+				t.Errorf("birdcage auth reseal exit %d, stdout %q; want 1 and nothing", r.code, r.stdout)
+			}
+			e.seed(t, func(d *db.DB) { wantAuthState(t, "auth reseal with no sign-in data", authState{}, d) })
+		})
+	}
+}
+
+// One store written and current is sign-in data: there is nothing to
+// re-seal, and the stores never written are no error.
+func TestAuthResealWithOnlyCurrentAccountsHasNothingToDo(t *testing.T) {
+	e := newAuthResetEnv(t)
+	var before authState
+	e.seed(t, func(d *db.DB) {
+		seedCurrentStores(t, d)
+		execSQL(t, d, `DELETE FROM auth_documents WHERE name <> 'accounts'`)
+		before = authStateOf(t, d)
+		if len(before.docs) != 1 {
+			t.Fatalf("seeded %d documents, want only accounts", len(before.docs))
+		}
+	})
+	r := runAuthCLI(t, "", "reseal")
+	if r.code != 0 {
+		t.Errorf("exit = %d, want 0; stderr %q, log %q", r.code, r.stderr, r.logged)
+	}
+	if want := "nothing to re-seal: the sign-in data is already in the current format\n"; r.stdout != want {
+		t.Errorf("stdout = %q, want %q", r.stdout, want)
+	}
+	e.seed(t, func(d *db.DB) { wantAuthState(t, "auth reseal over current accounts", before, d) })
+}
