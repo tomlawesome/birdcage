@@ -234,11 +234,13 @@ func runSubcommand(args []string, stdout io.Writer) (handled bool, exitCode int)
 
 	// `birdcage auth reset` (cmd/birdcage/auth_reset.go) is #164's
 	// deliberate way past checkStartupAuthContinuity when the accounts are
-	// lost for good on a database in use. Exits immediately like the others.
+	// lost for good on a database in use. `birdcage auth reseal`
+	// (cmd/birdcage/auth_reseal.go) is #313's way to accept sign-in data
+	// from before 0.2.1. Both exit immediately like the others.
 	if len(args) > 1 && args[1] == "auth" {
 		authLog := logging.New("auth")
 		if err := runAuth(args[2:], os.Stdin, stdout, os.Stderr); err != nil {
-			if !errors.Is(err, errAuthResetDeclined) {
+			if !errors.Is(err, errAuthResetDeclined) && !errors.Is(err, errAuthResealDeclined) {
 				authLog.Error(err.Error())
 			}
 			return true, 1
@@ -291,6 +293,7 @@ Commands:
   approval check <file.eml>  try a DKIM-signed approval by hand
   ca reset                   start a new CA after a lost one
   auth reset                 recover from lost accounts
+  auth reseal                rewrite sign-in data from before 0.2.1
   crowdsec add <ip>          add a CrowdSec ban
   help, --help, -h           print this usage
 `

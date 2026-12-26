@@ -101,7 +101,7 @@ func runCAResetCommand(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	}
 
 	_, _ = fmt.Fprintf(stdout, "The CA is lost. This removes every client certificate it signed; %d enrolled agent(s) will need to enrol again.\nAgents, findings and event history are kept.\nType reset to continue: ", agents)
-	if !readConfirmation(stdin) {
+	if !readConfirmation(stdin, "reset") {
 		_, _ = fmt.Fprintln(stderr, "\nnot confirmed; nothing changed")
 		return errCAResetDeclined
 	}
@@ -149,15 +149,15 @@ func runCAResetCommand(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	return nil
 }
 
-// maxConfirmationBytes bounds what a reset command reads for its one
+// maxConfirmationBytes bounds what a one-shot command reads for its one
 // confirmation word, so a stuck pipe or a pasted file is refused rather
 // than read to the end.
 const maxConfirmationBytes = 4 << 10
 
 // readConfirmation reads one line of at most maxConfirmationBytes from
-// stdin and reports whether it is exactly `reset`. A longer answer, or
-// none, is not a confirmation.
-func readConfirmation(stdin io.Reader) bool {
+// stdin and reports whether it is exactly word. A longer answer, or none,
+// is not a confirmation.
+func readConfirmation(stdin io.Reader, word string) bool {
 	line, _ := bufio.NewReaderSize(io.LimitReader(stdin, maxConfirmationBytes), 64).ReadString('\n')
-	return strings.TrimRight(line, "\r\n") == "reset"
+	return strings.TrimRight(line, "\r\n") == word
 }

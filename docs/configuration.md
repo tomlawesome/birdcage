@@ -168,13 +168,12 @@ for SQLite, or the `DATABASE_URL` database for Postgres). Back the database up
 before upgrading; to roll back, restore that backup (or that row) as well as
 running the earlier image.
 
-From the release after 0.2.0, birdcage also rewrites all its sign-in data
-(the `accounts`, `tokens` and `signins` rows) in a newer sealed format when
-it starts, and logs a `re-sealed` line for each one it rewrites. Older
+Release 0.2.1 also rewrote all the sign-in data (the `accounts`, `tokens`
+and `signins` rows) in a newer sealed format when it started. Older
 releases cannot read that format, so going back to one needs a copy of the
-database taken before the upgrade. The rewrite happens early in start-up, so
-even a start that is then refused (for example by the sign-in continuity
-check) may already have rewritten some of it.
+database taken before the upgrade. From 0.3.0 the server no longer rewrites
+it; `birdcage auth reseal` is the only thing that does (see
+[Sign-in data in the old format](#sign-in-data-in-the-old-format)).
 
 ### Sign-in accounts after a restore
 
@@ -211,6 +210,39 @@ the next start log a setup code. It deletes nothing: agents, findings and
 history are kept. It prints no setup code itself. The reset is used up
 once an account exists, so if the accounts go missing again later,
 birdcage refuses again. There is no setting that turns the check off.
+
+### Sign-in data in the old format
+
+Releases before 0.2.1 sealed the sign-in data (the `accounts`, `tokens`
+and `signins` rows of `auth_documents`) in an older format. Release 0.2.1
+rewrote it when it started. From 0.3.0, birdcage refuses the old format:
+it does not start, changes none of the sign-in data, logs no setup code,
+and the error names the parts that are old. `birdcage auth reset` stops
+with the same error.
+
+You will meet this in two honest cases: you upgraded straight from 0.2.0
+or older, or you put back a database backup made by one. In either case
+stop birdcage and run `birdcage auth reseal` in a one-off container (see
+[Commands that only touch the database](#commands-that-only-touch-the-database)).
+It lists what is old and waits for you to type `reseal`; anything else
+changes nothing. Then start birdcage again.
+
+**If you did neither, do not run it.** Someone who can write to the
+database has put an old copy of the sign-in data back, and running the
+command would make its accounts, passwords and API tokens the current
+ones. Restore the whole database from your newest backup and check who
+can write to it. If the error says some of the sign-in data is already in
+the current format, this database has been rewritten before, so a plain
+upgrade is not the cause.
+
+birdcage cannot tell these cases apart by itself: the old data looks the
+same in both. That is why the step is yours. The check only covers data
+from before 0.2.1; an old copy made by 0.2.1 or later is still accepted
+after a restart.
+
+By the time birdcage refuses, it has already updated the database's
+tables for this release. Going back to an older release still needs the
+backup you took before upgrading.
 
 ## Keeping old findings: `BIRDCAGE_FINDINGS_RETENTION_DAYS`
 
@@ -720,9 +752,10 @@ file back. If nobody changed the key, the stored sign-in data has been
 replaced or damaged: restore the whole database from a backup together with
 the key file it was made with, and check who can write to the database.
 
-If you are upgrading from a version before 0.2.1 and the key file is the
-wrong one, the error is worded differently: it says a store "did not
-decrypt". The remedy is the same.
+Sign-in data from before 0.2.1 is refused before the key is tried; see
+[Sign-in data in the old format](#sign-in-data-in-the-old-format). If the
+key file is also the wrong one, `birdcage auth reseal` says a store "did
+not decrypt". The remedy for that is the same as above.
 
 To take a copy, and to put a copy back into the volume with the same
 owner and mode:
@@ -841,8 +874,8 @@ one as `docker exec birdcage /birdcage <command>`; the examples in these
 docs write it that way. They do not read the
 key file, open the sign-in stores, or write a setup code.
 
-`ca reset` and `auth reset` are for a birdcage that refuses to start, so
-there is no running container to `exec` into. Stop the container
+`ca reset`, `auth reset` and `auth reseal` are for a birdcage that refuses
+to start, so there is no running container to `exec` into. Stop the container
 (`docker stop birdcage`) and run them in a one-off container with the
 same volumes and settings as the server; `-it` lets you type the
 confirmation word:
@@ -857,9 +890,13 @@ docker run --rm -it \
 
 Then start birdcage again (`docker start birdcage`).
 
-`birdcage auth reset` is the exception: it reads `BIRDCAGE_AUTH_KEY_FILE`
-to count the accounts, but changes none and writes no setup code (see
-[Sign-in accounts after a restore](#sign-in-accounts-after-a-restore)).
+`birdcage auth reset` and `birdcage auth reseal` are the exceptions: both
+read `BIRDCAGE_AUTH_KEY_FILE`. `auth reset` counts the accounts and changes
+no sign-in data (see
+[Sign-in accounts after a restore](#sign-in-accounts-after-a-restore));
+`auth reseal` rewrites the sign-in data, but only after you type `reseal`
+(see [Sign-in data in the old format](#sign-in-data-in-the-old-format)).
+Neither writes a setup code.
 
 ## Running as a different user
 
