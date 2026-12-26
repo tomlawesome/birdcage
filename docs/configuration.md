@@ -720,6 +720,10 @@ file back. If nobody changed the key, the stored sign-in data has been
 replaced or damaged: restore the whole database from a backup together with
 the key file it was made with, and check who can write to the database.
 
+If you are upgrading from a version before 0.2.1 and the key file is the
+wrong one, the error is worded differently: it says a store "did not
+decrypt". The remedy is the same.
+
 To take a copy, and to put a copy back into the volume with the same
 owner and mode:
 

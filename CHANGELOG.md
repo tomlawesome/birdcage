@@ -125,8 +125,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - Starting birdcage, or running `birdcage auth reset`, with a sign-in key
   file other than the one the accounts were sealed under now says what to
   do: put the original key file back, or restore the database together with
-  its key file. Before, it suggested a setting birdcage does not have
-  (#350).
+  its key file. Before, it suggested a setting birdcage does not have.
+  When upgrading from a version before 0.2.1, the old wording still
+  appears (#350).
 - When `BIRDCAGE_PUBLIC_URL` is set but passkeys cannot work there, the
   start-up log now says so and why: an IP address, a host name that is not
   a full domain name, or an address that is not https (#350).
