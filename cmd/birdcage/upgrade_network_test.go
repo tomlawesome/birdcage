@@ -152,7 +152,8 @@ func TestEnrolNetworkPrintsNoPrecheck(t *testing.T) {
 }
 
 // Enrol with --network, provision, then upgrade-command: the same network
-// and address on the holder line, and nowhere else.
+// and address on the holder line and on the check before the removals, and
+// nowhere else.
 func TestUpgradeCommandPrintsTheNetworkEnrolmentStored(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -177,11 +178,11 @@ func TestUpgradeCommandPrintsTheNetworkEnrolmentStored(t *testing.T) {
 			if want := holderUpgradeStart(tc.line); !strings.Contains(with, want) {
 				t.Errorf("the upgrade's holder lacks the network line\nwant it to contain:\n%s\ngot:\n%s", want, with)
 			}
-			if n := strings.Count(with, "--ip"); n != 1 {
-				t.Errorf("%d --ip flags in the script, want exactly the holder's one:\n%s", n, with)
+			if n := strings.Count(with, "--ip"); n != 2 {
+				t.Errorf("%d --ip flags in the script, want exactly the check's and the holder's:\n%s", n, with)
 			}
-			if n := strings.Count(with, "--network canary-lan"); n != 1 {
-				t.Errorf("%d --network canary-lan in the script, want exactly the holder's one", n)
+			if n := strings.Count(with, "--network canary-lan"); n != 2 {
+				t.Errorf("%d --network canary-lan in the script, want exactly the check's and the holder's", n)
 			}
 
 			// Nothing else differs from the script the same canary gets with

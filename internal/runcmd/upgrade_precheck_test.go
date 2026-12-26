@@ -91,6 +91,17 @@ func upgradeScriptFor(t *testing.T, in UpgradeInput) string {
 	return out.String()
 }
 
+// uncommented is script without its comment lines.
+func uncommented(script string) string {
+	var kept []string
+	for _, line := range strings.Split(script, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
 // Checks 2 and 3: the block appears exactly, once, with the values filled in,
 // directly before the removal step with one blank line after it, and so after
 // every pull and the lure check, before every removal and the token step.
@@ -115,6 +126,8 @@ func TestUpgradePrecheckBlockIsPrintedWhereTheDecisionSays(t *testing.T) {
 				t.Errorf("the network line appears %d times, want 2 (holder and check):\n%s", n, got)
 			}
 
+			// Commented lines, such as the legacy lure's at the end, never run.
+			got = uncommented(got)
 			lastPull := strings.LastIndex(got, "docker pull ")
 			lureFi := strings.Index(got, "\nfi\n") // only the legacy lure check has one before the block
 			check := strings.Index(got, "step='check the holder network'")
@@ -124,10 +137,10 @@ func TestUpgradePrecheckBlockIsPrintedWhereTheDecisionSays(t *testing.T) {
 			if tc.lure == nil && check < lureFi {
 				t.Errorf("the check comes before the lure check's fi")
 			}
-			assertOrder(t, got, "docker pull", "step='check the holder network'", "docker rm -f smb-lure", "docker rm -f opencanary",
+			assertOrder(t, got, "docker pull", "step='check the holder network'", "docker rm -f opencanary",
 				"docker rm -f mockingbird", "docker rm -f holder || true", "upgrade-token || true")
-			if tc.lure != nil && !*tc.lure {
-				assertOrder(t, got, "step='check the holder network'", "docker rm -f opencanary")
+			if tc.lure != nil && *tc.lure {
+				assertOrder(t, got, "step='check the holder network'", "docker rm -f smb-lure", "docker rm -f opencanary")
 			}
 			if i := strings.Index(got, "docker rm -f "); i < check {
 				// the pre-check's own `docker rm -f holder-precheck` is after step=...

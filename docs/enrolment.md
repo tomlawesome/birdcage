@@ -222,7 +222,10 @@ docker run -d --name holder --restart unless-stopped \
 birdcage records the network and prints it again when you upgrade the
 canary (see ["Upgrading a canary"](#upgrading-a-canary)). It does not
 check that the network exists, because that network is on the canary's
-host: if the name is wrong, `docker run` says so there.
+host: if the name is wrong, `docker run` says so there. If the holder's
+command fails, fix the network on that host and run the block again. If
+the address or the network's name was wrong, enrol again with the right
+one: birdcage keeps what you gave it here for later upgrades.
 
 The name may have up to 63 letters, digits, `_`, `.` and `-`, and starts
 with a letter or digit. Docker's built-in `bridge`, `host`, `none` and
@@ -1028,8 +1031,9 @@ They are recorded only when the command succeeds (and only if none are
 recorded yet), so after a failed run you can run it again with corrected
 values. A canary enrolled since needs neither flag.
 
-A canary enrolled without `--network`, or moved to another network since,
-can be given its network here:
+A canary enrolled without `--network`, or whose network has since been
+renamed or re-created, can be given its network here. The network's subnet
+must contain the canary's recorded address:
 
 ```
 docker exec birdcage /birdcage agent upgrade-command <agent-id> --network canary-lan
@@ -1042,6 +1046,11 @@ two flags above, it is recorded only when the command succeeds, so only
 for a canary that is due an upgrade. If the recorded network is ever
 unusable, the command refuses and asks you for `--network`.
 
+A canary moving to a network with a different subnet needs a new address,
+and an upgrade never changes a canary's address. Revoke it and enrol it
+again with the new `--address` and `--network` (see ["Revoking a canary's
+credentials"](#revoking-a-canarys-credentials)).
+
 Run it the way you run `birdcage agent enrol` (with `docker exec` into
 the birdcage container, as above). It prints one block: copy all of it, and paste
 it on the agent's host in one go. The block is one grouped shell
@@ -1049,6 +1058,13 @@ command, `( set -e` to `)`, so the shell reads the whole paste before
 running any of it, runs every step in order, stops at the first step
 that fails and names it ("birdcage upgrade stopped at: ..."), and ends
 with "birdcage upgrade: done". It runs the same in bash or plain sh.
+
+If the canary has a recorded network, the block first checks that the
+network exists on this host and that Docker accepts the canary's address
+on it. If either check fails, it stops with nothing removed and says why.
+On Docker older than 25 only the name is checked first; a wrong address
+still stops the block, but later, when it starts the holder. The check
+cannot tell whether another machine already uses the address.
 
 **It carries a single-use upgrade token, valid for 15 minutes.** The
 note above the block says until when. Each run of the command mints a
@@ -1109,8 +1125,9 @@ and only tells birdcage the change of build is expected.)
 
 **The order matters for a honeypot**, which can run up to four
 containers sharing one network namespace (owned by the address holder,
-"The address holder" above): every image is pulled first, then every
-container is removed -- the three that joined the holder's namespace
+"The address holder" above): every image is pulled first, then the
+recorded network, if there is one, is checked, then every container is
+removed -- the three that joined the holder's namespace
 before the holder itself, since removing a namespace something is still
 attached to fails outright -- and then each is re-run in the same order
 enrolment used: holder, Mockingbird, OpenCanary, the SMB lure -- with

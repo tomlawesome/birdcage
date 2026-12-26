@@ -38,6 +38,11 @@ const (
 	OpenCanaryContainerName  = "opencanary"
 	SMBLureContainerName     = "smb-lure"
 	NightjarContainerName    = "nightjar"
+
+	// HolderPrecheckContainerName is the throwaway container the upgrade
+	// script creates, never starts, and removes, to ask Docker whether the
+	// holder's network takes its address (writeHolderNetworkCheck).
+	HolderPrecheckContainerName = "holder-precheck"
 )
 
 // The SMB lure's own fixed identity (issue #87), moved from
