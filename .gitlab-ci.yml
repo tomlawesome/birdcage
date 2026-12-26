@@ -71,12 +71,13 @@ variables:
   # on purpose, with the coverage floors re-measured in the same change.
   GOLANG_IMAGE: golang:1.27.5@sha256:136941523eae697a27517a6ecc060bdb3638096779dc6159a0760eb4f784a0cd
   NODE_IMAGE: node:26-trixie
-  # Tag AND index digest (#234): bump together, on purpose. 3.14 not 3.15:
-  # PyYAML 6.0.3 (ci/requirements-ci.txt) has no cp315 musllinux wheel yet, and
-  # the hashed install is --only-binary. Refresh the digest with
-  # `docker buildx imagetools inspect python:3.14-alpine` (the top-level
-  # Digest), and re-check ci/requirements-ci.txt's hashes if the Python minor moves.
-  PYTHON_ALPINE_IMAGE: python:3.14-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+  # Tag AND index digest (#234): bump together, on purpose. 3.15 since PyYAML
+  # 6.0.5 (ci/requirements-ci.txt) ships cp315 musllinux wheels; the hashed
+  # install is --only-binary, so a Python minor with no wheel breaks it. Refresh
+  # the digest with `docker buildx imagetools inspect python:3.15-alpine` (the
+  # top-level Digest), and re-check ci/requirements-ci.txt's hashes if the
+  # Python minor moves.
+  PYTHON_ALPINE_IMAGE: python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
   # Pinned to the OpenCanary image's own base (build/opencanary/Dockerfile),
   # not the newest Python: lint:licences-python audits the pip packages
   # exactly as that image installs them, and OpenCanary 0.9.10 declares
