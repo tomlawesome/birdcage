@@ -177,7 +177,10 @@ type system struct {
 // reads, so a code the helpers make is one the gate accepts.
 func (s *system) counter() uint64 {
 	if s.now != nil {
-		return uint64(s.now().Unix()) / 30
+		if t := s.now().Unix(); t > 0 {
+			return uint64(t) / 30
+		}
+		return 0
 	}
 	return counterNow()
 }

@@ -131,7 +131,7 @@ type Detector struct {
 	// port is the UDP port Open actually bound, read back from the
 	// socket rather than from ListenAddr: with ":0" the kernel picks it
 	// (#235). Zero until a successful Open.
-	port atomic.Int32
+	port atomic.Int64
 
 	// running is true from a successful Open until Run returns, so the
 	// heartbeat reports the listener's current state rather than the
@@ -210,7 +210,7 @@ func (d *Detector) Open() error {
 	}
 	d.conn = conn
 	if local, ok := conn.LocalAddr().(*net.UDPAddr); ok {
-		d.port.Store(int32(local.Port))
+		d.port.Store(int64(local.Port))
 	}
 	d.running.Store(true)
 	return nil

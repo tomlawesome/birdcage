@@ -417,9 +417,9 @@ TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
   reached on the first fixture lookup on a loaded runner. Passed on retry
   (job 93402) on the same commit. First sighting; not touched.
 
-## internal/auth -- TestSessionIdleLimitIsTheConfiguredOne, the sign-in helper's second step answers 401
+## TestSessionIdleLimitIsTheConfiguredOne (internal/auth) -- the sign-in helper's second step answers 401
 
-- 2026-12-24 · local run on cd2090a0, not CI · `helpers_test.go`, signIn:
+- 2026-12-24 · cd2090a0 · local run, not CI · `helpers_test.go`, signIn:
   "second-factor step: status 401 ... invalid code", before the idle check
   began. Passed in 3 later runs on the same code. Cause not established.
   First sighting; not touched.

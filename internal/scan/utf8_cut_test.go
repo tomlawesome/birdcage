@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -25,7 +26,7 @@ func TestUTF8Cut(t *testing.T) {
 		// off bytes before the limit the character starts; off < w straddles.
 		for off := 1; off <= 3; off++ {
 			in := strings.Repeat("a", limit-off) + strings.Repeat(c, 5)
-			cases = append(cases, tc{c + "_start_" + string(rune('0'+off)) + "_before_limit_w" + string(rune('0'+w)), in})
+			cases = append(cases, tc{c + "_start_" + strconv.Itoa(off) + "_before_limit_w" + strconv.Itoa(w), in})
 		}
 	}
 	for _, c := range cases {
