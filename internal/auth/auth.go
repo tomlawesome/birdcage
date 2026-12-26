@@ -232,7 +232,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		// BreachCheck stays nil: no Have I Been Pwned lookups (ADR-0016 decision 6).
 	})
 	if err != nil {
-		return fail(fmt.Errorf("auth: open accounts: %w", err))
+		return fail(fmt.Errorf("auth: open accounts: %w", explainWrongKey(err)))
 	}
 
 	tokensDoc := stores[storeTokens]
@@ -242,13 +242,13 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		Kinds: []gauntlet.TokenKind{gauntlet.TokenKindAPI},
 	})
 	if err != nil {
-		return fail(fmt.Errorf("auth: open tokens: %w", err))
+		return fail(fmt.Errorf("auth: open tokens: %w", explainWrongKey(err)))
 	}
 
 	signInsDoc := stores[storeSignIns]
 	signIns, err := gauntlet.OpenSignInHistory(signInsDoc, gauntlet.SignInHistoryOptions{Log: log})
 	if err != nil {
-		return fail(fmt.Errorf("auth: open sign-in history: %w", err))
+		return fail(fmt.Errorf("auth: open sign-in history: %w", explainWrongKey(err)))
 	}
 	undo = append(undo, func() { _ = signIns.Close() })
 
@@ -271,6 +271,9 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		}
 		deps.Passkeys = rp
 		passkeysWired = rp.Status() == gauntlet.PasskeyStatusReady
+		if why := passkeysOffReason(rp); why != "" {
+			log.Info("passkeys are off: " + why)
+		}
 	}
 	rule, err := AdminPasskeyRule(cfg.PublicURL, passkeysWired, cfg.AdminPasskeyOverride)
 	if err != nil {
@@ -379,17 +382,65 @@ func sealedStore(database *db.DB, keys *persist.Keyring, name string) (*persist.
 // against the version it read. A store already current, or never written,
 // is left alone and not logged. A failure names the store and stops
 // start-up; Reseal writes nothing for a document it cannot open.
+//
+// Every store is read before the first is rewritten, so a store sealed
+// under another key stops start-up with nothing written to any of them
+// (#350). Any other read failure is left for Reseal to report.
 func resealStores(ctx context.Context, stores map[string]*persist.Encrypted, log *slog.Logger) error {
+	for _, name := range []string{storeAccounts, storeTokens, storeSignIns} {
+		if _, err := stores[name].Load(ctx); errors.Is(err, persist.ErrUnknownKey) {
+			return fmt.Errorf("auth: open the %s store: %w", name, explainWrongKey(err))
+		}
+	}
 	for _, name := range []string{storeAccounts, storeTokens, storeSignIns} {
 		resealed, err := stores[name].Reseal(ctx)
 		if err != nil {
-			return fmt.Errorf("auth: re-seal the %s store: %w", name, err)
+			return fmt.Errorf("auth: re-seal the %s store: %w", name, explainWrongKey(err))
 		}
 		if resealed {
 			log.Info(fmt.Sprintf("re-sealed the %s store in the current format", name))
 		}
 	}
 	return nil
+}
+
+// wrongKeyError replaces the text of a persist.ErrUnknownKey failure, whose
+// own advice (add the key to the keyring) names something birdcage has no
+// setting for (#350). It still unwraps to the original error.
+type wrongKeyError struct{ err error }
+
+func (e *wrongKeyError) Error() string {
+	return "the sign-in data was sealed under a different key from the one BIRDCAGE_AUTH_KEY_FILE holds now. " +
+		"Put the original key file back. If nobody changed the key, the stored sign-in data has been replaced or damaged: " +
+		"restore the whole database from a backup together with the key file it was made with, " +
+		"and check who can write to the database. See \"The key file\" in docs/configuration.md"
+}
+
+func (e *wrongKeyError) Unwrap() error { return e.err }
+
+// explainWrongKey gives err birdcage's own wording when a sign-in store
+// was sealed under another key, and returns any other error as it is.
+func explainWrongKey(err error) error {
+	if errors.Is(err, persist.ErrUnknownKey) {
+		return &wrongKeyError{err}
+	}
+	return err
+}
+
+// passkeysOffReason says, for the start-up log, why passkeys are off for
+// the public address, or "" when they work. PasskeyStatusUnset gives ""
+// too: the address is empty, or one start-up has already refused. Nothing
+// from the address but its host name is included.
+func passkeysOffReason(rp *passkey.RelyingParty) string {
+	switch rp.Status() {
+	case gauntlet.PasskeyStatusHostRefused:
+		return fmt.Sprintf("the host name in BIRDCAGE_PUBLIC_URL cannot be used for passkeys; they need a full domain name, such as birdcage.example.com (%s)", rp.StatusReason())
+	case gauntlet.PasskeyStatusIP:
+		return "BIRDCAGE_PUBLIC_URL is an IP address, and browsers do not allow passkeys on one; they need a domain name"
+	case gauntlet.PasskeyStatusInsecure:
+		return "BIRDCAGE_PUBLIC_URL is not an https address, and passkeys need one"
+	}
+	return ""
 }
 
 // ReleaseCodes writes the setup and unlock codes Open held, in the order
