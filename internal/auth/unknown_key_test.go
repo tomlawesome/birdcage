@@ -64,10 +64,7 @@ func sameRows(t *testing.T, what string, before, after map[string][]byte) {
 func sealedUnder(t *testing.T, key []byte) *db.DB {
 	t.Helper()
 	database := openDatabase(t)
-	seedV1Stores(t, database, key)
-	if _, err := openAndClose(t, database, key); err != nil {
-		t.Fatalf("seal under the first key: %v", err)
-	}
+	seedV2Stores(t, database, key)
 	for _, s := range allStores {
 		if v := storedVersion(t, database, s); v != 2 {
 			t.Fatalf("store %s is version %d, want 2", s, v)
@@ -201,20 +198,15 @@ func TestRightKeyStillOpensAndCounts(t *testing.T) {
 }
 
 // Regression: failures that are not an unknown key keep today's text, with
-// gauntlet's own advice and none of the wrong-key wording.
+// gauntlet's own advice and none of the wrong-key wording. (A version 1
+// document is refused as old before any key is tried; see
+// TestAccountCountRefusesVersion1Accounts.)
 func TestOtherOpenFailuresKeepTodaysText(t *testing.T) {
 	keyA := testKey('a')
 	tests := []struct {
 		name   string
 		break_ func(t *testing.T, database *db.DB)
 	}{
-		{"a version 1 document under another key", func(t *testing.T, database *db.DB) {
-			plain := plainOf(t, database, keyA, "accounts")
-			row := handSealV1(t, testKey('b'), "accounts", plain)
-			if _, err := database.ExecContext(context.Background(), `UPDATE auth_documents SET payload = ? WHERE name = 'accounts'`, row); err != nil {
-				t.Fatal(err)
-			}
-		}},
 		{"a document that is not sealed", func(t *testing.T, database *db.DB) {
 			if _, err := database.ExecContext(context.Background(), `UPDATE auth_documents SET payload = ? WHERE name = 'accounts'`, []byte(`{"users":[]}`)); err != nil {
 				t.Fatal(err)
@@ -263,10 +255,11 @@ func TestOtherOpenFailuresKeepTodaysText(t *testing.T) {
 	}
 }
 
-// #350: a store sealed under another key in the current format stops
-// start-up with persist.ErrUnknownKey before any store is rewritten, so the
-// other stores, still in version 1 under the configured key, stay byte for
-// byte as they were. With the right key for all three, they are re-sealed.
+// #350, #313 T10: a store sealed under another key in the current format
+// stops start-up with the wrong-key message, which is reported before the
+// old format of the other stores, still in version 1 under the configured
+// key. Every row stays byte for byte as it was. With the right key for all
+// three, ResealOld rewrites them.
 func TestUnknownKeyStoreLeavesVersion1StoresUntouched(t *testing.T) {
 	for _, bad := range allStores {
 		t.Run(bad, func(t *testing.T) {
@@ -280,6 +273,7 @@ func TestUnknownKeyStoreLeavesVersion1StoresUntouched(t *testing.T) {
 			if !errors.Is(err, persist.ErrUnknownKey) {
 				t.Fatalf("auth.Open with the %s store sealed under another key: error = %v, want persist.ErrUnknownKey", bad, err)
 			}
+			wantWrongKeyMessage(t, err, key, other)
 			if codes := capture.setupCodes(); len(codes) != 0 {
 				t.Errorf("setup codes logged by a refused start = %v, want none", codes)
 			}
@@ -299,8 +293,8 @@ func TestRightKeyForAllStoresResealsVersion1(t *testing.T) {
 	database := openDatabase(t)
 	key := testKey('y')
 	seedV1Stores(t, database, key)
-	if _, err := openAndClose(t, database, key); err != nil {
-		t.Fatalf("auth.Open with the right key: %v", err)
+	if _, err := auth.ResealOld(context.Background(), database, key); err != nil {
+		t.Fatalf("ResealOld with the right key: %v", err)
 	}
 	for _, s := range allStores {
 		if v := storedVersion(t, database, s); v != 2 {
