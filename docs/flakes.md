@@ -423,3 +423,10 @@ TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
   "second-factor step: status 401 ... invalid code", before the idle check
   began. Passed in 3 later runs on the same code. Cause not established.
   First sighting; not touched.
+
+## TestFoldA_F1_ResendPublishesNoNudge (internal/ingest, sqlite) -- the nudge for a new event did not arrive in time
+
+- 2026-12-26 · 268da5ae · local run, not CI · fold_resend_test.go:148: "no
+  nudge for the genuinely new event 21 (hub subscriber lost?)", 15.5 s in,
+  during a full local Go run on a busy host. The package passed when run
+  alone on the same code. Cause not established. First sighting; not touched.
