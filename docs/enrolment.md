@@ -225,8 +225,11 @@ check that the network exists, because that network is on the canary's
 host: if the name is wrong, `docker run` says so there. If the holder's
 command fails, fix the network on that host, remove what the block left
 behind with `docker rm -f smb-lure opencanary mockingbird holder`, and run
-the block again. If the address or the network's name was wrong, enrol again with the right
-one: birdcage keeps what you gave it here for later upgrades.
+the block again. If the address or the network's name was wrong, enrol
+again with the right one (clear the old containers and volumes away first,
+as in ["Enrolling again on the same
+host"](#enrolling-again-on-the-same-host)): birdcage keeps what you gave
+it here for later upgrades.
 
 The name may have up to 63 letters, digits, `_`, `.` and `-`, and starts
 with a letter or digit. Docker's built-in `bridge`, `host`, `none` and
@@ -518,12 +521,26 @@ second enrolment under an existing name never takes over the live
 node's credential, it starts a new one. On the same host, clear the old
 one away first, as below.
 
+**Every node enrolled before this landed needs re-enrolling once.**
+Nothing about its certificate or token changes on upgrade by itself;
+the fix is the same `birdcage agent enrol` command described above.
+
 ### Enrolling again on the same host
 
 The old containers still hold their names, and the state volume still
 holds the old identity. An agent that finds one there ignores the new
 token, so a revoked canary would stay refused. Before you paste the
-printed enrolment block, remove both on that host. For a honeypot:
+printed enrolment block, remove both on that host.
+
+**This deletes hits birdcage never received.** That is every hit since you
+revoked the canary, and any it could not send before then. They are only in
+the honeypot's log. To keep a copy, run this first, on that host:
+
+```
+docker cp mockingbird:/var/log/opencanary ./old-canary-log
+```
+
+Then, for a honeypot:
 
 ```
 docker rm -f smb-lure opencanary mockingbird holder
@@ -540,11 +557,7 @@ docker volume rm nightjar-state
 "No such container" or "no such volume" is fine: not every canary has
 all of them. The log volume goes too, because a new agent reads the log
 from the start and would report the old hits again. Hits birdcage already
-has are kept; any the old agent had not yet sent are lost.
-
-**Every node enrolled before this landed needs re-enrolling once.**
-Nothing about its certificate or token changes on upgrade by itself;
-the fix is the same `birdcage agent enrol` command described above.
+has are kept.
 
 ### The certificate carries the agent's kind
 
