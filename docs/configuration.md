@@ -713,7 +713,12 @@ and cannot be opened without it, so they cannot be recovered. Back it up
 **separately from the database**: a backup that holds both together gives
 whoever reads it everything. Changing the file to a different one has the
 same effect as losing it: birdcage refuses to start rather than treat the
-existing accounts as empty and offer a new setup code.
+existing accounts as empty and offer a new setup code. The error says the
+sign-in data was sealed under a different key, and `birdcage auth reset`
+stops with the same error; neither changes anything. Put the original key
+file back. If nobody changed the key, the stored sign-in data has been
+replaced or damaged: restore the whole database from a backup together with
+the key file it was made with, and check who can write to the database.
 
 To take a copy, and to put a copy back into the volume with the same
 owner and mode:
@@ -744,7 +749,11 @@ a phone, laptop or security key) follows the address:
   alone does not lift it.
 - **Optional** otherwise: an IP address, plain `http://`, or no public URL
   (passkeys are then off), because browsers cannot make a passkey in those
-  cases and the block could never lift.
+  cases and the block could never lift. A host name that is not a full
+  domain name, such as `https://nas`, turns passkeys off too.
+
+When `BIRDCAGE_PUBLIC_URL` is set but passkeys are off, birdcage logs one
+line at start (level `info`) beginning `passkeys are off:`, with the reason.
 
 `BIRDCAGE_AUTH_ADMIN_PASSKEY` overrides this. The value is matched exactly
 as follows: surrounding spaces are ignored, and case does not matter

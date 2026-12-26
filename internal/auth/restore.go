@@ -38,7 +38,7 @@ func AccountCount(ctx context.Context, database *db.DB, key []byte) (int, error)
 		OnUnlockCode: gauntlet.UnlockCodeFunc(func(string, string) {}),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("auth: open accounts: %w", err)
+		return 0, fmt.Errorf("auth: open accounts: %w", explainWrongKey(err))
 	}
 	return users.Count(), nil
 }
