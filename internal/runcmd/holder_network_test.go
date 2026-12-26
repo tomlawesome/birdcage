@@ -110,7 +110,7 @@ func honeypotInput(lure bool) UpgradeInput {
 }
 
 // The upgrade script's holder line carries the network and nothing else in
-// the script moves.
+// the script moves but the pre-check block (#334, pre-check decision).
 func TestUpgradeHolderLineCarriesTheNetwork(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -137,6 +137,8 @@ func TestUpgradeHolderLineCarriesTheNetwork(t *testing.T) {
 				t.Fatalf("the script has %d holder run lines, want 1", n)
 			}
 			want := strings.Replace(base.String(), holderFirst+"\n", holderFirst+"\n"+tc.line+"\n", 1)
+			// #334 pre-check decision: the network also brings the check block.
+			want = withPrecheck(t, want, precheckBlock("canary-lan", tc.address, "holder:latest"))
 			if got.String() != want {
 				t.Errorf("upgrade script with a network\nwant:\n%s\ngot:\n%s", want, got.String())
 			}

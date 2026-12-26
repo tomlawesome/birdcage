@@ -82,6 +82,75 @@ func setAgentColumn(t *testing.T, id, column, value string) {
 	}
 }
 
+const removalStep = "step='remove the old containers'\n"
+
+// precheckBlockFor is the #334 pre-check decision's 13 lines for the default
+// holder image, written out in full.
+func precheckBlockFor(name, address string) string {
+	ipFlag := "--ip"
+	if strings.Contains(address, ":") {
+		ipFlag = "--ip6"
+	}
+	return strings.Join([]string{
+		"step='check the holder network'",
+		"if ! docker network inspect " + name + " >/dev/null; then",
+		`  echo "birdcage upgrade: this host has no Docker network named ` + name + `, so nothing has been removed. Create it here, or give the right name with 'agent upgrade-command <agent-id> --network <name>' on the birdcage host and paste the new block." >&2`,
+		"  exit 1",
+		"fi",
+		"docker rm -f holder-precheck >/dev/null 2>&1 || true",
+		"if ! docker create --name holder-precheck \\",
+		"  --network " + name + " " + ipFlag + " " + address + " \\",
+		"  " + holderImage() + " >/dev/null; then",
+		`  echo "birdcage upgrade: Docker will not put a container at ` + address + ` on the network ` + name + ` (its reason is on the line above), so nothing has been removed. If the canary has moved to a different subnet, revoke it and enrol it again with its new address." >&2`,
+		"  exit 1",
+		"fi",
+		"docker rm holder-precheck >/dev/null",
+	}, "\n") + "\n"
+}
+
+// A canary with a recorded network gets the block exactly once; one without
+// gets none (check 1).
+func TestUpgradeCommandPrintsThePrecheckOnlyWithANetwork(t *testing.T) {
+	for _, address := range []string{"192.0.2.30", "2001:db8::30"} {
+		t.Run(address, func(t *testing.T) {
+			id := networkCanary(t, address)
+			plain, err := upgradeScript(t, id)
+			if err != nil {
+				t.Fatalf("upgrade-command: %v", err)
+			}
+			if strings.Contains(plain, "holder-precheck") || strings.Contains(plain, "network inspect") {
+				t.Errorf("no network recorded, yet the script has the check:\n%s", plain)
+			}
+			with, err := upgradeScript(t, id, "--network", "canary-lan")
+			if err != nil {
+				t.Fatalf("upgrade-command --network: %v", err)
+			}
+			if n := strings.Count(with, precheckBlockFor("canary-lan", address)+"\n"+removalStep); n != 1 {
+				t.Errorf("the check block precedes the removal step %d times, want 1:\n%s", n, with)
+			}
+			if n := strings.Count(with, "holder-precheck"); n != 3 {
+				t.Errorf("holder-precheck appears %d times, want the block's 3", n)
+			}
+		})
+	}
+}
+
+// Check 4: enrol --network prints no check lines.
+func TestEnrolNetworkPrintsNoPrecheck(t *testing.T) {
+	for _, address := range []string{"192.0.2.30", "2001:db8::30"} {
+		personaEnrolEnv(t)
+		out, err := enrolOutput(t, netEnrolArgs(address, "--network", "canary-lan")...)
+		if err != nil {
+			t.Fatalf("runCanaryEnrol --network: %v", err)
+		}
+		for _, banned := range []string{"holder-precheck", "network inspect", "check the holder network"} {
+			if strings.Contains(out, banned) {
+				t.Errorf("enrol output for %s contains %q", address, banned)
+			}
+		}
+	}
+}
+
 // Enrol with --network, provision, then upgrade-command: the same network
 // and address on the holder line, and nowhere else.
 func TestUpgradeCommandPrintsTheNetworkEnrolmentStored(t *testing.T) {
@@ -133,7 +202,11 @@ func TestUpgradeCommandPrintsTheNetworkEnrolmentStored(t *testing.T) {
 				t.Fatalf("upgrade-command with no network: %v", err)
 			}
 			hideToken := func(s string) string { return upgradeTokenRe.ReplaceAllString(s, "<t>") }
-			if got, want := hideToken(with), hideToken(strings.Replace(without, holderFirstLine+"\n", holderFirstLine+"\n"+tc.line+"\n", 1)); got != want {
+			// #334 pre-check decision: besides the holder's line, the network
+			// brings the check block, just before the removal step.
+			wantScript := strings.Replace(without, holderFirstLine+"\n", holderFirstLine+"\n"+tc.line+"\n", 1)
+			wantScript = strings.Replace(wantScript, removalStep, precheckBlockFor("canary-lan", tc.address)+"\n"+removalStep, 1)
+			if got, want := hideToken(with), hideToken(wantScript); got != want {
 				t.Errorf("the stored network changed more than the holder's one line\nwant:\n%s\ngot:\n%s", want, got)
 			}
 		})
