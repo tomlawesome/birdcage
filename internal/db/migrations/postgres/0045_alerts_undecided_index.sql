@@ -4,8 +4,8 @@
 --
 -- It is partial on protected_decided = 0. Once the first run after the upgrade
 -- has decided every row it is empty, so the hourly check reads nothing. It is
--- on received_at so marking goes oldest first, and so the disk budget can ask
--- for the oldest undecided alert, which it never goes past.
+-- on received_at so marking goes oldest first, and so the disk budget can see
+-- whether an undecided alert is old enough that it must remove nothing yet.
 --
 -- A plain CREATE INDEX for the reason 0036 gives (the runner applies each file
 -- in one transaction): writes to alerts wait for the build, reads continue. It
