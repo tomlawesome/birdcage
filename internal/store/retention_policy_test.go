@@ -272,6 +272,10 @@ func TestInsertAlertIfNewStoresTheProtectedMark(t *testing.T) {
 			if got := alertMark(t, database, c.label); got != c.want {
 				t.Errorf("%s: protected = %d, want %d", c.label, got, c.want)
 			}
+			// Either way a binary that knows the rule has decided the row.
+			if got := alertDecided(t, database, c.label); got != 1 {
+				t.Errorf("%s: protected_decided = %d, want 1", c.label, got)
+			}
 		}
 	})
 }
@@ -440,16 +444,140 @@ func TestAcceptance5_IfMarkingFailsNoAlertIsPruned(t *testing.T) {
 	})
 }
 
-// The backfill is one-off (spec: "never recomputed"): once the first run
-// has done it, a later alert stored unprotected stays unprotected even if
-// the ranges now cover its source.
+// The mark is decided once per row (issue #49, "never recomputed"): an
+// alert this binary stored unprotected stays unprotected even if the ranges
+// now cover its source. It is stored through InsertAlertIfNew, which records
+// the decision, not through seedAlert, which is what an older binary writes.
 func TestAcceptance5_BackfillIsOneOffAndMarkNeverRecomputed(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		runKeep(t, database, RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365})
-		seedAlert(t, database, keepAlert{label: "stored-unprotected", src: "198.51.100.4", raw: rawCreds, at: ts(keepAgo(t, 400, 0))})
+		if _, err := InsertAlertIfNew(context.Background(), database, AlertInsert{
+			InstanceID: "stored-unprotected", SourceIP: "198.51.100.4", DestPort: 22, Service: "ssh", Raw: rawCreds,
+			ReceivedAt: keepAgo(t, 400, 0), EventID: "stored-unprotected", Protected: false,
+		}); err != nil {
+			t.Fatalf("InsertAlertIfNew: %v", err)
+		}
 		runKeep(t, database, RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365, InternalRanges: mustRanges(t, "198.51.100.0/24")})
 		if alertPresent(t, database, "stored-unprotected") {
-			t.Error("a later run re-marked an alert stored unprotected; the backfill must run once")
+			t.Error("a later run re-decided an alert this binary stored unprotected; the decision is made once")
+		}
+	})
+}
+
+// --- PF1-F1: rows stored by a rolled-back binary -------------------------
+
+// alertDecided reads the per-row "a binary that knows the rule decided this" flag.
+func alertDecided(t *testing.T, database *db.DB, label string) int {
+	t.Helper()
+	return count(t, database, `SELECT protected_decided FROM alerts WHERE instance_id = ?`, label)
+}
+
+// An older binary's INSERT lists columns and leaves protected = 0, which looks
+// like a row this binary chose not to protect. The next run must still decide
+// it, before any removal, not only the first run after the upgrade.
+func TestPF1F1_RowsStoredAfterTheFirstRunAreMarkedBeforeTheNextPrune(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		pol := RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365}
+		runKeep(t, database, pol) // the upgrade's own run; the old marker is set from here on
+
+		old := ts(keepAgo(t, 400, 0))
+		seedAlert(t, database, keepAlert{label: "rb-inside", src: addrLAN, raw: rawCreds, at: old})
+		seedAlert(t, database, keepAlert{label: "rb-poisoner", service: "poisoner", src: addrLL6a, raw: rawNoTry, at: old})
+		seedAlert(t, database, keepAlert{label: "rb-undecodable", src: addrLAN, raw: rawUndecodable, at: old})
+		seedAlert(t, database, keepAlert{label: "rb-internet", src: "203.0.113.9", raw: rawCreds, at: old})
+
+		runKeep(t, database, pol)
+
+		for _, l := range []string{"rb-inside", "rb-poisoner", "rb-undecodable"} {
+			if !alertPresent(t, database, l) {
+				t.Errorf("%s was pruned; a row an older binary stored must be marked before any removal", l)
+			} else if alertMark(t, database, l) != 1 {
+				t.Errorf("%s is kept but not marked protected", l)
+			}
+		}
+		if alertPresent(t, database, "rb-internet") {
+			t.Error("rb-internet should be unprotected and pruned at 400 days")
+		}
+	})
+}
+
+// An internet-source row stored the same way is decided (protected = 0,
+// decided = 1) by the run, before the prune would take it. A run that keeps
+// everything (period 0) shows the state the prune would have seen.
+func TestPF1F1_InternetRowStoredByOlderBinaryIsDecidedUnprotected(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		runKeep(t, database, RetentionPolicy{AlertsDays: 0, MailDays: 30, HistoryDays: 365})
+		seedAlert(t, database, keepAlert{label: "rb-internet", src: "203.0.113.9", raw: rawCreds, at: ts(keepAgo(t, 400, 0))})
+
+		runKeep(t, database, RetentionPolicy{AlertsDays: 0, MailDays: 30, HistoryDays: 365})
+		if !alertPresent(t, database, "rb-internet") {
+			t.Fatal("a period of 0 removed the alert")
+		}
+		if got := alertMark(t, database, "rb-internet"); got != 0 {
+			t.Errorf("protected = %d, want 0", got)
+		}
+		if got := alertDecided(t, database, "rb-internet"); got != 1 {
+			t.Errorf("protected_decided = %d, want 1", got)
+		}
+
+		runKeep(t, database, RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365})
+		if alertPresent(t, database, "rb-internet") {
+			t.Error("the decided unprotected internet row should be pruned at 400 days")
+		}
+	})
+}
+
+// A synthetic row stored by an older binary is never protected, and is
+// still decided.
+func TestPF1F1_SyntheticRowStoredByOlderBinaryEndsUnprotectedAndDecided(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		pol := RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365}
+		runKeep(t, database, pol)
+		seedAlert(t, database, keepAlert{label: "rb-synthetic", src: addrLAN, raw: rawCreds, at: ts(keepAgo(t, 10, 0)), synthetic: true})
+		seedAlert(t, database, keepAlert{label: "rb-synthetic-old", src: addrLAN, raw: rawCreds, at: ts(keepAgo(t, 400, 0)), synthetic: true})
+
+		runKeep(t, database, pol)
+
+		if alertPresent(t, database, "rb-synthetic-old") {
+			t.Error("an old synthetic row must be pruned, not protected")
+		}
+		if !alertPresent(t, database, "rb-synthetic") {
+			t.Fatal("a 10-day-old row was pruned at 180 days")
+		}
+		if got := alertMark(t, database, "rb-synthetic"); got != 0 {
+			t.Errorf("synthetic row protected = %d, want 0", got)
+		}
+		if got := alertDecided(t, database, "rb-synthetic"); got != 1 {
+			t.Errorf("synthetic row protected_decided = %d, want 1", got)
+		}
+	})
+}
+
+// After any run no row is left undecided, whatever its kind and whether or
+// not it was already marked. An already marked row keeps its mark.
+func TestPF1F1_AfterARunNoAlertIsUndecided(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		pol := RetentionPolicy{AlertsDays: 0, MailDays: 30, HistoryDays: 365}
+		recent := ts(keepAgo(t, 1, 0))
+		runKeep(t, database, pol)
+		seedAlert(t, database, keepAlert{label: "u-inside", src: addrLAN, raw: rawCreds, at: recent})
+		seedAlert(t, database, keepAlert{label: "u-internet", src: "203.0.113.9", raw: rawCreds, at: recent})
+		seedAlert(t, database, keepAlert{label: "u-synthetic", src: addrLAN, raw: rawCreds, at: recent, synthetic: true})
+		seedAlert(t, database, keepAlert{label: "u-marked", src: "203.0.113.9", raw: rawCreds, at: recent, protected: true})
+
+		if _, err := InsertAlertIfNew(context.Background(), database, AlertInsert{
+			InstanceID: "u-new", SourceIP: "203.0.113.9", DestPort: 22, Service: "ssh", Raw: rawCreds, ReceivedAt: keepClock(t), EventID: "u-new",
+		}); err != nil {
+			t.Fatalf("InsertAlertIfNew: %v", err)
+		}
+
+		runKeep(t, database, pol)
+
+		if n := count(t, database, `SELECT COUNT(*) FROM alerts WHERE protected_decided = 0`); n != 0 {
+			t.Errorf("%d alerts are still undecided after a run", n)
+		}
+		if alertMark(t, database, "u-marked") != 1 {
+			t.Error("an already protected row lost its mark")
 		}
 	})
 }
