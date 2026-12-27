@@ -22,8 +22,10 @@ package store
 //	6 every unprotected row left (inside addresses, rows earlier steps passed)
 //
 // Nothing received in the last 24 hours and nothing protected is ever
-// removed, and no row whose received_at is not a timestamp; all three
-// conditions are in every DELETE statement itself.
+// removed, no row not yet decided protected or not (protected_decided = 0,
+// issue #235), and no row whose received_at is not a timestamp; all four
+// conditions are in every DELETE statement itself. A run also stops short of
+// the oldest undecided row: see oldestUndecided.
 //
 // Addendum patterns (B23 to B38): expression index for a range seek (the
 // first-of-the-day check and the judge pages); guard condition in the DELETE
@@ -403,6 +405,13 @@ func RunDiskBudget(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now
 			saved:  map[string]budgetCursor{},
 			cutoff: now.Add(-budgetMinAge).Truncate(time.Second).Format("2006-01-02T15:04:05"),
 		}
+		wall, found, err := oldestUndecided(ctx, database)
+		if err != nil {
+			return res, fmt.Errorf("disk budget: %w", err)
+		}
+		if found && wall < r.cutoff {
+			r.cutoff = wall
+		}
 		res.Ran = true
 		if err := r.run(ctx); err != nil {
 			return res, err
@@ -423,6 +432,24 @@ func RunDiskBudget(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now
 		return res, fmt.Errorf("disk budget: %w", err)
 	}
 	return res, nil
+}
+
+// oldestUndecided is the received_at of the oldest alert not yet decided
+// protected or not (found is false when there is none). A run removes and reads
+// only what sorts before it. The stored cursors only move forward, so a run
+// that passed an undecided alert could never come back for it once
+// BackfillProtectedAlerts decided it unprotected. While marking keeps failing
+// the budget therefore frees only older alerts and ends "over budget" (B17).
+func oldestUndecided(ctx context.Context, database *db.DB) (at string, found bool, err error) {
+	err = rowStmt(ctx, database, `SELECT received_at FROM `+undecidedAlerts(database)+` AND received_at >= ''
+		ORDER BY received_at, id LIMIT 1`, nil, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read the oldest undecided alert: %w", err)
+	}
+	return at, true, nil
 }
 
 // settleToOK writes "ok" at the first check that finds the size under the
@@ -535,7 +562,7 @@ type budgetRun struct {
 	p        DiskBudgetPolicy
 	now      time.Time
 	target   int64
-	cutoff   string // received_at must sort before this text
+	cutoff   string // received_at must sort before this text (24 hours ago, or the oldest undecided alert)
 	res      *DiskBudgetResult
 	start    time.Time
 	// batches is how many batches this run has executed (B29).
@@ -1120,8 +1147,9 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 }
 
 // deleteIDs is the batch's DELETE. The guards are part of the statement itself:
-// a protected row, one received in the last 24 hours and one whose received_at
-// is not a timestamp are never removed, whatever the read saw (B5, B33); and
+// a protected row, one not yet decided protected or not, one received in the
+// last 24 hours and one whose received_at is not a timestamp are never removed,
+// whatever the read saw (B5, B33, issue #235); and
 // passes 1 and 2 leave each address's first row of each UTC day and any
 // counted row, decided at delete time through idx_alerts_source_day (B24).
 // What it returns is which rows went.
@@ -1138,7 +1166,7 @@ func (r *budgetRun) deleteIDs(ctx context.Context, tx *db.Tx, stg budgetStage, i
 	}
 	gone := map[int64]bool{}
 	err := scanRows(ctx, tx,
-		`DELETE FROM alerts WHERE id IN (`+placeholders(len(ids))+`) AND protected = 0 AND received_at < ?
+		`DELETE FROM alerts WHERE id IN (`+placeholders(len(ids))+`) AND protected = 0 AND protected_decided = 1 AND received_at < ?
 		 AND received_at LIKE `+timestampPattern+guard+` RETURNING id`, args, func(rs *sql.Rows) error {
 			var id int64
 			if err := rs.Scan(&id); err != nil {

@@ -312,8 +312,12 @@ for the admin's password and second step again.
   the visitor tried (a credential, path, share, file, caller or command) or
   has a raw record that is not readable OpenCanary data. The mark is set when
   the alert arrives and never changes: removing a range later does not
-  unprotect it. Alerts stored before this version are marked once, before the
-  first removal; if that fails, no alert is removed until it succeeds.
+  unprotect it. Alerts stored by an older version, before an upgrade or during
+  a rollback, are marked at the next hourly run, before it removes any alert
+  by age; if that fails, the log says so every hour and no alert is removed by
+  age until it succeeds. The disk budget never removes an alert that has not
+  been checked either: it removes only alerts older than the oldest unchecked
+  one, and waits there.
   Internet sources are never protected.
 - **Only an admin removes protected alerts**, with `DELETE
   /api/admin/alerts/protected` from a signed-in browser session (there is no

@@ -159,6 +159,13 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - When `BIRDCAGE_PUBLIC_URL` is set but passkeys cannot work there, the
   start-up log now says so and why: an IP address, a host name that is not
   a full domain name, or an address that is not https (#350).
+- Going back to an older birdcage on the same database and then upgrading
+  again no longer loses alerts that should be kept for good. Alerts the
+  older version stored are now checked at the next hourly run, before any
+  alert is removed by age, and the disk budget never removes an alert that
+  has not been checked. The first run after this upgrade checks every stored
+  alert once, which can take a while on a large database; until it has, the
+  disk budget may remove nothing (#235).
 
 ### Deprecated
 
