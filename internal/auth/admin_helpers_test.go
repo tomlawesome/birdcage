@@ -93,7 +93,7 @@ func (s *system) signInPlainUser(t *testing.T, admin *http.Client) *http.Client 
 	if status, body = post(t, client, base+"/api/auth/recovery-codes/confirm", struct{}{}); status != http.StatusOK {
 		t.Fatalf("ordinary user confirm recovery codes: status %d; body=%s", status, body)
 	}
-	signedIn := newClient(t)
+	signedIn := signedOutBrowser(t, base, client)
 	if status, body = post(t, signedIn, base+"/api/auth/login", map[string]string{"username": testPlainName, "password": testPlainPassword}); status != http.StatusOK {
 		t.Fatalf("ordinary user password step: status %d; body=%s", status, body)
 	}

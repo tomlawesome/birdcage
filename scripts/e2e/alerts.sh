@@ -86,6 +86,10 @@ echo "alerts: the authenticator code was refused" >&2
 exit 1
 LOGIN
   } | "$E2E_STACK" write-work alerts-login.sh
+  # This is a browser the account has never used, so birdcage would hold the
+  # sign-in (#189). The command for that is run first, as an operator would.
+  docker exec "$E2E_BIRDCAGE" /birdcage auth forget-browsers "$(helper "sed -n 1p /work/ui-login")" >/dev/null \
+    || fail "birdcage auth forget-browsers failed"
   helper "sh /work/alerts-login.sh $BIRDCAGE_URL $(admin_cacert)" || fail "could not sign in as the throwaway admin"
 }
 

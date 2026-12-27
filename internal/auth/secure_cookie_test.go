@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -43,7 +44,13 @@ func startSystemWith(t *testing.T, database *db.DB, cfg auth.Config) *system {
 func (s *system) signInCookies(t *testing.T, secret string) []*http.Cookie {
 	t.Helper()
 	client := newClient(t)
-	var carried, seen []*http.Cookie
+	var seen []*http.Cookie
+	at, err := url.Parse(s.server.URL + "/api/auth/login")
+	if err != nil {
+		t.Fatalf("parse server address: %v", err)
+	}
+	// The browser the account remembers, without its session.
+	carried := signedOutBrowser(t, s.server.URL, s.browser).Jar.Cookies(at)
 	step := func(path string, body map[string]string) {
 		t.Helper()
 		h := map[string]string{csrfHeader: csrfValue}
@@ -117,6 +124,7 @@ func TestSessionCookieSecureAttributeFollowsConfig(t *testing.T) {
 			first.server.Close()
 
 			sys := startSystemWith(t, database, auth.Config{Key: testKey('a'), SecureCookie: secure})
+			sys.browser = first.browser
 			cookie := sessionCookie(t, sys.signInCookies(t, secret))
 			if cookie.Secure != secure {
 				t.Errorf("session cookie %q: Secure = %v, want %v", cookie.Name, cookie.Secure, secure)

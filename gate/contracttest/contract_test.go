@@ -241,12 +241,12 @@ var cases = map[string]opCase{
 		ok:   []string{"?range=15m", "?range=90d"},
 		bad:  []string{"?range=2h"},
 	},
-	"GET /api/stream":                {path: "/api/stream"},
-	"GET /api/history":               {path: "/api/history", ok: []string{"?range=90d", "?canary=" + canaryOK, "?canary=no-such-canary"}, bad: []string{"?range=2h"}},
-	"GET /api/mail":                  {path: "/api/mail"},
-	"GET /api/storage":               {path: "/api/storage"},
-	"GET /api/settings/keep":         {path: "/api/settings/keep"},
-	"GET /api/settings/phone-alerts": {path: "/api/settings/phone-alerts"},
+	"GET /api/stream":                 {path: "/api/stream"},
+	"GET /api/history":                {path: "/api/history", ok: []string{"?range=90d", "?canary=" + canaryOK, "?canary=no-such-canary"}, bad: []string{"?range=2h"}},
+	"GET /api/mail":                   {path: "/api/mail"},
+	"GET /api/storage":                {path: "/api/storage"},
+	"GET /api/settings/keep":          {path: "/api/settings/keep"},
+	"GET /api/settings/phone-alerts":  {path: "/api/settings/phone-alerts"},
 	"GET /api/settings/sign-in-holds": {path: "/api/settings/sign-in-holds"},
 }
 
@@ -631,7 +631,7 @@ func TestContract(t *testing.T) {
 	}
 	c.expect(newClient(t), base, "GET /api/alerts", "/api/alerts", http.StatusUnauthorized, sendOpts{hdr: map[string]string{"Authorization": "Bearer not-a-token"}})
 
-	admin := sys.signIn(adminName, adminPassword, secret)
+	admin := sys.signIn(door, adminName, adminPassword, secret)
 	plain := sys.plainUser(admin)
 	token := sys.readToken(admin)
 	bearer := sendOpts{hdr: map[string]string{"Authorization": "Bearer " + token}}

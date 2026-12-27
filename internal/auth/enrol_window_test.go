@@ -24,6 +24,7 @@ func (s *system) registerNoSecondStep(t *testing.T) {
 		t.Fatalf("setup codes in the log = %v, want exactly one", codes)
 	}
 	c := newClient(t)
+	s.browser = c
 	status, body := post(t, c, s.server.URL+"/api/auth/register", map[string]string{
 		"username": testAdminName, "password": testAdminPassword, "setupCode": codes[0],
 	})
@@ -32,10 +33,11 @@ func (s *system) registerNoSecondStep(t *testing.T) {
 	}
 }
 
-// passwordSignIn signs the account in with its password only.
+// passwordSignIn signs the account in with its password only, from the
+// browser it was set up in.
 func (s *system) passwordSignIn(t *testing.T) *http.Client {
 	t.Helper()
-	c := newClient(t)
+	c := signedOutBrowser(t, s.server.URL, s.browser)
 	status, body := post(t, c, s.server.URL+"/api/auth/login", map[string]string{"username": testAdminName, "password": testAdminPassword})
 	if status != http.StatusOK {
 		t.Fatalf("password sign-in: status %d; body=%s", status, body)

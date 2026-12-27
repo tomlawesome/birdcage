@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -224,13 +225,25 @@ func (s *system) registerAdmin() (door *http.Client, enrol func() string) {
 	return door, enrol
 }
 
-// signIn signs a user in from a fresh browser: password, then a code for the
-// next 30-second step (the one spent on enrolment cannot be used twice).
-func (s *system) signIn(name, password, secret string) *http.Client {
+// signIn signs a user in with no session, from the browser the account was set
+// up in: password, then a code for the next 30-second step (the one spent on
+// enrolment cannot be used twice). Only the remembered-browser cookie is kept;
+// without it the sign-in would be held (#189).
+func (s *system) signIn(from *http.Client, name, password, secret string) *http.Client {
 	t := s.t
 	t.Helper()
 	c := newClient(t)
 	base := s.server.URL
+	at, err := url.Parse(base + "/api/auth/login")
+	if err != nil {
+		t.Fatalf("parse %s: %v", base, err)
+	}
+	for _, k := range from.Jar.Cookies(at) {
+		if k.Name == "gate_known_browser" {
+			k.Path = "/api/auth"
+			c.Jar.SetCookies(at, []*http.Cookie{k})
+		}
+	}
 	if st, b := postJSON(t, c, base+"/api/auth/login", map[string]string{"username": name, "password": password}); st != http.StatusOK {
 		t.Fatalf("sign in %s, password step: status %d; body=%s", name, st, b)
 	}
@@ -266,7 +279,7 @@ func (s *system) plainUser(admin *http.Client) *http.Client {
 	if st, b = postJSON(t, c, base+"/api/auth/recovery-codes/confirm", struct{}{}); st != http.StatusOK {
 		t.Fatalf("ordinary user recovery codes: status %d; body=%s", st, b)
 	}
-	return s.signIn(plainName, plainPassword, e.Secret)
+	return s.signIn(c, plainName, plainPassword, e.Secret)
 }
 
 // readToken has the signed-in admin mint a read API token.
