@@ -561,7 +561,7 @@ export interface KeepStatus {
 }
 
 /** One phone alert channel as GET /api/settings/phone-alerts answers it (#60). */
-interface PhoneAlertChannel {
+export interface PhoneAlertChannel {
   configured: boolean
   host: string | null
   /** The ntfy topic; always null for Apprise. */
@@ -587,7 +587,7 @@ interface PhoneAlertChannel {
   status: number | null
   dropped_24h: number
 }
-interface PhoneAlertsStatus {
+export interface PhoneAlertsStatus {
   ntfy: PhoneAlertChannel
   apprise: PhoneAlertChannel
 }

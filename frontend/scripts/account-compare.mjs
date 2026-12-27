@@ -22,6 +22,13 @@
 // in it is drawn for someone who can only look, so neither is compared. Scenes over the threshold sit in
 // NON_BLOCKING below (empty since #289): printed, not failing.
 //
+// Round 32 (#60, phone alerts) is compared too: the `phone alerts` section of the settings page and the amber
+// notice under the top bar (alone, and under the storage band), in the states the round draws that the build can
+// show, from the fixture scenes `phone-*` (dev/fixtures/phone-alerts.json). The test verb's states (sending,
+// accepted, one failed, too soon, no public address) press the real verb against a stubbed answer. The round's
+// mock-up draws inside a frame, so its boxes are cut from the frame. The page of each state is the one the mock-up
+// opens it on, except where both are compared.
+//
 // Only the sheet is compared (its box): the dashboard behind it is the
 // mock-up's own drawing, which the built page is not meant to equal.
 //
@@ -159,6 +166,10 @@ try {
     })
     await built.waitForTimeout(100)
     const actual = await cut(built, box)
+    judge(name, reference, actual)
+  }
+  // The two cut boxes of one scene: the same size, then pixel by pixel.
+  const judge = (name, reference, actual) => {
     const { width, height } = actual
     if (width !== reference.width || height !== reference.height) {
       console.log(`${name}: size mismatch -- built ${width}x${height}, mock-up ${reference.width}x${reference.height}`)
@@ -209,16 +220,22 @@ try {
     await pg.getByRole('region', { name: 'people' }).getByRole('listitem').first().waitFor()
     await pg.getByRole('region', { name: 'keys' }).getByRole('listitem').first().waitFor()
   }
+  // Round 28 draws keys as the last section; with the phone alerts section (round 32) below it, the next section's
+  // top hairline falls on the box's last row. These two scenes cut keys with nothing below, as drawn.
+  const keysLast = async (pg) => {
+    await gotoSettings(pg)
+    await pg.evaluate(() => (document.querySelector('section.sec[aria-label="phone alerts"]').style.display = 'none'))
+  }
   const section = (scene, label) => ({ mockSel: `#${scene} section.sec[aria-label="${label}"]`, builtLoc: (pg) => pg.getByRole('region', { name: label }) })
   await compare({ name: 'settings-people-rest', scene: 'revoke', fixture: 'ax-password', prepare: settingsRoutes, open: gotoSettings, ...section('revoke', 'people') })
-  await compare({ name: 'settings-keys-rest', scene: 'reset-start', fixture: 'ax-password', prepare: settingsRoutes, open: gotoSettings, ...section('reset-start', 'keys') })
+  await compare({ name: 'settings-keys-rest', scene: 'reset-start', fixture: 'ax-password', prepare: settingsRoutes, open: keysLast, ...section('reset-start', 'keys') })
   await compare({
     name: 'settings-keys-revoke',
     scene: 'revoke',
     fixture: 'ax-password',
     prepare: settingsRoutes,
     open: async (pg) => {
-      await gotoSettings(pg)
+      await keysLast(pg)
       await pg.getByRole('region', { name: 'keys' }).getByRole('button', { name: 'revoke' }).first().click()
     },
     ...section('revoke', 'keys'),
@@ -235,6 +252,114 @@ try {
     },
     ...section('reset-start', 'people'),
   })
+
+  // Round 32 (#60): the phone alerts section and the notice.
+  const mock32 = pathToFileURL(join(root, '..', 'docs', 'design', 'concepts', 'round-32', 'index.html')).href
+  const frame32 = drawn.frameLocator('#app')
+  // The box that holds every match, cut out of a whole-window shot on device pixels, as `cut` does.
+  const unionOf = async (loc) => {
+    let box = null
+    for (const l of await loc.all()) {
+      const b = await l.boundingBox()
+      if (!b) continue
+      box = box ? { x: Math.min(box.x, b.x), y: Math.min(box.y, b.y), right: Math.max(box.right, b.x + b.width), bottom: Math.max(box.bottom, b.y + b.height) } : { x: b.x, y: b.y, right: b.x + b.width, bottom: b.y + b.height }
+    }
+    return { x: box.x, y: box.y, width: box.right - box.x, height: box.bottom - box.y }
+  }
+  // The mock-up draws inside a frame, and text in it is placed by the frame's own coordinates. So the frame is put on
+  // a whole pixel, the box is cut where it falls, and its fraction of a pixel (`phase`) is returned; the build is
+  // then moved so its box falls on the same fraction, and text sits on the same device pixels on both sides.
+  const cutUnion = async (page, loc, phase) => {
+    await page.evaluate(() => {
+      window.scrollTo(0, 0)
+      document.body.style.marginTop = '0px'
+      const f = document.querySelector('#app')
+      if (f) {
+        const y = f.getBoundingClientRect().top
+        document.body.style.marginTop = `${Math.round(y) - y}px`
+      }
+    })
+    if (phase !== undefined) {
+      const y = (await unionOf(loc)).y
+      await page.evaluate((d) => (document.body.style.marginTop = `${d}px`), (((phase - y) % 1) + 1) % 1)
+    }
+    await page.waitForTimeout(100)
+    const b = await unionOf(loc)
+    const [sx, sy] = await page.evaluate(() => [window.scrollX, window.scrollY])
+    const shot = PNG.sync.read(await page.screenshot({ fullPage: true }))
+    const out = new PNG({ width: Math.round(b.width * SCALE), height: Math.round(b.height * SCALE) })
+    PNG.bitblt(shot, out, Math.floor((b.x + sx) * SCALE), Math.floor((b.y + sy) * SCALE), out.width, out.height, 0, 0)
+    out.phase = b.y - Math.floor(b.y)
+    return out
+  }
+  const SECTION32 = 'section.sec[aria-label="phone alerts"]'
+  const BANDS32 = '.ntc'
+  const json = (status, body, type = 'application/json') => ({ status, contentType: type, body: JSON.stringify(body) })
+  const problem32 = (status, kind, detail) => json(status, { type: `https://docs.example.invalid/errors.md#${kind}`, title: kind, status, detail }, 'application/problem+json')
+  const none = { result: 'not-set-up', reason: 'not-set-up', status: null }
+  const accepted = { result: 'accepted', reason: null, status: 200 }
+  const answered = (ntfy, apprise = none) => json(200, { ntfy, apprise })
+  const onPage = { cage: async () => {}, settings: gotoSettings }
+  const phoneScene = async ({ name, state, scene, page, sel, test, hold }) => {
+    await drawn.goto(`${mock32}#${state}/${page}`, { waitUntil: 'load' })
+    await drawn.waitForTimeout(200)
+    const reference = await cutUnion(drawn, frame32.locator(sel))
+    const built = await newPage()
+    await settingsRoutes(built)
+    let release
+    const held = new Promise((r) => (release = r))
+    if (test) {
+      await built.route('**/api/admin/phone-alerts/test', async (r) => {
+        if (hold) await held
+        await r.fulfill(test)
+      })
+    }
+    await built.goto(`${baseUrl}/?scene=${scene}`, { waitUntil: 'networkidle' })
+    await built.getByRole('button', { name: 'avery (admin)' }).waitFor()
+    await onPage[page](built)
+    if (page === 'settings') await built.getByRole('region', { name: 'phone alerts' }).getByRole('listitem').first().waitFor()
+    if (test) {
+      await built.getByRole('button', { name: 'send a test alert' }).click()
+      await built.getByRole('region', { name: 'phone alerts' }).getByText(hold ? 'sending…' : /^(ntfy|Apprise): |^Wait a few|^Changes are off/).first().waitFor()
+    }
+    await built.locator(sel).first().waitFor()
+    await built.waitForTimeout(250)
+    judge(name, reference, await cutUnion(built, built.locator(sel), reference.phase))
+    release()
+    await built.close()
+  }
+  const answer = answered(accepted)
+  await phoneScene({ name: 'phone-off', state: 'off', scene: 'phone-off', page: 'settings', sel: SECTION32 })
+  await phoneScene({ name: 'phone-new', state: 'new', scene: 'phone-new', page: 'settings', sel: SECTION32 })
+  await phoneScene({ name: 'phone-ok', state: 'ok', scene: 'phone-ok', page: 'settings', sel: SECTION32 })
+  await phoneScene({ name: 'phone-failing-section', state: 'failing', scene: 'phone-failing', page: 'settings', sel: SECTION32 })
+  await phoneScene({ name: 'phone-failing-band', state: 'failing', scene: 'phone-failing', page: 'cage', sel: BANDS32 })
+  await phoneScene({ name: 'phone-one-of-two-section', state: 'one-of-two', scene: 'phone-one-of-two', page: 'settings', sel: SECTION32 })
+  await phoneScene({ name: 'phone-one-of-two-band', state: 'one-of-two', scene: 'phone-one-of-two', page: 'settings', sel: BANDS32 })
+  await phoneScene({ name: 'phone-both-section', state: 'both', scene: 'phone-both', page: 'settings', sel: SECTION32 })
+  await phoneScene({ name: 'phone-both-band', state: 'both', scene: 'phone-both', page: 'cage', sel: BANDS32 })
+  await phoneScene({ name: 'phone-test-sending', state: 'test-sending', scene: 'phone-ok', page: 'settings', sel: SECTION32, test: answer, hold: true })
+  await phoneScene({ name: 'phone-test-accepted', state: 'test-accepted', scene: 'phone-test-moved', page: 'settings', sel: SECTION32, test: answer })
+  await phoneScene({
+    name: 'phone-test-failed-section',
+    state: 'test-failed',
+    scene: 'phone-test-failed',
+    page: 'settings',
+    sel: SECTION32,
+    test: answered(accepted, { result: 'failed', reason: 'token-refused', status: 401 }),
+  })
+  await phoneScene({
+    name: 'phone-test-failed-band',
+    state: 'test-failed',
+    scene: 'phone-test-failed',
+    page: 'settings',
+    sel: BANDS32,
+    test: answered(accepted, { result: 'failed', reason: 'token-refused', status: 401 }),
+  })
+  await phoneScene({ name: 'phone-test-wait', state: 'test-wait', scene: 'phone-test-moved', page: 'settings', sel: SECTION32, test: problem32(429, 'test-alert-too-soon', 'wait a few seconds') })
+  await phoneScene({ name: 'phone-no-address', state: 'no-address', scene: 'phone-ok', page: 'settings', sel: SECTION32, test: problem32(403, 'admin-writes-off', 'off') })
+  await phoneScene({ name: 'phone-with-storage', state: 'with-storage', scene: 'phone-with-storage', page: 'cage', sel: BANDS32 })
+  await phoneScene({ name: 'phone-with-storage-over', state: 'with-storage-over', scene: 'phone-with-storage-over', page: 'cage', sel: BANDS32 })
 
   // Place (round 28, "The sheet"): the change-password sheet hangs from a fixed
   // line, 208 px down, wherever the window's middle is.

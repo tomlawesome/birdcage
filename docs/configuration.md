@@ -1461,6 +1461,19 @@ things for each channel: when an alert was last accepted, since when sending
 has been failing and why, and how many alerts were dropped in the last 24
 hours. All but the count of dropped alerts survive a restart.
 
+While sending fails, every admin sees an amber line under the top bar, on
+every page: "Phone alerts to ntfy have been failing since 14:02." and the
+reason. When both channels fail it reads "Phone alerts have been failing
+since" the earlier time, then each channel with its own reason. The line has
+a `settings` link (left out on the settings page) and no `hide`: it goes when
+an alert or a test is accepted. Under the storage line when both show. Only
+admins are shown it. In Settings, the `phone alerts` section has a row for
+each channel with the pill `off`, `on` or `failing`; a failing row says
+"Failing since 14:02:" and why, then, if any, "2 alerts dropped in the last
+24 hours." A channel that is on and has dropped alerts ends its facts line
+with the same count. If birdcage cannot read the status, the notice shows
+nothing and the section says "Could not load the phone alerts. Try again."
+
 When birdcage stops, it gives the alerts still waiting 5 seconds to go out.
 It drops the rest and logs how many.
 
@@ -1482,6 +1495,19 @@ It exits 0 when every channel that is set up accepted the alert, and 1
 otherwise. It works with no `BIRDCAGE_PUBLIC_URL` set. You can send one test
 every 10 seconds; sooner than that it says `wait a few seconds` and sends
 nothing. Each test is a row in the audit log, `phone_alerts.test`.
+
+Settings does the same: the `phone alerts` section has `send a test alert`
+at the right of its last row. While it sends, the words `sending…` take the
+button's place, for up to 10 seconds. Under the sentence you get one line for
+each channel that is on, for example "ntfy: Accepted by the server; check
+your phone." or "Apprise: The user name or password was refused." Pressed
+again inside the 10 seconds it says "Wait a few seconds, then try again."
+With no channel set up it says "Nothing to test: no channel is set up." and
+has no button. With no `BIRDCAGE_PUBLIC_URL` the button is refused like every
+other change in Settings: "Changes are off on this server until
+BIRDCAGE_PUBLIC_URL is set. birdcage alerts test on the host still works."
+A test counts as a send: an accepted one clears the notice, a failed one
+brings it up.
 
 "Accepted" means the server took the alert. Only your phone can tell you
 that it arrived.

@@ -50,9 +50,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   `BIRDCAGE_ALERTS_APPRISE_URL` and `BIRDCAGE_ALERTS_APPRISE_KEY` add an
   Apprise API server. The first alert is a deploy token used a second time
   during enrolment. Nothing is sent until you set a channel up, and a
-  half-set channel stops the start. `birdcage alerts test` sends a test
-  alert from the host. See `docs/configuration.md`, "Phone alerts", which
-  also says how to lock down the ntfy server first.
+  half-set channel stops the start. Settings has a `send a test alert`
+  action, and `birdcage alerts test` does the same from the host. While
+  sending fails, admins see a notice. See `docs/configuration.md`, "Phone
+  alerts", which also says how to lock down the ntfy server first.
 
 ### Changed
 
