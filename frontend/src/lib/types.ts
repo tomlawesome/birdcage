@@ -297,6 +297,9 @@ export interface VisitorsResponse {
   /** Cursor for the next page, passed back as ?cursor=; null on the last
    *  page (docs/api/paging.md). */
   next_cursor: string | null
+  /** Number of addresses in the range, whatever the cursor and limit.
+   *  The page still counts the rows if a reply lacks it. */
+  total: number
   /** @deprecated The old cursor (the last visitor's last_at, for ?before=);
    *  use next_cursor. Always sent, null on the last page. */
   next_before: string | null
