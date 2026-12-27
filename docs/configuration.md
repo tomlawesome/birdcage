@@ -679,6 +679,9 @@ themselves. After that, a new browser or country is held again. Every
 admin sees a held sign-in in the band under the top bar, which can be
 hidden once seen. `allow next sign-in` is never offered on your own row.
 The held sign-in is not cleared by `unlock`; it has to be allowed.
+If the held sign-in was not the person, do not allow it: on their row
+choose `clear second steps` first, if the row offers it, and then
+`reset password`, in that order.
 
 **If no other admin can allow you.** You are the only admin, or every
 other admin is held too. If your sign-in was held in a browser and you
