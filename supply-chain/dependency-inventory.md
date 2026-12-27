@@ -96,6 +96,23 @@ CI-only tools, never linked or shipped:
   fixture only: never linked, never shipped, and nothing in it phones
   out (the journey disables the agent, the central-API client and the
   hub download).
+- `binwiederhier/ntfy` container image (Philipp Heckel, Apache-2.0; the
+  project also offers GPL-2.0) -- the real ntfy server `e2e:alerts` sends
+  phone alerts to, v2.38.4, pinned by digest in
+  `scripts/e2e/alerts-stack.sh`; owner approval on #60 for this one closed
+  job. A CI fixture only: never linked, never shipped. It runs on the job's
+  own Docker network, which has no way out (`E2E_NET_INTERNAL`), with no
+  `upstream-base-url`, so it calls nothing and nothing is sent to ntfy.sh;
+  its tokens are made in the job and never leave it.
+- `caronc/apprise` container image (the Apprise API server, Chris Caron,
+  MIT; the Apprise library inside it is BSD-2-Clause) -- the real Apprise
+  API server `e2e:alerts` sends to, 2.4.0, pinned by digest in
+  `scripts/e2e/alerts-stack.sh`; owner approval on #60 for this one closed
+  job. A CI fixture only: never linked, never shipped. Same closed network;
+  its one saved service points at a listener inside the stack, so it calls
+  nothing outside it. Not done: a search of the wider vulnerability
+  databases and a look inside the image for bundled files under other
+  licences.
 
 Frontend (`frontend/package.json`), dev-only, never shipped:
 
