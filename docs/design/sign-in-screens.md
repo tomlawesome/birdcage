@@ -17,7 +17,8 @@ the door, and the browser smoke signing in through the screens.
 
 Out, each needing its own design first: users, API tokens, password
 change, and managing passkeys or the authenticator app after sign-in
-(ADR-0016 decision 11). Held and confirmed sign-ins stay on #189.
+(ADR-0016 decision 11), and a sign-in that owes a confirmation code.
+Held sign-ins (#189) are drawn in `docs/design/concepts/round-33/`.
 
 ## Where the mock-up cannot be true
 
@@ -195,14 +196,18 @@ Fields with placeholders `account`, `password`; button `Enter`. When
     value. The same text whether or not the account exists.
   - `429` → `Too many attempts. Try again later.`, plus `SSO sign-in still
     works.` when `ssoAvailable`.
-  - anything else (including a `confirm` challenge, #189) → `Sign-in
+  - `403 sign-in-refused` → the held screen.
+  - anything else (including a `confirm` challenge) → `Sign-in
     failed. Try again.`
 - Messages have `role="alert"` and are never red.
 - A page opened with `?ssoError=<code>` shows, above the form:
   `not_permitted` → `Your account signed in but is not permitted to use
-  this birdcage.`; any other code → `SSO sign-in failed. Try again, or
-  sign in with your password.` The query is then removed from the address.
-  It is read only when the door opens on sign in.
+  this birdcage.`; `refused` → the held screen, with its SSO words
+  instead; any other code → `SSO sign-in failed. Try again, or
+  sign in with your password.` A page opened with `?prove=1` shows the
+  passkey a held SSO sign-in owes (Prove it's you, below). Both are then
+  removed from the address; other parameters and the hash stay. They are
+  read only when the door opens on sign in.
 
 ### Code step
 
@@ -224,12 +229,67 @@ list: `totp`, `passkey`, or both.
   `POST /api/auth/login/factor {assertion}`.
 - Empty code: `Enter the code from your app.` / `Enter a recovery code.`
 - `POST /api/auth/login/factor {code}`: account → re-read session and
-  continue; a `prove` challenge → passkey mode using
-  `/api/auth/login/prove/begin` and `/api/auth/login/prove`;
+  continue; a `prove` challenge → Prove it's you, below;
+  `403 sign-in-refused` (from a passkey too) → the held screen;
   `401 invalid-credentials` → `Incorrect code.`, field cleared;
   `401 step-expired` → back to sign in with `Your sign-in timed out.
   Enter your password again.`; `429` → `Too many attempts. Try again
   later.`
+
+### Prove it's you
+
+A sign-in from a browser or place birdcage does not recognise, on an
+account with a passkey: after the code step's `prove` challenge, or on
+arriving with `?prove=1`. Heading `Prove it’s you`; subtitle `Your
+password and code were right, but birdcage doesn’t recognise this
+browser or place on your account. Your passkey settles it.` (after SSO it
+starts `Your SSO sign-in went through, but birdcage …`); button `Use your
+passkey`; under it `No passkey with you? Ask an admin to allow your next
+sign-in, then sign in again within ten minutes. Or use a browser and
+place you’ve signed in from before.`; link `Have an escape code from
+birdcage’s log?` → the escape code. No other second step is offered.
+
+- `POST /api/auth/login/prove/begin`, the browser's passkey prompt, then
+  `POST /api/auth/login/prove {assertion}`; answers as the code step's
+  passkey mode. A failure keeps the line and the link.
+- A passkey made at another web address has no case of its own: the
+  browser refuses it and `Sign-in failed. Try again.` shows.
+
+### Held (`'held'`)
+
+Shown after `403 sign-in-refused`, or on arriving with
+`?ssoError=refused`. The sign-in form, fields empty, under the heading
+`Your sign-in was held` and two paragraphs: `Everything you entered was
+right, but birdcage doesn’t recognise this browser or place on your
+account, so it stopped here.` (after SSO it starts `Your SSO sign-in went
+through, but birdcage …`), then `Ask an admin to allow your next sign-in,
+then sign in again within ten minutes. Or use a browser and place you’ve
+signed in from before.` The SSO part stays when `ssoAvailable`. Last, the
+link `Have an escape code from birdcage’s log?` → the escape code. The
+form behaves as on sign in; another password sign-in held from here shows
+the password words. The server's own text is not shown.
+
+### Escape code (`'escape'`)
+
+Heading `Enter the escape code`; subtitle `If you’re the only admin who
+could act, birdcage wrote a one-time escape code to its log when it held
+you, on the line that says “escape code”. It works from this browser
+only, for 15 minutes.`; field `escape code` (no autocomplete, no capital
+letters); button `Sign in with the code`; link `Back to sign in`.
+
+- Empty: `Enter the escape code from birdcage’s log.` Nothing is sent.
+- `POST /api/auth/login/escape {code}`: account → re-read session and
+  continue; `401 invalid-credentials` → `Incorrect code.`, field cleared
+  and focused; `401 step-expired` → sign in with `Your sign-in timed out.
+  Enter your password again.`; `429` → as on sign in; anything else →
+  `Sign-in failed. Try again.`
+- After an SSO hold there is no code, so no field and no code button; the
+  subtitle is `Escape codes are only written for a password sign-in. If
+  you’re the only admin who could act, sign in with your password; if
+  that is held too, birdcage writes a one-time escape code to its log.`
+- The code is held in memory only: never in storage, the address or the
+  log. The password typed earlier is dropped on the held and escape
+  screens.
 
 ### First run (`'firstrun'`)
 

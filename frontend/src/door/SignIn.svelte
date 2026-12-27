@@ -1,26 +1,51 @@
 <script lang="ts">
   // Sign in (ADR-0017 decision 1): two underlined fields, the outlined
-  // pill, then `or` and the SSO link when SSO is configured.
+  // pill, then `or` and the SSO link when SSO is configured. After a held
+  // sign-in (#189) the same form stands under what happened and what to
+  // do; signing in again from there is a normal sign-in.
   import { onMount, tick } from 'svelte'
   import { sendJSON } from '../lib/api'
   import { readLoginReply } from '../lib/auth'
   import Alert from './Alert.svelte'
-  import { ENTER_ACCOUNT, ENTER_PASSWORD, FAILED, kindOf, statusOf, tooMany, type Message } from './messages'
+  import {
+    ASK_AN_ADMIN,
+    ENTER_ACCOUNT,
+    ENTER_PASSWORD,
+    FAILED,
+    HAVE_ESCAPE_CODE,
+    HELD_HEADING,
+    HELD_WHY,
+    HELD_WHY_SSO,
+    isHeld,
+    kindOf,
+    statusOf,
+    tooMany,
+    type Message,
+  } from './messages'
   import { pressed, useMotion } from './motion'
 
   let {
     ssoAvailable,
     notice = null,
+    hold = null,
     onaccount,
     onsecondfactor,
+    onheld,
+    onescape,
   }: {
     ssoAvailable: boolean
     /** A message carried in from elsewhere (an SSO error, a timed-out step). */
     notice?: Message | null
+    /** The last sign-in was held, and how it was made. */
+    hold?: 'password' | 'sso' | null
     /** Signed in by the password: the password, for a second step owed
      * next. Busy until the promise it returns settles. */
     onaccount: (password: string) => void | Promise<void>
     onsecondfactor: (methods: string[], password: string) => void
+    /** The password was right and the sign-in was held. */
+    onheld: () => void
+    /** To the escape-code screen. */
+    onescape: () => void
   } = $props()
 
   let username = $state('')
@@ -59,6 +84,9 @@
         motion.answered(err, passwordEl)
         await tick()
         passwordEl?.focus()
+      } else if (isHeld(err)) {
+        motion.answered(err)
+        onheld()
       } else {
         msg = statusOf(err) === 429 ? tooMany(ssoAvailable) : { text: FAILED }
         motion.answered(err)
@@ -69,7 +97,12 @@
   }
 </script>
 
-<form class="f-signin" novalidate aria-busy={busy} onsubmit={submit}>
+<form class={hold ? 'f-wide f-held' : 'f-signin'} novalidate aria-busy={busy} onsubmit={submit}>
+  {#if hold}
+    <h1>{HELD_HEADING}</h1>
+    <p class="subtitle">{hold === 'sso' ? HELD_WHY_SSO : HELD_WHY}</p>
+    <p class="subtitle">{ASK_AN_ADMIN}</p>
+  {/if}
   <!-- Above the form: an SSO refusal, or a code step that timed out. -->
   <Alert msg={notice} />
   <label
@@ -94,5 +127,8 @@
   {#if ssoAvailable}
     <div class="divider"><span>or</span></div>
     <a class="sso" href="/api/auth/oidc/login">Sign in with SSO</a>
+  {/if}
+  {#if hold}
+    <button type="button" class="link" disabled={busy} onclick={onescape}>{HAVE_ESCAPE_CODE}</button>
   {/if}
 </form>
