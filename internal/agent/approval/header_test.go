@@ -183,6 +183,81 @@ func TestVerifyRefusesAMalformedHeaderLine(t *testing.T) {
 	}
 }
 
+// Catches a colon on a folded line being taken for the one that ends the
+// name, which stands on the field's own first line.
+func TestVerifyRefusesANameWithItsColonOnAFoldedLine(t *testing.T) {
+	f := newHeaderFixture(t)
+	for what, fold := range map[string]string{"space": "\r\n ", "tab": "\r\n\t"} {
+		t.Run(what, func(t *testing.T) {
+			f.accept(t, prepend(f.raw, "X-Note:"+fold+": a"))
+			f.refuse(t, prepend(f.raw, "X-Note"+fold+": a"))
+			f.refuse(t, prepend(f.raw, "X-Note"+fold+"b: a"))
+			f.refuse(t, appendHeader(t, f.raw, "X-Note"+fold+": a"))
+			for _, name := range protectedNames {
+				start, end := headerField(t, f.raw, name)
+				f.refuse(t, append(bytes.Clone(f.raw[start:end]), rename(t, f.raw, name, name+fold)...))
+			}
+		})
+	}
+}
+
+// Catches a line of white space being taken for the empty line that ends
+// the header: the lines after it are still header lines.
+func TestVerifyChecksTheHeaderPastALineOfWhiteSpace(t *testing.T) {
+	f := newHeaderFixture(t)
+	for what, blank := range map[string]string{"space": " ", "tab": "\t", "spaces and tabs": " \t \t"} {
+		t.Run(what, func(t *testing.T) {
+			before := "X-Note: a\r\n" + blank + "\r\n"
+			f.accept(t, prepend(f.raw, before+"X-Other: b"))
+			f.refuse(t, prepend(f.raw, before+"X-Other : b"))
+			f.refuse(t, prepend(f.raw, before+"X-Other b"))
+			f.refuse(t, prepend(f.raw, before+"X-Other: b\x00"))
+
+			// White space in place of the empty line does not end the header.
+			f.refuse(t, bytes.Replace(f.raw, []byte("\r\n\r\n"), []byte("\r\n"+blank+"\r\n"), 1))
+		})
+	}
+}
+
+// Catches a name rule that works on letters rather than bytes: U+017F and
+// U+212A have an ASCII letter as their other case.
+func TestVerifyRefusesANameWithANonASCIICaseVariant(t *testing.T) {
+	f := newHeaderFixture(t)
+	for _, c := range []struct{ name, variant string }{
+		{"Subject", "\u017fubject"},
+		{"Message-ID", "Me\u017f\u017fage-ID"},
+		{"DKIM-Signature", "DKIM-\u017fignature"},
+		{"DKIM-Signature", "D\u212aIM-Signature"},
+	} {
+		t.Run(c.variant, func(t *testing.T) {
+			spoiled := rename(t, f.raw, c.name, c.variant)
+			f.refuse(t, spoiled)
+			start, end := headerField(t, f.raw, c.name)
+			f.refuse(t, append(bytes.Clone(f.raw[start:end]), spoiled...))
+			f.refuse(t, appendHeader(t, f.raw, c.variant+": a"))
+		})
+	}
+}
+
+// Catches a DKIM-Signature field with a malformed name being passed over
+// because the message has a good signature.
+func TestVerifyRefusesAMalformedSignatureFieldNameBesideAGoodOne(t *testing.T) {
+	f := newHeaderFixture(t)
+	const other = ": v=1; a=rsa-sha256; d=example.org; s=other; h=From; bh=YQ==; b=YQ=="
+	f.accept(t, prepend(f.raw, "DKIM-Signature"+other))
+	for _, name := range []string{
+		"DKIM-Signature ", "DKIM-Signature\t", "DKIM-Signature\v", "DKIM-Signature\u00a0",
+		"DKIM-\u017fignature", "D\u212aIM-Signature",
+	} {
+		for what, value := range map[string]string{"another domain": other, "not a signature": ": a", "no value": ":"} {
+			t.Run(name+"/"+what, func(t *testing.T) {
+				f.refuse(t, prepend(f.raw, name+value))
+				f.refuse(t, appendHeader(t, f.raw, name+value))
+			})
+		}
+	}
+}
+
 // Catches a continuation being allowed with no field above it to continue.
 func TestVerifyRefusesAHeaderStartingWithAContinuation(t *testing.T) {
 	f := newHeaderFixture(t)
@@ -310,4 +385,86 @@ func TestVerifyAppliesTheHeaderRulesToTheHeaderOnly(t *testing.T) {
 	m := baseMessage(f.now)
 	m.body = " Yes\r\nX-Note : a\r\n: a\r\nno colon\r\na\x00b\r\n\r\nX-Note\t: a\r\n"
 	f.accept(t, sign(t, m, f.key, testDomain, testSelector, nil))
+}
+
+// --- one reading of names and domains ---
+
+// Catches the count checks telling fields apart by the case of their names.
+func TestVerifyCountsFieldsWhateverTheCaseOfTheirNames(t *testing.T) {
+	f := newHeaderFixture(t)
+	for name, want := range map[string]string{
+		"From":           "2 From headers",
+		"Subject":        "2 Subject headers",
+		"Date":           "2 Date headers",
+		"Message-ID":     "2 Message-ID headers",
+		"DKIM-Signature": "carries 2 DKIM signatures from " + testDomain,
+	} {
+		t.Run(name, func(t *testing.T) {
+			upper := rename(t, f.raw, name, strings.ToUpper(name))
+			f.accept(t, upper)
+			lower := rename(t, f.raw, name, strings.ToLower(name))
+			f.accept(t, lower)
+			start, end := headerField(t, lower, strings.ToLower(name))
+			mustReject(t, append(bytes.Clone(lower[start:end]), upper...), rules(f.now, f.key), want)
+		})
+	}
+}
+
+// Catches domains being compared by more than ASCII case: U+017F and
+// U+212A have an ASCII letter as their other case, but a domain holding
+// one is another domain.
+func TestVerifyComparesDomainsByASCIICaseOnly(t *testing.T) {
+	const pinned = "kiosk.example"
+	now := fixedNow(t)
+	key := rsaTestKey(t)
+	from := func(domain string) message {
+		return baseMessage(now).set("From", "admin@"+domain)
+	}
+	// published is a Rules pinned to the domain above, with the key
+	// published for each of domains.
+	published := func(domains ...string) Rules {
+		r := rules(now, key)
+		r.PinnedFrom = "admin@" + pinned
+		records := map[string]string{}
+		for _, d := range domains {
+			records[testSelector+"._domainkey."+d] = key.txt
+		}
+		r.Resolver = resolverFor(records)
+		return r
+	}
+
+	t.Run("ASCII case", func(t *testing.T) {
+		const variant = "KIOSK.Example"
+		raw := sign(t, from(variant), key, variant, testSelector, nil)
+		if _, err := Verify(context.Background(), raw, published(variant)); err != nil {
+			t.Fatalf("Verify refused the pinned domain in another case: %v", err)
+		}
+	})
+
+	for _, other := range []string{"\u212aiosk.example", "kio\u017fk.example"} {
+		t.Run(other+"/signature", func(t *testing.T) {
+			raw := sign(t, from(pinned), key, other, testSelector, nil)
+			r := published(other)
+			mustReject(t, raw, r, "no DKIM signature was made by "+pinned)
+			r.PinnedSigningDomain = pinned
+			mustReject(t, raw, r, "no DKIM signature was made by "+pinned)
+			// The signature itself is good, for the domain that made it.
+			r.PinnedSigningDomain = other
+			if _, err := Verify(context.Background(), raw, r); err != nil {
+				t.Errorf("Verify refused the signature for its own domain: %v", err)
+			}
+		})
+		t.Run(other+"/From", func(t *testing.T) {
+			raw := sign(t, from(other), key, pinned, testSelector, nil)
+			mustReject(t, raw, published(pinned), "approvals are only accepted from admin@"+pinned)
+		})
+		// The pinned domain's own signature is the one that has to be good.
+		t.Run(other+"/beside a signature that is not valid", func(t *testing.T) {
+			raw := sign(t, from(pinned), key, pinned, testSelector, nil)
+			good := sign(t, from(pinned), key, other, testSelector, nil)
+			start, end := headerField(t, good, "DKIM-Signature")
+			both := append(bytes.Clone(good[start:end]), raw...)
+			mustReject(t, both, published(other), "the DKIM signature from "+pinned+" is not valid")
+		})
+	}
 }
