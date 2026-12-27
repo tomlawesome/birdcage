@@ -45,7 +45,7 @@ NTFY_HOST = 'ntfy.example.com · topic birdcage-alerts'
 APPRISE_HOST = 'apprise.example.com'
 REFUSED = 'the token was refused, or may not write to this topic'
 NO_ANSWER = 'the server did not answer in 10 seconds'
-PASSWORD = 'the user name or password was refused'
+PASSWORD = 'the user name or password was refused'  # noqa: S105 -- made-up text drawn in the mock-up, not a credential
 FOOT = 'An alert is sent when a deploy token is used a second time.'
 
 
