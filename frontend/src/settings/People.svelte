@@ -13,6 +13,7 @@
   import { ago } from '../account/dates'
   import CodeSheet from './CodeSheet.svelte'
   import { ahead, browserName, clock, fromCountry, lockOf, type HoldCounts } from './holds'
+  import type { HoldCover } from '../lib/holds'
   import { gone, sentence } from './refusal'
   import { newPassword } from './generate'
   import { passkeyOnly, secondStep } from './stepup'
@@ -54,7 +55,7 @@
     onchanged: () => Promise<void>
     oncount: (counts: HoldCounts) => void
     /** Go to the first held row, once; `onlanded` says it was taken. */
-    landing: boolean
+    landing: HoldCover[] | null
     onlanded: () => void
   } = $props()
 
@@ -135,29 +136,31 @@
   })
 
   const lockRank = { disabled: 0, held: 1, locked: 2 }
-  /** The row's gravest hold in the notice's order, or null. */
-  function rankOf(p: Person): number | null {
+  /** The row's gravest hold in the notice's order among the kinds the line covers for it, or null. */
+  function holdOf(p: Person, covers: HoldCover[]): keyof typeof lockRank | null {
+    const has = (k: HoldCover['kind']) => covers.some((c) => c.username === p.username && c.kind === k)
     const lock = lockOf(p, now)
-    if (lock === 'disabled') return lockRank.disabled
-    if (p.heldSignIn) return lockRank.held
-    return lock && lockRank.locked
+    if (lock === 'disabled' && has('disabled')) return 'disabled'
+    if (p.heldSignIn && has('held')) return 'held'
+    return lock === 'locked' && has('locked') ? 'locked' : null
   }
   $effect(() => {
-    if (landing) untrack(() => void land())
+    if (landing) untrack(() => void land(landing!))
   })
   /** The first held row, in the notice's order, comes into view with the focus on the button that lifts it. */
-  async function land() {
+  async function land(covers: HoldCover[]) {
     onlanded()
     // The notice may be newer than a list already on the page.
     await (people === null ? firstLoad : load(false))
     if (!alive) return
     await tick()
-    const first = (people ?? []).filter((p) => rankOf(p) !== null).sort((a, b) => rankOf(a)! - rankOf(b)! || (a.username < b.username ? -1 : 1))[0]
-    const li = first && [...(rootEl?.querySelectorAll<HTMLElement>('li[data-row]') ?? [])].find((el) => el.dataset.row === first.id)
+    const held = (people ?? []).map((p) => ({ p, kind: holdOf(p, covers) })).filter((x) => x.kind !== null)
+    const first = held.sort((a, b) => lockRank[a.kind!] - lockRank[b.kind!] || (a.p.username < b.p.username ? -1 : 1))[0]
+    const li = first && [...(rootEl?.querySelectorAll<HTMLElement>('li[data-row]') ?? [])].find((el) => el.dataset.row === first.p.id)
     if (!li) return
     li.scrollIntoView?.({ block: 'center' })
     // Your own row has no button, and an open panel has taken its place: then the panel's field, or the row itself.
-    ;(li.querySelector<HTMLElement>('.hold button') ?? li.querySelector<HTMLElement>('.you input') ?? li).focus({ preventScroll: true })
+    ;(li.querySelector<HTMLElement>(`.hold button[data-verb="${first.kind === 'held' ? 'allow next sign-in' : 'unlock'}"]`) ?? li.querySelector<HTMLElement>('.you input') ?? li).focus({ preventScroll: true })
   }
 
   function reset() {
@@ -207,6 +210,7 @@
   /** One request at a time; a refusal is said in the panel, a gone session goes to the door. */
   async function run(go: () => Promise<void>) {
     if (busy) return
+    const from = panel
     busy = true
     refusal = ''
     try {
@@ -214,12 +218,12 @@
     } catch (err) {
       if (!alive) return
       if (gone(err)) notifySignedOut()
-      else refusal = sentence(err)
+      else if (panel === from) refusal = sentence(err)
     } finally {
       busy = false
     }
     // The button was disabled while the request ran, which drops focus: a refusal leaves it in the form.
-    if (refusal && alive) {
+    if (refusal && alive && panel === from) {
       await tick()
       if (!rootEl?.contains(document.activeElement)) focusForm()
     }
@@ -230,9 +234,9 @@
   const missingSecond = () => !byPasskey && !code.trim()
 
   /** POST reset-password with your password: the one-time code, shown in its sheet. */
-  async function issueCode(id: string, who: string) {
+  async function issueCode(id: string, who: string, shown: Panel | null) {
     const r = await sendJSON<{ username?: string; code?: string } | null>('POST', `/api/auth/users/${encodeURIComponent(id)}/reset-password`, { password })
-    password = ''
+    if (panel === shown) password = ''
     if (!alive) return
     if (!r?.code) throw new Error('no code')
     oneTime = { name: r?.username || who, code: r.code }
@@ -278,7 +282,7 @@
         return
       }
       try {
-        await issueCode(made.id, madeName)
+        await issueCode(made.id, madeName, shown)
         notice = ''
       } catch (err) {
         if (gone(err)) throw err
@@ -303,8 +307,8 @@
     const base = `/api/auth/users/${encodeURIComponent(p.id)}`
     const shown = panel
     const close = () => {
-      password = ''
       if (panel !== shown) return
+      password = ''
       panel = null
       reset()
     }
@@ -313,7 +317,7 @@
       lifted = { id: p.id, text: '' }
       try {
         const answer = await sendJSON<{ allowedUntil?: string } | null>('POST', `${base}/${verb === 'unlock' ? 'unlock' : 'allow-sign-in'}`, { password })
-        password = ''
+        if (panel === shown) password = ''
         if (!alive) return
         void onchanged()
         const rows = await load()
@@ -339,7 +343,7 @@
           await load()
           return
         }
-        wrong = statusOf(err) === 401 && kindOf(err) === 'invalid-credentials'
+        wrong = statusOf(err) === 401 && kindOf(err) === 'invalid-credentials' && panel === shown
         if (wrong) password = ''
         throw err
       }
@@ -363,7 +367,7 @@
       } else if (verb === 'revoke admin') {
         await sendJSON('PUT', `${base}/role`, { role: 'viewer' })
       } else if (verb === 'reset password') {
-        await issueCode(p.id, p.username)
+        await issueCode(p.id, p.username, shown)
       } else if (verb === 'clear second steps') {
         // The server has one call for each: the authenticator app, then the passkeys.
         const hadApp = p.hasTOTP === true
@@ -388,8 +392,10 @@
       } else {
         await sendJSON('DELETE', base, { password })
       }
-      password = ''
-      code = ''
+      if (panel === shown) {
+        password = ''
+        code = ''
+      }
       if (!alive) return
       notice = ''
       if (panel === shown) {

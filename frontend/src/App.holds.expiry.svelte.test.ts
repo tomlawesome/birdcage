@@ -52,7 +52,7 @@ describe('F3: a line ends at its own time though the reads fail', () => {
   it('a disabled sign-in ends the same way', async () => {
     await failingAfter(holds(disabledHold('d1', 'bo', '2026-09-05T22:30:00Z')))
     expect(boldOf(acctBand(true))).toBe('Sign-in as bo is disabled until 22:30.')
-    await passTime(27 * MIN)
+    await passTime(25 * MIN)
     expect(acctBand(true)).not.toBeNull()
     await passTime(MIN + POLL_MS)
     expect(acctBand(true)).toBeNull()
@@ -68,9 +68,9 @@ describe('F3: a line ends at its own time though the reads fail', () => {
   it('"tomorrow" follows the current time: after midnight the disable is "until 21:47", though the reads fail', async () => {
     await failingAfter(holds(disabledHold('d1', 'bo')))
     expect(boldOf(acctBand(true))).toBe('Sign-in as bo is disabled until tomorrow 21:47.')
-    await passTime(2 * 60 * MIN)
+    await passTime(60 * MIN)
     expect(boldOf(acctBand(true))).toBe('Sign-in as bo is disabled until tomorrow 21:47.')
-    await passTime(30 * MIN)
+    await passTime(60 * MIN)
     expect(boldOf(acctBand(true))).toBe('Sign-in as bo is disabled until 21:47.')
   })
 

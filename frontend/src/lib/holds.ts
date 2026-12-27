@@ -8,22 +8,30 @@ export interface HiddenHold {
   id: string
   at: string
 }
+/** An account a notice line covers, and the kind of hold it covers it for. */
+export interface HoldCover {
+  username: string
+  kind: SignInHold['kind']
+}
 export interface HoldsLine {
   bold: string
   rest: string
   hide: boolean
   /** What pressing `hide` remembers; empty when it is not offered. */
   hides: HiddenHold[]
+  /** Every account the line covers, also when it only shows a count. */
+  covers: HoldCover[]
 }
 
 export const isHidden = (h: SignInHold, hidden: HiddenHold[]) => hidden.some((x) => x.id === h.id && x.at === h.at)
 
+const coversOf = (list: SignInHold[]): HoldCover[] => list.map((h) => ({ username: h.username, kind: h.kind }))
 const names = (list: SignInHold[]) => list.map((h) => h.username).join(' and ')
 const until = (h: SignInHold, now: string) => (h.until ? ` until ${clock(h.until, now)}` : '')
 
 function redLine(disabled: SignInHold[], now: string): HoldsLine | null {
   if (!disabled.length) return null
-  const line = { hide: false, hides: [] }
+  const line = { hide: false, hides: [], covers: coversOf(disabled) }
   if (disabled.length === 1) return { bold: `Sign-in as ${disabled[0].username} is disabled${until(disabled[0], now)}.`, rest: '50 failed sign-ins in a row. It lifts itself then.', ...line }
   const who = disabled.length === 2 ? `Sign-in as ${names(disabled)}` : `Sign-in to ${disabled.length} accounts`
   return { bold: `${who} is disabled.`, rest: '50 failed sign-ins in a row on each.', ...line }
@@ -52,20 +60,23 @@ function amberLine(locked: SignInHold[], held: SignInHold[], now: string): Holds
   if (!locked.length && !held.length) return null
   // Times are said only while the whole line is about one account.
   const one = new Set([...locked, ...held].map((h) => h.id)).size === 1
+  const covers = coversOf([...locked, ...held])
   const heldText = heldClause(held, one && held[0]?.at ? ` at ${clock(held[0].at, now)}` : '')
   const lockedText = lockedClause(locked, one && locked[0] ? until(locked[0], now) : '')
   if (!locked.length) {
     const bold = held.length === 1 ? `A ${heldText}.` : `${heldText[0].toUpperCase()}${heldText.slice(1)}.`
-    return { bold, rest: heldRest(held), hide: true, hides: held.map((h) => ({ id: h.id, at: h.at ?? '' })) }
+    return { bold, rest: heldRest(held), hide: true, hides: held.map((h) => ({ id: h.id, at: h.at ?? '' })), covers }
   }
-  const line = { hide: false, hides: [] }
+  const line = { hide: false, hides: [], covers }
   if (!held.length) return { bold: `${lockedText}.`, rest: lockedRest(locked.length), ...line }
   return { bold: `${lockedText}, and ${held.length === 1 ? 'a ' : ''}${heldText}.`, rest: locked.length > 2 ? lockedRest(locked.length) : '', ...line }
 }
 
 /** The lines for these holds; `hidden` held sign-ins are left out. */
 export function holdsNotice(holds: SignInHold[], now: string, hidden: HiddenHold[]): { red: HoldsLine | null; amber: HoldsLine | null } {
-  const of = (kind: SignInHold['kind']) => holds.filter((h) => h.kind === kind)
+  // An entry whose own end has passed is gone; one with no end stays.
+  const live = holds.filter((h) => !h.until || Date.parse(h.until) > Date.parse(now))
+  const of = (kind: SignInHold['kind']) => live.filter((h) => h.kind === kind)
   return {
     red: redLine(of('disabled'), now),
     amber: amberLine(of('locked'), of('held').filter((h) => !isHidden(h, hidden)), now),
