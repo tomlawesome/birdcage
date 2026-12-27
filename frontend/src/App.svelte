@@ -366,6 +366,16 @@
   // The canary whose page, runs and history are held (none: the fleet's
   // history). Read only by the loader, so not state.
   let shownFor: string | undefined
+  /** The canary whose page is showing now, if any. */
+  const shownCanary = () => (route.name === 'canary' ? route.id : undefined)
+
+  /** The visitors page's "older": ask for a hundred more rows. The same
+   * number again means the last ask failed: read again at once. */
+  function olderVisitors() {
+    const n = Math.min(1000, visitors.length + 100)
+    if (n === visitorsWindow) refetchNow()
+    else visitorsWant = { range: activeRange, n }
+  }
 
   // Issue #56's fourth read. Kept out of the Promise.all below on
   // purpose: the state history is a section of the page, not the page,
@@ -546,9 +556,6 @@
   })
 
   $effect(() => {
-    // Nothing is fetched while the door is (or may be) showing.
-    if (phase !== 'in') return
-    if (!tabVisible) return
     const range = activeRange
     // Read here so the effect re-subscribes on navigation: moving to a
     // canary page must fetch that page now, not on the next 30 s tick.
@@ -570,13 +577,18 @@
         canaryRuns = null
       }
     })
+    // Nothing is fetched while the door is (or may be) showing. Below the
+    // clearing above: the page can still be moved while the session is
+    // being checked.
+    if (phase !== 'in') return
+    if (!tabVisible) return
     // A reply is applied only while its range is still the one showing
     // and the door has not shown since it left (epoch).
     const gen = epoch
     const current = () => range === activeRange && gen === epoch
     // What belongs to one canary (its page, runs and history) is applied
     // only while that canary's page is still the one showing.
-    const onPage = () => current() && historyCanary === shownFor
+    const onPage = () => current() && historyCanary === shownCanary()
     // False once this run of the effect is replaced: the new run has
     // loaded for itself, so a refresh queued here must not run (#235).
     let live = true
@@ -1104,7 +1116,7 @@
           {trace}
           range={activeRange}
           rangeLabel={RANGE_LABELS[activeRange]}
-          onolder={() => (visitorsWant = { range: activeRange, n: Math.min(1000, visitors.length + 100) })}
+          onolder={olderVisitors}
         />
       {:else}
         <div class="vgrp">visitors &middot; {RANGE_LABELS[activeRange]}</div>
