@@ -190,7 +190,8 @@ printf "%s" "$provision" | jq -er .canary_id
 ok "scanner $scanner_canary holds its own client certificate and token"
 
 step "the honeypot's own credential is refused on the scanner's route (403, not 401)"
-# Issue #106: a kind refusal is 403 {"error":"forbidden"}, deliberately
+# Issue #106: a kind refusal is 403 with "error":"forbidden" (one member of
+# the problem document, docs/api/errors.md), deliberately
 # not the uniform 401 -- a 401 is permanent to the agent and would push
 # it toward re-enrolment for a perfectly good credential that simply
 # isn't this route's. Asserted as 403 and explicitly not 401: a 401 here
@@ -205,8 +206,8 @@ case "$honeypot_cross" in
   *) fail "the honeypot's cross-post to /ingest/scans was not refused with 403: $honeypot_cross" ;;
 esac
 case "$honeypot_cross" in
-  *'{"error":"forbidden"}'*) ok "403 and the kind-refusal body" ;;
-  *) fail "the refusal body was not {\"error\":\"forbidden\"}: $honeypot_cross" ;;
+  *'"error":"forbidden"'*'"status":403'*) ok "403 and the kind-refusal body" ;;
+  *) fail "the refusal body did not carry \"error\":\"forbidden\" and \"status\":403: $honeypot_cross" ;;
 esac
 case "$honeypot_cross" in
   *http=401*) fail "also matched http=401 -- the wrong check fired, proving nothing: $honeypot_cross" ;;
@@ -224,8 +225,8 @@ case "$scanner_cross" in
   *) fail "the scanner's cross-post to /ingest/events was not refused with 403: $scanner_cross" ;;
 esac
 case "$scanner_cross" in
-  *'{"error":"forbidden"}'*) ok "403 and the kind-refusal body" ;;
-  *) fail "the refusal body was not {\"error\":\"forbidden\"}: $scanner_cross" ;;
+  *'"error":"forbidden"'*'"status":403'*) ok "403 and the kind-refusal body" ;;
+  *) fail "the refusal body did not carry \"error\":\"forbidden\" and \"status\":403: $scanner_cross" ;;
 esac
 case "$scanner_cross" in
   *http=401*) fail "also matched http=401 -- the wrong check fired, proving nothing: $scanner_cross" ;;
