@@ -247,7 +247,8 @@ starts `Your SSO sign-in went through, but birdcage …`); button `Use your
 passkey`; under it `No passkey with you? Ask an admin to allow your next
 sign-in, then sign in again within ten minutes. Or use a browser and
 place you’ve signed in from before.`; link `Have an escape code from
-birdcage’s log?` → the escape code. No other second step is offered.
+birdcage’s log?` → the escape code. No other second step is offered. The
+heading takes focus on arrival, with no ring, so it is announced.
 
 - `POST /api/auth/login/prove/begin`, the browser's passkey prompt, then
   `POST /api/auth/login/prove {assertion}`; answers as the code step's
@@ -267,7 +268,9 @@ then sign in again within ten minutes. Or use a browser and place you’ve
 signed in from before.` The SSO part stays when `ssoAvailable`. Last, the
 link `Have an escape code from birdcage’s log?` → the escape code. The
 form behaves as on sign in; another password sign-in held from here shows
-the password words. The server's own text is not shown.
+the password words. The server's own text is not shown. The account field
+has focus, and the two paragraphs are its description
+(`aria-describedby`).
 
 ### Escape code (`'escape'`)
 
@@ -275,7 +278,8 @@ Heading `Enter the escape code`; subtitle `If you’re the only admin who
 could act, birdcage wrote a one-time escape code to its log when it held
 you, on the line that says “escape code”. It works from this browser
 only, for 15 minutes.`; field `escape code` (no autocomplete, no capital
-letters); button `Sign in with the code`; link `Back to sign in`.
+letters), focused and described by the subtitle; button `Sign in with the
+code`; link `Back to sign in`.
 
 - Empty: `Enter the escape code from birdcage’s log.` Nothing is sent.
 - `POST /api/auth/login/escape {code}`: account → re-read session and
@@ -284,7 +288,7 @@ letters); button `Sign in with the code`; link `Back to sign in`.
   Enter your password again.`; `429` → as on sign in; anything else →
   `Sign-in failed. Try again.`
 - After an SSO hold there is no code, so no field and no code button; the
-  subtitle is `Escape codes are only written for a password sign-in. If
+  heading takes focus, and the subtitle is `Escape codes are only written for a password sign-in. If
   you’re the only admin who could act, sign in with your password; if
   that is held too, birdcage writes a one-time escape code to its log.`
 - The code is held in memory only: never in storage, the address or the

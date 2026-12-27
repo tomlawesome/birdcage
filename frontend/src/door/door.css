@@ -148,6 +148,10 @@
   color: var(--ink-2);
   text-align: center;
 }
+/* Focused only so that a screen reader reads it; not a control. */
+.door h1:focus {
+  outline: none;
+}
 /* A refusal is ink text, never red (decision 1). */
 .door .error {
   margin: 0 -60px;

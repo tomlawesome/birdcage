@@ -47,9 +47,12 @@
   let busy = $state(false)
   let msg: Message | null = $state(null)
   let codeEl: HTMLInputElement | undefined = $state()
+  let headingEl: HTMLHeadingElement | undefined = $state()
   const motion = useMotion()
 
-  onMount(() => codeEl?.focus({ preventScroll: true }))
+  // The field's description says where the code is; with no field, the
+  // heading takes focus, so a screen reader has the screen either way.
+  onMount(() => (codeEl ?? headingEl)?.focus({ preventScroll: true }))
 
   async function submit(e: Event) {
     e.preventDefault()
@@ -83,8 +86,8 @@
 </script>
 
 <form class="f-wide" novalidate aria-busy={busy} onsubmit={submit}>
-  <h1>{ESCAPE_HEADING}</h1>
-  <p class="subtitle">{sso ? ESCAPE_WHY_SSO : ESCAPE_WHY}</p>
+  <h1 bind:this={headingEl} tabindex="-1">{ESCAPE_HEADING}</h1>
+  <p class="subtitle" id="door-escape-why">{sso ? ESCAPE_WHY_SSO : ESCAPE_WHY}</p>
   {#if !sso}
     <label
       ><span class="sr-only">escape code</span><input
@@ -95,6 +98,7 @@
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
+        aria-describedby="door-escape-why"
       /></label
     >
     <Alert {msg} />

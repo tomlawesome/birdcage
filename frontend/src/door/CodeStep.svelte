@@ -61,6 +61,7 @@
   let prompting = $state(false)
   let msg: Message | null = $state(null)
   let codeEl: HTMLInputElement | undefined = $state()
+  let headingEl: HTMLHeadingElement | undefined = $state()
   const motion = useMotion()
 
   const subtitle = $derived(
@@ -75,7 +76,9 @@
           : 'Your password was right. Enter the current code from your authenticator app to finish signing in.',
   )
 
-  onMount(() => codeEl?.focus({ preventScroll: true }))
+  // Proving it has no field: the heading takes focus, so a screen reader
+  // hears where it is.
+  onMount(() => (prove ? headingEl : codeEl)?.focus({ preventScroll: true }))
 
   async function switchTo(next: Mode) {
     mode = next
@@ -107,6 +110,8 @@
         prove = true
         mode = 'passkey'
         code = ''
+        await tick()
+        headingEl?.focus({ preventScroll: true })
       } else msg = { text: FAILED }
       motion.answered()
     } catch (err) {
@@ -157,7 +162,7 @@
 </script>
 
 <form class="f-code" novalidate aria-busy={busy && !prompting} onsubmit={submitCode}>
-  <h1>{prove ? PROVE_HEADING : mode === 'passkey' ? 'Use your passkey' : 'Enter your code'}</h1>
+  <h1 bind:this={headingEl} tabindex="-1">{prove ? PROVE_HEADING : mode === 'passkey' ? 'Use your passkey' : 'Enter your code'}</h1>
   <p class="subtitle">{subtitle}</p>
   {#if mode === 'passkey'}
     <Alert {msg} />

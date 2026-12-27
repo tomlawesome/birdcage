@@ -57,6 +57,8 @@
   const motion = useMotion()
 
   // door.js focuses the password; with no account typed yet, the account.
+  // After a held sign-in its description is what happened and what to do,
+  // so a screen reader says so on arrival.
   onMount(() => accountEl?.focus({ preventScroll: true }))
 
   async function submit(e: Event) {
@@ -100,8 +102,8 @@
 <form class={hold ? 'f-wide f-held' : 'f-signin'} novalidate aria-busy={busy} onsubmit={submit}>
   {#if hold}
     <h1>{HELD_HEADING}</h1>
-    <p class="subtitle">{hold === 'sso' ? HELD_WHY_SSO : HELD_WHY}</p>
-    <p class="subtitle">{ASK_AN_ADMIN}</p>
+    <p class="subtitle" id="door-held-why">{hold === 'sso' ? HELD_WHY_SSO : HELD_WHY}</p>
+    <p class="subtitle" id="door-held-next">{ASK_AN_ADMIN}</p>
   {/if}
   <!-- Above the form: an SSO refusal, or a code step that timed out. -->
   <Alert msg={notice} />
@@ -111,6 +113,7 @@
       bind:value={username}
       placeholder="account"
       autocomplete="username"
+      aria-describedby={hold ? 'door-held-why door-held-next' : undefined}
     /></label
   >
   <label
