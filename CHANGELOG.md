@@ -134,6 +134,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - An event row no longer names one port when the visitor touched
   several services or canaries; it names the services and the canary
   count instead (#245).
+- A wrong password or code when you shorten how long data is kept now
+  says so and keeps the number you typed. Before, the dashboard loaded
+  again with no explanation. An admin with no password of their own is now
+  told that one is needed (#235).
 - A canary tile in maintenance no longer has the critical outline (#235).
 - The queued self-test poll sends no requests while the tab is hidden and
   resumes when it is visible again (#235).

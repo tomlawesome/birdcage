@@ -5,7 +5,7 @@
   // does. Read when Settings opens and after every save, never on the 30 s tick (K27).
   import { onDestroy, tick, untrack } from 'svelte'
   import { getJSON, notifySignedOut, sendJSON } from '../lib/api'
-  import { ENTER_APP_CODE, ENTER_PASSWORD, statusOf } from '../door/messages'
+  import { ENTER_APP_CODE, ENTER_PASSWORD, detailOf, kindOf, statusOf } from '../door/messages'
   import type { KeepStatus, StorageStatus } from '../lib/types'
   import { formatLimit } from '../lib/storage'
   import {
@@ -176,8 +176,9 @@
       if (gone(err)) return notifySignedOut()
       const status = statusOf(err)
       if (status === 409) {
-        // Two reasons share the status and the plain {"error"} body carries no kind, so the re-read tells them apart:
-        // now set on the host closes into the host state; a value that moved (K14) stays open and says what it reads.
+        // Several reasons share the status, so the re-read tells them apart: now set on the host closes into the host
+        // state; a value that moved (K14) stays open and says what it reads; for any other reason (this admin has no
+        // password of their own to prove) the server's own words are shown.
         await load()
         if (!alive) return
         const now = keep?.[kind].days
@@ -186,12 +187,12 @@
           await close(kind)
           return
         }
-        if (now === undefined || now === from) refusal = NOW_ON_HOST
+        if (now === undefined || now === from) refusal = ['', 'set on the host'].includes(detailOf(err)) ? NOW_ON_HOST : sentence(err)
         else {
           refusal = now === 0 ? 'Not saved: this was changed meanwhile. It is now kept for good.' : `Not saved: this was changed meanwhile. It now reads ${now} days.`
           from = now
         }
-      } else if (status === 403 || status === 429) refusal = sentence(err)
+      } else if (status === 403 || status === 429 || (status === 401 && kindOf(err) === 'invalid-credentials')) refusal = sentence(err)
       else (refusal = NOT_ANSWERED), (reread = true)
     } finally {
       busy = false
