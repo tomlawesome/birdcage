@@ -799,7 +799,8 @@ func (s *Service) adminGuard(admin http.Handler) http.Handler {
 // adminReadGuard is the check in front of a dashboard read only an admin
 // may make (api.AdminOnlyRead): no token in the context, an admin account.
 // A read changes nothing, so the write routes' header and origin checks do
-// not apply.
+// not apply. It also hands the read the accounts' holds, which only this
+// package can list (issue #189).
 func (s *Service) adminReadGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if gate.TokenFromContext(r) != nil {
@@ -812,7 +813,7 @@ func (s *Service) adminReadGuard(next http.Handler) http.Handler {
 			api.WriteProblem(w, http.StatusForbidden, "this route needs an admin account")
 			return
 		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(api.WithSignInHolds(r.Context(), s.signInHolds)))
 	})
 }
 

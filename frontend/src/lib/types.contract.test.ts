@@ -74,6 +74,8 @@ const typeToSchema: Record<string, string> = {
   KeepStatus: 'KeepSettings',
   PhoneAlertChannel: 'PhoneAlertChannel',
   PhoneAlertsStatus: 'PhoneAlertsStatus',
+  SignInHold: 'SignInHold',
+  SignInHoldsResponse: 'SignInHoldsResponse',
 }
 
 /** Types in types.ts that are not an API answer, with why. */

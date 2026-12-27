@@ -1343,6 +1343,66 @@
     ],
     "type": "object"
   },
+  "SignInHold": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "description": "When the held sign-in was stopped. Absent on the other kinds.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "country": {
+        "description": "On a held sign-in, true when a country was looked up for it. Which country is not said here. Absent otherwise.",
+        "type": "boolean"
+      },
+      "id": {
+        "description": "The account's id.",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "locked",
+          "disabled",
+          "held"
+        ],
+        "type": "string"
+      },
+      "sso": {
+        "description": "On a held sign-in, true when it came through single sign-on. Absent otherwise.",
+        "type": "boolean"
+      },
+      "until": {
+        "description": "When a locked or disabled account's hold lifts itself. Absent on a held sign-in.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "username": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "username",
+      "kind"
+    ],
+    "type": "object"
+  },
+  "SignInHoldsResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "holds": {
+        "description": "Disabled accounts first, then held sign-ins, then locked accounts, each by name.",
+        "items": {
+          "$ref": "#/components/schemas/SignInHold"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "holds"
+    ],
+    "type": "object"
+  },
   "StatePeriod": {
     "additionalProperties": false,
     "properties": {

@@ -36,9 +36,8 @@ const (
 )
 
 // AdminOnlyRead reports whether path is a dashboard read only an admin
-// session may make (GET /api/settings/keep and /api/settings/phone-alerts).
-// internal/auth refuses it to a
-// read API token and to any account below admin; the dashboard handler
+// session may make (GET /api/settings/keep, /api/settings/phone-alerts and
+// /api/settings/sign-in-holds). internal/auth refuses it to a read API token and to any account below admin; the dashboard handler
 // itself does no role check.
 func AdminOnlyRead(path string) bool {
 	return path == "/api/settings" || strings.HasPrefix(path, "/api/settings/")

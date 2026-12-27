@@ -247,6 +247,7 @@ var cases = map[string]opCase{
 	"GET /api/storage":               {path: "/api/storage"},
 	"GET /api/settings/keep":         {path: "/api/settings/keep"},
 	"GET /api/settings/phone-alerts": {path: "/api/settings/phone-alerts"},
+	"GET /api/settings/sign-in-holds": {path: "/api/settings/sign-in-holds"},
 }
 
 // target builds a request target from an operation's base request: a suffix
@@ -673,7 +674,7 @@ func TestContract(t *testing.T) {
 		}
 		cs := cases[op]
 		wantPlain, wantToken := http.StatusOK, http.StatusOK
-		if op == "GET /api/settings/keep" || op == "GET /api/settings/phone-alerts" {
+		if op == "GET /api/settings/keep" || op == "GET /api/settings/phone-alerts" || op == "GET /api/settings/sign-in-holds" {
 			wantPlain, wantToken = http.StatusForbidden, http.StatusNotFound
 		}
 		c.expect(plain, base, op, cs.path, wantPlain, sendOpts{})

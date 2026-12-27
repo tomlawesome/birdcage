@@ -21,6 +21,8 @@ import type {
   StorageStatus,
   Range,
   RunsResponse,
+  SignInHold,
+  SignInHoldsResponse,
   TraceResponse,
   VisitorsResponse,
 } from './types'
@@ -483,6 +485,16 @@ export async function fetchPhoneAlerts(background = false): Promise<PhoneAlertsS
   // An answer without both channels is a failed read, not a status.
   if (!r || typeof r.ntfy !== 'object' || !r.ntfy || typeof r.apprise !== 'object' || !r.apprise) throw new Error('phone alerts: unexpected answer')
   return r
+}
+
+/** GET /api/settings/sign-in-holds (#189): the accounts that are locked out or disabled now, or have a held sign-in.
+ * Admins only. No fixture scene has any. */
+export async function fetchSignInHolds(background = false): Promise<SignInHold[]> {
+  if (fixtureScene()) return []
+  const r = await getJSON<SignInHoldsResponse | null>('/api/settings/sign-in-holds', background)
+  // An answer without the list is a failed read, not an empty list.
+  if (!Array.isArray(r?.holds)) throw new Error('sign-in holds: unexpected answer')
+  return r.holds
 }
 
 /** POST /api/admin/phone-alerts/test (#60): sends a test alert on every channel that is on, at the same time.

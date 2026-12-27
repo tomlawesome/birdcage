@@ -79,6 +79,7 @@ var dashboardPaths = []string{
 var dashboardPathsTestedElsewhere = map[string]string{
 	api.SettingsKeepPath: "admin only: TestTK4_GetKeepIsAdminOnly (settings_keep_test.go) covers no credential -> 401, non-admin session -> 403, admin session -> 200",
 	phoneAlertsGet:       "admin only: TestPhoneAlertStatusIsAdminOnly (phone_alerts_test.go) covers the same, and a read token -> 404",
+	holdsPath:            "admin only: TestHoldsRouteIsAdminOnly (holds_route_test.go) covers the same four callers",
 }
 
 // openDatabase returns a fresh, migrated SQLite database.
