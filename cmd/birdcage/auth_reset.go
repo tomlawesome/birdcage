@@ -40,7 +40,7 @@ func runAuth(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	case "forget-browsers":
 		return runAuthForgetBrowsersCommand(args[1:], stdout, stderr)
 	default:
-		return fmt.Errorf("unknown auth subcommand %q (want reset or reseal)", args[0])
+		return fmt.Errorf("unknown auth subcommand %q (want reset, reseal or forget-browsers)", args[0])
 	}
 }
 

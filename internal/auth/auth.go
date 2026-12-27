@@ -162,6 +162,9 @@ type Service struct {
 	clientIP func(*http.Request) string
 	now      func() time.Time
 
+	// unlockWarns keeps unlockWithPassword's refusal warning rare.
+	unlockWarns warnLimit
+
 	cancel    context.CancelFunc
 	loops     sync.WaitGroup
 	closeOnce sync.Once

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/tomlawesome/gauntlet"
 	"github.com/tomlawesome/gauntlet/gate"
@@ -15,8 +17,14 @@ import (
 )
 
 const (
-	// maxUnlockBody bounds the one small JSON body the unlock route reads.
-	maxUnlockBody = 4 << 10
+	// maxUnlockBody bounds the JSON body the unlock route reads, as
+	// gauntlet bounds those of its own routes.
+	maxUnlockBody = 64 << 10
+
+	// unlockWarnEvery and maxUnlockWarnKeys bound the refusal warning: one
+	// line per client address in that time, for that many addresses.
+	unlockWarnEvery   = time.Minute
+	maxUnlockWarnKeys = 1024
 
 	// gauntletProblems is the base of gauntlet's problem types. The two
 	// refusals gauntlet has its own answer for are given as it gives them,
@@ -31,6 +39,9 @@ const (
 // spent from the same per-account budget as every re-check gauntlet makes,
 // and only the right password hands it back. StepUp is not used: it also
 // asks for a second step, which this route does not.
+//
+// A body can arrive slowly, so once the password has matched the session
+// and the admin role are judged again, against what is stored then.
 //
 // The caller's own account, and a caller who is not a signed-in admin, go
 // to gauntlet with the body unread: it has its own answer to each.
@@ -51,7 +62,9 @@ func (s *Service) unlockWithPassword(routes http.Handler) http.Handler {
 		}
 		now := s.now()
 		if !s.limiter.ReserveRecheck(caller.ID, now) {
-			s.log.Warn(fmt.Sprintf("unlock refused: too many password re-checks: account=%q", caller.Username))
+			if address := s.clientIP(r); s.unlockWarns.allow(address, now) {
+				s.log.Warn(fmt.Sprintf("unlock refused: too many password re-checks: account=%q from=%q", caller.Username, address))
+			}
 			writeGauntletProblem(w, http.StatusTooManyRequests, "rate-limited", "Too many attempts", "too many attempts, try again later")
 			return
 		}
@@ -60,6 +73,7 @@ func (s *Service) unlockWithPassword(routes http.Handler) http.Handler {
 			s.audit.Record(caller.Username, "user.login_failed", caller.Username,
 				fmt.Sprintf("outcome=%s method=%s step=recheck from=%q",
 					gauntlet.SignInWrongPassword, gauntlet.SignInMethodPassword, s.clientIP(r)))
+			w.Header().Set("WWW-Authenticate", `Bearer realm="gate"`)
 			writeGauntletProblem(w, http.StatusUnauthorized, "invalid-credentials", "Invalid credentials", "incorrect password")
 			return
 		}
@@ -69,6 +83,15 @@ func (s *Service) unlockWithPassword(routes http.Handler) http.Handler {
 		// an empty one, not the remains of this one.
 		pass := r.WithContext(r.Context())
 		pass.Body, pass.ContentLength = http.NoBody, 0
+		if s.gate.StillSignedIn(pass) != nil {
+			// Protect makes the same decision and writes gauntlet's own answer.
+			s.gate.Protect(routes).ServeHTTP(w, pass)
+			return
+		}
+		if fresh, ok := s.users.Get(caller.ID); !ok || !fresh.Role.AtLeast(gauntlet.RoleAdmin) {
+			writeGauntletProblem(w, http.StatusForbidden, "forbidden", "Not permitted", "insufficient role")
+			return
+		}
 		routes.ServeHTTP(w, pass)
 	})
 }
@@ -108,4 +131,35 @@ func writeGauntletProblem(w http.ResponseWriter, status int, class, title, detai
 	problem.WriteBody(w, status, map[string]any{
 		"type": gauntletProblems + class, "title": title, "status": status, "detail": detail,
 	})
+}
+
+// warnLimit lets one warning through per key per unlockWarnEvery. It holds
+// at most maxUnlockWarnKeys keys, plus one that any further keys share. The
+// zero value is ready to use.
+type warnLimit struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+func (l *warnLimit) allow(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.last == nil {
+		l.last = map[string]time.Time{}
+	}
+	if _, known := l.last[key]; !known && len(l.last) >= maxUnlockWarnKeys {
+		for k, at := range l.last {
+			if now.Sub(at) >= unlockWarnEvery {
+				delete(l.last, k)
+			}
+		}
+		if len(l.last) >= maxUnlockWarnKeys {
+			key = "" // no client address is empty
+		}
+	}
+	if at, known := l.last[key]; known && now.Sub(at) < unlockWarnEvery {
+		return false
+	}
+	l.last[key] = now
+	return true
 }
