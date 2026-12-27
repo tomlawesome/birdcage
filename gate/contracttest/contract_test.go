@@ -241,11 +241,12 @@ var cases = map[string]opCase{
 		ok:   []string{"?range=15m", "?range=90d"},
 		bad:  []string{"?range=2h"},
 	},
-	"GET /api/stream":        {path: "/api/stream"},
-	"GET /api/history":       {path: "/api/history", ok: []string{"?range=90d", "?canary=" + canaryOK, "?canary=no-such-canary"}, bad: []string{"?range=2h"}},
-	"GET /api/mail":          {path: "/api/mail"},
-	"GET /api/storage":       {path: "/api/storage"},
-	"GET /api/settings/keep": {path: "/api/settings/keep"},
+	"GET /api/stream":                {path: "/api/stream"},
+	"GET /api/history":               {path: "/api/history", ok: []string{"?range=90d", "?canary=" + canaryOK, "?canary=no-such-canary"}, bad: []string{"?range=2h"}},
+	"GET /api/mail":                  {path: "/api/mail"},
+	"GET /api/storage":               {path: "/api/storage"},
+	"GET /api/settings/keep":         {path: "/api/settings/keep"},
+	"GET /api/settings/phone-alerts": {path: "/api/settings/phone-alerts"},
 }
 
 // target builds a request target from an operation's base request: a suffix
@@ -665,14 +666,14 @@ func TestContract(t *testing.T) {
 	c.expect(admin, base, "GET /api/canaries/{id}", "/api/no-such-route", http.StatusNotFound, sendOpts{as: "GET /api/canaries/x"})
 
 	// 5. An account below admin, and a read token: everything but the keep
-	// periods; there 403 and 404.
+	// periods and the phone alerts; there 403 and 404.
 	for _, op := range docOps {
 		if op == "GET /api/stream" {
 			continue
 		}
 		cs := cases[op]
 		wantPlain, wantToken := http.StatusOK, http.StatusOK
-		if op == "GET /api/settings/keep" {
+		if op == "GET /api/settings/keep" || op == "GET /api/settings/phone-alerts" {
 			wantPlain, wantToken = http.StatusForbidden, http.StatusNotFound
 		}
 		c.expect(plain, base, op, cs.path, wantPlain, sendOpts{})
@@ -837,7 +838,8 @@ func (c *contract) driveCapacity() {
 }
 
 // driveStoreFailure serves the handlers over a database that has been
-// closed: every read fails, and the answer is a 500 problem.
+// closed: every read fails, and the answer is a 500 problem. The phone alert
+// state is held in memory, so that one still answers.
 func (c *contract) driveStoreFailure() {
 	c.t.Helper()
 	db2 := dbtest.SQLite(c.t)
@@ -850,6 +852,10 @@ func (c *contract) driveStoreFailure() {
 		if op == "GET /api/stream" {
 			continue
 		}
-		c.expect(srv.Client(), srv.URL, op, cases[op].path, http.StatusInternalServerError, sendOpts{})
+		want := http.StatusInternalServerError
+		if op == "GET /api/settings/phone-alerts" {
+			want = http.StatusOK
+		}
+		c.expect(srv.Client(), srv.URL, op, cases[op].path, want, sendOpts{})
 	}
 }

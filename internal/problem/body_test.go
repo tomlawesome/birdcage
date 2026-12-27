@@ -24,6 +24,8 @@ func TestBodyKind(t *testing.T) {
 		"blank detail is the default":  {404, "", "  ", DocPath + "#not-found", "there is nothing at this address", "Not Found"},
 		"unknown kind":                 {409, "no-such-kind", "", DocPath + "#conflict", "the request conflicts with what is stored", "Conflict"},
 		"kind of another status":       {409, "forbidden", "", DocPath + "#conflict", "the request conflicts with what is stored", "Conflict"},
+		"test alert too soon":          {429, "test-alert-too-soon", "", DocPath + "#test-alert-too-soon", "wait a few seconds, then try again", "Too Many Requests"},
+		"default 429":                  {429, "", "", DocPath + "#too-many-requests", "too many requests: wait, then try again", "Too Many Requests"},
 		"status with no documentation": {418, "", "", "about:blank", "i'm a teapot", "I'm a teapot"},
 	}
 	for name, tc := range cases {

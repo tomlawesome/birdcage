@@ -21,6 +21,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -32,6 +33,8 @@ import (
 	"github.com/tomlawesome/birdcage/internal/api"
 	"github.com/tomlawesome/birdcage/internal/auth"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/phonealert"
+	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
 )
 
@@ -84,7 +87,8 @@ type system struct {
 
 // startSystem opens the sign-in service over database and serves it in front
 // of the real dashboard handler. The handler is given a mail configuration,
-// storage settings and an upgrade command so those members have values.
+// storage settings, an upgrade command and phone alerts so those members have
+// values.
 func startSystem(t *testing.T, database *db.DB) *system {
 	t.Helper()
 	logs := &logBuffer{}
@@ -98,13 +102,42 @@ func startSystem(t *testing.T, database *db.DB) *system {
 
 	hub := stream.NewHub()
 	mux := http.NewServeMux()
-	mux.Handle("/api/", api.NewHandlerWithStorage(database, nil, hub, true, serverVersion, upgradeConfig(), storageConfig()))
+	mux.Handle("/api/", api.NewHandlerWithPhoneAlerts(database, nil, hub, true, serverVersion, upgradeConfig(), storageConfig(), phoneAlerts(t, database)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "<!doctype html><title>frontend stand-in</title>")
 	})
 	server := httptest.NewServer(svc.Wrap(mux))
 	t.Cleanup(server.Close)
 	return &system{t: t, svc: svc, log: logs, server: server, database: database, hub: hub}
+}
+
+// phoneAlerts is a phone alert service whose ntfy channel is failing and whose
+// Apprise channel is off. It is never started, so it sends nothing.
+func phoneAlerts(t *testing.T, database *db.DB) *phonealert.Service {
+	t.Helper()
+	success, failure := time.Date(2026, 12, 26, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 27, 14, 2, 11, 0, time.UTC)
+	reason, status := "token-refused", 403
+	alerts := store.NewPhoneAlerts(database)
+	if err := alerts.SavePhoneAlertState(t.Context(), store.PhoneAlertState{
+		Channel: "ntfy", LastSuccessAt: &success, LastFailureAt: &failure,
+		LastFailureReason: &reason, LastFailureStatus: &status, FailingSince: &failure,
+	}); err != nil {
+		t.Fatalf("SavePhoneAlertState: %v", err)
+	}
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("tk_MARKERTOKEN\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		phonealert.EnvNtfyURL:       "https://ntfy.example.com",
+		phonealert.EnvNtfyTopic:     "birdcage-alerts",
+		phonealert.EnvNtfyTokenFile: tokenFile,
+	}
+	loaded, err := phonealert.Load(func(name string) string { return env[name] })
+	if err != nil {
+		t.Fatalf("phonealert.Load: %v", err)
+	}
+	return phonealert.New(loaded.Config, phonealert.Options{Log: slog.New(slog.DiscardHandler), Store: alerts})
 }
 
 func newClient(t *testing.T) *http.Client {
