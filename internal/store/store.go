@@ -109,9 +109,11 @@ func InsertAlertIfNew(ctx context.Context, database *db.DB, a AlertInsert) (stor
 	if a.Protected {
 		protected = 1
 	}
+	// protected_decided is always 1: the caller has applied the rule, whatever
+	// it said, so no later run decides this row again (issue #235).
 	res, err := database.ExecContext(ctx, `
-		INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, event_id, synthetic, protected)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, event_id, synthetic, protected, protected_decided)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
 		ON CONFLICT (instance_id, event_id) DO NOTHING`,
 		a.InstanceID, a.SourceIP, a.DestPort, a.Service, a.Raw, a.ReceivedAt.UTC().Format(receivedAtLayout), eventID, synthetic, protected)
 	if err != nil {

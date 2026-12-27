@@ -21,6 +21,8 @@ import type {
   StorageStatus,
   Range,
   RunsResponse,
+  SignInHold,
+  SignInHoldsResponse,
   TraceResponse,
   VisitorsResponse,
 } from './types'
@@ -120,9 +122,9 @@ export async function sendJSON<T = any>(method: string, path: string, body?: unk
   const res = await fetch(path, init)
   if (!res.ok) {
     // The door handles its own /api/auth/ refusals.
-    // The one route outside /api/auth/ that checks a typed password: its wrong-password 401 is a refusal, not an ended session.
+    // Some routes outside /api/auth/ check a typed password too: a wrong one is a refusal, not an ended session.
     const err = await failureOf(res, `${method} ${path}`)
-    if (!path.startsWith('/api/auth/') && ((res.status === 401 && !(method === 'POST' && path === '/api/tokens' && err.kind === 'invalid-credentials')) || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
+    if (!path.startsWith('/api/auth/') && ((res.status === 401 && err.kind !== 'invalid-credentials') || (res.status === 403 && (await isGate(res.clone()))))) signedOutHandler()
     throw err
   }
   const text = await res.text()
@@ -352,7 +354,7 @@ export function fixtureRange(): Range | null {
   return fixtureScene() === 'visitors-ninety' ? '90d' : null
 }
 
-// gauntlet's Protect gates (v0.4.9 docs/api/auth.yaml): a signed-in
+// gauntlet's Protect gates (its docs/api/auth.yaml): a signed-in
 // session that must finish a step first is refused 403 with the gate
 // named in the X-Auth-Gate header and in the problem type's fragment.
 const GATES = ['must-change-password', 'must-enrol-factor', 'must-enrol-passkey']
@@ -391,14 +393,17 @@ export async function fetchCanaries(range: Range = '14d', background = false): P
   return getJSON<CanariesResponse>(`/api/canaries?range=${range}`, background)
 }
 
-export async function fetchVisitors(range: Range = '14d', background = false, cursor?: string): Promise<VisitorsResponse> {
+export async function fetchVisitors(range: Range = '14d', background = false, cursor?: string, limit?: number): Promise<VisitorsResponse> {
   const scene = fixtureScene()
-  // A fixture is one page: asked for the page after it, it has none.
-  if (scene) return cursor ? { visitors: [], next_cursor: null, next_before: null } : (await loadFixture(scene)).visitors
-  // #257, #220: `cursor` is the previous page's next_cursor, for the
-  // visitors page's "older" pill (docs/api/paging.md).
+  // A fixture is one page: asked for the page after it, it has none; it
+  // ignores the limit. The empty page has no total on purpose: the page counts rows.
+  if (scene) return cursor ? ({ visitors: [], next_cursor: null, next_before: null } as unknown as VisitorsResponse) : (await loadFixture(scene)).visitors
+  // #220: `cursor` is a previous page's next_cursor (docs/api/paging.md).
+  // #235: `limit` is the size of the one window the visitors page holds;
+  // left out, the server's default page applies.
   const page = cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
-  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}${page}`, background)
+  const size = limit ? `&limit=${limit}` : ''
+  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}${page}${size}`, background)
 }
 
 export async function fetchTrace(range: Range = '14d', background = false): Promise<TraceResponse> {
@@ -483,6 +488,16 @@ export async function fetchPhoneAlerts(background = false): Promise<PhoneAlertsS
   // An answer without both channels is a failed read, not a status.
   if (!r || typeof r.ntfy !== 'object' || !r.ntfy || typeof r.apprise !== 'object' || !r.apprise) throw new Error('phone alerts: unexpected answer')
   return r
+}
+
+/** GET /api/settings/sign-in-holds (#189): the accounts that are locked out or disabled now, or have a held sign-in.
+ * Admins only. No fixture scene has any. */
+export async function fetchSignInHolds(background = false): Promise<SignInHold[]> {
+  if (fixtureScene()) return []
+  const r = await getJSON<SignInHoldsResponse | null>('/api/settings/sign-in-holds', background)
+  // An answer without the list is a failed read, not an empty list.
+  if (!Array.isArray(r?.holds)) throw new Error('sign-in holds: unexpected answer')
+  return r.holds
 }
 
 /** POST /api/admin/phone-alerts/test (#60): sends a test alert on every channel that is on, at the same time.

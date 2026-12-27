@@ -30,7 +30,7 @@ ok() { echo "  ok   $*"; }
 # birdcage_log does: either one hands whoever reads it an admin account.
 fail() {
   printf 'step %s FAILED: %s\n' "$STEP" "$*" \
-    | sed -E 's/with (setup|unlock) code [A-Za-z0-9-]+/with \1 code <redacted>/g' >&2
+    | sed -E 's/with (setup|unlock|escape) code [A-Za-z0-9-]+/with \1 code <redacted>/g' >&2
   exit 1
 }
 

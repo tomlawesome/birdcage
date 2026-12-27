@@ -142,7 +142,9 @@ say "ok   enrolled an authenticator app and confirmed its recovery codes"
 # 5. Sign in from scratch, the way a person does: password, then a code.
 #    The enrolment spent this 30-second step's code, so this uses the
 #    next step's, which gauntlet accepts (one step either side) and has
-#    not seen.
+#    not seen. The jar holds no session, only the cookie by which birdcage
+#    knows the browser: a sign-in from an unknown one is held (#189).
+grep '^gate_known_browser=' /tmp/setup.jar > /tmp/login.jar || die "setting up left no remembered browser"
 status="$(USERNAME="$USERNAME" PW="$PASSWORD" jq -nc '{username: env.USERNAME, password: env.PW}' \
   | post /api/auth/login /tmp/login.jar)"
 expect 200 "POST /api/auth/login"

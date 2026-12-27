@@ -22,8 +22,10 @@ package store
 //	6 every unprotected row left (inside addresses, rows earlier steps passed)
 //
 // Nothing received in the last 24 hours and nothing protected is ever
-// removed, and no row whose received_at is not a timestamp; all three
-// conditions are in every DELETE statement itself.
+// removed, no row not yet decided protected or not (protected_decided = 0,
+// issue #235), and no row whose received_at is not a timestamp; all four
+// conditions are in every DELETE statement itself. A check starts no run while an
+// undecided row is older than 24 hours: see oldestUndecided.
 //
 // Addendum patterns (B23 to B38): expression index for a range seek (the
 // first-of-the-day check and the judge pages); guard condition in the DELETE
@@ -91,9 +93,11 @@ type DiskBudgetPolicy struct {
 // DiskBudgetResult is what one check did. Removed is indexed by step, 1 to 6
 // (index 0 unused). Before and After are the counted size (AlertStorageTotals.Bytes)
 // when the run began and ended. Ran is false when the check found the size not
-// over the budget (or the budget off) and did nothing. TimedOut is true when
+// over the budget (or the budget off) or held. TimedOut is true when
 // the run stopped at the work limit with work left. UnderTarget is true when
-// the run ended at or under 90% of the budget.
+// the run ended at or under 90% of the budget. Held is true when the size was
+// over the budget but no run started, because an alert older than 24 hours is
+// undecided (issue #235).
 type DiskBudgetResult struct {
 	Ran         bool
 	Removed     [7]int64
@@ -102,6 +106,7 @@ type DiskBudgetResult struct {
 	LastStep    int
 	UnderTarget bool
 	TimedOut    bool
+	Held        bool
 }
 
 // AlertBudgetStatus is everything slice 3c's route shows (B19). ProtectedLevel
@@ -396,20 +401,32 @@ func RunDiskBudget(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now
 	size := st.totals.Bytes()
 	res.Before, res.After = size, size
 
-	if p.MaxBytes > 0 && size > p.MaxBytes {
+	over := p.MaxBytes > 0 && size > p.MaxBytes
+	cutoff := now.Add(-budgetMinAge).Truncate(time.Second).Format("2006-01-02T15:04:05")
+	var oldest string
+	if over {
+		at, found, err := oldestUndecided(ctx, database)
+		if err != nil {
+			return res, fmt.Errorf("disk budget: %w", err)
+		}
+		oldest, res.Held = at, found && at < cutoff
+	}
+	if over && !res.Held {
 		r := &budgetRun{
 			database: database, p: p, now: now, target: budgetTarget(p.MaxBytes),
 			res: &res, judged: map[string]bool{}, cursors: map[string]budgetCursor{},
 			saved:  map[string]budgetCursor{},
-			cutoff: now.Add(-budgetMinAge).Truncate(time.Second).Format("2006-01-02T15:04:05"),
+			cutoff: cutoff,
 		}
 		res.Ran = true
 		if err := r.run(ctx); err != nil {
 			return res, err
 		}
 	} else {
-		if err := settleToOK(ctx, database, st, now); err != nil {
-			return res, fmt.Errorf("disk budget: %w", err)
+		if !res.Held {
+			if err := settleToOK(ctx, database, st, now); err != nil {
+				return res, fmt.Errorf("disk budget: %w", err)
+			}
 		}
 		// B31: a check that starts no run reports a ledger a failed or killed
 		// run left, as an incomplete row; with the ledger empty it writes nothing.
@@ -418,11 +435,83 @@ func RunDiskBudget(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now
 				return res, fmt.Errorf("disk budget: %w", err)
 			}
 		}
+		if res.Held {
+			if err := reportHold(ctx, database, p, st, size, oldest, now); err != nil {
+				return res, fmt.Errorf("disk budget: %w", err)
+			}
+		}
 	}
 	if err := checkProtectedStore(ctx, database, p, st, now); err != nil {
 		return res, fmt.Errorf("disk budget: %w", err)
 	}
 	return res, nil
+}
+
+// oldestUndecided is the received_at of the oldest alert not yet decided
+// protected or not (found is false when there is none). While it is older than
+// 24 hours no run starts (fail closed with an alarm: see reportHold). The guard
+// in the DELETE keeps such an alert, but the stored cursors only move forward:
+// a run that passed it could never come back for it in its own step. A run that
+// stopped short of it would empty every step on the older part, real hits
+// included, with less valuable alerts untouched on the newer part.
+func oldestUndecided(ctx context.Context, database *db.DB) (at string, found bool, err error) {
+	err = rowStmt(ctx, database, `SELECT received_at FROM `+undecidedAlerts(database)+` AND received_at >= ''
+		ORDER BY received_at, id LIMIT 1`, nil, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read the oldest undecided alert: %w", err)
+	}
+	return at, true, nil
+}
+
+// reportHold says that a check over the budget started no run because an alert
+// older than 24 hours is undecided: the "over budget" state, one audit row and
+// one WARN line, at once and once a day while it lasts, on the clock the
+// exhausted report uses (last_exceeded_at). The state is read again under the
+// lock, so two processes do not both report. Nothing else of the state row is
+// written: no clean-up ran.
+func reportHold(ctx context.Context, database *db.DB, p DiskBudgetPolicy, st budgetStored, size int64, oldest string, now time.Time) error {
+	due := func(state, lastExceeded string) bool {
+		return state != BudgetStateOver || budgetDue(lastExceeded, now)
+	}
+	if !due(st.state, st.lastExceededAt) {
+		return nil
+	}
+	tx, err := database.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin report of a held clean-up: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockBudget(ctx, database, tx); err != nil {
+		return err
+	}
+	pre, err := readInTx(ctx, tx, "")
+	if err != nil {
+		return err
+	}
+	if !due(pre.state, pre.lastExceeded) {
+		return nil // another process reported it first
+	}
+	reason := fmt.Sprintf("counted size %d bytes is over the budget of %d bytes (%s) and nothing is being removed: alerts stored by an older version have not all been checked for protection yet, and the clean-up waits until the hourly run has checked them; alerts are still being stored",
+		size, p.MaxBytes, settingAlertsMaxBytes)
+	if _, err := appendAudit(ctx, tx, audit.Entry{
+		Action: AuditBudgetExceeded, Target: "alerts", Reason: reason,
+		TriggeredBy: budgetTriggeredBy, CreatedAt: now,
+	}); err != nil {
+		return fmt.Errorf("record %s: %w", AuditBudgetExceeded, err)
+	}
+	if _, err := execStmt(ctx, tx, `UPDATE alert_prune_state SET state = ?, last_exceeded_at = ? WHERE id = 1`,
+		BudgetStateOver, formatBudgetTime(now)); err != nil {
+		return fmt.Errorf("write state: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit report of a held clean-up: %w", err)
+	}
+	slog.Warn("alert disk budget exceeded: the clean-up is waiting for alerts stored by an older version to be checked for protection and removes nothing until then; alerts are still being stored",
+		"counted_bytes", size, "budget_bytes", p.MaxBytes, "setting", settingAlertsMaxBytes, "oldest_unchecked", oldest)
+	return nil
 }
 
 // settleToOK writes "ok" at the first check that finds the size under the
@@ -535,7 +624,7 @@ type budgetRun struct {
 	p        DiskBudgetPolicy
 	now      time.Time
 	target   int64
-	cutoff   string // received_at must sort before this text
+	cutoff   string // received_at must sort before this text (24 hours ago)
 	res      *DiskBudgetResult
 	start    time.Time
 	// batches is how many batches this run has executed (B29).
@@ -1120,8 +1209,9 @@ func (r *budgetRun) batchOnce(ctx context.Context, stg budgetStage, lastStage bo
 }
 
 // deleteIDs is the batch's DELETE. The guards are part of the statement itself:
-// a protected row, one received in the last 24 hours and one whose received_at
-// is not a timestamp are never removed, whatever the read saw (B5, B33); and
+// a protected row, one not yet decided protected or not, one received in the
+// last 24 hours and one whose received_at is not a timestamp are never removed,
+// whatever the read saw (B5, B33, issue #235); and
 // passes 1 and 2 leave each address's first row of each UTC day and any
 // counted row, decided at delete time through idx_alerts_source_day (B24).
 // What it returns is which rows went.
@@ -1138,7 +1228,7 @@ func (r *budgetRun) deleteIDs(ctx context.Context, tx *db.Tx, stg budgetStage, i
 	}
 	gone := map[int64]bool{}
 	err := scanRows(ctx, tx,
-		`DELETE FROM alerts WHERE id IN (`+placeholders(len(ids))+`) AND protected = 0 AND received_at < ?
+		`DELETE FROM alerts WHERE id IN (`+placeholders(len(ids))+`) AND protected = 0 AND protected_decided = 1 AND received_at < ?
 		 AND received_at LIKE `+timestampPattern+guard+` RETURNING id`, args, func(rs *sql.Rows) error {
 			var id int64
 			if err := rs.Scan(&id); err != nil {
@@ -1254,7 +1344,7 @@ func (r *budgetRun) closeTx(ctx context.Context, incomplete, onlyWithLedger bool
 
 // reportLedgerOnly writes the audit row for a ledger left by a failed or killed
 // run, marked incomplete, and empties the ledger in the same transaction. It is
-// the minute check's job when it starts no run (B31). It reads the ledger again
+// the minute check's job when it starts no run, a held check included (B31). It reads the ledger again
 // under the lock, so two processes do not both write it.
 func reportLedgerOnly(ctx context.Context, database *db.DB, p DiskBudgetPolicy, now time.Time) error {
 	tx, err := database.Begin(ctx)

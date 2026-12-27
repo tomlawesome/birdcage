@@ -241,12 +241,13 @@ var cases = map[string]opCase{
 		ok:   []string{"?range=15m", "?range=90d"},
 		bad:  []string{"?range=2h"},
 	},
-	"GET /api/stream":                {path: "/api/stream"},
-	"GET /api/history":               {path: "/api/history", ok: []string{"?range=90d", "?canary=" + canaryOK, "?canary=no-such-canary"}, bad: []string{"?range=2h"}},
-	"GET /api/mail":                  {path: "/api/mail"},
-	"GET /api/storage":               {path: "/api/storage"},
-	"GET /api/settings/keep":         {path: "/api/settings/keep"},
-	"GET /api/settings/phone-alerts": {path: "/api/settings/phone-alerts"},
+	"GET /api/stream":                 {path: "/api/stream"},
+	"GET /api/history":                {path: "/api/history", ok: []string{"?range=90d", "?canary=" + canaryOK, "?canary=no-such-canary"}, bad: []string{"?range=2h"}},
+	"GET /api/mail":                   {path: "/api/mail"},
+	"GET /api/storage":                {path: "/api/storage"},
+	"GET /api/settings/keep":          {path: "/api/settings/keep"},
+	"GET /api/settings/phone-alerts":  {path: "/api/settings/phone-alerts"},
+	"GET /api/settings/sign-in-holds": {path: "/api/settings/sign-in-holds"},
 }
 
 // target builds a request target from an operation's base request: a suffix
@@ -630,7 +631,7 @@ func TestContract(t *testing.T) {
 	}
 	c.expect(newClient(t), base, "GET /api/alerts", "/api/alerts", http.StatusUnauthorized, sendOpts{hdr: map[string]string{"Authorization": "Bearer not-a-token"}})
 
-	admin := sys.signIn(adminName, adminPassword, secret)
+	admin := sys.signIn(door, adminName, adminPassword, secret)
 	plain := sys.plainUser(admin)
 	token := sys.readToken(admin)
 	bearer := sendOpts{hdr: map[string]string{"Authorization": "Bearer " + token}}
@@ -673,7 +674,7 @@ func TestContract(t *testing.T) {
 		}
 		cs := cases[op]
 		wantPlain, wantToken := http.StatusOK, http.StatusOK
-		if op == "GET /api/settings/keep" || op == "GET /api/settings/phone-alerts" {
+		if op == "GET /api/settings/keep" || op == "GET /api/settings/phone-alerts" || op == "GET /api/settings/sign-in-holds" {
 			wantPlain, wantToken = http.StatusForbidden, http.StatusNotFound
 		}
 		c.expect(plain, base, op, cs.path, wantPlain, sendOpts{})

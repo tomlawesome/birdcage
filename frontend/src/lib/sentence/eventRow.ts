@@ -11,7 +11,7 @@ import { durationExact } from './duration'
 import { canariesPhrase, minutesPhrase, rangeLong, servicesNarrative, triedNarrative } from './narrative'
 import { portForService } from './ports'
 import { wordOrNumber } from './words'
-import { groupThousands } from './numbers'
+import { groupThousands, visitorCount } from './numbers'
 import type { Segment } from './types'
 import { MIKROVIEW_LINKS_LIVE } from '../writeActions'
 import { canaryHref } from '../route'
@@ -306,7 +306,7 @@ export interface EventsHeading {
   showQuietLine: boolean
 }
 
-export function computeEventsHeading(canaries: Canary[], visitors: Visitor[], range: Range): EventsHeading {
+export function computeEventsHeading(canaries: Canary[], visitors: Visitor[], range: Range, visitorTotal?: number): EventsHeading {
   const silentCount = canaries.filter(isSilent).length
   const prefix = `events · ${rangeLong(range)} · `
   if (visitors.length === 0 && silentCount === 0) {
@@ -318,8 +318,10 @@ export function computeEventsHeading(canaries: Canary[], visitors: Visitor[], ra
       showQuietLine: false,
     }
   }
+  const n = visitorCount(visitors.length, visitorTotal)
+  const count = n > visitors.length ? `${visitors.length} of ${n}` : `${visitors.length}`
   return {
-    segments: [{ text: prefix }, { text: `${visitors.length} visitors`, bold: true }, { text: ' · newest first' }],
+    segments: [{ text: prefix }, { text: `${count} visitors`, bold: true }, { text: ' · newest first' }],
     showQuietLine: false,
   }
 }

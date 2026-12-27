@@ -46,7 +46,7 @@
   }
 </script>
 
-<Sheet title={codes.length ? 'Recovery codes' : 'New recovery codes'} {onclose} closable={codes.length === 0}>
+<Sheet title={codes.length ? 'Recovery codes' : 'New recovery codes'} {onclose} closable={codes.length === 0 && !busy}>
   {#if codes.length}
     <Codes {codes} onsaved={onclose} />
   {:else}
@@ -55,7 +55,7 @@
       <Field label="Password" type="password" autocomplete="current-password" bind:el={passwordEl} bind:value={password} oninput={() => (refusal = '')} />
       {#if refusal}<p class="refuse" role="alert">{refusal}</p>{/if}
       <div class="do">
-        <button type="button" class="lk" onclick={onclose}>cancel</button>
+        <button type="button" class="lk" disabled={busy} onclick={() => !busy && onclose()}>cancel</button>
         <button type="submit" class="go" disabled={busy}>Generate new codes</button>
       </div>
     </form>

@@ -331,8 +331,11 @@ func (h *handler) handleFindings(w http.ResponseWriter, r *http.Request) {
 // visitorsResponse is GET /api/visitors' body, paged by cursor
 // (docs/api/paging.md).
 type visitorsResponse struct {
-	Visitors   []store.Visitor `json:"visitors"`
-	NextCursor *string         `json:"next_cursor"`
+	Visitors []store.Visitor `json:"visitors"`
+	// Total is the number of addresses in the range, whatever the cursor
+	// and the limit.
+	Total      int     `json:"total"`
+	NextCursor *string `json:"next_cursor"`
 	// NextBefore is the old cursor: the last visitor's last_at, for
 	// ?before=, nil on the last page. It cannot split visitors last seen
 	// at the same instant; next_cursor can. Deprecated; goes in the next
@@ -384,18 +387,19 @@ func (h *handler) handleVisitors(w http.ResponseWriter, r *http.Request) {
 		filter.Before = t
 	}
 
-	visitors, err := store.ListVisitors(r.Context(), h.db, now, filter, h.internalRanges)
+	page, err := store.ListVisitorsPage(r.Context(), h.db, now, filter, h.internalRanges)
 	if err != nil {
 		log.Printf("api: list visitors: %v", err)
 		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
+	visitors := page.Visitors
 	more := len(visitors) > limit
 	if more {
 		visitors = visitors[:limit]
 	}
-	resp := visitorsResponse{Visitors: visitors}
+	resp := visitorsResponse{Visitors: visitors, Total: page.Total}
 	resp.NextCursor = nextCursor(more, func() pageCursor {
 		last := visitors[len(visitors)-1]
 		return pageCursor{R: pageRouteVisitors, T: last.LastAt.UTC().Format(time.RFC3339Nano), K: last.SourceIP}

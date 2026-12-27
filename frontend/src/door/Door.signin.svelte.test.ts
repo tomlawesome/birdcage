@@ -337,7 +337,7 @@ describe('code step', () => {
     } as never)
     await type(await screen.findByPlaceholderText('6-digit code'), '123456')
     await fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(await screen.findByRole('heading', { name: 'Use your passkey' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Prove it’s you' })).toBeTruthy()
     await fireEvent.click(screen.getByRole('button', { name: 'Use your passkey' }))
     await waitFor(() => expect(server.to('POST', '/api/auth/login/prove')).toHaveLength(1))
     const keys = server.keys()

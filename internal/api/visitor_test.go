@@ -207,3 +207,62 @@ func TestHandleTraceDefaultRangeAndNoAlerts(t *testing.T) {
 		t.Errorf("Canaries = %+v, want none (no canaries enrolled)", trace.Canaries)
 	}
 }
+
+// totalBody is the one member of GET /api/visitors these tests read; a
+// pointer so a missing "total" shows as nil, not as 0.
+type totalBody struct {
+	Visitors   []store.Visitor `json:"visitors"`
+	Total      *int            `json:"total"`
+	NextCursor *string         `json:"next_cursor"`
+}
+
+func getTotalBody(t *testing.T, h http.Handler, target string) totalBody {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: status = %d; body=%s", target, rec.Code, rec.Body.String())
+	}
+	var b totalBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil {
+		t.Fatalf("%s: decode: %v; body=%s", target, err, rec.Body.String())
+	}
+	return b
+}
+
+// #235: "total" is the number of addresses in the range, not the page.
+func TestHandleVisitorsTotalIsEveryAddressInTheRange(t *testing.T) {
+	database := openTempDB(t)
+	insertAlert(t, database, "canary-lan", "203.0.113.1", 22, "ssh", "2026-09-12T10:00:00Z")
+	insertAlert(t, database, "canary-lan", "203.0.113.2", 22, "ssh", "2026-09-12T11:00:00Z")
+	insertAlert(t, database, "canary-lan", "203.0.113.3", 22, "ssh", "2026-09-12T12:00:00Z")
+	h := newHandler(database, fixedNow(time.Date(2026, 9, 12, 13, 0, 0, 0, time.UTC)), nil)
+
+	page1 := getTotalBody(t, h, "/api/visitors?range=14d&limit=2")
+	if len(page1.Visitors) != 2 {
+		t.Fatalf("page1 has %d visitors, want 2", len(page1.Visitors))
+	}
+	if page1.Total == nil || *page1.Total != 3 {
+		t.Fatalf("page1 total = %v, want 3", page1.Total)
+	}
+	if page1.NextCursor == nil {
+		t.Fatal("page1 next_cursor = null, want a cursor")
+	}
+
+	page2 := getTotalBody(t, h, "/api/visitors?range=14d&limit=2&cursor="+url.QueryEscape(*page1.NextCursor))
+	if len(page2.Visitors) != 1 {
+		t.Fatalf("page2 has %d visitors, want 1", len(page2.Visitors))
+	}
+	if page2.Total == nil || *page2.Total != 3 {
+		t.Errorf("page2 total = %v, want 3 (the cursor must not shrink it)", page2.Total)
+	}
+}
+
+func TestHandleVisitorsTotalIsZeroForAnEmptyRange(t *testing.T) {
+	database := openTempDB(t)
+	h := newHandler(database, fixedNow(time.Date(2026, 9, 12, 13, 0, 0, 0, time.UTC)), nil)
+	b := getTotalBody(t, h, "/api/visitors?range=14d")
+	if b.Total == nil || *b.Total != 0 {
+		t.Errorf("total = %v, want 0 present in the body", b.Total)
+	}
+}

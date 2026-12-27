@@ -187,6 +187,7 @@ func serveDashboard(h *handler) http.Handler {
 	mux.Handle("/api/storage", protected)
 	mux.Handle(SettingsKeepPath, protected)
 	mux.Handle(SettingsPhoneAlertsPath, protected)
+	mux.Handle(SettingsSignInHoldsPath, protected)
 	mux.HandleFunc("/", notFoundJSON)
 	return mux
 }
@@ -203,14 +204,15 @@ type dashboardRouteSpec struct {
 	handler http.HandlerFunc
 }
 
-// dashboardRouteSpecs is birdcage's entire dashboard API -- seventeen GET
+// dashboardRouteSpecs is birdcage's entire dashboard API -- eighteen GET
 // routes (including /api/stream, issue #44, /api/history, issue #56,
 // /api/mail, issue #55, /api/scans, issue #108 slice 1,
 // /api/canaries/{id}, issue #221, and its old alias /api/canary,
 // issue #118, /api/canaries/{id}/runs, issue #116, /api/findings,
-// issue #109, /api/storage, issue #49 slice 3c, and /api/settings/keep,
-// issue #49, and /api/settings/phone-alerts, issue #60, which internal/auth
-// lets only an admin session read; see AdminOnlyRead) -- and nothing else.
+// issue #109, /api/storage, issue #49 slice 3c, and the three internal/auth
+// lets only an admin session read, see AdminOnlyRead: /api/settings/keep,
+// issue #49, /api/settings/phone-alerts, issue #60, and
+// /api/settings/sign-in-holds, issue #189) -- and nothing else.
 //
 // Owner, 2026-09-26: the dashboard API stays read-only. Login exists now
 // (#8), but a read API token is answered by this very handler (see
@@ -243,6 +245,7 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodGet, "/api/storage", h.handleStorage},
 		{http.MethodGet, SettingsKeepPath, h.handleSettingsKeep},
 		{http.MethodGet, SettingsPhoneAlertsPath, h.handleSettingsPhoneAlerts},
+		{http.MethodGet, SettingsSignInHoldsPath, h.handleSettingsSignInHolds},
 	}
 }
 

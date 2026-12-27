@@ -273,6 +273,7 @@
         "still_arriving": false
       }
     ],
+    "total": 8,
     "next_cursor": null,
     "next_before": null
   },

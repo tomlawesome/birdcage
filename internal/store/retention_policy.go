@@ -11,9 +11,10 @@ package store
 // A stop at any point leaves only whole committed batches, and the next
 // run finishes the rest.
 //
-// Standard pattern for the mark on existing rows: expand-then-backfill
-// (migration 0035 adds the column, BackfillProtectedAlerts fills it in
-// batches, once).
+// Standard pattern for the mark on rows an older binary stored:
+// expand-then-backfill with the state on the row (migration 0035 adds the
+// mark, 0044 protected_decided; BackfillProtectedAlerts decides the rows
+// still undecided, in batches, at the start of every run).
 
 import (
 	"context"
@@ -56,18 +57,13 @@ const (
 	settingHistoryKeepDays = "BIRDCAGE_HISTORY_KEEP_DAYS"
 )
 
-// markerAlertsProtectedBackfilled is written once the one-off backfill has
-// marked every pre-upgrade alert; RunRetention prunes no alert before it
-// exists. A settings row like accountmarkers.go's, not an operator setting.
-const markerAlertsProtectedBackfilled = "alerts_protected_backfilled"
-
 // MaxKeepDays is the largest keep period that prunes anything; a longer one
 // counts as 0 (keep for good).
 const MaxKeepDays = maxRetentionDays
 
 // RetentionPolicy is the three keep periods as start-up read them (whole
 // days; 0 keeps for good, over 366000 counts as 0) plus the parsed
-// BIRDCAGE_INTERNAL_RANGES the one-off protected-mark backfill needs.
+// BIRDCAGE_INTERNAL_RANGES the protected-mark backfill needs.
 // *FromHost is true when the host's variable set that period (issue #49 K2);
 // the days are then the host's value, else the built-in default, which a
 // saved settings row overrides. ResolveKeep is the one place the period in
@@ -135,12 +131,15 @@ func ProtectedAlert(service, sourceIP, raw string, synthetic bool, internalRange
 	return extractLogData(raw) == nil
 }
 
-// BackfillProtectedAlerts marks existing alerts with ProtectedAlert and
-// the given ranges, 500 rows to a transaction; it only ever sets the mark.
+// BackfillProtectedAlerts decides every alert no binary that knows the rule
+// has decided (protected_decided = 0), with ProtectedAlert and the given
+// ranges, oldest first, 500 rows to a transaction. It only ever sets the
+// mark, and never decides a decided row again. A stop leaves whole committed batches; the
+// rows left are still undecided, so the next call carries on with them.
 // Returns rows newly marked.
 func BackfillProtectedAlerts(ctx context.Context, database *db.DB, internalRanges []*net.IPNet) (int64, error) {
 	var marked int64
-	cursor := int64(0)
+	cursor := ""
 	for {
 		if err := ctx.Err(); err != nil {
 			return marked, err
@@ -157,77 +156,91 @@ func BackfillProtectedAlerts(ctx context.Context, database *db.DB, internalRange
 	}
 }
 
-func backfillBatch(ctx context.Context, database *db.DB, internalRanges []*net.IPNet, cursor int64) (marked, last int64, scanned int, err error) {
+// undecidedAlerts is the FROM and WHERE that select the alerts not decided
+// yet. The 0 is a literal so the partial index idx_alerts_undecided serves the
+// read. SQLite is told to use that index: after an ANALYZE taken while every
+// alert was undecided it would walk a full index instead. Postgres has no such
+// clause and picks it once its statistics are current.
+func undecidedAlerts(database *db.DB) string {
+	if database.Engine == db.SQLite {
+		return `alerts INDEXED BY idx_alerts_undecided WHERE protected_decided = 0`
+	}
+	return `alerts WHERE protected_decided = 0`
+}
+
+func backfillBatch(ctx context.Context, database *db.DB, internalRanges []*net.IPNet, cursor string) (marked int64, last string, scanned int, err error) {
 	tx, err := database.Begin(ctx)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("begin backfill batch: %w", err)
+		return 0, "", 0, fmt.Errorf("begin backfill batch: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	// Synthetic rows are never protected, so they are not read.
+	// The cursor bounds a batch even where the planner reads another received_at
+	// index. It is >=, not >: alerts tied on the last batch's final time may
+	// still be undecided, and the decided ones no longer match.
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, service, source_ip, raw FROM alerts
-		WHERE protected = 0 AND synthetic = 0 AND id > ?
-		ORDER BY id LIMIT ?`, cursor, retentionBatch)
+		SELECT id, service, source_ip, raw, synthetic, protected, received_at FROM `+undecidedAlerts(database)+` AND received_at >= ?
+		ORDER BY received_at, id LIMIT ?`, cursor, retentionBatch)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("read alerts to mark: %w", err)
+		return 0, "", 0, fmt.Errorf("read alerts to mark: %w", err)
 	}
-	var ids []any
+	// protect gets the mark; rest is decided with its mark left as it is.
+	var protect, rest []any
 	for rows.Next() {
 		var id int64
 		var service, src, raw string
-		if err := rows.Scan(&id, &service, &src, &raw); err != nil {
+		var synthetic, protected int
+		if err := rows.Scan(&id, &service, &src, &raw, &synthetic, &protected, &last); err != nil {
 			_ = rows.Close()
-			return 0, 0, 0, fmt.Errorf("scan alert to mark: %w", err)
+			return 0, "", 0, fmt.Errorf("scan alert to mark: %w", err)
 		}
 		scanned++
-		last = id
-		if ProtectedAlert(service, src, raw, false, internalRanges) {
-			ids = append(ids, id)
+		if protected == 0 && ProtectedAlert(service, src, raw, synthetic != 0, internalRanges) {
+			protect = append(protect, id)
+		} else {
+			rest = append(rest, id)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
-		return 0, 0, 0, fmt.Errorf("iterate alerts to mark: %w", err)
+		return 0, "", 0, fmt.Errorf("iterate alerts to mark: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return 0, 0, 0, fmt.Errorf("close alerts to mark: %w", err)
+		return 0, "", 0, fmt.Errorf("close alerts to mark: %w", err)
 	}
-	if len(ids) > 0 {
-		res, err := tx.ExecContext(ctx, `UPDATE alerts SET protected = 1 WHERE protected = 0 AND id IN (`+placeholders(len(ids))+`)`, ids...)
+	// The unmarked rows go first: marking writes the alert_storage row through
+	// its trigger, and a delete locks alerts before that row, so on Postgres
+	// the other order could deadlock with one.
+	if len(rest) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE alerts SET protected_decided = 1 WHERE id IN (`+placeholders(len(rest))+`)`, rest...); err != nil {
+			return 0, "", 0, fmt.Errorf("mark alerts decided: %w", err)
+		}
+	}
+	if len(protect) > 0 {
+		res, err := tx.ExecContext(ctx, `UPDATE alerts SET protected = 1, protected_decided = 1 WHERE id IN (`+placeholders(len(protect))+`)`, protect...)
 		if err != nil {
-			return 0, 0, 0, fmt.Errorf("mark alerts protected: %w", err)
+			return 0, "", 0, fmt.Errorf("mark alerts protected: %w", err)
 		}
 		if marked, err = res.RowsAffected(); err != nil {
-			return 0, 0, 0, fmt.Errorf("count marked alerts: %w", err)
+			return 0, "", 0, fmt.Errorf("count marked alerts: %w", err)
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, 0, 0, fmt.Errorf("commit backfill batch: %w", err)
+		return 0, "", 0, fmt.Errorf("commit backfill batch: %w", err)
 	}
 	return marked, last, scanned, nil
 }
 
-// ensureProtectedBackfill runs the backfill once for the life of the
-// database and records that it did, in a settings row written only after
-// every batch has committed. Until the row exists no alert is pruned, so
-// a failed marking leaves everything in place and the next run retries.
-func ensureProtectedBackfill(ctx context.Context, database *db.DB, ranges []*net.IPNet, now time.Time) error {
-	done, err := markerSet(ctx, database, markerAlertsProtectedBackfilled)
-	if err != nil {
-		return err
-	}
-	if done {
-		return nil
-	}
+// ensureProtectedBackfill decides the undecided alerts at the start of every
+// run, not once per database: an older binary can store more of them at any
+// time (a rollback). RunRetention prunes no alert when it fails, so a failed
+// or stopped marking leaves everything in place and the next run retries.
+func ensureProtectedBackfill(ctx context.Context, database *db.DB, ranges []*net.IPNet) error {
 	marked, err := BackfillProtectedAlerts(ctx, database, ranges)
 	if err != nil {
 		return err
 	}
-	if err := setMarker(ctx, database, markerAlertsProtectedBackfilled, now); err != nil {
-		return err
-	}
 	if marked > 0 {
-		slog.Info("store: marked existing alerts protected before the first retention prune", "alerts", marked)
+		slog.Info("store: marked alerts stored by an older version protected before the retention prune", "alerts", marked)
 	}
 	return nil
 }
@@ -242,7 +255,12 @@ var retentionBatchCommitted func(kind string, rows int)
 // re-checked, before the candidates are read.
 var retentionBatchChecked func(kind string)
 
-// RunRetention runs the one-off backfill (before its first alert prune),
+// retentionBeforeDelete, when non-nil, is called inside a prune batch's
+// transaction after the candidates are read and before the first DELETE, only
+// when at least one is due, with a copy of the due keys.
+var retentionBeforeDelete func(tx db.Conn, table string, keys []any)
+
+// RunRetention decides the alerts still undecided (before any alert prune),
 // then prunes alerts, sent mail and history, each kind independently: a
 // kind that fails is reported in the returned error (a *RetentionError
 // each, joined) and stops neither the others nor the caller. The result
@@ -269,7 +287,7 @@ func RunRetention(ctx context.Context, database *db.DB, p RetentionPolicy, now t
 			"key", string(key))
 	}
 
-	if err := ensureProtectedBackfill(ctx, database, p.InternalRanges, now); err != nil {
+	if err := ensureProtectedBackfill(ctx, database, p.InternalRanges); err != nil {
 		fail(RetentionKindAlerts, fmt.Errorf("mark protected alerts: %w", err))
 	} else if keep.Alerts.Days > 0 {
 		counts, err := pruneKind(ctx, database, p, keepKind(RetentionKindAlerts), AuditActionAlertsPruned, keep.Alerts, now, alertSpecs())
@@ -370,7 +388,7 @@ func alertSpecs() []pruneSpec {
 		where: `received_at < ? AND protected = 0`,
 		seek:  true,
 		due:   col0,
-		guard: ` AND protected = 0`,
+		guard: ` AND protected = 0 AND protected_decided = 1`,
 		probe: []string{"received_at"},
 	}}
 }
@@ -721,6 +739,9 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cur cursor, lastSpe
 
 	deleted := map[string]int64{}
 	if len(due) > 0 {
+		if retentionBeforeDelete != nil {
+			retentionBeforeDelete(tx, spec.table, append([]any(nil), due...))
+		}
 		in := `(` + placeholders(len(due)) + `)`
 		for _, t := range spec.alsoDelete {
 			res, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE `+spec.key+` IN `+in, due...)
@@ -731,8 +752,9 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cur cursor, lastSpe
 				return cursor{}, 0, fmt.Errorf("count deleted %s: %w", t, err)
 			}
 		}
-		// The guard is part of the delete itself: a protected alert is never
-		// removed, whatever the read above saw.
+		// The guard is part of the delete itself: an alert that is protected,
+		// or not yet decided protected or not (issue #235), is never removed,
+		// whatever the read above saw.
 		res, err := tx.ExecContext(ctx, `DELETE FROM `+spec.table+` WHERE `+spec.key+` IN `+in+spec.guard, due...)
 		if err != nil {
 			return cursor{}, 0, fmt.Errorf("delete %s: %w", spec.table, err)

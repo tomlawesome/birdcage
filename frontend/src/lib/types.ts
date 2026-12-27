@@ -297,6 +297,9 @@ export interface VisitorsResponse {
   /** Cursor for the next page, passed back as ?cursor=; null on the last
    *  page (docs/api/paging.md). */
   next_cursor: string | null
+  /** Number of addresses in the range, whatever the cursor and limit.
+   *  The page still counts the rows if a reply lacks it. */
+  total: number
   /** @deprecated The old cursor (the last visitor's last_at, for ?before=);
    *  use next_cursor. Always sent, null on the last page. */
   next_before: string | null
@@ -590,4 +593,22 @@ export interface PhoneAlertChannel {
 export interface PhoneAlertsStatus {
   ntfy: PhoneAlertChannel
   apprise: PhoneAlertChannel
+}
+
+/** One entry of GET /api/settings/sign-in-holds (#189): why an account cannot sign in as usual. */
+export interface SignInHold {
+  id: string
+  username: string
+  kind: 'locked' | 'disabled' | 'held'
+  /** Locked or disabled: when it lifts itself. */
+  until?: string
+  /** Held: when the sign-in was stopped. */
+  at?: string
+  /** Held: it came through single sign-on. */
+  sso?: boolean
+  /** Held: a country was looked up for it. */
+  country?: boolean
+}
+export interface SignInHoldsResponse {
+  holds: SignInHold[]
 }

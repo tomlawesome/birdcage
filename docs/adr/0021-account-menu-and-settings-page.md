@@ -52,6 +52,8 @@ time.
    them on. No dead item.
 9. **Not in this decision:** sessions, sign-in history, unlock and held
    sign-ins (#189).
+   *Note, 2026-12-27: unlock and held sign-ins are decided in #189; see
+   the amendment in ADR-0016.*
 
 The build ports from
 `docs/design/concepts/round-25/direction-ax-menu-and-sheets.html`.
