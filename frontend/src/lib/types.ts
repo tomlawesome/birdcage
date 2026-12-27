@@ -591,3 +591,21 @@ export interface PhoneAlertsStatus {
   ntfy: PhoneAlertChannel
   apprise: PhoneAlertChannel
 }
+
+/** One entry of GET /api/settings/sign-in-holds (#189): why an account cannot sign in as usual. */
+export interface SignInHold {
+  id: string
+  username: string
+  kind: 'locked' | 'disabled' | 'held'
+  /** Locked or disabled: when it lifts itself. */
+  until?: string
+  /** Held: when the sign-in was stopped. */
+  at?: string
+  /** Held: it came through single sign-on. */
+  sso?: boolean
+  /** Held: a country was looked up for it. */
+  country?: boolean
+}
+export interface SignInHoldsResponse {
+  holds: SignInHold[]
+}

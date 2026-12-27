@@ -23,7 +23,7 @@
   // the door shows and no dashboard route is requested. A 401 from any
   // read later brings the door back -- over the dimmed dashboard when the
   // session can be resumed, the full sign-in otherwise.
-  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchPhoneAlerts, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
+  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchPhoneAlerts, fetchSignInHolds, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
   import { onMount, tick, untrack } from 'svelte'
   import AuthApp from './account/AuthApp.svelte'
   import ChangePassword from './account/ChangePassword.svelte'
@@ -31,9 +31,10 @@
   import RecoveryCodes from './account/RecoveryCodes.svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
-  import type { CanaryPageResponse, HistoryResponse, MailStatus, PhoneAlertsStatus, RunsResponse, StorageStatus, Visitor } from './lib/types'
+  import type { CanaryPageResponse, HistoryResponse, MailStatus, PhoneAlertsStatus, RunsResponse, SignInHold, StorageStatus, Visitor } from './lib/types'
   import { storageView } from './lib/storage'
   import { phoneNotice as phoneNoticeOf } from './lib/phoneAlerts'
+  import { holdsNotice, isHidden, type HiddenHold, type HoldsLine } from './lib/holds'
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
@@ -166,6 +167,8 @@
     storageTried = false
     phoneAlerts = null
     phoneAlertsTried = false
+    holds = []
+    landing = false
     canaryPage = null
     canaryFailed = false
     canaryRuns = null
@@ -400,6 +403,58 @@
         if (gen === epoch && mine === phoneSeq) phoneAlertsTried = true
       })
   }
+  // #189: the accounts locked out, disabled or with a held sign-in, an admin's alone, read on the same refresh and
+  // again after a change to an account. A failed read leaves the last answer in place and draws nothing of its own.
+  let holds: SignInHold[] = $state([])
+  /** This browser's clock at the last read: what "today" and "tomorrow" are counted from. */
+  let holdsNow = $state(new Date().toISOString())
+  let holdsSeq = 0
+  /** Only the newest read counts, as for the phone alerts. */
+  function readHolds(background = false): Promise<void> {
+    if (!isAdmin) return Promise.resolve()
+    const gen = epoch
+    const mine = ++holdsSeq
+    return fetchSignInHolds(background)
+      .then((list) => {
+        if (gen !== epoch || mine !== holdsSeq) return
+        readHiddenHolds()
+        holds = list
+        holdsNow = new Date().toISOString()
+      })
+      .catch(() => {
+        // Leave the last known answer in place.
+      })
+  }
+  // The held sign-ins an admin hid in this browser, by account and time: a later one on the same account shows.
+  // Read at the first answer after sign-in, never before; without storage, hide lasts until reload.
+  const HOLDS_HIDDEN_KEY = 'birdcage.holdsBandHidden'
+  let hiddenHolds: HiddenHold[] = $state([])
+  let hiddenHoldsRead = false
+  function readHiddenHolds() {
+    if (hiddenHoldsRead) return
+    hiddenHoldsRead = true
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(HOLDS_HIDDEN_KEY) ?? '[]')
+      if (Array.isArray(stored)) hiddenHolds = stored.filter((x): x is HiddenHold => typeof x?.id === 'string' && typeof x?.at === 'string').map(({ id, at }) => ({ id, at }))
+    } catch {
+      // No storage, or not our list: nothing is hidden.
+    }
+  }
+  function hideHolds(hides: HiddenHold[]) {
+    // What was hidden before stays only while it still names a hold, so the list does not grow.
+    hiddenHolds = [...hiddenHolds.filter((x) => holds.some((h) => h.kind === 'held' && isHidden(h, [x]))), ...hides]
+    try {
+      localStorage.setItem(HOLDS_HIDDEN_KEY, JSON.stringify(hiddenHolds))
+    } catch {
+      // No storage: hidden until reload.
+    }
+  }
+  /** The notice's `people` was pressed: the people section takes the reader to the first held row, once. */
+  let landing = $state(false)
+  function goPeople(e: MouseEvent) {
+    goSettings(e)
+    if (location.hash === settingsHref && e.defaultPrevented) landing = true
+  }
   // C22: the band an operator hid in this browser, keyed by its cause (the
   // `show` id, plus the episode's start for removed and keep-broken, and for
   // keep-broken also the clean-up step). A read with a different key brings
@@ -571,6 +626,7 @@
           if (current()) storageTried = true
         })
       const phoneLoad = readPhoneAlerts(background)
+      const holdsLoad = readHolds(background)
       try {
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
         if (current()) {
@@ -587,6 +643,7 @@
         await mailLoad
         await storageLoad
         await phoneLoad
+        await holdsLoad
         await canaryLoad
         await runsLoad
         inFlight = false
@@ -765,6 +822,7 @@
   // #49 slice 3c-1: what the storage item and band draw, nothing behind the
   // door (C23). The since clock is the page's: trace.now, else the browser's.
   let phoneBand = $derived(isAdmin && phoneAlerts ? phoneNoticeOf(phoneAlerts, trace?.now ?? new Date().toISOString()) : null)
+  let accounts = $derived(isAdmin ? holdsNotice(holds, holdsNow, hiddenHolds) : { red: null, amber: null })
   let stg = $derived(phase === 'in' ? storageView(storage, trace?.now ?? new Date().toISOString()) : null)
   let bandShown = $derived(stg !== null && !(stg.band.hide && bandHiddenKey === stg.key))
 
@@ -940,20 +998,30 @@
     </div>
   {/snippet}
   <!-- #60 slice 3 (round 32): the phone alerts notice, the same markup in amber, under the storage band when both
-       show, with `settings` at its right end except on the settings page, and no `hide`. A red storage band sits
-       outside the amber status region, so the notice has a status region of its own after it. -->
+       show, with `settings` at its right end except on the settings page, and no `hide`. -->
   {#snippet phoneNotice(b: { bold: string; rest: string })}
     <div class="ntc">
       <p class="t"><b>{b.bold}</b> {b.rest}</p>
       <span class="a">{#if route.name !== 'settings'}<a class="lk" href={settingsHref} onclick={goSettings}>settings</a>{/if}</span>
     </div>
   {/snippet}
+  <!-- #189 (round 33): the accounts notice, on the settings page too. Red is a disabled sign-in. -->
+  {#snippet accountsNotice(b: HoldsLine, red: boolean)}
+    <div class="ntc" class:r={red} role={red ? 'alert' : undefined}>
+      <p class="t"><b>{b.bold}</b> {b.rest}</p>
+      <span class="a"
+        ><a class="lk" href={settingsHref} onclick={goPeople}>people</a>{#if b.hide}<span class="dt">&middot;</span><button type="button" class="lk" onclick={() => hideHolds(b.hides)}>hide</button>{/if}</span
+      >
+    </div>
+  {/snippet}
+  <!-- Red lines first, each an alert outside the status region; then the amber ones. Storage, phone alerts, accounts. -->
+  {#if stg && bandShown && stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
+  {#if accounts.red}{@render accountsNotice(accounts.red, true)}{/if}
   <div class="ntc-live" role="status">
     {#if stg && bandShown && !stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
-    {#if phoneBand && !(stg && bandShown && stg.band.red)}{@render phoneNotice(phoneBand)}{/if}
+    {#if phoneBand}{@render phoneNotice(phoneBand)}{/if}
+    {#if accounts.amber}{@render accountsNotice(accounts.amber, false)}{/if}
   </div>
-  {#if stg && bandShown && stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
-  <div class="ntc-live" role="status">{#if phoneBand && stg && bandShown && stg.band.red}{@render phoneNotice(phoneBand)}{/if}</div>
 
   <main
     aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : route.name === 'settings' ? (isAdmin ? 'settings' : 'admins only') : 'the cage'}
@@ -974,7 +1042,7 @@
     <svelte:boundary onerror={pageFailed}>
     {#if route.name === 'settings'}
       {#if isAdmin && session?.username}
-        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} {phoneAlerts} {phoneAlertsTried} now={trace?.now ?? new Date().toISOString()} rereadPhoneAlerts={() => readPhoneAlerts()} />
+        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} {phoneAlerts} {phoneAlertsTried} now={trace?.now ?? new Date().toISOString()} rereadPhoneAlerts={() => readPhoneAlerts()} rereadHolds={() => readHolds()} {landing} onlanded={() => (landing = false)} />
       {:else if session?.role !== undefined && !isAdmin}
         <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
       {:else}
@@ -1669,9 +1737,7 @@
   /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
   @media (min-width: 1600px) and (min-height: 1000px) {
     /* With the band, the canvas's coordinates start under it. */
-    .ntc + main,
     .ntc + .ntc-live + main,
-    .ntc-live:has(.ntc) + .ntc-live + main,
     .ntc-live:has(.ntc) + main {
       position: relative;
     }

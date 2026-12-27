@@ -6,7 +6,7 @@ info:
   license:
     name: Birdcage Noncommercial Licence 1.0
   description: |
-    Every route in `dashboardRouteSpecs` (internal/api/api.go): sixteen
+    Every route in `dashboardRouteSpecs` (internal/api/api.go): eighteen
     `GET` routes, read-only, and nothing else. This document describes what
     the code does today; it does not set a rule the code does not follow.
     The sign-in routes (`/api/auth/*`, `/api/tokens`) belong to gauntlet's
@@ -14,8 +14,8 @@ info:
     admin write routes are out of scope.
 
     **Sign-in.** Every route needs a signed-in session or a read API token
-    (SECURITY.md). `GET /api/settings/keep` needs an admin session: a read
-    API token is answered `404` there, any account below admin `403`. The
+    (SECURITY.md). The three under `/api/settings/` need an admin session: a
+    read API token is answered `404` there, any account below admin `403`. The
     gate in front of these routes is gauntlet's, so the responses below
     include the ones it writes before a handler runs: `401`, `403` (a
     forced-auth door) and `503` `setup-required`. Their `type` is gauntlet's
@@ -824,6 +824,59 @@ paths:
         "503":
           $ref: "#/components/responses/SetupRequired"
 
+  /api/settings/sign-in-holds:
+    get:
+      operationId: getSignInHolds
+      summary: Accounts that cannot sign in as usual
+      description: |
+        Admin session only. A read API token is answered `404`, as on every
+        admin route; a session below admin is `403`. One entry for each
+        account that is locked out or disabled now, and one for each account
+        with a held sign-in; a disabled account is not also listed as locked.
+        It never holds the browser's text or a country. Unlocking and
+        allowing are gauntlet's `POST /api/auth/users/{id}/unlock` and
+        `POST /api/auth/users/{id}/allow-sign-in`, outside this document.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: The holds in force now, an empty list when there are none.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SignInHoldsResponse"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          description: The caller's account is below admin (class `forbidden`, detail "this route needs an admin account"; the same class with "an API token cannot use this route" if a token is somehow in the request context), or gauntlet's forced-auth door.
+          content:
+            application/problem+json:
+              schema:
+                anyOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/Problem"
+                      - properties:
+                          type:
+                            const: /docs/api/errors.md#forbidden
+                          title:
+                            const: Forbidden
+                          status:
+                            const: 403
+                  - $ref: "#/components/schemas/GateProblem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -834,7 +887,7 @@ components:
     readApiToken:
       type: http
       scheme: bearer
-      description: A read API token. It reaches only the routes in this document, except `GET /api/settings/keep` and `GET /api/settings/phone-alerts`, which answer it `404`.
+      description: A read API token. It reaches only the routes in this document, except the three under `/api/settings/`, which answer it `404`.
 
   headers:
     CacheControlNoStore:
@@ -899,7 +952,7 @@ components:
                   status:
                     const: 400
     NotFound:
-      description: The canary id names no canary (class `not-found`, detail "unknown canary"), or, on `GET /api/settings/keep`, the caller is a read API token (default detail).
+      description: The canary id names no canary (class `not-found`, detail "unknown canary"), or, on a route under `/api/settings/`, the caller is a read API token (default detail).
       content:
         application/problem+json:
           schema:
@@ -2043,6 +2096,44 @@ components:
         variable:
           type: string
           description: The host environment variable that sets this period.
+
+    SignInHoldsResponse:
+      type: object
+      additionalProperties: false
+      required: [holds]
+      properties:
+        holds:
+          type: array
+          description: Disabled accounts first, then held sign-ins, then locked accounts, each by name.
+          items:
+            $ref: "#/components/schemas/SignInHold"
+    SignInHold:
+      type: object
+      additionalProperties: false
+      required: [id, username, kind]
+      properties:
+        id:
+          type: string
+          description: The account's id.
+        username:
+          type: string
+        kind:
+          type: string
+          enum: [locked, disabled, held]
+        until:
+          type: string
+          format: date-time
+          description: When a locked or disabled account's hold lifts itself. Absent on a held sign-in.
+        at:
+          type: string
+          format: date-time
+          description: When the held sign-in was stopped. Absent on the other kinds.
+        sso:
+          type: boolean
+          description: On a held sign-in, true when it came through single sign-on. Absent otherwise.
+        country:
+          type: boolean
+          description: On a held sign-in, true when a country was looked up for it. Which country is not said here. Absent otherwise.
 
     PhoneAlertsStatus:
       type: object

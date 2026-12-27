@@ -1,16 +1,18 @@
 <script lang="ts">
   // #276 slice 3, the settings page's people (ADR-0021; round 28's rows and panels, round 26's words).
   // One row shape; the verbs open one panel at a time, holding the row and its form (the form's right
-  // side is always you: your password, your code, the button). Every request is gauntlet v0.4.8's admin
-  // routes (gate/users_handler.go). Nothing typed outlives its panel, and the one-time code lives only in
+  // side is always you: your password, your code, the button). Every request is one of gauntlet's admin
+  // routes (gate/users_handler.go; the version is go.mod's). #189 (round 33): a row says a locked, disabled
+  // or held sign-in in a pill and a strip, and the strip's button lifts it. Nothing typed outlives its panel, and the one-time code lives only in
   // `oneTime` until Done.
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
   import { notifySignedOut, sendJSON } from '../lib/api'
-  import { ENTER_APP_CODE, ENTER_PASSWORD } from '../door/messages'
+  import { ENTER_APP_CODE, ENTER_PASSWORD, kindOf, statusOf } from '../door/messages'
   import Field from '../account/Field.svelte'
   import { ADMIN_NOTE, ENTER_NAME, LETIN_NOTE } from '../account/messages'
   import { ago } from '../account/dates'
   import CodeSheet from './CodeSheet.svelte'
+  import { ahead, browserName, clock, fromCountry, lockOf, type HoldCounts } from './holds'
   import { gone, sentence } from './refusal'
   import { newPassword } from './generate'
   import { passkeyOnly, secondStep } from './stepup'
@@ -24,11 +26,37 @@
     passkeyCount?: number
     lastLogin?: string
     hasLocalPassword?: boolean
+    sso?: boolean
+    // Each of these only while it holds.
+    lockedUntil?: string
+    disabledUntil?: string
+    allowedUntil?: string
+    heldSignIn?: { at: string; userAgent?: string; country?: string }
   }
-  type Verb = 'make admin' | 'revoke admin' | 'reset password' | 'clear second steps' | 'remove'
+  /** The two verbs that lift a hold: each sits on the strip that names the hold, never among the row's others. */
+  type Lift = 'unlock' | 'allow next sign-in'
+  type Verb = 'make admin' | 'revoke admin' | 'reset password' | 'clear second steps' | 'remove' | Lift
   type Panel = { kind: 'add' } | { kind: 'verb'; id: string; verb: Verb }
 
-  let { me, hasTOTP, passkeys }: { me: string; hasTOTP: boolean; passkeys: number } = $props()
+  let {
+    me,
+    hasTOTP,
+    passkeys,
+    onchanged,
+    oncount,
+    landing,
+    onlanded,
+  }: {
+    me: string
+    hasTOTP: boolean
+    passkeys: number
+    /** A verb succeeded: the notice on every page is read again. */
+    onchanged: () => Promise<void>
+    oncount: (counts: HoldCounts) => void
+    /** Go to the first held row, once; `onlanded` says it was taken. */
+    landing: boolean
+    onlanded: () => void
+  } = $props()
 
   let people = $state<Person[] | null>(null)
   let loadRefusal = $state('')
@@ -43,6 +71,10 @@
   let oneTime = $state<{ name: string; code: string } | null>(null)
   // A let-in that made the account but could not finish: said above the list, not in a form.
   let notice = $state('')
+  // What lifting a hold did, on that person's row. The empty text is the status region waiting for it.
+  let lifted = $state<{ id: string; text: string; until?: string } | null>(null)
+  // This browser's clock at the last read, and when the next hold ends: what is held is judged against it.
+  let now = $state(new Date().toISOString())
   let loadSeq = 0
   let rootEl: HTMLElement | undefined = $state()
   let nameEl: HTMLInputElement | undefined = $state()
@@ -67,6 +99,7 @@
       if (!alive) return null
       if (mine === loadSeq) {
         people = rows ?? []
+        now = new Date().toISOString()
         loadRefusal = ''
       }
       return rows ?? []
@@ -77,7 +110,55 @@
       return null
     }
   }
-  void load()
+  const firstLoad = load()
+
+  $effect(() => {
+    const rows = people ?? []
+    const locks = rows.map((p) => lockOf(p, now))
+    oncount({ locked: locks.filter((l) => l === 'locked').length, disabled: locks.filter((l) => l === 'disabled').length, held: rows.filter((p) => p.heldSignIn).length })
+  })
+
+  // Just after the next hold or allowance ends the list is read again. Only a time still to come counts, so an
+  // answer that goes on naming a past one (the two clocks differ) never makes the page ask in a loop.
+  $effect(() => {
+    const ends = (people ?? []).flatMap((p) => [p.lockedUntil, p.disabledUntil, p.allowedUntil]).filter((t) => ahead(t, now)).map((t) => Date.parse(t!))
+    if (!ends.length) return
+    const timer = setTimeout(
+      () => {
+        now = new Date().toISOString()
+        void load(false)
+      },
+      // A timer takes at most 2^31 - 1 ms.
+      Math.min(Math.max(0, Math.min(...ends) - Date.now()) + 1000, 2 ** 31 - 1),
+    )
+    return () => clearTimeout(timer)
+  })
+
+  const lockRank = { disabled: 0, held: 1, locked: 2 }
+  /** The row's gravest hold in the notice's order, or null. */
+  function rankOf(p: Person): number | null {
+    const lock = lockOf(p, now)
+    if (lock === 'disabled') return lockRank.disabled
+    if (p.heldSignIn) return lockRank.held
+    return lock && lockRank.locked
+  }
+  $effect(() => {
+    if (landing) untrack(() => void land())
+  })
+  /** The first held row, in the notice's order, comes into view with the focus on the button that lifts it. */
+  async function land() {
+    onlanded()
+    // The notice may be newer than a list already on the page.
+    await (people === null ? firstLoad : load(false))
+    if (!alive) return
+    await tick()
+    const first = (people ?? []).filter((p) => rankOf(p) !== null).sort((a, b) => rankOf(a)! - rankOf(b)! || (a.username < b.username ? -1 : 1))[0]
+    const li = first && [...(rootEl?.querySelectorAll<HTMLElement>('li[data-row]') ?? [])].find((el) => el.dataset.row === first.id)
+    if (!li) return
+    li.scrollIntoView?.({ block: 'center' })
+    // Your own row has no button, and an open panel has taken its place: then the panel's field, or the row itself.
+    ;(li.querySelector<HTMLElement>('.hold button') ?? li.querySelector<HTMLElement>('.you input') ?? li).focus({ preventScroll: true })
+  }
 
   function reset() {
     name = ''
@@ -89,6 +170,7 @@
   async function openPanel(next: Panel) {
     panel = next
     notice = ''
+    lifted = null
     reset()
     await tick()
     focusForm()
@@ -212,9 +294,63 @@
     })
   }
 
+  /** Which second step the person has, as the row's pill says. */
+  const secondOf = (p: Person) => (p.hasTOTP ? ' and authenticator app' : (p.passkeyCount ?? 0) > 0 ? ' and passkey' : '')
+
+  /** Lifts a hold with your password. A wrong one empties the field; an account that is gone takes its panel and row with it. */
+  async function lift(p: Person, verb: Lift) {
+    if (!password) return refuse(ENTER_PASSWORD, passwordEl)
+    const base = `/api/auth/users/${encodeURIComponent(p.id)}`
+    const shown = panel
+    const close = () => {
+      password = ''
+      if (panel !== shown) return
+      panel = null
+      reset()
+    }
+    let wrong = false
+    await run(async () => {
+      lifted = { id: p.id, text: '' }
+      try {
+        const answer = await sendJSON<{ allowedUntil?: string } | null>('POST', `${base}/${verb === 'unlock' ? 'unlock' : 'allow-sign-in'}`, { password })
+        password = ''
+        if (!alive) return
+        void onchanged()
+        const rows = await load()
+        if (!alive) return
+        notice = ''
+        close()
+        const after = rows ? rows.find((r) => r.id === p.id) : p
+        if (!after) return
+        if (verb === 'unlock') {
+          lifted = { id: p.id, text: after.heldSignIn ? 'Unlocked. The held sign-in still has to be allowed.' : `Unlocked. ${p.username} can sign in now, with the password${secondOf(p)} they already have.` }
+        } else {
+          const until = answer?.allowedUntil ?? after.allowedUntil
+          lifted = {
+            id: p.id,
+            text: `Allowed. ${p.username}’s next sign-in goes through from any browser or place${until ? ` until ${clock(until, now)}` : ''}, once. They sign in again themselves. After that, a new browser or country is held again.`,
+            until,
+          }
+        }
+      } catch (err) {
+        if (statusOf(err) === 404) {
+          if (!alive) return
+          close()
+          await load()
+          return
+        }
+        wrong = statusOf(err) === 401 && kindOf(err) === 'invalid-credentials'
+        if (wrong) password = ''
+        throw err
+      }
+    })
+    if (wrong && alive) passwordEl?.focus({ preventScroll: true })
+  }
+
   async function submit(e: Event, p: Person, verb: Verb) {
     e.preventDefault()
     if (busy) return
+    if (verb === 'unlock' || verb === 'allow next sign-in') return lift(p, verb)
     const needsPassword = verb !== 'revoke admin'
     if (needsPassword && !password) return refuse(ENTER_PASSWORD, passwordEl)
     if (verb === 'make admin' && missingSecond()) return refuse(ENTER_APP_CODE, codeEl)
@@ -260,6 +396,7 @@
         panel = null
         reset()
       }
+      void onchanged()
       await load()
     })
   }
@@ -271,7 +408,11 @@
   }
 
   const lead = (p: Person, verb: Verb) =>
-    verb === 'make admin'
+    verb === 'unlock'
+      ? `Unlock ${p.username}`
+      : verb === 'allow next sign-in'
+        ? `Allow ${p.username}’s next sign-in`
+        : verb === 'make admin'
       ? `Make ${p.username} an admin`
       : verb === 'revoke admin'
         ? `Revoke ${p.username}'s admin role`
@@ -297,11 +438,20 @@
   </div>
 {/snippet}
 
+{#snippet hold(p: Person, verb: Lift, red: boolean, bold: string, rest: string)}
+  <div class="hold" class:r={red}>
+    <p class="why"><b>{bold}</b> {rest}</p>
+    {#if p.username !== me && !(panel?.kind === 'verb' && panel.id === p.id && panel.verb === verb)}<button type="button" class="ghost" data-id={p.id} data-verb={verb} onclick={() => openPanel({ kind: 'verb', id: p.id, verb })}>{verb}</button>{/if}
+  </div>
+{/snippet}
+
 {#snippet row(p: Person)}
   {@const mine = p.username === me}
+  {@const lock = lockOf(p, now)}
+  {@const note = p.heldSignIn}
   <div class="pr">
     <span
-      ><span class="id"><span class="nm">{p.username}</span><span class="tg" class:a={p.role === 'admin'}>{p.role === 'admin' ? 'admin' : 'can only look'}</span>{#if p.hasTOTP}<span class="tg">authenticator app</span>{/if}</span
+      ><span class="id"><span class="nm">{p.username}</span><span class="tg" class:a={p.role === 'admin'}>{p.role === 'admin' ? 'admin' : 'can only look'}</span>{#if p.hasTOTP}<span class="tg">authenticator app</span>{/if}{#if lock}<span class="tg h" class:r={lock === 'disabled'}>{lock === 'disabled' ? 'sign-in disabled' : 'locked out'}</span>{/if}{#if note}<span class="tg h">sign-in held</span>{/if}{#if ahead(p.allowedUntil, now)}<span class="tg a">allowed until {clock(p.allowedUntil!, now)}</span>{/if}</span
       ><span class="fx">{facts(p, mine)}</span></span
     >
     <span class="vb">
@@ -311,6 +461,23 @@
         {#each verbsOf(p) as v, i (v)}{#if i > 0}<span class="dt">·</span>{/if}<button type="button" class="lk" data-id={p.id} data-verb={v} onclick={() => openPanel({ kind: 'verb', id: p.id, verb: v })}>{v}</button>{/each}
       {/if}
     </span>
+    {#if lock === 'disabled'}
+      {@render hold(p, 'unlock', true, `Sign-in disabled until ${clock(p.disabledUntil!, now)}.`, `50 failed sign-ins in a row. ${p.username} cannot sign in with a password until then.`)}
+    {:else if lock === 'locked'}
+      {@render hold(p, 'unlock', false, `Locked out until ${clock(p.lockedUntil!, now)}.`, 'Too many failed sign-ins. It lifts itself then.')}
+    {/if}
+    {#if note}
+      {@render hold(
+        p,
+        'allow next sign-in',
+        false,
+        `A sign-in was held at ${clock(note.at, now)}.`,
+        `${browserName(note.userAgent)}${fromCountry(note.country)}. ${p.sso && p.hasLocalPassword === false ? 'The SSO sign-in went through, then stopped here.' : 'Everything entered was right, then it stopped here.'}`,
+      )}
+    {/if}
+    {#if lifted?.id === p.id}
+      <p class="done" role="status">{#if lifted.text && !(lifted.until && !ahead(lifted.until, now))}<b>{lifted.text.slice(0, lifted.text.indexOf(' '))}</b>{lifted.text.slice(lifted.text.indexOf(' '))}{/if}</p>
+    {/if}
   </div>
 {/snippet}
 
@@ -326,7 +493,7 @@
     <ul>
       {#each people as p (p.id)}
         {@const verb = panel?.kind === 'verb' && panel.id === p.id ? panel.verb : null}
-        <li class:open={verb !== null}>
+        <li class:open={verb !== null} data-row={p.id} tabindex="-1">
           {@render row(p)}
           {#if verb}
             <div class="keys" role="presentation" onkeydown={panelKey}>
@@ -336,6 +503,8 @@
                 {#if verb === 'make admin'}<p class="note">{ADMIN_NOTE}</p>
                 {:else if verb === 'revoke admin'}<p class="note">{p.username} can only look after this, and is signed out everywhere.</p>
                 {:else if verb === 'reset password'}<p class="note">{p.username} is signed out everywhere. {LETIN_NOTE}</p>
+                {:else if verb === 'unlock'}<p class="note">Ends the lockout now. {p.username} signs in with the password{secondOf(p)} they already have.</p>
+                {:else if verb === 'allow next sign-in'}<p class="note">Their next sign-in gets through from any browser or place, once, within ten minutes. They sign in again themselves.</p><p class="note">Do this only when you know the held sign-in was {p.username}.</p>
                 {:else if verb === 'clear second steps'}<p class="note">Removes their authenticator app, passkeys and recovery codes. They add a new second step at next sign-in.</p>{/if}
               </div>
               <div class="you">
@@ -390,5 +559,83 @@
 <style>
   .keys {
     display: contents;
+  }
+  li:focus {
+    outline: none;
+  }
+  li:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+  /* #189 (round 33): a hold is the notice's own look on the row, amber, or red for a disabled sign-in. */
+  .tg.h {
+    color: var(--now);
+    border-color: color-mix(in srgb, var(--now) 60%, transparent);
+    background: color-mix(in srgb, var(--now) 13%, transparent);
+  }
+  .tg.h.r {
+    color: var(--alarm);
+    border-color: color-mix(in srgb, var(--alarm) 65%, transparent);
+    background: color-mix(in srgb, var(--alarm) 14%, transparent);
+  }
+  .hold {
+    grid-column: 1 / -1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    margin-top: 11px;
+    padding: 9px 12px 9px 17px;
+    background: color-mix(in srgb, var(--now) 7%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--now) 22%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--now) 22%, transparent);
+  }
+  .hold::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: -1px;
+    bottom: -1px;
+    width: 3px;
+    background: var(--now);
+  }
+  .hold.r {
+    background: color-mix(in srgb, var(--alarm) 9%, transparent);
+    border-color: color-mix(in srgb, var(--alarm) 30%, transparent);
+  }
+  .hold.r::before {
+    background: var(--alarm);
+  }
+  .hold + .hold {
+    margin-top: 6px;
+  }
+  .why,
+  .done {
+    margin: 0;
+    max-width: 640px;
+    font: 13px/1.5 var(--sans);
+    color: var(--ink-2);
+  }
+  .why b,
+  .done b {
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .why b {
+    margin-right: 4px;
+  }
+  .hold .ghost {
+    color: var(--ink);
+    border-color: color-mix(in srgb, var(--now) 60%, transparent);
+  }
+  .hold.r .ghost {
+    border-color: color-mix(in srgb, var(--alarm) 65%, transparent);
+  }
+  .done {
+    grid-column: 1 / -1;
+  }
+  .done:not(:empty) {
+    margin-top: 8px;
   }
 </style>
