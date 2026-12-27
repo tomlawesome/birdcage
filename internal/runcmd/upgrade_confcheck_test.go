@@ -289,7 +289,7 @@ func TestUpgradeConfCheckStopsInAnUnwritableDirectory(t *testing.T) {
 			if err := os.Chmod(dir, 0o555); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { os.Chmod(dir, 0o755) })
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 			assertRefused(t, runConf(t, shell, script, dir, "", nil), dir)
 			if _, err := os.Stat(filepath.Join(dir, "opencanary.conf")); err == nil {
 				t.Errorf("a conf appeared in the unwritable directory")
