@@ -389,14 +389,6 @@ TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
   afterwards. First sighting; the test's fixed 5-second wait is the likely
   cause.
 
-## TestFullSniffCapStillServesTLS (internal/tlssniff) (host)
-
-- 2026-12-24 · f703beaf (!339, scripts only since the last passing run) ·
-  pipeline 8442 / test:go, job 101279 · "TLS request with the sniff cap full:
-  ... EOF" at tlssniff_test.go:367, 1.76 s in; the server's handshake limit in
-  the test is 1 s. The same Go code passed in job 101088, and this test passed
-  in job 101292. The runner was carrying many jobs. First sighting; not touched.
-
 ## TestRenewRejectsTrailingData (internal/ingest, sqlite) (host)
 
 - 2026-12-24 · f703beaf (!339, scripts only since the last passing run) ·

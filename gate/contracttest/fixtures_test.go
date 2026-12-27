@@ -25,15 +25,20 @@ var fixtureParts = map[string]struct {
 	op    string
 	keyed bool
 }{
-	"canaries": {"GET /api/canaries", false},
-	"visitors": {"GET /api/visitors", false},
-	"trace":    {"GET /api/trace", false},
-	"history":  {"GET /api/history", false},
-	"mail":     {"GET /api/mail", false},
-	"storage":  {"GET /api/storage", false},
-	"canary":   {"GET /api/canaries/{id}", true},
-	"runs":     {"GET /api/canaries/{id}/runs", true},
+	"canaries":    {"GET /api/canaries", false},
+	"visitors":    {"GET /api/visitors", false},
+	"trace":       {"GET /api/trace", false},
+	"history":     {"GET /api/history", false},
+	"mail":        {"GET /api/mail", false},
+	"storage":     {"GET /api/storage", false},
+	"phoneAlerts": {"GET /api/settings/phone-alerts", false},
+	"canary":      {"GET /api/canaries/{id}", true},
+	"runs":        {"GET /api/canaries/{id}/runs", true},
 }
+
+// manyScenes names the files that hold several scenes, each under its own
+// name, instead of one.
+var manyScenes = map[string]bool{"phone-alerts.json": true}
 
 // notAPIResponse names top-level keys that are not an API response, with why.
 var notAPIResponse = map[string]string{}
@@ -79,16 +84,8 @@ func TestFixturesMatchDocument(t *testing.T) {
 			t.Errorf("%s, %s: %s", file, where, p)
 		}
 	}
-	for _, file := range files {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var scene map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &scene); err != nil {
-			t.Errorf("%s: not a JSON object: %v", file, err)
-			continue
-		}
+	checkScene := func(file string, scene map[string]json.RawMessage) {
+		t.Helper()
 		for key, part := range scene {
 			if _, ok := notAPIResponse[key]; ok {
 				continue
@@ -119,6 +116,27 @@ func TestFixturesMatchDocument(t *testing.T) {
 			for id, v := range byID {
 				check(file, key+"."+id, ref, v)
 			}
+		}
+	}
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scenes := map[string]map[string]json.RawMessage{}
+		if manyScenes[filepath.Base(file)] {
+			err = json.Unmarshal(raw, &scenes)
+		} else {
+			var scene map[string]json.RawMessage
+			err = json.Unmarshal(raw, &scene)
+			scenes[""] = scene
+		}
+		if err != nil {
+			t.Errorf("%s: not a JSON object: %v", file, err)
+			continue
+		}
+		for name, scene := range scenes {
+			checkScene(strings.TrimSpace(file+" "+name), scene)
 		}
 	}
 }
