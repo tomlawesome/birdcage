@@ -410,7 +410,7 @@ func TestAuthUsageErrors(t *testing.T) {
 		keyEnv string
 		want   string
 	}{
-		{"no subcommand", nil, "", "usage: birdcage auth reset | birdcage auth reseal"},
+		{"no subcommand", nil, "", "usage: birdcage auth reset | reseal | forget-browsers <account>"},
 		{"unknown subcommand", []string{"nope"}, "", `unknown auth subcommand "nope" (want reset or reseal)`},
 		{"reseal with an argument", []string{"reseal", "now"}, "", "usage: birdcage auth reseal"},
 		{"reseal with no key file set", []string{"reseal"}, "", "BIRDCAGE_AUTH_KEY_FILE is not set: auth reseal needs the sign-in key to read the sign-in data"},
