@@ -388,7 +388,7 @@ func alertSpecs() []pruneSpec {
 		where: `received_at < ? AND protected = 0`,
 		seek:  true,
 		due:   col0,
-		guard: ` AND protected = 0`,
+		guard: ` AND protected = 0 AND protected_decided = 1`,
 		probe: []string{"received_at"},
 	}}
 }
@@ -752,8 +752,9 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cur cursor, lastSpe
 				return cursor{}, 0, fmt.Errorf("count deleted %s: %w", t, err)
 			}
 		}
-		// The guard is part of the delete itself: a protected alert is never
-		// removed, whatever the read above saw.
+		// The guard is part of the delete itself: an alert that is protected,
+		// or not yet decided protected or not (issue #235), is never removed,
+		// whatever the read above saw.
 		res, err := tx.ExecContext(ctx, `DELETE FROM `+spec.table+` WHERE `+spec.key+` IN `+in+spec.guard, due...)
 		if err != nil {
 			return cursor{}, 0, fmt.Errorf("delete %s: %w", spec.table, err)

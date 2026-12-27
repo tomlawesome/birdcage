@@ -165,7 +165,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   alert is removed by age, and the disk budget never removes an alert that
   has not been checked. The first run after this upgrade checks every stored
   alert once, which can take a while on a large database; until it has, the
-  disk budget may remove nothing (#235).
+  disk budget removes nothing, and says so in the audit log if the alerts
+  are over the budget (#235).
 
 ### Deprecated
 
