@@ -34,7 +34,7 @@
   import type { CanaryPageResponse, HistoryResponse, MailStatus, PhoneAlertsStatus, RunsResponse, SignInHold, StorageStatus, Visitor } from './lib/types'
   import { storageView } from './lib/storage'
   import { phoneNotice as phoneNoticeOf } from './lib/phoneAlerts'
-  import { holdsNotice, isHidden, type HiddenHold, type HoldsLine } from './lib/holds'
+  import { holdsNotice, isHidden, type HiddenHold, type HoldCover, type HoldsLine } from './lib/holds'
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
@@ -168,7 +168,7 @@
     phoneAlerts = null
     phoneAlertsTried = false
     holds = []
-    landing = false
+    landing = null
     canaryPage = null
     canaryFailed = false
     canaryRuns = null
@@ -422,7 +422,8 @@
         holdsNow = new Date().toISOString()
       })
       .catch(() => {
-        // Leave the last known answer in place.
+        // Leave the last known answer in place; the clock still moves on, so an ended line goes.
+        holdsNow = new Date().toISOString()
       })
   }
   // The held sign-ins an admin hid in this browser, by account and time: a later one on the same account shows.
@@ -450,10 +451,10 @@
     }
   }
   /** The notice's `people` was pressed: the people section takes the reader to the first held row, once. */
-  let landing = $state(false)
-  function goPeople(e: MouseEvent) {
+  let landing: HoldCover[] | null = $state(null)
+  function goPeople(e: MouseEvent, covers: HoldCover[]) {
     goSettings(e)
-    if (location.hash === settingsHref && e.defaultPrevented) landing = true
+    if (location.hash === settingsHref && e.defaultPrevented) landing = covers
   }
   // C22: the band an operator hid in this browser, keyed by its cause (the
   // `show` id, plus the episode's start for removed and keep-broken, and for
@@ -1010,7 +1011,7 @@
     <div class="ntc" class:r={red} role={red ? 'alert' : undefined}>
       <p class="t"><b>{b.bold}</b> {b.rest}</p>
       <span class="a"
-        ><a class="lk" href={settingsHref} onclick={goPeople}>people</a>{#if b.hide}<span class="dt">&middot;</span><button type="button" class="lk" onclick={() => hideHolds(b.hides)}>hide</button>{/if}</span
+        ><a class="lk" href={settingsHref} onclick={(e) => goPeople(e, b.covers)}>people</a>{#if b.hide}<span class="dt">&middot;</span><button type="button" class="lk" onclick={() => hideHolds(b.hides)}>hide</button>{/if}</span
       >
     </div>
   {/snippet}
@@ -1042,7 +1043,7 @@
     <svelte:boundary onerror={pageFailed}>
     {#if route.name === 'settings'}
       {#if isAdmin && session?.username}
-        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} {phoneAlerts} {phoneAlertsTried} now={trace?.now ?? new Date().toISOString()} rereadPhoneAlerts={() => readPhoneAlerts()} rereadHolds={() => readHolds()} {landing} onlanded={() => (landing = false)} />
+        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} {phoneAlerts} {phoneAlertsTried} now={trace?.now ?? new Date().toISOString()} rereadPhoneAlerts={() => readPhoneAlerts()} rereadHolds={() => readHolds()} {landing} onlanded={() => (landing = null)} />
       {:else if session?.role !== undefined && !isAdmin}
         <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
       {:else}

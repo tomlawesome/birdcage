@@ -6,6 +6,7 @@
   import Keys from './Keys.svelte'
   import PhoneAlerts from './PhoneAlerts.svelte'
   import type { HoldCounts } from './holds'
+  import type { HoldCover } from '../lib/holds'
   import type { PhoneAlertsStatus, StorageStatus } from '../lib/types'
 
   let {
@@ -33,7 +34,7 @@
     rereadPhoneAlerts: () => Promise<void>
     rereadHolds: () => Promise<void>
     /** The notice's `people` link was pressed: go to the first held row. */
-    landing: boolean
+    landing: HoldCover[] | null
     onlanded: () => void
   } = $props()
 
