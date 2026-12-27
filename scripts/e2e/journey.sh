@@ -55,7 +55,7 @@ fail() {
     # Setup and unlock codes (#8) blanked, as stack.sh's birdcage_log
     # does: either one hands whoever reads the log an admin account.
     { docker logs "$container" 2>&1 || echo "(no log: $container does not exist)"; } \
-      | sed -E 's/with (setup|unlock) code [A-Za-z0-9-]+/with \1 code <redacted>/g' >&2
+      | sed -E 's/with (setup|unlock|escape) code [A-Za-z0-9-]+/with \1 code <redacted>/g' >&2
   done
   fail_diagnostics "$@"
   exit 1
@@ -87,7 +87,7 @@ fail_diagnostics() {
     case "$dumped" in *" $c "*) continue ;; esac
     echo "--- docker logs --tail 200 $c ---" >&2
     { timeout 30 docker logs --tail 200 "$c" 2>&1 || echo "(no log: $c)"; } \
-      | sed -E 's/with (setup|unlock) code [A-Za-z0-9-]+/with \1 code <redacted>/g' >&2 || true
+      | sed -E 's/with (setup|unlock|escape) code [A-Za-z0-9-]+/with \1 code <redacted>/g' >&2 || true
   done
   echo "--- birdcage alerts: id received_at source_ip service dest_port logtype synthetic ---" >&2
   if [ -z "${DASHBOARD_AUTH:-}" ] || [ -z "${BIRDCAGE_URL:-}" ] \

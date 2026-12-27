@@ -152,7 +152,7 @@ die() { echo "stack: $*" >&2; exit 1; }
 # unlock code (logged after repeated failed admin sign-ins) lifts that
 # admin's sign-in disable.
 birdcage_log() {
-  docker logs "$BIRDCAGE" 2>&1 | sed -E 's/with (setup|unlock) code [A-Za-z0-9-]+/with \1 code <redacted>/g' >&2 || true
+  docker logs "$BIRDCAGE" 2>&1 | sed -E 's/with (setup|unlock|escape) code [A-Za-z0-9-]+/with \1 code <redacted>/g' >&2 || true
 }
 
 # ---------------------------------------------------------------------

@@ -161,7 +161,7 @@ func (f *unlockFx) signInPlain(t *testing.T) *http.Client {
 	if status, body = post(t, c, base+"/api/auth/recovery-codes/confirm", struct{}{}); status != http.StatusOK {
 		t.Fatalf("ordinary user recovery codes: status %d; body=%s", status, body)
 	}
-	in := newClient(t)
+	in := signedOutBrowser(t, base, c)
 	if status, body = post(t, in, base+"/api/auth/login", map[string]string{"username": testPlainName, "password": testPlainPassword}); status != http.StatusOK {
 		t.Fatalf("ordinary user password step: status %d; body=%s", status, body)
 	}

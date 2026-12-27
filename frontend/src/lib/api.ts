@@ -354,7 +354,7 @@ export function fixtureRange(): Range | null {
   return fixtureScene() === 'visitors-ninety' ? '90d' : null
 }
 
-// gauntlet's Protect gates (v0.4.9 docs/api/auth.yaml): a signed-in
+// gauntlet's Protect gates (its docs/api/auth.yaml): a signed-in
 // session that must finish a step first is refused 403 with the gate
 // named in the X-Auth-Gate header and in the problem type's fragment.
 const GATES = ['must-change-password', 'must-enrol-factor', 'must-enrol-passkey']

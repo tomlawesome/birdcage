@@ -54,9 +54,25 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   action, and `birdcage alerts test` does the same from the host. While
   sending fails, admins see a notice. See `docs/configuration.md`, "Phone
   alerts", which also says how to lock down the ntfy server first.
+- Admins have `unlock` and `allow next sign-in` under `SETTINGS` (#189).
+  `unlock` ends a lockout or a disabled sign-in. `allow next sign-in`
+  lets a held sign-in through, once, within ten minutes. Both ask for
+  your own password and are never offered on your own row. A band under
+  the top bar tells admins of a lockout or a held sign-in.
+- The sign-in page has a screen for a held sign-in and an escape-code
+  screen for the only admin (#189). `birdcage auth forget-browsers
+  <account>` makes an account forget its remembered browsers and
+  countries, so its next sign-in is not held. See "A sign-in from a new
+  browser or country is held" in `docs/configuration.md`.
 
 ### Changed
 
+- **Check before upgrading if you are the only admin.** A sign-in from a
+  browser or country birdcage has not seen on the account is now held,
+  not only recorded (#189). With a passkey you get through yourself;
+  otherwise an admin allows your next sign-in under `SETTINGS`. If you
+  are the only admin, see "A sign-in from a new browser or country is
+  held" in `docs/configuration.md` before upgrading.
 - **Check before upgrading from 0.2.0 or older.** birdcage now refuses
   sign-in data in the old sealed format, the one releases before 0.2.1
   wrote. If you have run 0.2.1, your data was already rewritten and there
@@ -87,6 +103,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   404 for an unknown path. Sign-in routes (`/api/auth/*`, `/api/tokens`)
   keep their own problem types and `/enrol/*` keeps `{"error": ...}`. See
   `docs/api/errors.md` (#217).
+- **Breaking for scripts that call the API.** `POST
+  /api/auth/users/{id}/unlock` now needs the calling admin's own password,
+  sent as `{"password": "..."}`. It used to take no body, and a call
+  without one is now a 400. An admin with no password of their own, who
+  signs in only through SSO, is refused with a 409 (#189).
 - **Breaking for scripts that call the API.** `GET /api/scans` no longer
   returns every scan ever recorded. It returns the newest 1000, or `limit`
   of them up to 5000, and `next_cursor` says whether more remain. A script

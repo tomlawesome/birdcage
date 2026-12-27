@@ -334,7 +334,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 			deps.OIDC, deps.OIDCState = client, state
 			log.Info(fmt.Sprintf("SSO on against %s", cfg.OIDCIssuer))
 			if users.Count() > 0 && !users.HasLocalAdmin() {
-				log.Warn("no admin has a local password, so SSO is the only way in; if the identity provider is down at start, sign-in needs a restart once it answers")
+				log.Warn("no admin has a local password, so SSO is the only way in; if the identity provider is down at start, sign-in needs a restart once it answers; a held SSO sign-in is cleared with \"birdcage auth forget-browsers\"")
 			}
 		}
 	}
@@ -366,8 +366,11 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		OnEscapeCode:    escapeCode(log),
 		Audit:           audits,
 		Now:             gateNow, // nil: the real clock
-		// PasskeySignIn stays off, and UnusualSignIns at gauntlet's default
-		// (flag): ADR-0016 decisions 7 and 9.
+		// A sign-in from a browser or country the account has not used is
+		// held until a passkey proves it, or an admin allows it: ADR-0016
+		// decision 9, as amended for #189.
+		UnusualSignIns: gate.UnusualSignInPolicy{Action: gate.UnusualSignInProve},
+		// PasskeySignIn stays off: ADR-0016 decision 7.
 	}
 	if geo != nil {
 		gcfg.Country = geo.Country

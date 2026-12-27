@@ -289,6 +289,9 @@ probe canary "$E2E_CANARY_ID" > "$OUT/health-harness-canary.json" || true
 mkdir -p "$OUT/shots"
 chmod 777 "$OUT/shots"
 log "screenshots"
+# The screenshot browser is new to the account, so birdcage would hold its
+# sign-in (#189); the name is the one first-admin.sh creates.
+docker exec "$E2E_BIRDCAGE" /birdcage auth forget-browsers e2e-admin >/dev/null || log "auth forget-browsers failed"
 docker run --rm --name "$SHOTS" --network "$E2E_NET" --user root \
   -v "$E2E_PREFIX-work:/work:ro" -v "$ATTACK_DIR:/shot:ro" \
   -v "$PW_MODULES/playwright:/pw/node_modules/playwright:ro" \
@@ -298,7 +301,7 @@ docker run --rm --name "$SHOTS" --network "$E2E_NET" --user root \
 
 # ---- 9. logs worth keeping, then the report -------------------------------
 docker logs "$SMB_LURE_CANARY" 2>&1 | tail -60 > "$OUT/agent.log" || true
-docker logs "$E2E_BIRDCAGE" 2>&1 | sed -E 's/with (setup|unlock) code [A-Za-z0-9-]+/with \1 code <redacted>/g' | tail -80 > "$OUT/birdcage.log" || true
+docker logs "$E2E_BIRDCAGE" 2>&1 | sed -E 's/with (setup|unlock|escape) code [A-Za-z0-9-]+/with \1 code <redacted>/g' | tail -80 > "$OUT/birdcage.log" || true
 python3 -I "$ATTACK_DIR/report.py" "$OUT"
 log "raw results are in $OUT"
 [ "$POIS_FAIL" = 0 ] || die "no poisoner alert whose source_ip is the answerer address"
