@@ -1,5 +1,5 @@
 // Round 33: freeze the built screens as static pages, so the mock-up differs from the build only where it draws something new.
-// The settings page in fixture mode (scene ax-password, round 28's people and keys) with one verb panel open, and the door
+// The settings page in fixture mode (scene ax-password, round 28's people and keys) with one verb panel open, the cage page of the same scene, and the door
 // (signed out: the sign-in form between the bars), wide and at 390.
 // Nothing in frontend/ is changed: the storage answer is added to the fixture on its way to the page.
 // Needs frontend/ with its packages installed (npm ci). Usage: node snap.mjs   (from this directory) -> the files beside it
@@ -64,7 +64,7 @@ const open = async (w, h) => {
   const GIB = 1024 ** 3
   const keep = { alerts: { days: 180, source: 'default', variable: 'BIRDCAGE_ALERTS_KEEP_DAYS' }, mail: { days: 30, source: 'host', variable: 'BIRDCAGE_MAIL_KEEP_DAYS' },
     history: { days: 365, source: 'default', variable: 'BIRDCAGE_HISTORY_KEEP_DAYS' }, limit_bytes: 20 * GIB }
-  const pg = await open(1600, 1000)
+  const routes = async (pg) => {
   await pg.route('**/api/auth/users', json(users))
   await pg.route('**/api/tokens', json({ tokens }))
   await pg.route('**/api/settings/keep', json(keep))
@@ -78,12 +78,22 @@ const open = async (w, h) => {
     if (/export const storage\b/.test(js)) throw new Error('the scene has a storage answer of its own now')
     await r.fulfill({ response: res, body: 'export const storage = ' + JSON.stringify(storage) + ';\n' + js })
   })
+  }
+  const pg = await open(1600, 1000)
+  await routes(pg)
   await pg.goto(`${base}/?scene=ax-password#/settings`, { waitUntil: 'networkidle' })
   await pg.getByRole('button', { name: 'avery (admin)' }).waitFor()
   await freeze(pg, 'settings', 'app.css')
   await pg.locator('button[data-verb="remove"][data-id="u3"]').click()
   await freeze(pg, 'settings-panel')
   await pg.close()
+  // The cage page, for the band under the top bar.
+  const cage = await open(1600, 1000)
+  await routes(cage)
+  await cage.goto(`${base}/?scene=ax-password`, { waitUntil: 'networkidle' })
+  await cage.getByRole('button', { name: 'avery (admin)' }).waitFor()
+  await freeze(cage, 'cage')
+  await cage.close()
 }
 
 // The door, signed out. No fixture scene: the session answer is routed.

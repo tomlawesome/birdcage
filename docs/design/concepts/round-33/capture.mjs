@@ -13,7 +13,7 @@ const { chromium } = require('playwright');
 const dir = process.argv[2] ? resolve(process.argv[2]) : join(here, 'shots');
 mkdirSync(dir, { recursive: true });
 
-const MID = ['locked', 'unlock-ask', 'unlocked', 'allow-ask', 'allowed', 'both'];
+const MID = ['locked', 'disabled', 'unlock-ask', 'unlocked', 'allow-ask', 'allowed', 'both', 'cage-several', 'cage-guessing'];
 const PHONE = ['door-held', 'door-prove', 'door-escape', 'door-escape-wrong', 'door-held-sso', 'door-escape-sso'];
 
 // Playwright's own build when it is there, else the newest one this host has.
