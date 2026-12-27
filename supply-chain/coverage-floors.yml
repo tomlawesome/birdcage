@@ -432,6 +432,11 @@ floors:
                               # loader and renderer); first floor. The
                               # persona-file tests drive the real personas,
                               # errors_test.go the Names/Load/Render refusals.
+  internal/phonealert: 96     # New package (#60): the phone alert sender. 96.9%
+                              # measured with -race on go1.27.5, 2026-12-27, not
+                              # in CI; its tests use SQLite only, so Postgres does
+                              # not move it. The rest is database error returns and
+                              # guards that cannot fire on a checked Config.
   internal/problem: 95       # New package (#217). 8.8% in pipeline 8552's test:go,
                              # 2026-12-25, before its own tests; they reach all
                              # but the failed-write log line.

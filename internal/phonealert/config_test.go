@@ -247,3 +247,18 @@ func recordSleep(t *testing.T) func(context.Context, time.Duration) error {
 		return nil
 	}
 }
+
+// TestAppriseKeyLimit: Apprise API v2.4.0 takes an ID of at most 128
+// characters (CONFIG_KEY_MAX_LENGTH in its apprise_api/api/utils.py).
+func TestAppriseKeyLimit(t *testing.T) {
+	load := func(n int) error {
+		_, err := Load(getenv(with(httpsAppriseEnv(), map[string]string{EnvAppriseKey: strings.Repeat("k", n)})))
+		return err
+	}
+	if err := load(128); err != nil {
+		t.Errorf("a key of 128 characters: %v, want it accepted", err)
+	}
+	if err := load(129); err == nil || !strings.Contains(err.Error(), EnvAppriseKey) {
+		t.Errorf("a key of 129 characters: error %v, want one that names %s", err, EnvAppriseKey)
+	}
+}
