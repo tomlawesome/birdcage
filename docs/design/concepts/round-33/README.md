@@ -2,7 +2,7 @@
 
 Date: 2026-12-27, revised the same day after the owner's verdict 65c. One
 direction, BD "the row says why, the door says what next", twenty-one
-states. Nothing here is approved yet; not built.
+states. Approved by the owner on 2026-12-27 (66a), as drawn; not built yet.
 
 ## The problem
 
