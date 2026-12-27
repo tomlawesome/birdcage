@@ -57,7 +57,8 @@
   // The window (up to 1000 rows) is App's, refetched whole on every
   // refresh. Past it, "older" appends cursor pages to `kept` (#357); once
   // that starts, a row a refresh pushes off the window moves into `kept`,
-  // so nothing once shown drops out, and the window's copy of an address wins.
+  // so nothing once shown drops out while the two windows meet, and the
+  // window's copy of an address wins.
   let kept: Visitor[] = $state([])
   let keptNext: string | null | undefined = $state(undefined)
   let tail = $state(false)
