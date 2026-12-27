@@ -406,7 +406,7 @@ for target in "$gateway_guess" 192.0.2.1 198.51.100.1; do
 done
 [ "$(probe 192.0.2.1 443)" = CLOSED ] || fail "an outside address (192.0.2.1:443) answered from the alerts network"
 [ "$(docker network inspect --format '{{index .Options "com.docker.network.bridge.gateway_mode_ipv4"}}' "$ALERTS_NET")" = isolated ] || fail "the alerts network is not in gateway mode isolated"
-ok "no default route; nothing answers on 2375 at the bridge address, the bridge address or an outside example address; the listener's own port does answer, so the probe can fail"
+ok "no default route; nothing answers on 2375 at the bridge address or an outside example address; the listener's own port does answer, so the probe can fail"
 
 step "no secret appears in birdcage's log, in any audit row, or in any command's output"
 # The patterns go to grep from a file made here, never on a command line.
