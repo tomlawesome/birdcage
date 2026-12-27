@@ -9,7 +9,8 @@
   // Page one of the list, the canaries and the trace come from App's one
   // loader, so the poll and the event stream refresh this page in place;
   // the pick is kept by address across a refresh.
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
+  import { fetchVisitors } from './lib/api'
   import type { Canary, Range, TraceResponse, Visitor } from './lib/types'
   import { computeEventRow } from './lib/sentence'
   import { rawLinesFor } from './lib/rawLines'
@@ -19,6 +20,7 @@
     groupLine,
     heroLine,
     hitSpan,
+    joinKept,
     KIND_CLS,
     KIND_COLOUR,
     KIND_WORD,
@@ -32,6 +34,7 @@
   let {
     visitors,
     total,
+    nextCursor,
     canaries,
     trace,
     range,
@@ -41,6 +44,8 @@
     visitors: Visitor[]
     /** Addresses in the range, whatever is loaded. */
     total: number
+    /** The window reply's next_cursor: where the pages past the window start. */
+    nextCursor: string | null
     canaries: Canary[]
     trace: TraceResponse
     range: Range
@@ -49,9 +54,54 @@
     onolder: () => void
   } = $props()
 
-  // One growing window: App refetches all of it on every refresh, so the
-  // list is exactly what the server last said.
-  let list = $derived(visitors)
+  // The window (up to 1000 rows) is App's, refetched whole on every
+  // refresh. Past it, "older" appends cursor pages to `kept` (#357); once
+  // that starts, a row a refresh pushes off the window moves into `kept`,
+  // so nothing once shown drops out, and the window's copy of an address wins.
+  let kept: Visitor[] = $state([])
+  let keptNext: string | null | undefined = $state(undefined)
+  let tail = $state(false)
+  let fetching = false
+  let epoch = 0
+  let prevWindow: Visitor[] = visitors
+  let list = $derived(tail ? [...visitors, ...joinKept(visitors, kept, trace.now, range)] : visitors)
+
+  $effect.pre(() => {
+    void range
+    untrack(() => {
+      kept = []
+      keptNext = undefined
+      tail = false
+      fetching = false
+      epoch++
+    })
+  })
+  $effect.pre(() => {
+    const win = visitors
+    untrack(() => {
+      if (tail && win !== prevWindow) kept = joinKept(win, [...kept, ...prevWindow], trace.now, range)
+      prevWindow = win
+    })
+  })
+
+  async function older() {
+    if (visitors.length < 1000) return onolder()
+    const cursor = keptNext === undefined ? nextCursor : keptNext
+    if (fetching || !cursor) return
+    tail = true
+    fetching = true
+    const mine = epoch
+    try {
+      const r = await fetchVisitors(range, false, cursor)
+      if (mine !== epoch) return
+      kept = [...kept, ...r.visitors]
+      keptNext = r.next_cursor
+    } catch {
+      // Nothing added; the pill stays and the next click asks again.
+    } finally {
+      if (mine === epoch) fetching = false
+    }
+  }
 
   // Exactly one entry is picked while there is any: the one asked for,
   // or the first when that address is no longer listed.
@@ -117,8 +167,8 @@
             </button>
           {/each}
         </div>
-        {#if list.length < total && list.length < 1000}
-          <button type="button" class="opill" onclick={onolder}>older ▸</button>
+        {#if list.length < total}
+          <button type="button" class="opill" onclick={older}>older ▸</button>
         {/if}
       </div>
 

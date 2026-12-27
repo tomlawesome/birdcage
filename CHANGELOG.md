@@ -148,6 +148,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - The cage page now says how many addresses are in the range, not how many
   rows it holds (at most 100), in the summary, the footer and the events
   heading ("100 of 250 visitors") (#357).
+- The visitors page reaches every address in the range again: past 1000,
+  "older" reads on page by page, as it did in 0.2.1 (#357).
 - Release mirroring copies every image's version and attestation tags
   and checks every `latest` before it moves any public `latest`, so a
   failure part-way no longer leaves the public registry with a mix of old
