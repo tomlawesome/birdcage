@@ -29,9 +29,7 @@ export function joinKept(window: Visitor[], kept: Visitor[], now: string, range:
   }
   return [...byIp.values()]
     .map((v) => (v.still_arriving && Date.parse(v.last_at) < at - STILL_ARRIVING_MS ? { ...v, still_arriving: false } : v))
-    .sort(
-    (a, b) => Date.parse(b.last_at) - Date.parse(a.last_at) || (a.source_ip < b.source_ip ? 1 : a.source_ip > b.source_ip ? -1 : 0),
-  )
+    .sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at) || (a.source_ip < b.source_ip ? 1 : a.source_ip > b.source_ip ? -1 : 0))
 }
 
 /** The range in the hero's and the footer's words: "fourteen days". */

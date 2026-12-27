@@ -80,7 +80,7 @@
     const win = visitors
     untrack(() => {
       if (tail && win !== prevWindow) {
-        const gap = win.length > 0 && prevWindow.length > 0 && win[win.length - 1].last_at > prevWindow[0].last_at
+        const gap = win.length > 0 && prevWindow.length > 0 && Date.parse(win[win.length - 1].last_at) > Date.parse(prevWindow[0].last_at)
         if (gap) {
           // Rows between the two windows may exist and nothing here reaches them: start over from the new window.
           kept = []
