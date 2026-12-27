@@ -440,11 +440,15 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 // for writing (appending nothing, since the running lure may have this very
 // file mounted), then chmod it, which only its owner can. `true` and not `:`,
 // because a failed redirection on a special built-in ends a POSIX shell.
+// `set +C` because a shell with noclobber on would pass this check and then
+// refuse to write the existing file later; the block is a subshell, so the
+// operator's own setting is untouched.
 func writeConfCheck(w io.Writer) error {
 	if err := step(w, "check "+OpenCanaryConfFile+" can be written"); err != nil {
 		return err
 	}
 	if err := writeLines(w, []string{
+		"set +C",
 		fmt.Sprintf("if ! { true >> %[1]s && chmod 644 %[1]s; } 2>/dev/null; then", OpenCanaryConfFile),
 		fmt.Sprintf(`  echo "birdcage upgrade: cannot write %s in $PWD, so nothing has been removed. Go to a directory you can write to, such as your home directory, and paste the block again." >&2`, OpenCanaryConfFile),
 		"  exit 1",
