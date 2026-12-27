@@ -85,6 +85,12 @@ so there is nothing to test.
 
 409. A self-test was asked for on a canary with no ports to test.
 
+## no-local-password
+
+409. An admin whose account has no password here, because it signs in
+through single sign-on, asked to unlock another account. Set a password on
+the admin's own account first.
+
 ## too-large
 
 413. The request body is larger than the route accepts.
