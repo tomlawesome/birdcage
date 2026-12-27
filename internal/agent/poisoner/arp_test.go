@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -114,18 +115,23 @@ func TestDefaultARPPathIsTheKernelsOwn(t *testing.T) {
 func TestLookupMACWithRetryFindsALateEntry(t *testing.T) {
 	path := writeARP(t, "IP address       HW type     Flags       HW address            Mask     Device\n")
 
-	// Populate it while the retry is sleeping.
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		time.Sleep(macRetryDelay / 2)
-		_ = os.WriteFile(path, []byte(arpFixture), 0o600)
-	}()
+	// The bubble's clock is fake: it reaches the end of the retry's sleep
+	// only once the write is finished, however slow the host is.
+	synctest.Test(t, func(t *testing.T) {
+		// Populate it while the retry is sleeping.
+		written := make(chan error, 1)
+		go func() {
+			time.Sleep(macRetryDelay / 2)
+			written <- os.WriteFile(path, []byte(arpFixture), 0o600)
+		}()
 
-	if got := lookupMACWithRetry(path, "198.51.100.66"); got != "aa:bb:cc:dd:ee:ff" {
-		t.Errorf("lookupMACWithRetry = %q, want the late entry", got)
-	}
-	<-done
+		if got := lookupMACWithRetry(path, "198.51.100.66"); got != "aa:bb:cc:dd:ee:ff" {
+			t.Errorf("lookupMACWithRetry = %q, want the late entry", got)
+		}
+		if err := <-written; err != nil {
+			t.Fatalf("write the late entry: %v", err)
+		}
+	})
 }
 
 // TestLookupMACWithRetryReturnsEmptyWhenThereIsNothing proves the retry
@@ -143,11 +149,14 @@ func TestLookupMACWithRetryReturnsEmptyWhenThereIsNothing(t *testing.T) {
 // paying macRetryDelay on every hit would delay every alert.
 func TestLookupMACWithRetrySkipsTheSleepOnAHit(t *testing.T) {
 	path := writeARP(t, arpFixture)
-	start := time.Now()
-	if got := lookupMACWithRetry(path, "198.51.100.66"); got != "aa:bb:cc:dd:ee:ff" {
-		t.Fatalf("lookupMACWithRetry = %q", got)
-	}
-	if took := time.Since(start); took >= macRetryDelay {
-		t.Errorf("a first-look hit still waited %v", took)
-	}
+	// On the bubble's fake clock only a sleep takes time.
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if got := lookupMACWithRetry(path, "198.51.100.66"); got != "aa:bb:cc:dd:ee:ff" {
+			t.Fatalf("lookupMACWithRetry = %q", got)
+		}
+		if took := time.Since(start); took != 0 {
+			t.Errorf("a first-look hit still waited %v", took)
+		}
+	})
 }
