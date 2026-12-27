@@ -10,17 +10,19 @@ import (
 
 var errWriteFailed = errors.New("write failed")
 
-// failAfterWriter accepts n writes, then fails every write after them.
+// failAfterWriter accepts n writes, fails the next one, and accepts every
+// write after it. It recovers so that a dropped error shows: were it to go on
+// failing, the next write would report the same error in its place.
 type failAfterWriter struct {
 	n   int
 	out strings.Builder
 }
 
 func (w *failAfterWriter) Write(p []byte) (int, error) {
-	if w.n == 0 {
+	w.n--
+	if w.n == -1 {
 		return 0, errWriteFailed
 	}
-	w.n--
 	return w.out.Write(p)
 }
 
@@ -88,9 +90,8 @@ func TestUpgradeStopsAtTheFirstFailedWrite(t *testing.T) {
 	}
 }
 
-// The conf check is three writes (its step line, its script lines, the blank
-// line after): a writer that fails at any of them returns the writer's error,
-// and one that fails at none writes the whole check.
+// The conf check is one write a line (its step line, its script lines, the
+// blank line after): a failure at any of them comes back as the writer's error.
 func TestWriteConfCheckReturnsTheWriteError(t *testing.T) {
 	var whole strings.Builder
 	if err := writeConfCheck(&whole); err != nil {
