@@ -52,8 +52,10 @@
   // the trace hits whose visitor is the row's address; "from" is the canary.
   let open: string[] = $state([])
   // Open state is kept by address and kind, not the row key, so a later hit (new last_at) leaves it open.
+  // A map, not a search: every row asks several times, and up to 1000 rows are held on the way back from the visitors page.
+  let byKey = $derived(new Map(visitors.map((v) => [`${v.source_ip}-${v.kind}-${v.last_at}`, v])))
   function openId(key: string): string | undefined {
-    const v = visitors.find((v) => `${v.source_ip}-${v.kind}-${v.last_at}` === key)
+    const v = byKey.get(key)
     return v && `${v.source_ip}-${v.kind}`
   }
   const isOpen = (key: string) => open.includes(openId(key) ?? key)
@@ -66,7 +68,7 @@
   // a burst's fold line: 3px + 12px at 1.6 + 2px, rounded up
   const FOLD_LINE_H = 25
   function ipOf(key: string): string | undefined {
-    return visitors.find((v) => `${v.source_ip}-${v.kind}-${v.last_at}` === key)?.source_ip
+    return byKey.get(key)?.source_ip
   }
   function rawLinesOf(key: string): RawLine[] {
     const ip = ipOf(key)
