@@ -306,6 +306,8 @@ Commands:
   ca reset                   start a new CA after a lost one
   auth reset                 recover from lost accounts
   auth reseal                rewrite sign-in data from before 0.2.1
+  auth forget-browsers <account>
+                             let an account's next sign-in set a new baseline
   crowdsec add <ip>          add a CrowdSec ban
   alerts test                send a test phone alert
   help, --help, -h           print this usage

@@ -27,7 +27,9 @@ older than the next minor release read that member. It will be dropped then;
 read `detail`.
 
 Sign-in routes (`/api/auth/*`, `/api/tokens`) are answered by the sign-in
-library and keep its own problem types.
+library and keep its own problem types. One route is an exception: unlocking
+another account (`POST /api/auth/users/{id}/unlock`) also answers with
+`bad-request`, `no-local-password` and `too-large` from this document.
 
 List routes all page the same way: see [paging.md](paging.md).
 
@@ -84,6 +86,12 @@ so there is nothing to test.
 ## selftest-no-ports
 
 409. A self-test was asked for on a canary with no ports to test.
+
+## no-local-password
+
+409. An admin whose account has no password here, because it signs in
+through single sign-on, asked to unlock another account. Set a password on
+the admin's own account first.
 
 ## too-large
 

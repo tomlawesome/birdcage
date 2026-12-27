@@ -145,6 +145,8 @@ type Config struct {
 // background loops.
 type Service struct {
 	gate    *gate.Gate
+	users   *gauntlet.Store
+	limiter *gauntlet.LoginLimiter
 	signIns *gauntlet.SignInHistory
 	geo     *geoip.Manager
 	log     *slog.Logger
@@ -153,6 +155,15 @@ type Service struct {
 	publicURL string
 
 	codes *heldCodes
+
+	// audit, clientIP and now are the gate's own, for the one password
+	// re-check made here (unlockWithPassword).
+	audit    auditor
+	clientIP func(*http.Request) string
+	now      func() time.Time
+
+	// unlockWarns keeps unlockWithPassword's refusal warning rare.
+	unlockWarns warnLimit
 
 	cancel    context.CancelFunc
 	loops     sync.WaitGroup
@@ -339,6 +350,10 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		undo = append(undo, func() { _ = geo.Close() })
 	}
 
+	audits := auditor{db: database, log: log}
+	clientIP := func(r *http.Request) string {
+		return ClientIPWith(r, ProxyTrust{Peers: cfg.TrustedProxies, Hops: cfg.TrustedHops, Unix: cfg.TrustUnixSocket}, cfg.ClientIPHeader)
+	}
 	gcfg := gate.Config{
 		CookieName:      cookieName,
 		SecureCookie:    cfg.SecureCookie,
@@ -346,13 +361,11 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		ProductName:     productName,
 		LoginPath:       "/",
 		Log:             log,
-		ClientIP: func(r *http.Request) string {
-			return ClientIPWith(r, ProxyTrust{Peers: cfg.TrustedProxies, Hops: cfg.TrustedHops, Unix: cfg.TrustUnixSocket}, cfg.ClientIPHeader)
-		},
-		AdminPasskey: rule,
-		OnEscapeCode: escapeCode(log),
-		Audit:        auditor{db: database, log: log},
-		Now:          gateNow, // nil: the real clock
+		ClientIP:        clientIP,
+		AdminPasskey:    rule,
+		OnEscapeCode:    escapeCode(log),
+		Audit:           audits,
+		Now:             gateNow, // nil: the real clock
 		// PasskeySignIn stays off, and UnusualSignIns at gauntlet's default
 		// (flag): ADR-0016 decisions 7 and 9.
 	}
@@ -365,7 +378,13 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 	}
 
 	loopCtx, cancel := context.WithCancel(ctx)
-	s := &Service{gate: g, signIns: signIns, geo: geo, log: log, publicURL: cfg.PublicURL, codes: codes, cancel: cancel}
+	s := &Service{
+		gate: g, users: users, limiter: limiter, signIns: signIns, geo: geo, log: log,
+		publicURL: cfg.PublicURL, codes: codes, audit: audits, clientIP: clientIP, now: time.Now, cancel: cancel,
+	}
+	if gateNow != nil {
+		s.now = gateNow
+	}
 	s.loop(func() { sweepTokens(loopCtx, g, log) })
 	if refresher != nil {
 		s.loop(func() { refresher.Run(loopCtx) })
@@ -400,7 +419,7 @@ func flooredKeyring(key []byte) (*persist.Keyring, error) {
 
 // sealedStore wraps the named auth_documents row in gauntlet's encryption
 // under keys, with the store's name as its label.
-func sealedStore(database *db.DB, keys *persist.Keyring, name string) (*persist.Encrypted, error) {
+func sealedStore(database db.Conn, keys *persist.Keyring, name string) (*persist.Encrypted, error) {
 	b, err := persist.EncryptWithKeys(authstore.NewBackend(database, name), keys, persist.EncryptOptions{Label: name})
 	if err != nil {
 		return nil, fmt.Errorf("auth: seal %s: %w", name, err)
@@ -705,6 +724,9 @@ func (s *Service) wrap(dashboard, admin http.Handler) http.Handler {
 	routes := s.gate.Routes()
 	inner := http.NewServeMux()
 	inner.Handle("/api/auth/", routes)
+	// The same pattern gauntlet's own mux has, on the same kind of mux: a
+	// request that would match its unlock route matches this one first.
+	inner.Handle("POST /api/auth/users/{id}/unlock", s.unlockWithPassword(routes))
 	inner.Handle("/api/tokens", routes)
 	inner.Handle("/api/tokens/", routes)
 	if admin != nil {

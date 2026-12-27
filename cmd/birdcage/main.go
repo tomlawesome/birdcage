@@ -303,8 +303,9 @@ func main() {
 	// held here when there is no account yet and logged by ReleaseCodes
 	// once the later refusing steps have passed. Only the server-start
 	// path opens it: the CLI subcommands above open the database alone and
-	// announce no code; of them only `auth reset` (reads) and `auth
-	// reseal` (rewrites old data) touch the sign-in stores. The deferred
+	// announce no code; of them only `auth reset` (reads), `auth reseal`
+	// (rewrites old data) and `auth forget-browsers` (changes one account)
+	// touch the sign-in stores. The deferred
 	// Close runs before the database's, so the sign-in history is saved
 	// while the database is still open.
 	authLog := logging.New("auth")
