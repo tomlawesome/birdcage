@@ -587,7 +587,7 @@ interface PhoneAlertChannel {
   status: number | null
   dropped_24h: number
 }
-export interface PhoneAlertsStatus {
+interface PhoneAlertsStatus {
   ntfy: PhoneAlertChannel
   apprise: PhoneAlertChannel
 }
