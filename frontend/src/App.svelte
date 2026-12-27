@@ -174,6 +174,7 @@
     canaryRuns = null
     visitorsTotal = null
     visitorsNext = null
+    visitorsNextFor = null
     visitorsWant = undefined
   }
 
@@ -358,6 +359,8 @@
   let visitorsTotal: number | null = $state(null)
   /** The window reply's next_cursor, kept with the total it came with (#357). */
   let visitorsNext: string | null = $state(null)
+  /** The range and window size that reply was asked with: its cursor is good only for those. */
+  let visitorsNextFor: { range: RangeKey; want: number | undefined } | null = null
   // #235: the visitors page's one growing window: how many rows "older"
   // asked for, for the range it was asked in. Unset, the server's default
   // page applies. Cleared when the range changes or the page is left.
@@ -680,6 +683,7 @@
           loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
           visitorsTotal = v.total ?? v.visitors.length
           visitorsNext = v.next_cursor ?? null
+          visitorsNextFor = { range, want }
           retryPage(false)
         }
       } catch {
@@ -1116,7 +1120,7 @@
         <VisitorsPage
           {visitors}
           total={visitorsTotal ?? visitors.length}
-          nextCursor={visitorsNext}
+          nextCursor={visitorsNextFor?.range === activeRange && visitorsNextFor.want === visitorsWindow ? visitorsNext : null}
           {canaries}
           {trace}
           range={activeRange}

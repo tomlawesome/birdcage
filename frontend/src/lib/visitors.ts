@@ -9,20 +9,27 @@ const D = 86_400
 
 const RANGE_SECONDS: Record<Range, number> = { '15m': 900, '1h': 3600, '24h': D, '14d': 14 * D, '90d': 90 * D }
 
+/** The server's still-arriving window (stillArrivingWindow in internal/store/visitor.go). */
+const STILL_ARRIVING_MS = 5 * 60_000
+
 /** The kept rows (cursor pages read past the window) to show under the
  * refreshed window (#357): none the window holds, none that has left the
  * range, one row per address (the newer read wins), in the server's order:
- * last_at newest first, then the address as plain text, descending. */
+ * last_at newest first, then the address as plain text, descending. A kept
+ * row is still arriving only while its last_at is inside the server's window. */
 export function joinKept(window: Visitor[], kept: Visitor[], now: string, range: Range): Visitor[] {
   const held = new Set(window.map((v) => v.source_ip))
-  const start = Date.parse(now) - RANGE_SECONDS[range] * 1000
+  const at = Date.parse(now)
+  const start = at - RANGE_SECONDS[range] * 1000
   const byIp = new Map<string, Visitor>()
   for (const v of kept) {
     if (held.has(v.source_ip) || Date.parse(v.last_at) < start) continue
     const old = byIp.get(v.source_ip)
     if (!old || Date.parse(v.last_at) > Date.parse(old.last_at)) byIp.set(v.source_ip, v)
   }
-  return [...byIp.values()].sort(
+  return [...byIp.values()]
+    .map((v) => (v.still_arriving && Date.parse(v.last_at) < at - STILL_ARRIVING_MS ? { ...v, still_arriving: false } : v))
+    .sort(
     (a, b) => Date.parse(b.last_at) - Date.parse(a.last_at) || (a.source_ip < b.source_ip ? 1 : a.source_ip > b.source_ip ? -1 : 0),
   )
 }

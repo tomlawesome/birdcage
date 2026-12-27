@@ -79,7 +79,17 @@
   $effect.pre(() => {
     const win = visitors
     untrack(() => {
-      if (tail && win !== prevWindow) kept = joinKept(win, [...kept, ...prevWindow], trace.now, range)
+      if (tail && win !== prevWindow) {
+        const gap = win.length > 0 && prevWindow.length > 0 && win[win.length - 1].last_at > prevWindow[0].last_at
+        if (gap) {
+          // Rows between the two windows may exist and nothing here reaches them: start over from the new window.
+          kept = []
+          keptNext = undefined
+          tail = false
+          epoch++
+          fetching = false
+        } else kept = joinKept(win, [...kept, ...prevWindow], trace.now, range)
+      }
       prevWindow = win
     })
   })
@@ -124,7 +134,7 @@
   let rawOpen = $derived(picked !== null && rawOpenFor === picked.source_ip)
 
   let grp = $derived(groupLine(trace.now, rangeLabel, total))
-  let hero = $derived(heroLine(list, range, total))
+  let hero = $derived(heroLine(visitors, range, total))
   let row = $derived(picked ? computeEventRow(picked, canaries, trace.now) : null)
   let pic = $derived(picked ? picture(picked, canaries, trace, range, rangeLabel) : null)
 </script>
