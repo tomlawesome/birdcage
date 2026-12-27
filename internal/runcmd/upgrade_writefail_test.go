@@ -50,6 +50,11 @@ func TestUpgradeStopsAtTheFirstFailedWrite(t *testing.T) {
 		in.SMBLure = lure
 		shapes["honeypot, "+name] = in
 	}
+	withConf := base
+	withConf.Kind = agentkind.Honeypot
+	withConf.SMBLure = boolPtr(false)
+	withConf.OpenCanaryConf = []byte("{}")
+	shapes["honeypot, with a conf to write"] = withConf
 	scanner := base
 	scanner.Kind = agentkind.Scanner
 	shapes["scanner"] = scanner
@@ -80,5 +85,21 @@ func TestUpgradeStopsAtTheFirstFailedWrite(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The conf check is three writes (its step line, its script lines, the blank
+// line after): a writer that fails at any of them returns the writer's error,
+// and one that fails at none writes the whole check.
+func TestWriteConfCheckReturnsTheWriteError(t *testing.T) {
+	var whole strings.Builder
+	if err := writeConfCheck(&whole); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Count(whole.String(), "\n")
+	for n := 0; n < lines; n++ {
+		if err := writeConfCheck(&failAfterWriter{n: n}); !errors.Is(err, errWriteFailed) {
+			t.Errorf("n=%d: err = %v, want the write error", n, err)
+		}
 	}
 }
