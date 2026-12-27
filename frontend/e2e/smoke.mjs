@@ -38,6 +38,7 @@
 // printed on a failure goes through signin.mjs's redactSecrets first.
 import { launchBrowser, resolveBrowserName } from './browser.mjs'
 import { getFreePorts } from './ports.mjs'
+import { holdsJourneys } from './holds.mjs'
 import { checkBeforeFirstAdmin, firstAdminThroughScreens, hide, redactCodes, redactSecrets, removeOnExit, setupCodeFrom, signInAgain, writeAuthKeyFile } from './signin.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
@@ -247,10 +248,13 @@ async function main() {
     ok(`name chip: ${who}`)
 
     step('signing out from the name menu, then in again with the password and an authenticator code (issue #8)')
-    await signInAgain(page, account, ok)
+    const again = await signInAgain(page, account, ok)
     const whoAgain = (await page.locator('.status .who').textContent({ timeout: 10000 }))?.trim()
     if (whoAgain !== `${username} (admin)`) throw new Error(`name chip after signing in again: got ${JSON.stringify(whoAgain)}`)
     ok(`name chip: ${whoAgain}`)
+
+    step('held sign-ins and locked accounts from a second browser profile: allow, escape code, unlock (issue #189)')
+    await holdsJourneys({ base, browser, page, account: again, birdcageLog: () => birdcageLog, log: ok })
 
     step('every top-level view renders against the live API with no console error')
     await page.waitForSelector('.hero', { timeout: 10000 })
