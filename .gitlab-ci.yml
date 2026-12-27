@@ -71,12 +71,13 @@ variables:
   # on purpose, with the coverage floors re-measured in the same change.
   GOLANG_IMAGE: golang:1.27.5@sha256:136941523eae697a27517a6ecc060bdb3638096779dc6159a0760eb4f784a0cd
   NODE_IMAGE: node:26-trixie
-  # Tag AND index digest (#234): bump together, on purpose. 3.14 not 3.15:
-  # PyYAML 6.0.3 (ci/requirements-ci.txt) has no cp315 musllinux wheel yet, and
-  # the hashed install is --only-binary. Refresh the digest with
-  # `docker buildx imagetools inspect python:3.14-alpine` (the top-level
-  # Digest), and re-check ci/requirements-ci.txt's hashes if the Python minor moves.
-  PYTHON_ALPINE_IMAGE: python:3.14-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+  # Tag AND index digest (#234): bump together, on purpose. 3.15 since PyYAML
+  # 6.0.5 (ci/requirements-ci.txt) ships cp315 musllinux wheels; the hashed
+  # install is --only-binary, so a Python minor with no wheel breaks it. Refresh
+  # the digest with `docker buildx imagetools inspect python:3.15-alpine` (the
+  # top-level Digest), and re-check ci/requirements-ci.txt's hashes if the
+  # Python minor moves.
+  PYTHON_ALPINE_IMAGE: python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
   # Pinned to the OpenCanary image's own base (build/opencanary/Dockerfile),
   # not the newest Python: lint:licences-python audits the pip packages
   # exactly as that image installs them, and OpenCanary 0.9.10 declares
@@ -90,7 +91,7 @@ variables:
   ALPINE_IMAGE: alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
   # Semgrep CE (#199, owner decision 70a): tag and multi-arch index digest, bumped
   # together on purpose. Straight from Docker Hub; CI-only, never shipped.
-  SEMGREP_IMAGE: semgrep/semgrep:1.185.0@sha256:67518c174185a2043fdbed16c70631b79209499b3671178e7194379b48295a0d
+  SEMGREP_IMAGE: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
   # Must match .dind's image (tag and digest); scripts/ci-config.test.sh
   # holds them together. Straight from Docker Hub, no cache prefix, like
   # every image the release jobs run on.
@@ -435,7 +436,7 @@ lint:go:
       [ -z "$unformatted" ] || { echo "Not gofmt-clean:"; echo "$unformatted"; gofmt -d $files; exit 1; }
     # Built from source with the image's Go: the prebuilt binary is built
     # with an older Go and refuses go.mod's `go 1.27.5` directive.
-    - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+    - go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
     # .golangci.yml lists the linters; gosec (#199) and dupl (#200) are run
     # separately below.
     - golangci-lint run --disable gosec,dupl ./...
@@ -752,7 +753,7 @@ lint:govulncheck:
   image: $GOLANG_IMAGE
   <<: *static_gate
   script:
-    - GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+    - GOTOOLCHAIN=local go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
     - GOTOOLCHAIN=local govulncheck ./...
 
 # gitleaks (#28, owner approval 2026-09-27): the released MIT binary, not
@@ -3008,6 +3009,62 @@ e2e:crowdsec:
     # removes a container attached to the network stack.sh down is about
     # to remove.
     - scripts/e2e/crowdsec-stack.sh down
+    - scripts/e2e/stack.sh down
+
+# #60: phone alerts, live. The real `birdcage alerts test` and the real
+# deploy-token-reuse alert against a real ntfy server (HTTPS from a
+# throwaway CA, every topic closed, a sender token that may only write)
+# and a real Apprise API server (sign-in required, configuration locked, a
+# locked login for one configuration), both official images pinned by
+# digest in scripts/e2e/alerts-stack.sh and both test fixtures only, never
+# shipped. The network has no way out (E2E_NET_INTERNAL): Apprise forwards
+# to a listener inside the stack, and nothing is ever sent to ntfy.sh.
+# The journey (scripts/e2e/alerts.sh) asks each server what it holds, and
+# tries the cases of its try-out table (nine calls, 18 cases) against the
+# real servers, so a fake we wrote cannot be the only thing agreeing with us.
+e2e:alerts:
+  stage: e2e
+  extends: .dind
+  <<: *gate
+  # build:images' dotenv names the tags this job points stack.sh at
+  # (#98), so the journey tests the bytes that would ship.
+  needs:
+    - job: build:images
+      artifacts: true
+  # Two more servers beside the base stack's containers; the light lane's
+  # 4 CPU / 6 GB is not enough headroom for that.
+  variables:
+    E2E_PREFIX: birdcage-e2e-alerts-$CI_JOB_ID
+    E2E_BIRDCAGE_IMAGE: $BIRDCAGE_BUILD_IMAGE
+    E2E_MOCKINGBIRD_IMAGE: $MOCKINGBIRD_BUILD_IMAGE
+    E2E_OPENCANARY_IMAGE: $OPENCANARY_BUILD_IMAGE
+    E2E_HOLDER_IMAGE: $HOLDER_BUILD_IMAGE
+    # The closed network (stack.sh), and the throwaway admin's login kept
+    # in the work volume, which the journey signs in with to read
+    # birdcage's own account of the channels.
+    E2E_NET_INTERNAL: "1"
+    E2E_KEEP_LOGIN: "1"
+    # The fixtures are pulled by the digests the stack script holds, from
+    # Docker Hub by name; the job's daemon mirrors Docker Hub through the
+    # runner image cache (.dind_service).
+  before_script:
+    - *dind_ready
+    # The scripts are bash; docker:29-cli ships busybox ash only. jq reads
+    # the servers' JSON on this host (scripts/e2e/alerts.sh).
+    - apk add --no-cache bash jq >/dev/null
+  script:
+    - scripts/ci-ensure-image.sh "$BIRDCAGE_BUILD_IMAGE" "$BIRDCAGE_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$MOCKINGBIRD_BUILD_IMAGE" "$MOCKINGBIRD_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$OPENCANARY_BUILD_IMAGE" "$OPENCANARY_BUILD_DIGEST"
+    - scripts/ci-ensure-image.sh "$HOLDER_BUILD_IMAGE" "$HOLDER_BUILD_DIGEST"
+    - eval "$(scripts/e2e/stack.sh up)"
+    - eval "$(scripts/e2e/alerts-stack.sh up)"
+    - scripts/e2e/alerts.sh
+  after_script:
+    # alerts-stack.sh down first, for the reason e2e:mail gives: it
+    # removes a container attached to the network stack.sh down is about
+    # to remove.
+    - scripts/e2e/alerts-stack.sh down
     - scripts/e2e/stack.sh down
 
 # The same journey against the other engine birdcage ships, at the higher

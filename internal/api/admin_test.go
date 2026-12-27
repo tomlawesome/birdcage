@@ -125,8 +125,9 @@ func (f *adminFixture) auditRows(t *testing.T, action string) (n int, target, by
 // TestAdminRoutesAllUnsafeAndOwnTable: the admin routes have their own
 // table, adminRouteSpecs, apart from the read-only dashboard one. It holds
 // exactly POST self-test, PUT maintenance, DELETE maintenance, DELETE
-// protected alerts (#49) and PUT keep period (#49), all under /api/admin/,
-// and every unsafe method it registers is one of these five.
+// protected alerts (#49), PUT keep period (#49) and POST phone alert test
+// (#60), all under /api/admin/, and every unsafe method it registers is one of
+// these six.
 // The dashboard table stays GET-only and holds nothing under /api/admin/.
 func TestAdminRoutesAllUnsafeAndOwnTable(t *testing.T) {
 	got := map[string]bool{}
@@ -147,13 +148,14 @@ func TestAdminRoutesAllUnsafeAndOwnTable(t *testing.T) {
 		"DELETE /api/admin/canaries/{id}/maintenance",
 		"DELETE /api/admin/alerts/protected",
 		"PUT /api/admin/settings/keep/{kind}",
+		"POST /api/admin/phone-alerts/test",
 	} {
 		if !got[want] {
 			t.Errorf("adminRouteSpecs has no %s", want)
 		}
 	}
-	if len(got) != 5 {
-		t.Errorf("adminRouteSpecs registers %d routes, want exactly 5: %v", len(got), got)
+	if len(got) != 6 {
+		t.Errorf("adminRouteSpecs registers %d routes, want exactly 6: %v", len(got), got)
 	}
 	for _, spec := range dashboardRouteSpecs(&handler{}) {
 		if strings.HasPrefix(spec.path, "/api/admin/") {
@@ -168,7 +170,7 @@ func TestAdminRoutesAllUnsafeAndOwnTable(t *testing.T) {
 func TestDashboardHandlerDoesNotServeAdminRoutes(t *testing.T) {
 	f := newAdminFixture(t)
 	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
-		for _, path := range []string{"/api/admin/canaries/canary-a/self-test", "/api/admin/canaries/canary-a/maintenance"} {
+		for _, path := range []string{"/api/admin/canaries/canary-a/self-test", "/api/admin/canaries/canary-a/maintenance", "/api/admin/phone-alerts/test"} {
 			rec := httptest.NewRecorder()
 			f.dash.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 			if rec.Code != http.StatusNotFound {
@@ -192,6 +194,8 @@ func TestAdminHandlerRejectsOtherMethods(t *testing.T) {
 		{http.MethodGet, "/api/admin/canaries/canary-a/maintenance"},
 		{http.MethodPost, "/api/admin/canaries/canary-a/maintenance"},
 		{http.MethodPatch, "/api/admin/canaries/canary-a/maintenance"},
+		{http.MethodGet, "/api/admin/phone-alerts/test"},
+		{http.MethodPut, "/api/admin/phone-alerts/test"},
 	} {
 		if rec := f.do(t, c.method, c.path, ""); rec.Code != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s = %d, want 405", c.method, c.path, rec.Code)

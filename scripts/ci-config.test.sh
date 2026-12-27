@@ -787,10 +787,10 @@ PY
 sgl() { grep "^$1=" <<< "$sg" || true; }
 check "lint:semgrep exists" "$(grep -qx 'exists=True' <<< "$sg"; echo $?)" "no such job"
 check "lint:semgrep is in the lint stage" "$(grep -qx 'stage=lint' <<< "$sg"; echo $?)" "$(sgl stage)"
-check "SEMGREP_IMAGE pins semgrep/semgrep:1.185.0 by @sha256 digest" \
-  "$(grep -qE '^var-image=semgrep/semgrep:1\.185\.0@sha256:[0-9a-f]{64}$' <<< "$sg"; echo $?)" "$(sgl var-image)"
+check "SEMGREP_IMAGE pins semgrep/semgrep:1.190.0 by @sha256 digest" \
+  "$(grep -qE '^var-image=semgrep/semgrep:1\.190\.0@sha256:[0-9a-f]{64}$' <<< "$sg"; echo $?)" "$(sgl var-image)"
 check "lint:semgrep runs on that pinned image" \
-  "$(grep -qE '^image=semgrep/semgrep:1\.185\.0@sha256:[0-9a-f]{64}$' <<< "$sg"; echo $?)" "$(sgl image)"
+  "$(grep -qE '^image=semgrep/semgrep:1\.190\.0@sha256:[0-9a-f]{64}$' <<< "$sg"; echo $?)" "$(sgl image)"
 check "no :latest semgrep image anywhere in $ci" "$(tf bash -c '! grep -qE "semgrep/semgrep:latest" "$1"' _ "$ci")" "semgrep/semgrep:latest named"
 scans="$(sgl scan)"
 check "lint:semgrep has at least one semgrep scan command" "$(tf [ -n "$scans" ])" "no semgrep scan line"
@@ -810,8 +810,8 @@ check "lint:semgrep writes the JSON report to semgrep-report/semgrep.json" \
 check "lint:semgrep keeps the exit code with '|| rc=\$?' and 'exit \${rc:-0}'" \
   "$(grep -q '^or-rc=' <<< "$sg" && grep -q '^exit-rc=' <<< "$sg"; echo $?)" "no '|| rc=\$?' / exit \${rc:-0}"
 check "lint:semgrep does not capture the exit code with '; rc=\$?'" "$(tf [ -z "$(sgl semi-rc)" ])" "$(sgl semi-rc)"
-check "dependency-inventory.md has a semgrep row 253 naming 1.185.0 and the Semgrep Rules License" \
-  "$(grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep '1\.185\.0' >/dev/null && grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep 'Semgrep Rules License' >/dev/null; echo $?)" "no row 253 for \`semgrep\`"
+check "dependency-inventory.md has a semgrep row 253 naming 1.190.0 and the Semgrep Rules License" \
+  "$(grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep '1\.190\.0' >/dev/null && grep -E '^\| *253 *\| *`semgrep`' "$inv" | grep 'Semgrep Rules License' >/dev/null; echo $?)" "no row 253 for \`semgrep\`"
 check "docs/ci-hops.md has a lint:semgrep row" \
   "$(grep -qE '^\| *`lint:semgrep` *\|' "$repo_root/docs/ci-hops.md"; echo $?)" "no lint:semgrep row"
 

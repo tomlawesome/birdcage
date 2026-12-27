@@ -30,7 +30,7 @@ import (
 
 // Backend is one store's document, in the auth_documents row named name.
 type Backend struct {
-	database *db.DB
+	database db.Conn
 	name     string
 }
 
@@ -41,8 +41,9 @@ var (
 
 // NewBackend returns the backend for the store called name. It borrows
 // database: Close does not close it, because the one database is shared
-// by the whole process.
-func NewBackend(database *db.DB, name string) persist.Backend {
+// by the whole process. Given a transaction, everything the store writes
+// is part of it.
+func NewBackend(database db.Conn, name string) persist.Backend {
 	return &Backend{database: database, name: name}
 }
 
