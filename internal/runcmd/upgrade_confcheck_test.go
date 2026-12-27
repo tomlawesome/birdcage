@@ -478,3 +478,41 @@ func TestEnrolmentDocsDescribeTheConfCheck(t *testing.T) {
 		}
 	}
 }
+
+// The operator's shell may have noclobber on (`set -C`); the block's group
+// inherits it. The whole block must still run to its end, with the conf
+// written in full, with or without a conf already there, and the operator's
+// own shell must still have noclobber on afterwards.
+func TestUpgradeBlockRunsUnderNoclobber(t *testing.T) {
+	shells := confShells(t)
+	if p, err := exec.LookPath("bash"); err == nil {
+		shells["bash"] = []string{p}
+	}
+	script := "set -C\n" + confScript(t) +
+		"\ncase $- in *C*) echo noclobber-still-on ;; *) echo noclobber-off ;; esac\n"
+	for name, shell := range shells {
+		for _, existing := range []bool{false, true} {
+			label := name + "/fresh"
+			if existing {
+				label = name + "/existing file"
+			}
+			t.Run(label, func(t *testing.T) {
+				dir := workDir(t)
+				path := filepath.Join(dir, "opencanary.conf")
+				if existing {
+					mustWrite(t, path, oldConfBody, 0o644)
+				}
+				r := runConf(t, shell, script, dir, "", nil)
+				if !strings.Contains(r.stdout, "birdcage upgrade: done") || r.code != 0 {
+					t.Errorf("the block did not run to its end (code %d)\nstdout:\n%s\nstderr:\n%s", r.code, r.stdout, r.stderr)
+				}
+				if !strings.Contains(r.stdout, "noclobber-still-on") {
+					t.Errorf("the operator's shell lost noclobber:\n%s", r.stdout)
+				}
+				if got := mustRead(t, path); got != string(testConf) {
+					t.Errorf("conf written is %q, want %q", got, testConf)
+				}
+			})
+		}
+	}
+}
