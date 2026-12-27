@@ -45,6 +45,8 @@ function world() {
   const urls: string[] = []
   const gates: { re: RegExp; left: number; out: Held[] }[] = []
   let who: string | null = 'avery'
+  const refuse: { re: RegExp; status: number; left: number }[] = []
+  let sessionGate: ReturnType<typeof deferred<Response>>[] | null = null
   const body = (url: string): unknown => {
     const u = new URL(url, 'http://x')
     const run = /^\/api\/canaries\/([^/?]+)\/runs/.exec(url)
@@ -61,7 +63,14 @@ function world() {
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
       const method = (init?.method ?? 'GET').toUpperCase()
-      if (url === '/api/auth/session') return Promise.resolve(jsonReply(who ? admin(who) : session()))
+      if (url === '/api/auth/session') {
+        if (sessionGate) {
+          const d = deferred<Response>()
+          sessionGate.push(d)
+          return d.promise
+        }
+        return Promise.resolve(jsonReply(who ? admin(who) : session()))
+      }
       if (method === 'POST' && url === '/api/auth/logout') {
         who = null
         return Promise.resolve(jsonReply({}))
@@ -71,6 +80,11 @@ function world() {
         return Promise.resolve(accountReply('bea', 'admin'))
       }
       urls.push(url)
+      const bad = refuse.find((r) => r.left > 0 && r.re.test(url))
+      if (bad) {
+        bad.left--
+        return Promise.resolve(new Response('no', { status: bad.status }))
+      }
       const gate = gates.find((g) => g.left > 0 && g.re.test(url))
       if (gate) {
         gate.left--
@@ -87,6 +101,13 @@ function world() {
       const out: Held[] = []
       gates.push({ re, left: times, out })
       return out
+    },
+    /** The next `times` matching reads are refused with `status`. */
+    refuse: (re: RegExp, status: number, times = 1) => void refuse.push({ re, status, left: times }),
+    /** Session reads stay open from now on; the returned list is what is waiting, answered with the session. */
+    holdSession() {
+      const out: ReturnType<typeof deferred<Response>>[] = (sessionGate = [])
+      return { out, answer: () => { sessionGate = null; out.forEach((d) => d.resolve(jsonReply(admin('avery')))) } }
     },
     count: (re: RegExp, from = 0) => urls.slice(from).filter((u) => re.test(u)).length,
     visitorLimits: (from = 0) => urls.slice(from).filter((u) => u.startsWith('/api/visitors')).map((u) => new URL(u, 'http://x').searchParams.get('limit')),
@@ -340,5 +361,64 @@ describe('D: the page does not wear the last page\'s data while its own is out (
     await waitFor(() => expect(held).toHaveLength(1))
     held[0].release({ runs: [{ trigger: 'manual', issued_at: '2026-09-05T20:00:00Z', ended_at: '2026-09-05T20:01:00Z', verdict: 'fail', last_stage: 'running', reason: 'late-reply-from-canary-a' }], next_cursor: null })
     await waitFor(() => expect(document.body.textContent).toContain('late-reply-from-canary-a'))
+  })
+})
+
+describe('E: "older" after a failed load, and a move while the session is re-checked (#235)', () => {
+  const older = () => screen.getByRole('button', { name: /older ▸/ })
+  const big = /^\/api\/visitors\?.*limit=103/
+
+  it('"older" pressed again after its load failed asks at once for the same window', async () => {
+    const w = world()
+    location.hash = '#/visitors'
+    render(App)
+    await waitFor(() => expect(entries()).toHaveLength(3))
+    w.refuse(big, 500)
+    await fireEvent.click(older())
+    await waitFor(() => expect(w.count(big)).toBe(1))
+    await settle()
+    await fireEvent.click(older())
+    await settle()
+    expect(w.count(big)).toBe(2)
+  })
+
+  it('control: a double press while the first load is in flight sends at most one queued read more', async () => {
+    const w = world()
+    location.hash = '#/visitors'
+    render(App)
+    await waitFor(() => expect(entries()).toHaveLength(3))
+    const held = w.hold(big)
+    await fireEvent.click(older())
+    await waitFor(() => expect(held).toHaveLength(1))
+    await fireEvent.click(older())
+    await fireEvent.click(older())
+    held[0].release()
+    await settle()
+    expect(w.count(big)).toBeGreaterThanOrEqual(1)
+    expect(w.count(big)).toBeLessThanOrEqual(2)
+    await waitFor(() => expect(entries()).toHaveLength(6))
+  })
+
+  it('while the session is re-checked, a move from A to B shows nothing of A, and a late answer for A is not drawn', async () => {
+    const w = world()
+    const ev = stream()
+    location.hash = '#/canaries/canary-a'
+    render(App)
+    await waitFor(() => expect(hero()).toContain('canary-a'))
+    await settle()
+    const session_ = w.holdSession()
+    const heldPage = w.hold(/^\/api\/canaries\/canary-a(\?|$)/)
+    w.refuse(TRACE, 401)
+    ev.fire?.() // a read on A; its trace is refused, so the session is checked again
+    await waitFor(() => expect(session_.out).toHaveLength(1))
+    await waitFor(() => expect(heldPage).toHaveLength(1))
+    go('#/canaries/canary-b')
+    await settle()
+    expect(document.body.textContent).not.toContain('canary-a')
+    heldPage[0].release(page('canary-a')) // a late answer for A
+    await settle()
+    expect(document.body.textContent).not.toContain('canary-a')
+    session_.answer()
+    await waitFor(() => expect(hero()).toContain('canary-b'))
   })
 })
