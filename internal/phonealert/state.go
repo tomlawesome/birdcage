@@ -3,14 +3,16 @@ package phonealert
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
-// storeTimeout bounds each read and write of the stored state, so a database
-// that hangs cannot hold a worker, or Stop, for longer.
+// storeTimeout bounds the use of the stored state for one result or one
+// Status, and each use of the audit log for a test, so a database that hangs
+// cannot hold a worker, or Stop, for longer.
 const storeTimeout = 2 * time.Second
 
 const (
@@ -72,8 +74,8 @@ type channel struct {
 	// many are dropped.
 	drops map[int64]int
 
-	// saving is held for each write of state, so the last write is the
-	// newest state.
+	// saving is held while a result is recorded and stored, so the last
+	// write is the newest state. It is taken before Service.mu.
 	saving sync.Mutex
 }
 
@@ -156,53 +158,86 @@ func statusOrNil(status int) *int {
 }
 
 // Status reports both channels as they stand, with the drops of the 24 hours
-// before now.
+// before now. It reads the stored state first, for what another process (the
+// test command) has sent, and answers from memory when that fails. The drops
+// and the repeats are this process's own.
 func (s *Service) Status(now time.Time) Status {
 	if s == nil {
 		return Status{}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
+	defer cancel()
+	s.refresh(ctx)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return Status{Ntfy: s.ntfy.status(now), Apprise: s.apprise.status(now)}
 }
 
-// loadStates fills in what the last run stored. Without it the channels
-// start with nothing known, which is no reason not to send.
-func (s *Service) loadStates() {
+// latest is when a channel's newest result came, or the zero time.
+func latest(state store.PhoneAlertState) time.Time {
+	var out time.Time
+	for _, at := range []*time.Time{state.LastSuccessAt, state.LastFailureAt} {
+		if at != nil && at.After(out) {
+			out = *at
+		}
+	}
+	return out
+}
+
+// refresh takes over each stored state that is newer than the one in memory:
+// the last run's at start-up, and another process's after that. When the read
+// fails memory stands, which is no reason not to send. The caller must not
+// hold mu, which Offer needs.
+func (s *Service) refresh(ctx context.Context) {
 	if s.store == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
-	defer cancel()
 	states, err := s.store.LoadPhoneAlertStates(ctx)
 	if err != nil {
 		s.log.Error("could not read the stored phone alert state", slog.Any("error", err))
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, state := range states {
 		for _, c := range s.channels() {
-			if c.name == state.Channel {
+			if c.name == state.Channel && latest(state).After(latest(c.state)) {
 				c.state = state
 			}
 		}
 	}
 }
 
-// saveState stores c's state. A failed write is logged and the copy in
+// settle records what a send or a test came to: in the state, in the log
+// when it failed, and in the store. A failed write is logged and the copy in
 // memory stands.
-func (s *Service) saveState(c *channel) {
-	if s.store == nil {
-		return
-	}
-	c.saving.Lock()
-	defer c.saving.Unlock()
-	s.mu.Lock()
-	state := c.state
-	s.mu.Unlock()
-
+func (s *Service) settle(c *channel, kind alertKind, o outcome, attempts int) {
 	// Not tied to Stop: a result reached while stopping is still stored.
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
 	defer cancel()
+	c.saving.Lock()
+	defer c.saving.Unlock()
+	s.refresh(ctx)
+
+	s.mu.Lock()
+	// The time is taken after the refresh, so this result is the newest.
+	c.record(o, s.now())
+	state := c.state
+	s.mu.Unlock()
+
+	if o.reason != "" {
+		status := "none"
+		if o.status != 0 {
+			status = strconv.Itoa(o.status)
+		}
+		s.log.Warn("phone alert not sent",
+			slog.String("kind", string(kind)), slog.String("channel", c.name), slog.String("host", c.host),
+			slog.String("status", status), slog.Int("attempt", attempts), slog.String("reason", string(o.reason)))
+	}
+	if s.store == nil {
+		return
+	}
 	if err := s.store.SavePhoneAlertState(ctx, state); err != nil {
 		s.log.Error("could not store the phone alert state", slog.String("channel", c.name), slog.Any("error", err))
 	}

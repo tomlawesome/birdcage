@@ -7,7 +7,6 @@ import (
 	"maps"
 	"math/big"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -63,7 +62,10 @@ type Service struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	start   sync.Once
-	workers sync.WaitGroup
+	workers sync.WaitGroup // and each Test
+	// testCtx ends a test alert's attempts as soon as Stop begins.
+	testCtx  context.Context
+	endTests context.CancelFunc
 
 	mu     sync.Mutex
 	closed bool
@@ -116,7 +118,10 @@ func New(cfg Config, o Options) *Service {
 		s.apprise = newChannel("apprise", cfg.Apprise.host, "", appriseTarget(cfg.Apprise), &s.mu)
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	s.loadStates()
+	s.testCtx, s.endTests = context.WithCancel(s.ctx)
+	loadCtx, cancel := context.WithTimeout(s.ctx, storeTimeout)
+	defer cancel()
+	s.refresh(loadCtx)
 	return s
 }
 
@@ -243,6 +248,8 @@ func (s *Service) closeBurst() {
 // includes an alert whose attempt or wait it cut short. A window of warnings
 // still open ends here, so its summary is sent too.
 //
+// A test alert in flight is ended at once, and Stop waits for its audit row.
+//
 // Call it once nothing can offer an alert, and before the database closes.
 func (s *Service) Stop(ctx context.Context) (dropped int) {
 	if s == nil {
@@ -252,6 +259,7 @@ func (s *Service) Stop(ctx context.Context) (dropped int) {
 	if !s.closed {
 		s.closeBurst()
 		s.closed = true
+		s.endTests()
 	}
 	for _, c := range s.channels() {
 		c.wake.Broadcast()
@@ -359,25 +367,7 @@ func (s *Service) finish(c *channel, q queued, last outcome, attempts int) {
 		c.accepted[q.Key()] = now
 	}
 	s.mu.Unlock()
-	s.settle(c, q.kind, last, attempts, now)
-}
-
-// settle records what a send or a test came to: in the state, in the log
-// when it failed, and in the store.
-func (s *Service) settle(c *channel, kind alertKind, o outcome, attempts int, now time.Time) {
-	s.mu.Lock()
-	c.record(o, now)
-	s.mu.Unlock()
-	if o.reason != "" {
-		status := "none"
-		if o.status != 0 {
-			status = strconv.Itoa(o.status)
-		}
-		s.log.Warn("phone alert not sent",
-			slog.String("kind", string(kind)), slog.String("channel", c.name), slog.String("host", c.host),
-			slog.String("status", status), slog.Int("attempt", attempts), slog.String("reason", string(o.reason)))
-	}
-	s.saveState(c)
+	s.settle(c, q.kind, last, attempts)
 }
 
 // sleep waits for d, or until ctx ends.

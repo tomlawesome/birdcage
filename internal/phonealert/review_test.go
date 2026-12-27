@@ -405,12 +405,9 @@ func TestStopEndsATestInFlight(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read the stored states: %v", err)
 		}
-		if len(saved) != 2 {
-			t.Errorf("%d stored states when Stop returned, want both channels'", len(saved))
-		}
 		for _, st := range saved {
-			if st.LastFailureAt == nil || st.FailingSince == nil {
-				t.Errorf("%s: stored %+v, want the test's failure", st.Channel, st)
+			if st.LastFailureAt != nil || st.FailingSince != nil {
+				t.Errorf("%s: stored %+v, want no failure: Stop ended the test, not the server", st.Channel, st)
 			}
 		}
 		if err := database.Close(); err != nil {
