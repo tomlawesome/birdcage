@@ -52,7 +52,11 @@
       if (status === 401 && kind === 'invalid-credentials') refuse(CURRENT_NOT_RIGHT, currentEl)
       else if (status === 400 && kind === 'invalid-request') refuse(reasonSentence(detailOf(err)), nextEl)
       else if (status === 429) refuse(TOO_MANY, currentEl)
-      else if (status === 409) refuse(NO_PASSWORD_HERE, currentEl)
+      else if (status === 409) {
+        // gauntlet's 409 is either "no local password" or "reset during the change"; only detail differs.
+        const detail = detailOf(err)
+        refuse(!detail || /no local password/i.test(detail) ? NO_PASSWORD_HERE : reasonSentence(detail), currentEl)
+      }
       else refuse(CHANGE_FAILED, currentEl)
     }
   }

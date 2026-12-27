@@ -545,7 +545,10 @@ describe('states (section 6)', () => {
     expect(main().querySelector('h2, [role="listbox"]')).toBeNull()
     const t = squash(main().textContent)
     expect(t).not.toContain('pick one')
-    expect(t).toContain('The list is empty because the range is; change it above. Older than 90 days is kept, not shown')
+    // #235 point 4: the page does not know the keep period, so the line says nothing about 90 days or what is kept.
+    expect(t).toContain('The list is empty because the range is; change it above.')
+    const line = squash(main().querySelector('.quiet-line')?.textContent)
+    expect(line).toBe('The list is empty because the range is; change it above.')
     expect(screen.getByText(/0 visitors/)).toBeTruthy()
   })
 

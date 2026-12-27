@@ -50,8 +50,15 @@
   // #168 S4: "raw lines" opens the row's hits in place, newest first --
   // the trace hits whose visitor is the row's address; "from" is the canary.
   let open: string[] = $state([])
+  // Open state is kept by address and kind, not the row key, so a later hit (new last_at) leaves it open.
+  function openId(key: string): string | undefined {
+    const v = visitors.find((v) => `${v.source_ip}-${v.kind}-${v.last_at}` === key)
+    return v && `${v.source_ip}-${v.kind}`
+  }
+  const isOpen = (key: string) => open.includes(openId(key) ?? key)
   function toggleRaw(key: string) {
-    open = open.includes(key) ? open.filter((k) => k !== key) : [...open, key]
+    const id = openId(key) ?? key
+    open = open.includes(id) ? open.filter((k) => k !== id) : [...open, id]
   }
   const RAW_LINE_H = 19
   const RAW_PAD = 20
@@ -67,7 +74,7 @@
   // A row's top is ROW_H per row above it plus the height of every open
   // raw-lines block above it.
   function rawHeight(key: string): number {
-    if (!open.includes(key)) return 0
+    if (!isOpen(key)) return 0
     const m = rawModelFor(rawLinesOf(key))
     // padding + border, the lines, each fold line, and each .more line (its 4px margin too)
     const more = (m.earlier > 0 ? 2 : 1) * (RAW_LINE_H + 4)
@@ -141,12 +148,12 @@
       </div>
       {#if row.actions.length > 0 || ipOf(row.key)}
         <div class="acts">
-          {#each row.actions as a, k (k)}{#if a.href}<a class="pill" class:quiet={a.quiet} href={a.href}>{a.label}</a>{:else}<span class="pill" class:quiet={a.quiet} class:cnt={a.cnt}>{a.label}</span>{/if}{/each}{#if ipOf(row.key)}<button type="button" class="pill" class:open={open.includes(row.key)} aria-expanded={open.includes(row.key)} onclick={() => toggleRaw(row.key)}>raw lines {open.includes(row.key) ? '▾' : '▸'}</button>{/if}{#if role === 'admin' && row.key.startsWith('dropped-') && canaryById.get(row.key.slice(8))}{@const c = canaryById.get(row.key.slice(8))!}<button type="button" class="pill" class:quiet={!c.maintenance_until} disabled={busy.includes(c.id)} onclick={() => maintain(row.key, c)}>{c.maintenance_until ? MAINTENANCE_END_LABEL : MAINTENANCE_SET_LABEL}</button>{/if}
+          {#each row.actions as a, k (k)}{#if a.href}<a class="pill" class:quiet={a.quiet} href={a.href}>{a.label}</a>{:else}<span class="pill" class:quiet={a.quiet} class:cnt={a.cnt}>{a.label}</span>{/if}{/each}{#if ipOf(row.key)}<button type="button" class="pill" class:open={isOpen(row.key)} aria-expanded={isOpen(row.key)} onclick={() => toggleRaw(row.key)}>raw lines {isOpen(row.key) ? '▾' : '▸'}</button>{/if}{#if role === 'admin' && row.key.startsWith('dropped-') && canaryById.get(row.key.slice(8))}{@const c = canaryById.get(row.key.slice(8))!}<button type="button" class="pill" class:quiet={!c.maintenance_until} disabled={busy.includes(c.id)} onclick={() => maintain(row.key, c)}>{c.maintenance_until ? MAINTENANCE_END_LABEL : MAINTENANCE_SET_LABEL}</button>{/if}
           {#if actError && actError.key === row.key}<p class="act-error" role="alert">{actError.text}</p>{/if}
         </div>
       {/if}
     </div>
-    {#if open.includes(row.key)}
+    {#if isOpen(row.key)}
       <RawLines all={rawLinesOf(row.key)} top={rowsTop + (i + 1) * ROW_H + offsets[i]} />
     {/if}
   {/each}

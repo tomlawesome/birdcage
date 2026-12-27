@@ -91,7 +91,7 @@
   </div>
 
   {#if list.length === 0}
-    <div class="quiet-line">The list is empty because the range is; change it above. Older than 90 days is kept, not shown.</div>
+    <div class="quiet-line">The list is empty because the range is; change it above.</div>
   {:else}
     <div class="two">
       <div class="list">

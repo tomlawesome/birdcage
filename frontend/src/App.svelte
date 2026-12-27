@@ -1223,9 +1223,6 @@
       </p>
       <h3>what is not on the dashboard yet</h3>
       <p>
-        <b>Visitors</b> &mdash; every address that touched a canary is in the events, newest first, with its raw lines.
-      </p>
-      <p>
         <b>Audit log</b> &mdash; every admin action is written, append-only, to the database. Nothing reads it back
         yet.
       </p>

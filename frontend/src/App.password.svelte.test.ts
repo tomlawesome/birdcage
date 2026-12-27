@@ -301,11 +301,40 @@ describe('refusals (#276 S5)', () => {
     expect(TOO_MANY).toBe('Too many attempts. Try again later.')
   })
 
-  it('409 conflict: the identity-provider sentence', async () => {
-    const { chip } = await shell(problem('conflict', 409))
+  // #235 point 5: gauntlet answers 409 for two things (gate/httpjson.go): ErrNoLocalPassword and ErrResetDuringChange.
+  // Both carry kind `conflict`; only `detail` differs.
+  const NO_LOCAL = 'gauntlet: this account signs in through its identity provider, so there is no local password to reset'
+  const RESET_DURING = "an administrator reset this account's password while you were changing it, so your change was not saved -- sign in with the code they give you"
+  const IDP_SENTENCE = 'This account signs in through your identity provider and has no password here.'
+
+  it('409 conflict, no local password: the identity-provider sentence', async () => {
+    const { chip } = await shell(problem('conflict', 409, NO_LOCAL))
     const sheet = await openSheet(chip)
     await fillAndSubmit(sheet)
-    expect(await alertIn(sheet)).toBe('This account signs in through your identity provider and has no password here.')
+    expect(await alertIn(sheet)).toBe(IDP_SENTENCE)
+  })
+
+  it('409 conflict, an administrator reset the password during the change: the server\'s own detail as a sentence', async () => {
+    const { chip } = await shell(problem('conflict', 409, RESET_DURING))
+    const sheet = await openSheet(chip)
+    await fillAndSubmit(sheet)
+    expect(await alertIn(sheet)).toBe(
+      "An administrator reset this account's password while you were changing it, so your change was not saved. Sign in with the code they give you.",
+    )
+  })
+
+  it('409 conflict with some other detail: that detail as a sentence, not the identity-provider one', async () => {
+    const { chip } = await shell(problem('conflict', 409, 'something else changed -- try again'))
+    const sheet = await openSheet(chip)
+    await fillAndSubmit(sheet)
+    expect(await alertIn(sheet)).toBe('Something else changed. Try again.')
+  })
+
+  it('409 conflict with no detail: the identity-provider sentence', async () => {
+    const { chip } = await shell(problem('conflict', 409, ''))
+    const sheet = await openSheet(chip)
+    await fillAndSubmit(sheet)
+    expect(await alertIn(sheet)).toBe(IDP_SENTENCE)
   })
 
   it('401 sign-in-required: back to the door, no sentence', async () => {
