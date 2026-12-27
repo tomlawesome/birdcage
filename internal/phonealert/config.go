@@ -281,12 +281,16 @@ func plainAddress(u *url.URL) bool {
 		u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
 }
 
-// secretFile reads the secret file a setting names. startcheck.SecretFile's
-// errors name the path, never the contents.
+// secretFile reads the secret file a setting names. Its errors leave out the
+// path startcheck.SecretFile gives: the secret itself may have been put there
+// by mistake.
 func secretFile(name, path string) (string, error) {
 	secret, err := startcheck.SecretFile(path)
 	if err != nil {
-		return "", fmt.Errorf("phone alerts: %s: %w", name, err)
+		if file, ok := errors.AsType[*os.PathError](err); ok {
+			return "", fmt.Errorf("phone alerts: the file %s names cannot be read by uid %d: %w", name, os.Getuid(), file.Err)
+		}
+		return "", fmt.Errorf("phone alerts: the file %s names is empty", name)
 	}
 	if strings.ContainsFunc(secret, unicode.IsControl) {
 		return "", fmt.Errorf("phone alerts: the secret read from %s contains a control character or a line break", name)
