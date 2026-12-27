@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
 import { PASSKEY_BUSY } from './door/messages'
 import { CONFLICT } from './account/messages'
-import { jsonReply, problem, stubBrowser } from './door/testkit'
+import { deferred, jsonReply, problem, stubBrowser } from './door/testkit'
 import { CODES, FakeEventSource, SECRET, URI, alertText, button, choose, dialog, input, shell, stubClipboard, type } from './App.secondsteps.kit'
 
 beforeEach(() => {
@@ -252,6 +252,117 @@ describe('recovery codes', () => {
     await fireEvent.click(button(sheet, 'Generate new codes'))
     expect(await alertText(sheet)).toMatch(/password/i)
     expect(document.body.textContent).not.toContain(CODES[0])
+  })
+})
+
+// #235 point 1: while the new-codes request is in flight the sheet cannot be closed; a refusal or a failure
+// that brings no codes makes every way of closing work again.
+describe('new recovery codes: not closable while the request is in flight (#235)', () => {
+  async function inFlight(reply: Promise<Response> | Response) {
+    const ctx = await shell({ hasTOTP: true }, { 'POST /api/auth/recovery-codes': () => reply })
+    await choose(ctx.chip, 'New recovery codes')
+    const sheet = await dialog('New recovery codes')
+    await type(input(sheet, 'Password'), 'pw-fake-1')
+    await fireEvent.click(button(sheet, 'Generate new codes'))
+    await waitFor(() => expect(ctx.server.to('POST', '/api/auth/recovery-codes')).toHaveLength(1))
+    return { ...ctx, sheet }
+  }
+  const open = () => screen.queryByRole('dialog', { name: 'New recovery codes' })
+  const dim = () => document.querySelector('[role="presentation"]') as HTMLElement
+  const closeButton = () => screen.queryByRole('button', { name: 'close' })
+  const settle = () => new Promise((r) => setTimeout(r, 0))
+
+  it('Escape does not close it', async () => {
+    const gate = deferred<Response>()
+    await inFlight(gate.promise)
+    await fireEvent.keyDown(document, { key: 'Escape' })
+    await settle()
+    expect(open()).toBeTruthy()
+  })
+
+  it('a click on the dimmed background does not close it', async () => {
+    const gate = deferred<Response>()
+    await inFlight(gate.promise)
+    await fireEvent.click(dim())
+    await settle()
+    expect(open()).toBeTruthy()
+  })
+
+  it('there is no close button, and cancel is disabled', async () => {
+    const gate = deferred<Response>()
+    const { sheet } = await inFlight(gate.promise)
+    expect(closeButton()).toBeNull()
+    expect(button(sheet, 'cancel').disabled).toBe(true)
+  })
+
+  it('clicking cancel does not close it', async () => {
+    const gate = deferred<Response>()
+    const { sheet } = await inFlight(gate.promise)
+    await fireEvent.click(button(sheet, 'cancel'))
+    await settle()
+    expect(open()).toBeTruthy()
+  })
+
+  it('when the codes arrive they are shown, as now', async () => {
+    const gate = deferred<Response>()
+    await inFlight(gate.promise)
+    gate.resolve(jsonReply({ recoveryCodes: CODES }))
+    const codes = await dialog('Recovery codes')
+    for (const c of CODES) expect(codes.textContent).toContain(c)
+    expect(closeButton()).toBeNull()
+  })
+
+  it('a refusal makes Escape, the dim, the close button and cancel work again', async () => {
+    const gate = deferred<Response>()
+    const { sheet } = await inFlight(gate.promise)
+    gate.resolve(problem('invalid-credentials', 401, 'incorrect password'))
+    expect(await alertText(sheet)).toMatch(/password/i)
+    expect(closeButton()).toBeTruthy()
+    expect(button(sheet, 'cancel').disabled).toBe(false)
+    await fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(open()).toBeNull())
+  })
+
+  it('a refusal: the dim closes it', async () => {
+    const gate = deferred<Response>()
+    const { sheet } = await inFlight(gate.promise)
+    gate.resolve(problem('invalid-credentials', 401, 'incorrect password'))
+    await alertText(sheet)
+    await fireEvent.click(dim())
+    await waitFor(() => expect(open()).toBeNull())
+  })
+
+  it('a refusal: cancel closes it', async () => {
+    const gate = deferred<Response>()
+    const { sheet } = await inFlight(gate.promise)
+    gate.resolve(problem('invalid-credentials', 401, 'incorrect password'))
+    await alertText(sheet)
+    await fireEvent.click(button(sheet, 'cancel'))
+    await waitFor(() => expect(open()).toBeNull())
+  })
+
+  it('no answer from the server (network): it can be closed again and shows the refusal it shows today', async () => {
+    let drop!: (e: unknown) => void
+    const p = new Promise<Response>((_, rej) => (drop = rej))
+    const { sheet } = await inFlight(p)
+    expect(button(sheet, 'cancel').disabled).toBe(true)
+    drop(new TypeError('network down'))
+    expect(await alertText(sheet)).toBe('That did not work. Try again.')
+    expect(closeButton()).toBeTruthy()
+    expect(button(sheet, 'cancel').disabled).toBe(false)
+    await fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(open()).toBeNull())
+  })
+
+  it('an answer that carries no codes: it can be closed again and shows the refusal it shows today', async () => {
+    const gate = deferred<Response>()
+    const { sheet } = await inFlight(gate.promise)
+    gate.resolve(jsonReply({ recoveryCodes: [] }))
+    expect(await alertText(sheet)).toBe('That did not work. Try again.')
+    expect(closeButton()).toBeTruthy()
+    expect(button(sheet, 'cancel').disabled).toBe(false)
+    await fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(open()).toBeNull())
   })
 })
 
