@@ -68,8 +68,8 @@ func TestServeWaitsForAnEnrolmentInFlight(t *testing.T) {
 	<-started
 	stop()
 	select {
-	case <-done:
-		t.Error("serving ended with an enrolment request still open")
+	case err := <-done:
+		t.Errorf("serving ended with an enrolment request still open: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
 	close(release)

@@ -22,5 +22,5 @@ CREATE TABLE IF NOT EXISTS phone_alert_state (
     last_failure_reason TEXT,
     last_failure_status BIGINT,
     failing_since       TEXT,
-    revision            INTEGER NOT NULL
+    revision            BIGINT NOT NULL
 );

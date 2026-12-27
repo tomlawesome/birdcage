@@ -420,8 +420,7 @@ func TestStopEndsATestInFlight(t *testing.T) {
 				t.Errorf("Test: %v, want its answer", err)
 			}
 		default:
-			t.Error("Test was still running when Stop returned")
-			<-done
+			t.Errorf("Test was still running when Stop returned; it ended with: %v", <-done)
 		}
 		if log := s.log.String(); strings.Contains(log, "database is closed") {
 			t.Errorf("the closed database was used after Stop:\n%s", log)
