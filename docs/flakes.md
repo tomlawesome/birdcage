@@ -437,3 +437,10 @@ TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
   receiver_test.go:318: "dial surplus: dial tcp 127.0.0.1:40419: i/o
   timeout", the test's own 1 s limit, on a busy runner. Passed 60 of 60 runs
   locally on the same code. First sighting; not touched.
+
+## App.holds.expiry (frontend) -- "a held sign-in carries no end" ran past 30 s
+
+- 2026-12-27 · 86ac658a · pipeline 8738 (!351) / test:frontend, job 104954 ·
+  App.holds.expiry.svelte.test.ts:77, "Test timed out in 30000ms", on a busy
+  runner. It passed on the same tree in pipeline 8737. Run again as job
+  104981. It stepped through five hours of polls; now two.
