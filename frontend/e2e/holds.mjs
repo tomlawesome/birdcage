@@ -67,14 +67,50 @@ async function giveCode(page, account) {
   return { ...account, counter }
 }
 
+// The names the product gives a browser, in its order (frontend/src/settings/holds.ts,
+// browserName): the strip must name the engine actually used, whichever
+// BIRDCAGE_BROWSER chose, so the name is read from that page's own user agent.
+const BROWSERS = [
+  [/\bEdg(e|A|iOS)?\//, 'Edge'],
+  [/\b(OPR|Opera)\b/, 'Opera'],
+  [/\b(Firefox|FxiOS)\//, 'Firefox'],
+  [/\b(Chrome|CriOS)\//, 'Chrome'],
+  [/\bSafari\//, 'Safari'],
+]
+async function browserNameOf(page) {
+  const ua = await page.evaluate(() => navigator.userAgent)
+  const name = BROWSERS.find(([re]) => re.test(ua))?.[1]
+  if (!name) throw new Error('holds: the browser in use has no name the product knows')
+  return name
+}
+
 const row = (page, name) => page.locator('li[data-row]', { hasText: name })
 
-/** The admin's page on the settings list, read fresh. */
+/** Loads url and returns once the page has read the holds (the admin's
+ * GET /api/settings/sign-in-holds, App.svelte's readHolds) and painted what
+ * it got, so an absence checked afterwards is not just "not read yet".
+ * afterLoad runs between the load and that wait, for anything else the
+ * caller needs on the page first. */
+async function gotoReadingHolds(page, url, afterLoad = async () => {}) {
+  const read = page.waitForResponse((r) => r.url().includes('/api/settings/sign-in-holds') && r.request().method() === 'GET', { timeout: 10000 })
+  await page.goto(url)
+  await afterLoad()
+  const res = await read.catch(() => {
+    throw new Error('holds: the page never read /api/settings/sign-in-holds within 10 seconds of loading')
+  })
+  if (!res.ok()) throw new Error(`holds: reading the holds answered ${res.status()}`)
+  await res.finished()
+  // Two frames: the page's own update from that answer has been drawn.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+}
+
+/** The admin's page on the settings list, read fresh, holds included. */
 async function openPeople(page, base) {
-  await page.goto(`${base}/`)
-  await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
-  await page.goto(`${base}/#/settings`)
-  await page.locator('main[aria-label="settings"] li[data-row]').first().waitFor({ timeout: 10000 })
+  await gotoReadingHolds(page, `${base}/`, async () => {
+    await page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
+    await page.goto(`${base}/#/settings`)
+    await page.locator('main[aria-label="settings"] li[data-row]').first().waitFor({ timeout: 10000 })
+  })
 }
 
 /** Opens a verb's panel on a person's row, types the admin's password and
@@ -153,7 +189,7 @@ async function heldThenAllowed({ base, admin, viewer, ctxB, log }) {
   const r = row(admin.page, viewer.username)
   await expectText(r.locator('.tg.h'), 'sign-in held', 'the row pill')
   await expectText(r.locator('.hold'), 'A sign-in was held at', 'the row strip')
-  await expectText(r.locator('.hold'), 'Firefox', 'the row strip names the browser')
+  await expectText(r.locator('.hold'), await browserNameOf(page), 'the row strip names the browser')
   await expectText(r.locator('.hold'), 'Everything entered was right, then it stopped here.', 'the row strip')
   await expectText(admin.page.locator('.ntc', { hasText: 'held' }), `A sign-in as ${viewer.username} was held at`, 'the band on the settings page')
   log('the admin sees the pill "sign-in held" and its strip on the row in settings, and the band')
@@ -189,8 +225,7 @@ async function lockedThenUnlocked({ base, browser, admin, viewer, viewerPage, lo
 
   // The admin's page is on the main page before the lock, so what shows
   // the band is the page's own 30-second poll, not a fresh load.
-  await admin.page.goto(`${base}/`)
-  await admin.page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 })
+  await gotoReadingHolds(admin.page, `${base}/`, () => admin.page.locator('main[aria-label="the cage"]').waitFor({ timeout: 10000 }))
   if ((await admin.page.locator('.ntc', { hasText: 'locked out' }).count()) !== 0) throw new Error('holds: a locked-out band showed before anything was locked')
 
   // The guesses come from a browser the account has never seen: a browser
@@ -207,15 +242,24 @@ async function lockedThenUnlocked({ base, browser, admin, viewer, viewerPage, lo
     const deadline = Date.now() + 90000
     for (let counted = 0; counted < 5; ) {
       const wrong = hide(randomBytes(12).toString('base64url'))
-      await guess.fill('input[placeholder="account"]', viewer.username)
-      await guess.fill('input[placeholder="password"]', wrong)
+      const typed = (selector, text) =>
+        guess.fill(selector, text, { timeout: 10000 }).catch(() => {
+          throw new Error(`holds: the sign-in screen's ${selector} field was not ready within 10 seconds (${counted} of 5 wrong passwords counted)`)
+        })
+      await typed('input[placeholder="account"]', viewer.username)
+      await typed('input[placeholder="password"]', wrong)
       const [res] = await Promise.all([
         guess.waitForResponse((r) => r.url().endsWith('/api/auth/login') && r.request().method() === 'POST', { timeout: 10000 }),
         guess.click('button:has-text("Enter")'),
       ])
       if (res.status() === 401) counted++
       else if (res.status() !== 429) throw new Error(`holds: a wrong password for the viewer answered ${res.status()}, want 401`)
-      else if (Date.now() > deadline) throw new Error('holds: the address limit refused the wrong passwords for over 90 seconds')
+      else if (Date.now() > deadline) {
+        // The reply is the same "too many attempts" for the address limit and
+        // for an account that is already locked (gauntlet's reserveLogin),
+        // so the two cannot be told apart from it.
+        throw new Error(`holds: sign-in answered 429 for over 90 seconds with ${counted} of 5 wrong passwords counted: either the address limit (five unfinished attempts a minute) is still full, or ${viewer.username} was already locked before these guesses`)
+      }
       else await sleep(2000)
     }
   } finally {

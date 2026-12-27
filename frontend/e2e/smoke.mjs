@@ -253,9 +253,6 @@ async function main() {
     if (whoAgain !== `${username} (admin)`) throw new Error(`name chip after signing in again: got ${JSON.stringify(whoAgain)}`)
     ok(`name chip: ${whoAgain}`)
 
-    step('held sign-ins and locked accounts from a second browser profile: allow, escape code, unlock (issue #189)')
-    await holdsJourneys({ base, browser, page, account: again, birdcageLog: () => birdcageLog, log: ok })
-
     step('every top-level view renders against the live API with no console error')
     await page.waitForSelector('.hero', { timeout: 10000 })
     const hero = (await page.textContent('.hero'))?.trim()
@@ -437,6 +434,18 @@ async function main() {
     ok(`event from ${LIVE_HIT_SOURCE_IP} reached the page within ${sseDeadlineMs}ms of the push -- the SSE path, not the 30s poll`)
     if (consoleErrors.length > 0) {
       throw new Error(`browser console errors after the live event: ${consoleErrors.join(' | ')}`)
+    }
+
+    // Last of the journeys, before birdcage is killed: it takes 70 to 95 s
+    // (about 200 s on a slow run), longer than the 180 s the seeded canaries'
+    // heartbeats stay fresh after seeding, so any step above that reads LIVE
+    // or the time since seeding must come first. It needs only the admin
+    // signed in (account: again, its code step is not used afterwards) and
+    // leaves the page on the main page, which the next step does not need.
+    step('held sign-ins and locked accounts from a second browser profile: allow, escape code, unlock (issue #189)')
+    await holdsJourneys({ base, browser, page, account: again, birdcageLog: () => birdcageLog, log: ok })
+    if (consoleErrors.length > 0) {
+      throw new Error(`browser console errors during the held sign-in journeys: ${consoleErrors.join(' | ')}`)
     }
 
     step('a failing API is handled: the page says something useful, not blank')

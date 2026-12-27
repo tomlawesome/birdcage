@@ -48,6 +48,7 @@ check(escapeCodeFrom(`${line}\n${escapeLine}`), 'QRST-1234-uvwx-5678', 'the esca
 check(escapeCodeFrom(`${escapeLine.replace('QRST-1234-uvwx-5678', 'old1-old2')}\n${escapeLine}`), 'QRST-1234-uvwx-5678', 'the newest escape code is the one read')
 check(escapeCodeFrom(`${line}\n${unlockLine}`), null, 'no escape code unless birdcage logs one')
 check(redactCodes(escapeLine).includes('QRST-1234-uvwx-5678'), false, 'redaction blanks an escape code')
+check(redactCodes(escapeLine).includes('with escape code <redacted> (valid 15 minutes'), true, 'redaction says which kind of code it blanked (escape)')
 const redacted = redactCodes(`${line}\n${unlockLine}\n${line}`)
 check(/ab12-CD34-ef56-GH78|WXYZ-2345-abcd-6789/.test(redacted), false, 'redaction blanks every setup and unlock code')
 check(redacted.split('with setup code <redacted>').length - 1, 2, 'redaction says which kind of code it blanked (setup)')
