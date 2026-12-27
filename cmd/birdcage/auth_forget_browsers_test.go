@@ -106,6 +106,18 @@ func auditRows(t *testing.T, d *db.DB, action string) (rows []struct{ target, re
 	return rows
 }
 
+// openRunningServerDB opens the env's database and keeps it open until the
+// test ends: the handle a server already running on it would hold.
+func openRunningServerDB(t *testing.T) *db.DB {
+	t.Helper()
+	d, err := openCanaryDB()
+	if err != nil {
+		t.Fatalf("openCanaryDB: %v", err)
+	}
+	t.Cleanup(func() { closeCanaryDB(d) })
+	return d
+}
+
 const forgetAction = "auth.browsers_forgotten"
 
 // Test 13: exit 0, the exact line, one audit row, and what the account
@@ -115,20 +127,17 @@ const forgetAction = "auth.browsers_forgotten"
 func TestAuthForgetBrowsersClearsWhatTheAccountRemembers(t *testing.T) {
 	for _, extra := range []string{"", "held", "allowed"} {
 		t.Run("with "+strings.TrimSpace(extra+" browser"), func(t *testing.T) {
-			e := newAuthResetEnv(t)
-			var acc forgetAccounts
-			var svc *auth.Service
-			var before authState
-			e.seed(t, func(d *db.DB) {
-				acc = seedForgetAccounts(t, d, extra)
-				var err error
-				if svc, err = auth.Open(t.Context(), d, authCfg().auth, discardLog()); err != nil {
-					t.Fatalf("server start: %v", err)
-				}
-				svc.ReleaseCodes()
-				before = authStateOf(t, d)
-			})
+			newAuthResetEnv(t)
+			// One handle stays open for the whole test, as the running server's.
+			d := openRunningServerDB(t)
+			acc := seedForgetAccounts(t, d, extra)
+			svc, err := auth.Open(t.Context(), d, authCfg().auth, discardLog())
+			if err != nil {
+				t.Fatalf("server start: %v", err)
+			}
+			svc.ReleaseCodes()
 			defer svc.Close()
+			before := authStateOf(t, d)
 			if len(acc.user(t, acc.averyID).KnownBrowsers) == 0 {
 				t.Fatal("setup: avery remembers no browser")
 			}
@@ -164,7 +173,7 @@ func TestAuthForgetBrowsersClearsWhatTheAccountRemembers(t *testing.T) {
 				t.Errorf("blake remembers %d browsers, want the 1 it had", len(b.KnownBrowsers))
 			}
 
-			e.seed(t, func(d *db.DB) {
+			{
 				rows := auditRows(t, d, forgetAction)
 				if len(rows) != 1 {
 					t.Fatalf("%d %s rows, want 1", len(rows), forgetAction)
@@ -181,7 +190,7 @@ func TestAuthForgetBrowsersClearsWhatTheAccountRemembers(t *testing.T) {
 				if after := authStateOf(t, d); after.audits != before.audits+1 {
 					t.Errorf("audit rows = %d, was %d; want exactly one more", after.audits, before.audits)
 				}
-			})
+			}
 			if strings.Contains(r.stdout+r.stderr+r.logged, forgetPassword) {
 				t.Error("the command printed a password")
 			}
@@ -192,13 +201,10 @@ func TestAuthForgetBrowsersClearsWhatTheAccountRemembers(t *testing.T) {
 // Test 14: an unknown account is exit 1 with the message and changes
 // nothing, not even an audit row; a wrong number of arguments is the usage.
 func TestAuthForgetBrowsersUnknownAccountChangesNothing(t *testing.T) {
-	e := newAuthResetEnv(t)
-	var acc forgetAccounts
-	var before authState
-	e.seed(t, func(d *db.DB) {
-		acc = seedForgetAccounts(t, d, "held")
-		before = authStateOf(t, d)
-	})
+	newAuthResetEnv(t)
+	d := openRunningServerDB(t)
+	acc := seedForgetAccounts(t, d, "held")
+	before := authStateOf(t, d)
 
 	r := runAuthCLI(t, "", "forget-browsers", "nobody")
 	if r.code != 1 {
@@ -210,12 +216,10 @@ func TestAuthForgetBrowsersUnknownAccountChangesNothing(t *testing.T) {
 	if r.stdout != "" {
 		t.Errorf("stdout %q, want nothing", r.stdout)
 	}
-	e.seed(t, func(d *db.DB) {
-		wantAuthState(t, "forget-browsers for an unknown account", before, d)
-		if n := len(auditRows(t, d, forgetAction)); n != 0 {
-			t.Errorf("%d %s rows, want 0", n, forgetAction)
-		}
-	})
+	wantAuthState(t, "forget-browsers for an unknown account", before, d)
+	if n := len(auditRows(t, d, forgetAction)); n != 0 {
+		t.Errorf("%d %s rows, want 0", n, forgetAction)
+	}
 	if u := acc.user(t, acc.averyID); len(u.KnownBrowsers) != 1 || u.HeldSignIn == nil {
 		t.Error("an unknown account's name changed avery")
 	}
