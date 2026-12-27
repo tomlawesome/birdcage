@@ -743,11 +743,26 @@ func NormalizeVisitorLimit(limit int) int {
 // the first alert seen for a given source, in a newest-first scan, is
 // necessarily that source's own newest hit.
 func ListVisitors(ctx context.Context, database *db.DB, now time.Time, filter VisitorFilter, internalRanges []*net.IPNet) ([]Visitor, error) {
+	page, err := ListVisitorsPage(ctx, database, now, filter, internalRanges)
+	return page.Visitors, err
+}
+
+// VisitorPage is one page of visitors plus the number of addresses in the
+// whole range, whatever the cursor and the limit.
+type VisitorPage struct {
+	Visitors []Visitor
+	Total    int
+}
+
+// ListVisitorsPage is ListVisitors with the range's address count. The
+// list already groups every alert in the range, so Total is len(order):
+// no further query.
+func ListVisitorsPage(ctx context.Context, database *db.DB, now time.Time, filter VisitorFilter, internalRanges []*net.IPNet) (VisitorPage, error) {
 	now = now.UTC()
 
 	alerts, err := alertsInRange(ctx, database, filter.Since, filter.Until)
 	if err != nil {
-		return nil, err
+		return VisitorPage{}, err
 	}
 
 	bySource := map[string][]Alert{}
@@ -786,7 +801,7 @@ func ListVisitors(ctx context.Context, database *db.DB, now time.Time, filter Vi
 			break
 		}
 	}
-	return visitors, nil
+	return VisitorPage{Visitors: visitors, Total: len(order)}, nil
 }
 
 // visitorBefore reports whether v sorts after the cursor (before, ip) in

@@ -1702,12 +1702,15 @@ components:
     VisitorsResponse:
       type: object
       additionalProperties: false
-      required: [visitors, next_cursor, next_before]
+      required: [visitors, total, next_cursor, next_before]
       properties:
         visitors:
           type: array
           items:
             $ref: "#/components/schemas/Visitor"
+        total:
+          type: integer
+          description: The number of addresses in the range, whatever `cursor` and `limit` are.
         next_cursor:
           type: [string, "null"]
           description: Pass it back as `cursor`. `null` on the last page.

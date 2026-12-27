@@ -4,13 +4,12 @@
   // ar(), list_item() and dossier()). Two columns: every address in the
   // range, newest last-seen first, and the picked address's dossier. It
   // reports and acts on nothing (ADR-0020 decision 5): its only reads are
-  // the older pages of the same /api/visitors list.
+  // the same /api/visitors list, asked for in a bigger window.
   //
   // Page one of the list, the canaries and the trace come from App's one
   // loader, so the poll and the event stream refresh this page in place;
   // the pick is kept by address across a refresh.
-  import { onDestroy, tick } from 'svelte'
-  import { fetchVisitors } from './lib/api'
+  import { tick } from 'svelte'
   import type { Canary, Range, TraceResponse, Visitor } from './lib/types'
   import { computeEventRow } from './lib/sentence'
   import { rawLinesFor } from './lib/rawLines'
@@ -32,60 +31,27 @@
 
   let {
     visitors,
-    nextCursor,
+    total,
     canaries,
     trace,
     range,
     rangeLabel,
-    onlist,
+    onolder,
   }: {
     visitors: Visitor[]
-    nextCursor: string | null
+    /** Addresses in the range, whatever is loaded. */
+    total: number
     canaries: Canary[]
     trace: TraceResponse
     range: Range
     rangeLabel: string
-    /** Every address loaded so far (page one and each "older" page), so
-     *  App's footer counts what the hero and group line count. */
-    onlist?: (list: Visitor[] | null) => void
+    /** "older ▸": ask App for a bigger window (#235). */
+    onolder: () => void
   } = $props()
 
-  // The pages after the first, appended by "older ▸". A new range starts
-  // the list again.
-  let older: Visitor[] = $state([])
-  let olderNext: string | null | undefined = $state(undefined)
-  let olderRange: Range | null = null
-  let fetchingOlder = $state(false)
-  $effect(() => {
-    if (range !== olderRange) {
-      olderRange = range
-      older = []
-      olderNext = undefined
-    }
-  })
-  let list = $derived.by(() => {
-    const seen = new Set(visitors.map((v) => v.source_ip))
-    return [...visitors, ...older.filter((v) => !seen.has(v.source_ip) && (seen.add(v.source_ip), true))]
-  })
-  $effect(() => onlist?.(list))
-  onDestroy(() => onlist?.(null))
-  let cursor = $derived(olderNext === undefined ? nextCursor : olderNext)
-
-  async function loadOlder() {
-    if (!cursor || fetchingOlder) return
-    const asked = range
-    fetchingOlder = true
-    try {
-      const page = await fetchVisitors(asked, false, cursor)
-      if (asked !== range) return
-      older = [...older, ...page.visitors]
-      olderNext = page.next_cursor
-    } catch {
-      // The pill stays; the next click asks again.
-    } finally {
-      fetchingOlder = false
-    }
-  }
+  // One growing window: App refetches all of it on every refresh, so the
+  // list is exactly what the server last said.
+  let list = $derived(visitors)
 
   // Exactly one entry is picked while there is any: the one asked for,
   // or the first when that address is no longer listed.
@@ -107,8 +73,8 @@
   let rawOpenFor: string | null = $state(null)
   let rawOpen = $derived(picked !== null && rawOpenFor === picked.source_ip)
 
-  let grp = $derived(groupLine(trace.now, rangeLabel, list.length))
-  let hero = $derived(heroLine(list, range))
+  let grp = $derived(groupLine(trace.now, rangeLabel, total))
+  let hero = $derived(heroLine(list, range, total))
   let row = $derived(picked ? computeEventRow(picked, canaries, trace.now) : null)
   let pic = $derived(picked ? picture(picked, canaries, trace, range, rangeLabel) : null)
 </script>
@@ -129,7 +95,7 @@
   {:else}
     <div class="two">
       <div class="list">
-        <div class="lh">{listHeader(list.length)}</div>
+        <div class="lh">{listHeader(list.length, total)}</div>
         <div class="items" role="group" aria-label="addresses">
           {#each list as v, i (v.source_ip)}
             <button
@@ -151,8 +117,8 @@
             </button>
           {/each}
         </div>
-        {#if cursor}
-          <button type="button" class="opill" disabled={fetchingOlder} onclick={loadOlder}>older ▸</button>
+        {#if list.length < total && list.length < 1000}
+          <button type="button" class="opill" onclick={onolder}>older ▸</button>
         {/if}
       </div>
 

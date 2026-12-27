@@ -34,20 +34,26 @@ export const KIND_COLOUR: Record<VisitorKind, string> = {
 const LANES: Lane[] = ['lan', 'srv', 'iot', 'guest']
 
 const addresses = (n: number) => `${n} ${n === 1 ? 'address' : 'addresses'}`
+// Spelled out to 999 ("two hundred and fifty"); digits from 1000.
+const spell = (n: number): string => {
+  if (n < 100 || n >= 1000) return numberToWords(n)
+  const rest = n % 100
+  return `${numberToWords(Math.floor(n / 100))} hundred${rest ? ` and ${numberToWords(rest)}` : ''}`
+}
 const countWords = (n: number) => {
-  const w = numberToWords(n)
+  const w = spell(n)
   return w.charAt(0).toUpperCase() + w.slice(1)
 }
 
 /** "visitors · sat 12 sep · 14 d · 4 addresses · newest first"; the
  * address count is the bold part. */
-export function groupLine(now: string, rangeLabel: string, n: number): { lead: string; count: string; tail: string } {
-  return { lead: `visitors · ${stamp(now, false)} · ${rangeLabel} · `, count: addresses(n), tail: n > 0 ? ' · newest first' : '' }
+export function groupLine(now: string, rangeLabel: string, total: number): { lead: string; count: string; tail: string } {
+  return { lead: `visitors · ${stamp(now, false)} · ${rangeLabel} · `, count: addresses(total), tail: total > 0 ? ' · newest first' : '' }
 }
 
 /** The hero: how many, over what, and whether one is still arriving. */
-export function heroLine(visitors: Visitor[], range: Range): Segment[] {
-  const n = visitors.length
+export function heroLine(visitors: Visitor[], range: Range, total: number): Segment[] {
+  const n = total
   if (n === 0) return [{ text: `No address has touched a canary in ${RANGE_WORDS[range]}.`, bold: true, cls: 'ok' }]
   const lead = `${countWords(n)} ${n === 1 ? 'address' : 'addresses'} in ${RANGE_WORDS[range]}`
   if (visitors.some((v) => v.still_arriving)) return [{ text: `${lead} — ` }, { text: 'one is walking the cage right now.', bold: true, cls: 'r' }]
@@ -55,16 +61,18 @@ export function heroLine(visitors: Visitor[], range: Range): Segment[] {
 }
 
 /** The footer sentence slot on the visitors page. */
-export function visitorsFooter(visitors: Visitor[], range: Range): Segment[] {
-  const n = visitors.length
+export function visitorsFooter(visitors: Visitor[], range: Range, total: number): Segment[] {
+  const n = total
   if (n === 0) return [{ text: 'nothing to list · ' }, { text: 'quiet is the cage working', cls: 'ok' }]
   const out: Segment[] = [{ text: `${addresses(n)} in ${RANGE_WORDS[range]}` }]
   if (visitors.some((v) => v.still_arriving)) out.push({ text: ' · ' }, { text: 'one still arriving', cls: 'r' })
   return out
 }
 
-/** The list header: "4 addresses · newest first · pick one". */
-export const listHeader = (n: number) => `${addresses(n)} · newest first · pick one`
+/** The list header: "4 addresses · newest first · pick one", or "3 of 250
+ * addresses · ..." while only some of the range's addresses are loaded. */
+export const listHeader = (shown: number, total: number) =>
+  `${shown < total ? `${shown} of ${addresses(total)}` : addresses(total)} · newest first · pick one`
 
 /** A list entry's last seen: "21:59", "yesterday 03:18", "mon 7 sep 10:19". */
 export function lastSeenShort(at: string, now: string): string {

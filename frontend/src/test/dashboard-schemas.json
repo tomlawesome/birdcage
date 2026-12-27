@@ -1939,6 +1939,10 @@
           "null"
         ]
       },
+      "total": {
+        "description": "The number of addresses in the range, whatever `cursor` and `limit` are.",
+        "type": "integer"
+      },
       "visitors": {
         "items": {
           "$ref": "#/components/schemas/Visitor"
@@ -1948,6 +1952,7 @@
     },
     "required": [
       "visitors",
+      "total",
       "next_cursor",
       "next_before"
     ],

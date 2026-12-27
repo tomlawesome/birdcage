@@ -393,14 +393,17 @@ export async function fetchCanaries(range: Range = '14d', background = false): P
   return getJSON<CanariesResponse>(`/api/canaries?range=${range}`, background)
 }
 
-export async function fetchVisitors(range: Range = '14d', background = false, cursor?: string): Promise<VisitorsResponse> {
+export async function fetchVisitors(range: Range = '14d', background = false, cursor?: string, limit?: number): Promise<VisitorsResponse> {
   const scene = fixtureScene()
-  // A fixture is one page: asked for the page after it, it has none.
-  if (scene) return cursor ? { visitors: [], next_cursor: null, next_before: null } : (await loadFixture(scene)).visitors
-  // #257, #220: `cursor` is the previous page's next_cursor, for the
-  // visitors page's "older" pill (docs/api/paging.md).
+  // A fixture is one page: asked for the page after it, it has none; it
+  // ignores the limit. The empty page has no total on purpose: the page counts rows.
+  if (scene) return cursor ? ({ visitors: [], next_cursor: null, next_before: null } as unknown as VisitorsResponse) : (await loadFixture(scene)).visitors
+  // #220: `cursor` is a previous page's next_cursor (docs/api/paging.md).
+  // #235: `limit` is the size of the one window the visitors page holds;
+  // left out, the server's default page applies.
   const page = cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''
-  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}${page}`, background)
+  const size = limit ? `&limit=${limit}` : ''
+  return getJSON<VisitorsResponse>(`/api/visitors?range=${range}${page}${size}`, background)
 }
 
 export async function fetchTrace(range: Range = '14d', background = false): Promise<TraceResponse> {

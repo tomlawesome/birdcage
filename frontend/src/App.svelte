@@ -350,12 +350,13 @@
   let canaryRuns: RunsResponse | null = $state(null)
 
   let loaderState: LoaderState = $state(initialLoaderState)
-  // #257: the visitors read's paging cursor, kept beside the loader's data
-  // (which holds the list itself) for the visitors page's "older" pill.
-  let visitorsNext: string | null = $state(null)
-  // Every address the visitors page has loaded, older pages included
-  // (VisitorsPage's onlist); the footer counts these, as the hero does.
-  let visitorsLoaded: Visitor[] | null = $state(null)
+  // #235: the number of addresses in the range, beside the loader's data
+  // (which holds the list itself); the reply's total, else the rows.
+  let visitorsTotal: number | null = $state(null)
+  // #235: the visitors page's one growing window: how many rows "older"
+  // asked for, for the range it was asked in. Unset, the server's default
+  // page applies. Cleared when the range changes or the page is left.
+  let visitorsWant: { range: RangeKey; n: number } | undefined = $state(undefined)
 
   // Issue #56's fourth read. Kept out of the Promise.all below on
   // purpose: the state history is a section of the page, not the page,
@@ -543,12 +544,21 @@
     // Read here so the effect re-subscribes on navigation: moving to a
     // canary page must fetch that page now, not on the next 30 s tick.
     const currentRoute = route
+    // The window size the visitors page holds, only on that page and in
+    // the range it was asked for; a stale one is dropped.
+    const wantNow = () => (currentRoute.name === 'visitors' && visitorsWant?.range === range ? visitorsWant.n : undefined)
+    const want = wantNow()
+    if (currentRoute.name !== 'visitors' || (visitorsWant && visitorsWant.range !== range)) {
+      if (untrack(() => visitorsWant)) visitorsWant = undefined
+    }
     // A reply is applied only while its range is still the one showing
     // and the door has not shown since it left (epoch).
     const gen = epoch
     const current = () => range === activeRange && gen === epoch
     let inFlight = false
     let again = false
+    // Whether the queued re-read is a background one (#190): a write's is not.
+    let againBackground = true
     // `background`: the poll and a pushed event's refresh mark their reads so
     // the server does not count them as activity (#190); the first load, a
     // range change, a write's refetch and the return to the tab do not.
@@ -629,10 +639,11 @@
       const phoneLoad = readPhoneAlerts(background)
       const holdsLoad = readHolds(background)
       try {
-        const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
-        if (current()) {
+        const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background, undefined, want), fetchTrace(range, background)])
+        // A slower reply for a smaller window must not overwrite a larger one.
+        if (current() && want === wantNow()) {
           loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
-          visitorsNext = v.next_cursor ?? null
+          visitorsTotal = v.total ?? v.visitors.length
           retryPage(false)
         }
       } catch {
@@ -650,14 +661,23 @@
         inFlight = false
         if (again) {
           again = false
-          if (current()) void load()
+          const bg = againBackground
+          againBackground = true
+          if (current()) void load(bg)
         }
       }
     }
-    triggerRefresh = () => void load(true)
-    triggerWriteRefresh = () => {
+    // A refresh asked for while a read is in flight is queued behind it,
+    // so a pushed event's alert is not dropped until the next poll (#235).
+    triggerRefresh = () => {
       if (inFlight) again = true
-      else void load()
+      else void load(true)
+    }
+    triggerWriteRefresh = () => {
+      if (inFlight) {
+        again = true
+        againBackground = false
+      } else void load()
     }
     load()
     const interval = setInterval(() => void load(true), REFRESH_MS)
@@ -755,7 +775,7 @@
           ? failures.attempt('the footer', () => canaryFooter({ page: canaryPage!, trace, visitors, history }))
           : null
         : route.name === 'visitors'
-          ? failures.attempt('the footer', () => visitorsFooter(visitorsLoaded ?? visitors, activeRange))
+          ? failures.attempt('the footer', () => visitorsFooter(visitors, activeRange, visitorsTotal ?? visitors.length))
           : route.name === 'settings'
             ? null
             : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit)),
@@ -900,26 +920,26 @@
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="mute">{status.silentName} silent {status.silentFor}</span></span
       >
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {:else if status.kind === 'critical'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="crit">{status.label}</span></span
       >
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {:else if status.kind === 'degraded'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="degr">{status.label}</span></span
       >
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {:else if status.kind === 'live'}
       <span><span class="dot" aria-hidden="true"></span>LIVE &middot; {status.total} agents</span>
       {#if status.flagCount > 0}<span class="flag">&#9873; <b>{status.flagCount}</b></span>{/if}
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {:else}
       <span><span class="dot" aria-hidden="true"></span>QUIET &middot; {status.okCount} of {status.total} phoning home</span>
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {/if}
     <!-- issue #55: after the visitors count, in the strip's own voice
          and its existing classes -- muted for "off" and "ok", the alarm
@@ -1054,7 +1074,15 @@
       <!-- #257: the visitors page. Until the first read lands (or while it
            fails) only the neutral group line shows; the footer says why. -->
       {#if data && trace}
-        <VisitorsPage {visitors} nextCursor={visitorsNext} {canaries} {trace} range={activeRange} rangeLabel={RANGE_LABELS[activeRange]} onlist={(l) => (visitorsLoaded = l)} />
+        <VisitorsPage
+          {visitors}
+          total={visitorsTotal ?? visitors.length}
+          {canaries}
+          {trace}
+          range={activeRange}
+          rangeLabel={RANGE_LABELS[activeRange]}
+          onolder={() => (visitorsWant = { range: activeRange, n: Math.min(1000, visitors.length + 100) })}
+        />
       {:else}
         <div class="vgrp">visitors &middot; {RANGE_LABELS[activeRange]}</div>
       {/if}

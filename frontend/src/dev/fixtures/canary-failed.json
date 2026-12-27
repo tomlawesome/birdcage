@@ -91,6 +91,7 @@
   },
   "visitors": {
     "visitors": [],
+    "total": 0,
     "next_cursor": null,
     "next_before": null
   },

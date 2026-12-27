@@ -109,6 +109,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The visitors page now says how many addresses touched a canary in the
+  range, not just how many it has loaded, and "older" keeps the whole list
+  you opened up to date on every refresh instead of dropping an address
+  (#235). `/api/visitors` gains `total`.
 - Release mirroring copies every image's version and attestation tags
   and checks every `latest` before it moves any public `latest`, so a
   failure part-way no longer leaves the public registry with a mix of old
