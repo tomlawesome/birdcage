@@ -27,7 +27,9 @@ older than the next minor release read that member. It will be dropped then;
 read `detail`.
 
 Sign-in routes (`/api/auth/*`, `/api/tokens`) are answered by the sign-in
-library and keep its own problem types.
+library and keep its own problem types. One route is an exception: unlocking
+another account (`POST /api/auth/users/{id}/unlock`) also answers with
+`bad-request`, `no-local-password` and `too-large` from this document.
 
 List routes all page the same way: see [paging.md](paging.md).
 
@@ -49,8 +51,8 @@ dashboard's own headers.
 
 ## admin-writes-off
 
-403. An admin write (self-test, maintenance, deleting protected alerts) from
-a signed-in admin, on a server with no `BIRDCAGE_PUBLIC_URL`. Admin writes
+403. An admin write (self-test, maintenance, deleting protected alerts,
+sending a test phone alert) from a signed-in admin, on a server with no `BIRDCAGE_PUBLIC_URL`. Admin writes
 are refused until it is set, because there is no address to check the
 request against.
 
@@ -85,6 +87,12 @@ so there is nothing to test.
 
 409. A self-test was asked for on a canary with no ports to test.
 
+## no-local-password
+
+409. An admin whose account has no password here, because it signs in
+through single sign-on, asked to unlock another account. Set a password on
+the admin's own account first.
+
 ## too-large
 
 413. The request body is larger than the route accepts.
@@ -92,6 +100,12 @@ so there is nothing to test.
 ## too-many-requests
 
 429. This sender has made too many requests. Wait, then try again.
+
+## test-alert-too-soon
+
+429. A test phone alert was sent less than 10 seconds ago, or is still being
+sent. Nothing was sent this time. The `Retry-After` header says how many
+seconds to wait.
 
 ## internal-error
 

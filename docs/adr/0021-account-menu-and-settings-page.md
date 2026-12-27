@@ -25,7 +25,7 @@ time.
    dialog's, centred over the dimmed dashboard. Everyone who is signed in
    has the menu.
 2. **Admins get `SETTINGS` at the end of the deck.** One page, one column,
-   three sections in this order: `keep for`, `people`, `keys`. Each thing
+   three sections in this order: `keep for`, `people`, `keys`. (Phone alerts became a fourth section in design round 32.) Each thing
    is a one-line row with its verbs on the right; a verb opens an inline
    row under its row, never a sheet. Someone who can only look has no
    `SETTINGS` entry and the page is refused to them.

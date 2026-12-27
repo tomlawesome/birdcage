@@ -647,7 +647,8 @@ as small as possible:
 - **Single use.** The moment the canary presents the token, it is burned
   -- pasting the same command a second time (on the same box, or by
   mistake on a different one) is refused, and birdcage logs it as a
-  token-reuse event.
+  token-reuse event. If phone alerts are set up, it also sends one (see
+  ["Phone alerts"](configuration.md#phone-alerts)).
 
 ## Where the token stays visible until it's burned
 

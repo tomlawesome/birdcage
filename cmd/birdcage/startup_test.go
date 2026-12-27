@@ -677,7 +677,7 @@ func TestBuildDashboardServerDashboardHostExplicitlyEmpty(t *testing.T) {
 
 func TestBuildIngestServersOff(t *testing.T) {
 	cfg := startupConfig{}
-	ingestSrv, enrolSrv, err := buildIngestServers(cfg, nil, nil, nil, nil, nil, discardLog(), discardLog(), discardLog())
+	ingestSrv, enrolSrv, err := buildIngestServers(cfg, nil, nil, nil, nil, nil, nil, discardLog(), discardLog(), discardLog())
 	if err != nil {
 		t.Fatalf("buildIngestServers: %v", err)
 	}
@@ -694,7 +694,7 @@ func TestBuildIngestServersOn(t *testing.T) {
 		enrolAddr:  "127.0.0.1:18444",
 	}
 	idx := store.NewSelfTestIndex()
-	ingestSrv, enrolSrv, err := buildIngestServers(cfg, database, birdcageCA, nil, idx, nil, discardLog(), discardLog(), discardLog())
+	ingestSrv, enrolSrv, err := buildIngestServers(cfg, database, birdcageCA, nil, idx, nil, nil, discardLog(), discardLog(), discardLog())
 	if err != nil {
 		t.Fatalf("buildIngestServers: %v", err)
 	}
@@ -729,7 +729,7 @@ func TestBuildIngestServersAppliesTestClientCertTTL(t *testing.T) {
 		testClientCertTTL: shortTTL,
 	}
 	idx := store.NewSelfTestIndex()
-	_, enrolSrv, err := buildIngestServers(cfg, database, birdcageCA, nil, idx, nil, discardLog(), discardLog(), discardLog())
+	_, enrolSrv, err := buildIngestServers(cfg, database, birdcageCA, nil, idx, nil, nil, discardLog(), discardLog(), discardLog())
 	if err != nil {
 		t.Fatalf("buildIngestServers: %v", err)
 	}

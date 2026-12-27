@@ -1,0 +1,3539 @@
+:root {
+  /* The Atlas II identity mikroview ratified (owner, 2026-08-29) and the
+     trace shell adopts unchanged (ADR-0004 item 6, "identity follows
+     mikroview"): the void ground, blue-washed inks, hairline borders,
+     periwinkle accent. Names match docs/design/concepts/round-6/gen.py's
+     CSS block exactly, since that generator is the reference later
+     slices (the band, tiles, events) build against -- not mikroview's
+     own token names, which this app has no other use for.
+     Note: --ink-3 (#55628a) on --void fails the 4.5:1 text-contrast
+     floor (~3.4:1) -- fine here, since it only ever paints dim marks,
+     hairline strokes and disabled state, never body text. */
+  --void: #06080e;
+  --raised: #0f1422;
+  --hair: rgba(160, 185, 230, 0.13);
+  --hair-2: rgba(160, 185, 230, 0.26);
+  --ink: #e9eefb;
+  --ink-2: #97a4c4;
+  --ink-3: #55628a;
+  --accent: #9db8e8;
+
+  /* Verdict/status colours: green means ok, amber only ever means "now",
+     the one alarm colour is reserved for a flagged visitor. */
+  --ok: #37b364;
+  --alarm: #ff5470;
+  --now: #e8b05a;
+  /* A signal birdcage stopped, on the sign-in door's bars only
+     (ADR-0017 decision 5): never an error colour, never text. The bars
+     draw on a canvas, so door/bars.ts carries the same value as RED. */
+  --caught: #ec4850;
+
+  /* Lane colours identify canaries (one per network); kind colours
+     identify visitors (sweep, repeat, from inside, one touch). Fixed
+     across the app -- never restyled, same as mikroview's own
+     traffic-state colours. */
+  --lan: #3987e5;
+  --srv: #199e70;
+  --iot: #c98500;
+  --guest: #d76a9e;
+  --sweep: #ff5470;
+  --repeat: #ff9e64;
+  --inside: #f072c8;
+  --touch: #b8c56a;
+
+  --sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Exactly gen.py's stack: an extra fallback here (Liberation Mono was
+     once in the list) renders wider than the concept shots' font and
+     wraps tile status lines the concept keeps on one line. */
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  color-scheme: dark;
+  color: var(--ink);
+  background: var(--void);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  font-family: var(--sans);
+  font-size: 13.5px;
+  line-height: 1.5;
+  /* The ambient glow off the top-right of the void, same wash as
+     mikroview's own body background. */
+  background:
+    radial-gradient(1100px 600px at 75% -15%, rgba(80, 115, 205, 0.07), transparent 60%),
+    var(--void);
+}
+
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+input,
+select {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--void);
+}
+
+.scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent) 35%, var(--hair-2)) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* ADR-0018: below 1600x1000 the page is a fluid column and the window
+   scrolls. At 1600x1000 and above the blocks keep the coordinates they were
+   drawn at (absolute within .scene), and the window still scrolls: the
+   footer comes after the events instead of over them. */
+
+
+  /* Round 28's look (docs/design/concepts/round-28): the sheet hung from a
+     fixed line, so its title stays put while the body grows. The form kit
+     below (fields, note, refusal, verbs, the one button) is shared by every
+     account sheet. */
+  .dim.svelte-ngwyiy {
+    position: fixed;
+    inset: 0;
+    background: rgba(6, 8, 14, 0.66);
+    backdrop-filter: blur(2px);
+    z-index: 20;
+  }
+  .sheet.svelte-ngwyiy {
+    position: fixed;
+    left: 50%;
+    top: 208px;
+    transform: translateX(-50%);
+    width: 480px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 224px);
+    overflow: auto;
+    box-sizing: border-box;
+    padding: 28px 32px;
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 12px;
+    box-shadow:
+      0 30px 90px rgba(0, 0, 0, 0.6),
+      inset 0 1px 0 rgba(233, 238, 251, 0.05);
+    z-index: 21;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .sheet.svelte-ngwyiy h2:where(.svelte-ngwyiy) {
+    margin: 0 0 22px;
+    font: 600 18px/1.3 var(--sans);
+    letter-spacing: -0.005em;
+    color: var(--ink);
+  }
+  .sheet.svelte-ngwyiy .x:where(.svelte-ngwyiy) {
+    position: absolute;
+    right: 32px;
+    top: 28px;
+    background: none;
+    border: 1px solid var(--hair-2);
+    border-radius: 5px;
+    padding: 1px 7px;
+    font: 10.5px/1.5 var(--mono);
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .sheet.svelte-ngwyiy .x:where(.svelte-ngwyiy):focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+
+  .sheet .fld {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    margin-bottom: 18px;
+  }
+  .sheet .fld .lb {
+    font: 12px var(--sans);
+    color: var(--ink-2);
+  }
+  .sheet .fld input {
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--hair-2);
+    border-radius: 0;
+    color: var(--ink);
+    padding: 7px 0 8px;
+    font: 15px var(--sans);
+  }
+  .sheet .fld input.m {
+    font: 15px var(--mono);
+  }
+  .sheet .fld input:focus-visible {
+    outline: none;
+    border-bottom-color: var(--accent);
+    box-shadow: 0 1px 0 var(--accent);
+  }
+  .sheet .fld:has(input:focus-visible) .lb {
+    color: var(--accent);
+  }
+  .sheet .lead {
+    margin: 0 0 22px;
+    font: 13.5px/1.55 var(--sans);
+    color: var(--ink);
+  }
+  .sheet h2 + .lead,
+  .sheet h2 + form > .lead:first-child {
+    margin-top: -10px;
+  }
+  .sheet .note {
+    margin: 8px 0 0;
+    font: 12px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .sheet .refuse {
+    margin: 0 0 14px;
+    font: 13px/1.5 var(--sans);
+    color: var(--ink);
+  }
+  .sheet .do {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: 28px;
+  }
+  .sheet .fld + .do,
+  .sheet .refuse + .do {
+    margin-top: 10px;
+  }
+  .sheet .lk {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-decoration-color: rgba(157, 184, 232, 0.32);
+    text-underline-offset: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sheet .lk:hover {
+    color: var(--ink);
+  }
+  .sheet .go,
+  .sheet .ghost {
+    background: rgba(157, 184, 232, 0.08);
+    border: 1px solid rgba(157, 184, 232, 0.55);
+    color: var(--accent);
+    font: 600 13px var(--sans);
+    letter-spacing: 0.01em;
+    border-radius: 999px;
+    padding: 8px 22px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .sheet .ghost {
+    background: transparent;
+    border-color: var(--hair-2);
+    padding: 6px 14px;
+    font-size: 12px;
+  }
+  .sheet .go:hover,
+  .sheet .ghost:hover {
+    border-color: var(--accent);
+  }
+  .sheet .go:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .sheet .lk:focus-visible,
+  .sheet .go:focus-visible,
+  .sheet .ghost:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+
+  /* the QR and the secret typed by hand */
+  .sheet .qrw {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    margin: 0 0 22px;
+  }
+  .sheet .qrw canvas {
+    width: 160px;
+    height: 160px;
+    flex: none;
+    border-radius: 4px;
+  }
+  .sheet .qrw .cap {
+    display: block;
+    font: 10.5px var(--mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .sheet .qrw .secret {
+    display: block;
+    margin-top: 4px;
+    font: 15px/1.5 var(--mono);
+    color: var(--ink);
+    word-spacing: 0.3em;
+  }
+  /* the ten codes */
+  .sheet .codes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 18px;
+    margin: 0 0 14px;
+    padding: 14px 18px;
+    border: 1px solid var(--hair-2);
+    border-radius: 8px;
+    background: rgba(6, 8, 14, 0.5);
+    font: 15px var(--mono);
+    color: var(--ink);
+  }
+  /* passkeys: rows as a list under the title, the foot as a band */
+  .sheet .pkl {
+    margin-top: -8px;
+    border-top: 1px solid var(--hair);
+  }
+  .sheet .dt {
+    color: var(--ink-3);
+    margin: 0 9px;
+  }
+  .sheet .pk {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 16px;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--hair);
+  }
+  .sheet .pk .nm {
+    font: 14px var(--sans);
+    color: var(--ink);
+  }
+  .sheet .pk .fx {
+    display: block;
+    margin-top: 3px;
+    font: 11px var(--mono);
+    color: var(--ink-2);
+  }
+  .sheet .pk.none .fx {
+    margin: 0;
+    font: 13px var(--sans);
+  }
+  .sheet .addrow {
+    padding: 14px 0 0;
+  }
+  /* the thing being changed: one inset panel with the amber mark on its edge */
+  .sheet .open {
+    position: relative;
+    margin: -1px -16px 0;
+    padding: 0 15px;
+    border: 1px solid var(--hair-2);
+    border-radius: 8px;
+    background: rgba(6, 8, 14, 0.5);
+  }
+  .sheet .open::before {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: 12px;
+    bottom: 12px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--now);
+  }
+  .sheet .open > .pk {
+    border-bottom: 0;
+  }
+  .sheet .open.new {
+    margin-top: 14px;
+    padding-top: 16px;
+  }
+  .sheet .open .frm {
+    padding: 4px 0 16px;
+  }
+  .sheet .open.new .frm {
+    padding-top: 0;
+  }
+  .sheet .open .frm .fld:last-of-type {
+    margin-bottom: 0;
+  }
+  .sheet .open .lead {
+    margin: 0 0 18px;
+  }
+  .sheet .open .do {
+    margin-top: 20px;
+  }
+  .sheet .sfoot {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin: 24px -32px -28px;
+    padding: 14px 32px 15px;
+    border-top: 1px solid var(--hair);
+    background: rgba(6, 8, 14, 0.38);
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+  }
+  .sheet .sfoot b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+ .svelte-ngwyiy{}
+/* The door (ADR-0017), ported from docs/design/concepts/round-18/door.css.
+   Every rule is the mock-up's, scoped under .door; ids became classes
+   (#f-code -> .f-code, #bars -> .bars, #qr -> .qr, #code -> .code-field),
+   body[data-state] became .door[data-state], and the mock-up's
+   display-toggling of nine stacked forms is gone because only the current
+   screen is rendered. The tokens are app.css's, not redefined here.
+   Left out: the .proto navigation (mock-up furniture), the corridor
+   round's .rail and the amber box the bars variant switched off.
+   The motion (issue #261) is round 22's motion.css, scoped the same way
+   (body.ao became .door, body.ao.zap .door.zap and so on), at the end. */
+
+.door {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  /* The mock-up's body: no inherited size or leading from the shell. */
+  font-family: var(--sans);
+  font-size: 16px;
+  line-height: normal;
+  /* app.css turns font synthesis off; the mock-up has it on, and the
+     800-weight wordmark is drawn synthesised where no such face exists. */
+  font-synthesis: initial;
+  color: var(--ink);
+  /* The dark is painted on the canvas with the bars (bars.ts), so it
+     parts with them; the door itself has no background. */
+  transition: backdrop-filter 0.5s ease;
+}
+/* Over the dimmed dashboard: the mock-up draws the shell at opacity .2
+   and saturate(.5) on the void, which is the same as the void at .8 (the
+   canvas) over a half-saturated backdrop. Lit while the door opens. */
+.door[data-state='expired']:not(.lit) {
+  backdrop-filter: saturate(0.5);
+}
+.door.leaving {
+  pointer-events: none;
+}
+
+.door .screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.door .stack {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.door .wm-box {
+  display: inline-block;
+  margin: 0 auto 22px;
+  padding: 0 0 4px;
+}
+.door .wm {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+.door .wm em {
+  color: var(--accent);
+  font-style: normal;
+}
+.door form {
+  width: 100%;
+  max-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+}
+.door .f-code {
+  max-width: 320px;
+  align-items: center;
+}
+.door h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 500;
+  text-align: center;
+}
+.door .subtitle {
+  text-wrap: balance;
+  margin: -4px 0 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-align: center;
+}
+.door .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.door input {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair-2);
+  color: var(--ink);
+  border-radius: 0;
+  padding: 7px 4px;
+  font: 13.5px var(--sans);
+  text-align: center;
+}
+.door input::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.door input:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+}
+.door .code-field {
+  max-width: 260px;
+  font-family: var(--mono);
+  letter-spacing: 0.3em;
+  font-size: 16px;
+}
+/* A refusal is ink text, never red (decision 1). */
+.door .error {
+  margin: 0 -60px;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: center;
+}
+.door .error span {
+  color: var(--ink-2);
+}
+.door .submit {
+  align-self: center;
+  margin-top: 12px;
+  background: transparent;
+  border: 1px solid var(--hair-2);
+  color: var(--accent);
+  font: 600 13px var(--sans);
+  letter-spacing: 0.04em;
+  border-radius: 999px;
+  padding: 7px 30px;
+  cursor: pointer;
+}
+.door .submit:hover {
+  border-color: var(--accent);
+}
+.door .submit:disabled {
+  cursor: default;
+}
+.door .divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.door .divider::before,
+.door .divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--hair-2);
+}
+.door .sso {
+  text-align: center;
+  border: 1px solid var(--hair-2);
+  color: var(--ink-2);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 14px;
+  text-decoration: none;
+}
+.door .link {
+  background: transparent;
+  border: 0;
+  color: var(--ink-3);
+  font: 12px var(--sans);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.door .bars {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* round 18: the rest of the screens */
+.door .f-wide {
+  max-width: 330px;
+  align-items: center;
+}
+.door .f-wide label {
+  width: 260px;
+}
+.door .thread {
+  margin: 0 0 6px;
+  font: 11px var(--mono);
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+}
+.door .thread b {
+  font-weight: 400;
+  color: var(--ink);
+  border-bottom: 1px solid var(--accent);
+  padding-bottom: 2px;
+}
+.door .key {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: 4px 12px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+  padding: 13px 16px;
+  color: var(--ink);
+  font: 14px var(--sans);
+  cursor: pointer;
+}
+.door .key:hover {
+  border-color: var(--accent);
+}
+.door .key:disabled {
+  cursor: default;
+}
+.door .key:disabled:hover {
+  border-color: var(--hair-2);
+}
+.door .key .g {
+  grid-row: span 2;
+  font: 12px var(--mono);
+  color: var(--accent);
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+}
+.door .key .g svg {
+  display: block;
+}
+.door .key small {
+  grid-column: 2;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+.door .key i {
+  grid-row: 1/3;
+  grid-column: 3;
+  font-style: normal;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.door .note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-3);
+  text-align: center;
+}
+.door .qr {
+  width: 120px;
+  height: 120px;
+  background: #fff;
+  border-radius: 6px;
+  padding: 8px;
+}
+.door .cap {
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  margin: 2px 0 -8px;
+}
+.door .secret {
+  font: 12px var(--mono);
+  color: var(--ink-2);
+  letter-spacing: 0.06em;
+}
+.door .grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 26px;
+  padding: 14px 22px;
+  border: 1px solid var(--hair-2);
+  border-radius: 6px;
+  background: rgba(6, 8, 14, 0.6);
+  font: 12.5px var(--mono);
+  color: var(--ink);
+}
+.door .row {
+  display: flex;
+  gap: 8px;
+}
+.door .ghost {
+  background: transparent;
+  border: 1px solid var(--hair-2);
+  border-radius: 5px;
+  color: var(--ink-2);
+  font: 11.5px var(--sans);
+  padding: 5px 12px;
+  cursor: pointer;
+}
+.door .who {
+  margin: 0 0 -6px;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.door[data-state='expired'] .stack::before {
+  content: '';
+  position: absolute;
+  inset: -60px -10px;
+  background: radial-gradient(closest-side, rgba(6, 8, 14, 0.92) 55%, rgba(6, 8, 14, 0));
+  z-index: -1;
+}
+
+/* ---- round 22: how the door moves (motion.css) ------------------------ */
+/* the column: away while the dashboard shows, risen at the door */
+.door .stack {
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition:
+    opacity 0.26s ease,
+    transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.door.at-door .stack {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+.door.leaving .stack {
+  transform: none;
+  transition: opacity 0.14s ease;
+}
+/* one screen to the next; .outgoing is the copy of the old form */
+.door form {
+  transition:
+    opacity 0.22s ease,
+    transform 0.26s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.door form.out {
+  opacity: 0;
+  transform: translateY(-4px);
+  transition-duration: 0.11s;
+}
+.door form.pre {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: none;
+}
+.door .outgoing * {
+  animation: none !important;
+}
+/* asking the server */
+.door .submit {
+  transition: opacity 0.12s ease;
+}
+.door form[aria-busy='true'] .submit {
+  opacity: 0.45;
+  pointer-events: none;
+}
+/* refused */
+.door .error {
+  animation: door-say 0.24s ease-out;
+}
+@keyframes door-say {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+.door input.flash {
+  animation: door-flash 0.9s ease-out;
+}
+@keyframes door-flash {
+  from {
+    border-bottom-color: var(--ink);
+  }
+}
+/* the shock: the form's light dips twice, like a lamp on the same supply */
+.door.zap .stack {
+  animation: door-zap 0.6s linear;
+}
+@keyframes door-zap {
+  0% {
+    filter: brightness(1);
+    translate: 0;
+  }
+  6% {
+    filter: brightness(0.4);
+    translate: -5px;
+  }
+  14% {
+    filter: brightness(1.15);
+    translate: 4px;
+  }
+  22% {
+    filter: brightness(0.62);
+    translate: -3px;
+  }
+  30% {
+    translate: 2px;
+  }
+  38% {
+    filter: brightness(1.05);
+    translate: -1px;
+  }
+  50% {
+    translate: 0;
+  }
+  100% {
+    filter: brightness(1);
+    translate: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .door,
+  .door .stack,
+  .door form,
+  .door .submit {
+    transition: none;
+  }
+  .door .stack,
+  .door .bars,
+  .door .error,
+  .door input.flash,
+  .door.zap .stack {
+    animation: none !important;
+  }
+}
+
+
+  /* Page coordinates, like gen.py's .score: the band lines sit at
+     BAND_TOP from the top of the scene whatever the labels above them
+     climb to, so a quiet band does not float up into the sentence. */
+  .band.svelte-8rlixe {
+    position: relative;
+    pointer-events: none;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .band-svg.svelte-8rlixe {
+    display: block;
+  }
+  .band-svg .ax {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.12em;
+    fill: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .band-svg .ax.now {
+    fill: var(--now);
+    letter-spacing: 0.06em;
+  }
+  .band-svg .axs {
+    font: 9px var(--sans);
+    fill: var(--ink-3);
+    text-anchor: middle;
+    opacity: 0.8;
+  }
+  .band-svg .axt {
+    stroke: var(--hair-2);
+  }
+  .band-svg .brink {
+    stroke: var(--now);
+    stroke-width: 1.6;
+  }
+  .band-svg .bandlab {
+    font: 600 9.5px var(--mono);
+  }
+  .band-svg .bl {
+    font: 10.5px var(--mono);
+    fill: var(--ink);
+  }
+  .band-svg .bl.it {
+    font: italic 11px var(--sans);
+    fill: var(--ink-3);
+  }
+  .band-svg .bl.dim {
+    fill: var(--ink-3);
+    font-size: 9.5px;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .band.svelte-8rlixe {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      overflow: visible;
+    }
+  }
+ .svelte-8rlixe{}
+
+  .tiles.svelte-z8ckko {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-top: 14px;
+  }
+  .tile.svelte-z8ckko {
+    --c: var(--ink-2);
+    position: relative;
+    padding: 14px 16px 12px;
+    background: var(--raised);
+    border: 1px solid var(--c);
+    border-radius: 8px;
+  }
+  .tile.silent.svelte-z8ckko {
+    border-color: var(--ink-3);
+    border-style: dashed;
+    background: transparent;
+  }
+  /* issue #45's three visible tiers, loudest last (owner, 2026-09-17:
+     the conflict tile must be "unmistakably the loudest thing on the
+     page"). Critical states carry the alarm colour on the outline;
+     degraded sits below them in the warning colour, muted toward the
+     tile ground so its hairline cannot be mistaken for an alarm at a
+     glance -- the bold --repeat status line still names it up close;
+     conflict alone gets the backdrop and the glow below. */
+  .tile.critical.svelte-z8ckko {
+    border-color: var(--alarm);
+  }
+  /* issue #45, owner 2026-09-17: token conflict does not clear on its
+     own -- "the whole tile should be outlined red with a red backdrop
+     until the problem is fixed", louder than the other critical states
+     above (border only), matching that it is the one state meaning
+     "look at the box now". The backdrop is --alarm mixed at 18% into
+     --raised, the strongest mix that keeps the bold .al status text at
+     the 4.5:1 floor on it (4.73:1 measured; 22% drops it to 4.44). At
+     18%, body text (--ink) is 12.66:1, --ink-2 5.89:1 and the iot lane
+     name 4.78:1 -- all over AA. The 2px outline and the glow, not a
+     stronger fill, are what carry it across the room. */
+  .tile.conflict.svelte-z8ckko {
+    border-width: 2px;
+    border-color: var(--alarm);
+    background: color-mix(in srgb, var(--alarm) 18%, var(--raised));
+    box-shadow: 0 0 26px color-mix(in srgb, var(--alarm) 35%, transparent);
+  }
+  /* issue #47 steps 7-9: pending shares degraded's muted outline rather
+     than inventing a new hue -- #45 places it as its own third category
+     (not a fault, not health), and the tile's own status line already
+     tells "pending" apart from "rotation stalled" up close, the same way
+     the three critical states share one outline and differ only in their
+     own text. */
+  .tile.degraded.svelte-z8ckko,
+  .tile.pending.svelte-z8ckko {
+    border-color: color-mix(in srgb, var(--repeat) 55%, var(--raised));
+  }
+  .tile.k-lan.svelte-z8ckko {
+    --c: var(--lan);
+  }
+  .tile.k-srv.svelte-z8ckko {
+    --c: var(--srv);
+  }
+  .tile.k-iot.svelte-z8ckko {
+    --c: var(--iot);
+  }
+  .tile.k-guest.svelte-z8ckko {
+    --c: var(--guest);
+  }
+  .tile.svelte-z8ckko .n:where(.svelte-z8ckko) {
+    font: 700 12.5px var(--mono);
+    color: var(--c);
+  }
+  .tile.svelte-z8ckko .n:where(.svelte-z8ckko) a:where(.svelte-z8ckko) {
+    color: inherit;
+    text-decoration: none;
+  }
+  .tile.svelte-z8ckko .n:where(.svelte-z8ckko) a:where(.svelte-z8ckko):hover,
+  .tile.svelte-z8ckko .n:where(.svelte-z8ckko) a:where(.svelte-z8ckko):focus-visible {
+    text-decoration: underline;
+  }
+  .tile.svelte-z8ckko .n:where(.svelte-z8ckko) small:where(.svelte-z8ckko) {
+    font-weight: 500;
+    color: var(--ink-3);
+    margin-left: 8px;
+  }
+  .tile.svelte-z8ckko .st:where(.svelte-z8ckko) {
+    margin-top: 6px;
+    padding-right: 96px;
+    font: 11px var(--mono);
+    color: var(--ink-2);
+  }
+  .tile.svelte-z8ckko .st:where(.svelte-z8ckko) .ok {
+    color: var(--ok);
+  }
+  .tile.svelte-z8ckko .st:where(.svelte-z8ckko) .al {
+    color: var(--alarm);
+    font-weight: 700;
+  }
+  .tile.svelte-z8ckko .st:where(.svelte-z8ckko) .rp {
+    color: var(--repeat);
+    font-weight: 700;
+  }
+  /* issue #45's degraded tier (rotation stalled): reuses --repeat, the
+     existing "attention but not critical" colour, rather than adding a
+     new one. */
+  .tile.svelte-z8ckko .st:where(.svelte-z8ckko) .wn {
+    color: var(--repeat);
+    font-weight: 700;
+  }
+  /* The underlying line moves whole to the next line rather than
+     leaving its symbol behind. */
+  .tile.svelte-z8ckko .st:where(.svelte-z8ckko) .rest {
+    display: inline-block;
+  }
+  .tile.svelte-z8ckko .st:where(.svelte-z8ckko) .off {
+    color: var(--ink);
+    font-weight: 700;
+  }
+  .tile.svelte-z8ckko .pt:where(.svelte-z8ckko) {
+    margin-top: 8px;
+    font: 10px var(--mono);
+    color: var(--ink-3);
+  }
+  /* The maintenance line costs the tile one text line. The state history
+     starts a fixed distance below the tile row, so the line is paid for
+     here, in the spacing, and the row stays as tall as a plain silent
+     tile's. */
+  .tile.maint.svelte-z8ckko {
+    padding-bottom: 8px;
+  }
+  .tile.maint.svelte-z8ckko .pt:where(.svelte-z8ckko) {
+    margin-top: 4px;
+  }
+  .tile.maint.svelte-z8ckko .acts:where(.svelte-z8ckko) {
+    margin-top: 6px;
+  }
+  .tile.svelte-z8ckko .big:where(.svelte-z8ckko) {
+    position: absolute;
+    right: 16px;
+    top: 12px;
+    font: 600 20px var(--sans);
+    color: var(--ink);
+    letter-spacing: -0.02em;
+  }
+  .tile.svelte-z8ckko .big:where(.svelte-z8ckko) small:where(.svelte-z8ckko) {
+    display: block;
+    font: 9px var(--mono);
+    color: var(--ink-3);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    text-align: right;
+    font-weight: 600;
+  }
+  .tile.svelte-z8ckko .acts:where(.svelte-z8ckko) {
+    margin-top: 10px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .pill.svelte-z8ckko {
+    display: inline-block;
+    text-decoration: none;
+    font: 600 11px var(--sans);
+    color: var(--accent);
+    border: 1px solid var(--hair-2);
+    border-radius: 999px;
+    padding: 3px 12px;
+    white-space: nowrap;
+  }
+  .pill.quiet.svelte-z8ckko {
+    color: var(--ink-3);
+  }
+  button.pill.svelte-z8ckko {
+    appearance: none;
+    background: none;
+    cursor: pointer;
+  }
+  button.pill.svelte-z8ckko:disabled {
+    cursor: default;
+  }
+  .act-error.svelte-z8ckko {
+    margin: 6px 0 0;
+    font: 11px var(--sans);
+    color: var(--ink-3);
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .tiles.svelte-z8ckko {
+      position: absolute;
+      top: 430px;
+      left: 54px;
+      right: 80px;
+      grid-template-columns: repeat(4, 1fr);
+      margin-top: 0;
+    }
+  }
+ .svelte-z8ckko{}
+
+  .raw.svelte-10zbmza {
+    box-sizing: border-box;
+    padding: 10px 0 10px 146px;
+    border-bottom: 1px solid var(--hair);
+    font: 11px/1.7 var(--mono);
+    color: var(--ink-2);
+  }
+  .raw.svelte-10zbmza .l:where(.svelte-10zbmza) {
+    display: grid;
+    grid-template-columns: 92px 110px 90px 1fr;
+    column-gap: 16px;
+  }
+  /* Round 20 AR: under the dossier the block starts at its left edge,
+     with a hairline above, and the time column is wider. */
+  .raw.dossier.svelte-10zbmza {
+    padding-left: 0;
+    margin-top: 8px;
+    border-top: 1px solid var(--hair);
+  }
+  .raw.dossier.svelte-10zbmza .l:where(.svelte-10zbmza) {
+    grid-template-columns: 150px 110px 90px 1fr;
+  }
+  .raw.svelte-10zbmza .l:where(.svelte-10zbmza) b:where(.svelte-10zbmza) {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .raw.svelte-10zbmza .l:where(.svelte-10zbmza) .g:where(.svelte-10zbmza) {
+    color: var(--ink-3);
+  }
+  .raw.svelte-10zbmza .l:where(.svelte-10zbmza) .c-lan:where(.svelte-10zbmza) {
+    color: var(--lan);
+  }
+  .raw.svelte-10zbmza .l:where(.svelte-10zbmza) .c-srv:where(.svelte-10zbmza) {
+    color: var(--srv);
+  }
+  .raw.svelte-10zbmza .l:where(.svelte-10zbmza) .c-iot:where(.svelte-10zbmza) {
+    color: var(--iot);
+  }
+  .raw.svelte-10zbmza .l:where(.svelte-10zbmza) .c-guest:where(.svelte-10zbmza) {
+    color: var(--guest);
+  }
+  .raw.svelte-10zbmza .fold25:where(.svelte-10zbmza) {
+    padding: 3px 0 2px 24px;
+    font: italic 12px/1.6 var(--sans);
+    color: var(--ink-2);
+  }
+  .raw.svelte-10zbmza .fold25:where(.svelte-10zbmza)::before {
+    content: '⋯';
+    font-style: normal;
+    color: var(--ink-3);
+    margin-right: 10px;
+  }
+  .raw.svelte-10zbmza .more:where(.svelte-10zbmza) {
+    color: var(--ink-3);
+    font-style: italic;
+    font-family: var(--sans);
+    margin-top: 4px;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .raw.placed.svelte-10zbmza {
+      position: absolute;
+      top: var(--top);
+      left: 54px;
+      right: 80px;
+    }
+  }
+ .svelte-10zbmza{}
+
+  .grp.svelte-y3014e {
+    margin-top: 26px;
+    margin-bottom: 8px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .grp.svelte-y3014e b {
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .quiet-line.svelte-y3014e {
+    font: italic 13px/1.5 var(--sans);
+    color: var(--ink-3);
+  }
+  .row.svelte-y3014e {
+    position: relative;
+    margin-left: -14px;
+    min-height: 70px;
+    display: grid;
+    grid-template-columns: 92px 132px 1fr auto;
+    column-gap: 16px;
+    align-items: center;
+    padding-left: 14px;
+    border-bottom: 1px solid var(--hair);
+  }
+  .row.svelte-y3014e::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--k);
+  }
+  .row.k-sw.svelte-y3014e {
+    --k: var(--sweep);
+  }
+  .row.k-rp.svelte-y3014e {
+    --k: var(--repeat);
+  }
+  .row.k-in.svelte-y3014e {
+    --k: var(--inside);
+  }
+  .row.k-tc.svelte-y3014e {
+    --k: var(--touch);
+  }
+  .row.k-off.svelte-y3014e {
+    --k: var(--ink-2);
+  }
+  .row.svelte-y3014e .t:where(.svelte-y3014e) {
+    font: 11px var(--mono);
+    color: var(--ink);
+  }
+  .row.svelte-y3014e .t:where(.svelte-y3014e) small:where(.svelte-y3014e) {
+    display: block;
+    font: 10px var(--mono);
+    color: var(--ink-3);
+  }
+  .row.svelte-y3014e .kind:where(.svelte-y3014e) {
+    font: 700 11px var(--mono);
+    letter-spacing: 0.06em;
+    color: var(--k);
+    white-space: nowrap;
+  }
+  .row.svelte-y3014e .kind:where(.svelte-y3014e) small:where(.svelte-y3014e) {
+    display: block;
+    font: 10px var(--mono);
+    color: var(--ink-3);
+    letter-spacing: 0;
+    margin-top: 3px;
+    font-weight: 500;
+  }
+  .row.svelte-y3014e .who:where(.svelte-y3014e) {
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+    line-height: 1.45;
+    /* A client string (#143) can run long enough to push a row's layout
+       around the way triedFor's credentials never do; clamp at three
+       lines and stop there, same reasoning as History.svelte's .sum --
+       the title attribute on .client carries the full value past the
+       clamp. */
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    -webkit-box-orient: vertical;
+  }
+  .row.svelte-y3014e .who:where(.svelte-y3014e) .ip {
+    font: 12.5px var(--mono);
+    color: var(--ink);
+  }
+  .row.svelte-y3014e .who:where(.svelte-y3014e) .client {
+    font: 12.5px var(--mono);
+    color: var(--ink-2);
+  }
+  .row.svelte-y3014e .who:where(.svelte-y3014e) b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .row.svelte-y3014e .acts:where(.svelte-y3014e) {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .pill.svelte-y3014e {
+    text-decoration: none;
+    font: 600 11px var(--sans);
+    color: var(--accent);
+    border: 1px solid var(--hair-2);
+    border-radius: 999px;
+    padding: 3px 12px;
+    white-space: nowrap;
+  }
+  .pill.quiet.svelte-y3014e {
+    color: var(--ink-3);
+  }
+  .pill.cnt.svelte-y3014e {
+    color: var(--ink-2);
+    font-family: var(--mono);
+    font-weight: 500;
+  }
+  button.pill.svelte-y3014e {
+    appearance: none;
+    background: none;
+    cursor: pointer;
+  }
+  .act-error.svelte-y3014e {
+    flex-basis: 100%;
+    margin: 0;
+    font: 11px var(--sans);
+    color: var(--ink-3);
+  }
+  .legend.svelte-y3014e {
+    margin-top: 26px;
+    font: 11px var(--sans);
+    color: var(--ink-3);
+    display: flex;
+    gap: 22px;
+    flex-wrap: wrap;
+  }
+  .legend.svelte-y3014e i:where(.svelte-y3014e) {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    vertical-align: -1px;
+    margin-right: 5px;
+  }
+  .legend.svelte-y3014e .ln:where(.svelte-y3014e) {
+    display: inline-block;
+    width: 22px;
+    height: 0;
+    border-top: 1.5px solid var(--lan);
+    vertical-align: 3px;
+    margin-right: 6px;
+    opacity: 0.7;
+  }
+  .legend.svelte-y3014e .gap:where(.svelte-y3014e) {
+    display: inline-block;
+    width: 22px;
+    height: 0;
+    border-top: 1.5px dashed var(--ink-3);
+    vertical-align: 3px;
+    margin-right: 6px;
+  }
+  .legend.svelte-y3014e .nw:where(.svelte-y3014e) {
+    color: var(--now);
+  }
+
+  /* Only the canvas needs it: its blocks are absolute, so this in-flow
+     spacer is what lets the page (and the footer after it) reach them. */
+  .evend.svelte-y3014e {
+    display: none;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .evend.svelte-y3014e {
+      display: block;
+      height: calc(var(--end) - 60px);
+    }
+    .grp.svelte-y3014e {
+      position: absolute;
+      left: 54px;
+      margin: 0;
+    }
+    .quiet-line.svelte-y3014e {
+      position: absolute;
+      left: 54px;
+    }
+    .row.svelte-y3014e {
+      position: absolute;
+      top: var(--top);
+      left: 40px;
+      right: 80px;
+      height: 70px;
+      min-height: 0;
+      margin-left: 0;
+    }
+    .legend.svelte-y3014e {
+      position: absolute;
+      left: 54px;
+      right: 80px;
+      margin: 0;
+    }
+  }
+ .svelte-y3014e{}
+
+  .history.svelte-qtlrn {
+    margin-top: 26px;
+  }
+  /* The events heading's style exactly -- this is a second section of the
+     same page, not a new kind of thing. */
+  .grp.svelte-qtlrn {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .grp.svelte-qtlrn b:where(.svelte-qtlrn) {
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .line.svelte-qtlrn {
+    margin-top: 8px;
+    font: italic 13px/1.5 var(--sans);
+    color: var(--ink-3);
+  }
+  .row.svelte-qtlrn {
+    display: grid;
+    grid-template-columns: 132px 1fr 330px;
+    column-gap: 14px;
+    /* start, not center: .sum can now run to a second line, and the row
+       has to grow with it. Starting every column at the top keeps the
+       bar lined up with .sum's first line instead of drifting toward
+       the middle of a two-line row -- a single-line row is still
+       exactly 26px (14px of content plus this padding), so the common
+       case is unchanged. */
+    align-items: start;
+    min-height: 26px;
+    padding: 6px 0;
+  }
+  .who.svelte-qtlrn {
+    font: 700 11.5px var(--mono);
+    color: var(--ink-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bar.svelte-qtlrn {
+    position: relative;
+    height: 14px;
+    background: var(--raised);
+    border: 1px solid var(--hair);
+    border-radius: 3px;
+  }
+  .span.svelte-qtlrn {
+    position: absolute;
+    /* A minute inside a week is a hairline; keep it wide enough to see
+       and to hit, since it is also the focus target. */
+    min-width: 3px;
+    padding: 0;
+    border: none;
+    border-radius: 2px;
+  }
+  /* The tiers Tiles.svelte already speaks: the alarm colour for the
+     critical states, the --repeat warning for a stalled rotation. */
+  .span.crit.svelte-qtlrn {
+    background: var(--alarm);
+  }
+  .span.warn.svelte-qtlrn {
+    background: var(--repeat);
+  }
+  /* Birdcage not watching is not the canary's fault and not a clean bill
+     of health: a dim neutral, the same ink the axis's dim marks use,
+     hatched so it reads as a gap in the record rather than a state. */
+  .span.unobs.svelte-qtlrn {
+    background: repeating-linear-gradient(
+      -45deg,
+      var(--ink-3) 0 2px,
+      transparent 2px 5px
+    );
+  }
+  /* Still open: no right edge, so the span reads as running past now
+     rather than ending at the bar's end. */
+  .span.open.svelte-qtlrn {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  /* Started before the window: no left edge either, same reasoning. */
+  .span.clipped.svelte-qtlrn {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+  }
+  .span.svelte-qtlrn:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .sum.svelte-qtlrn {
+    font: 11px var(--mono);
+    line-height: 1.3;
+    color: var(--ink-2);
+    /* Several states on one canary can outrun one line ("throttled 4
+       times, longest 11 m · silent once, 3 h 20 m"); wrap onto a second
+       rather than truncating it away, and stop there -- .row grows to
+       fit (see .row's align-items:start). */
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .axis-row.svelte-qtlrn {
+    /* Never a two-line .sum here (there is no .sum in this row), so
+       none of .row's padding/min-height is wanted -- back to exactly
+       the axis labels' own height, as before. */
+    min-height: 14px;
+    padding: 0;
+  }
+  .axis.svelte-qtlrn {
+    position: relative;
+    height: 100%;
+  }
+  .axis.svelte-qtlrn span:where(.svelte-qtlrn) {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    font: 9px var(--mono);
+    color: var(--ink-3);
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .history.svelte-qtlrn {
+      position: absolute;
+      left: 54px;
+      right: 80px;
+      margin-top: 0;
+    }
+  }
+ .svelte-qtlrn{}
+
+  .steps.svelte-1s12i97 {
+    max-width: 980px;
+    margin: 28px 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    row-gap: 14px;
+    font: 13px/1.5 var(--sans);
+    color: var(--ink-2);
+  }
+  .steps.svelte-1s12i97 li:where(.svelte-1s12i97) {
+    display: grid;
+    grid-template-columns: 26px 1fr;
+    column-gap: 12px;
+  }
+  .k.svelte-1s12i97 {
+    font: 600 11px var(--mono);
+    color: var(--ink-3);
+    letter-spacing: 0.1em;
+    padding-top: 3px;
+  }
+  b.svelte-1s12i97 {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  code.svelte-1s12i97 {
+    display: inline-block;
+    margin-top: 3px;
+    padding: 3px 9px;
+    border: 1px solid var(--hair-2);
+    border-radius: 5px;
+    background: var(--raised);
+    font: 12px var(--mono);
+    color: var(--ink);
+  }
+  .why.svelte-1s12i97 {
+    display: block;
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 2px;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .steps.svelte-1s12i97 {
+      position: absolute;
+      left: 54px;
+      top: 420px;
+      width: 980px;
+      max-width: none;
+      margin: 0;
+    }
+  }
+ .svelte-1s12i97{}
+
+  /* Page coordinates, like Band.svelte's: the line sits at LINE_Y from
+     the top of the scene whatever the labels above it climb to. */
+  .line.svelte-3315xp {
+    position: relative;
+    pointer-events: none;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .line-svg.svelte-3315xp {
+    display: block;
+  }
+  .line-svg .ax {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.12em;
+    fill: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .line-svg .ax.now {
+    fill: var(--now);
+    letter-spacing: 0.06em;
+  }
+  .line-svg .axs {
+    font: 9px var(--sans);
+    fill: var(--ink-3);
+    text-anchor: middle;
+    opacity: 0.8;
+  }
+  .line-svg .axt {
+    stroke: var(--hair-2);
+  }
+  .line-svg .brink {
+    stroke: var(--now);
+    stroke-width: 1.6;
+  }
+  .line-svg .bandlab {
+    font: 600 10.5px var(--mono);
+  }
+  .line-svg .bl {
+    font: 10.5px var(--mono);
+    fill: var(--ink);
+  }
+  .line-svg .bl.dim {
+    fill: var(--ink-3);
+    font-size: 9.5px;
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .line.svelte-3315xp {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      overflow: visible;
+    }
+  }
+ .svelte-3315xp{}
+
+  /* A plain static wrapper: it carries the canary's lane colour as --c
+     for everything below without becoming a containing block, so every
+     block here still positions against the shell's own .scene. */
+  .page.svelte-ze4gzc {
+    display: contents;
+  }
+
+  /* The sentence block, at the shell's own coordinates -- the same
+     left rail and the same three sizes App.svelte uses for the cage, so
+     moving between the two pages does not move the type. */
+  .grp.svelte-ze4gzc {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .grp.svelte-ze4gzc b:where(.svelte-ze4gzc) {
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .grp.svelte-ze4gzc .r {
+    color: var(--alarm);
+  }
+  .grp.svelte-ze4gzc .c,
+  .hero.svelte-ze4gzc .c {
+    color: var(--c);
+  }
+  .hero.svelte-ze4gzc {
+    margin-top: 10px;
+    font: 500 26px/1.2 var(--sans);
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .hero.svelte-ze4gzc b {
+    font-weight: 700;
+  }
+  .hero.svelte-ze4gzc .ok {
+    color: var(--ok);
+  }
+  .hero.svelte-ze4gzc .r {
+    color: var(--alarm);
+  }
+  .sub.svelte-ze4gzc {
+    margin-top: 9px;
+    max-width: 900px;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .sub.svelte-ze4gzc b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .sub.svelte-ze4gzc .ip {
+    font: 12.5px var(--mono);
+    color: var(--ink);
+  }
+  .sub.svelte-ze4gzc .client {
+    font: 12.5px var(--mono);
+    color: var(--ink-2);
+  }
+
+  /* Below 1600 wide (ADR-0018) the sentence and the line share one grid
+     cell, as App.svelte's do, and the lower half is a two-column flow:
+     ledger, thread and scan on the left, THIS AGENT on the right. */
+  .top.svelte-ze4gzc {
+    display: grid;
+    margin: -60px -80px 0 -54px;
+  }
+  .top.svelte-ze4gzc > * {
+    grid-area: 1 / 1;
+  }
+  .head.svelte-ze4gzc {
+    padding: 70px 80px 0 54px;
+    align-self: start;
+    min-width: 0;
+  }
+  .lower.svelte-ze4gzc {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    column-gap: 40px;
+    align-items: start;
+    margin-top: 30px;
+  }
+  .ledger.svelte-ze4gzc,
+  .thread-col.svelte-ze4gzc,
+  .scan-col.svelte-ze4gzc {
+    grid-column: 1;
+    min-width: 0;
+  }
+  .ledger.svelte-ze4gzc {
+    grid-row: 1;
+  }
+  .thread-col.svelte-ze4gzc {
+    grid-row: 2;
+    margin-top: 28px;
+  }
+  .scan-col.svelte-ze4gzc {
+    grid-row: 3;
+    margin-top: 28px;
+  }
+  .facts-col.svelte-ze4gzc {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    min-width: 0;
+  }
+  .runs-h.svelte-ze4gzc {
+    margin-top: 16px;
+  }
+  .stages.svelte-ze4gzc {
+    display: flex;
+    gap: 6px;
+  }
+  .stage.svelte-ze4gzc {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font: 600 11px var(--mono);
+    color: var(--ink-3);
+    border: 1px solid var(--hair-2);
+  }
+  .stage.done.svelte-ze4gzc {
+    color: var(--ink);
+    border-color: var(--ok);
+  }
+  .stage.current.svelte-ze4gzc {
+    color: var(--ink);
+    border-color: var(--repeat);
+    background: var(--raised);
+  }
+  .db-refresh.svelte-ze4gzc {
+    margin-top: 8px;
+    font: 12px var(--sans);
+    color: var(--alarm);
+  }
+  .runs.svelte-ze4gzc {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .run-row.svelte-ze4gzc {
+    display: grid;
+    grid-template-columns: 70px 140px 140px 70px 170px 1fr;
+    column-gap: 12px;
+    font: 11.5px var(--mono);
+    color: var(--ink-2);
+  }
+  .run-row.svelte-ze4gzc .verdict.ok:where(.svelte-ze4gzc) {
+    color: var(--ok);
+  }
+  .run-row.svelte-ze4gzc .verdict.al:where(.svelte-ze4gzc) {
+    color: var(--alarm);
+  }
+  .run-row.svelte-ze4gzc .verdict.wn:where(.svelte-ze4gzc) {
+    color: var(--repeat);
+  }
+  .col.svelte-ze4gzc h3:where(.svelte-ze4gzc) {
+    margin: 0 0 10px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .col.svelte-ze4gzc h3:where(.svelte-ze4gzc) b:where(.svelte-ze4gzc) {
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .col.svelte-ze4gzc h3:where(.svelte-ze4gzc) .ok {
+    color: var(--ok);
+  }
+  .col.svelte-ze4gzc h3:where(.svelte-ze4gzc) .r {
+    color: var(--ink);
+  }
+  .none.svelte-ze4gzc {
+    font: italic 12px/1.5 var(--sans);
+    color: var(--ink-3);
+  }
+
+  /* One card per service, outlined in the grade's colour: --ok answered,
+     --ink did not answer, dashed --ink-3 untested. Untested is not a
+     fault, so it never borrows the alarm colour. */
+  .strip.svelte-ze4gzc {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .svc.svelte-ze4gzc {
+    --b: var(--ok);
+    width: 176px;
+    padding: 10px 12px 9px;
+    border: 1px solid var(--b);
+    border-radius: 8px;
+    background: var(--raised);
+  }
+  .svc.svelte-ze4gzc .n:where(.svelte-ze4gzc) {
+    font: 700 12px var(--mono);
+    color: var(--ink);
+  }
+  .svc.svelte-ze4gzc .n:where(.svelte-ze4gzc) small:where(.svelte-ze4gzc) {
+    color: var(--ink-3);
+    font-weight: 500;
+    margin-left: 6px;
+  }
+  .svc.svelte-ze4gzc .r:where(.svelte-ze4gzc) {
+    margin-top: 4px;
+    font: 11px var(--mono);
+    color: var(--b);
+  }
+  .svc.svelte-ze4gzc .g:where(.svelte-ze4gzc) {
+    margin-top: 6px;
+    font: 600 9px var(--mono);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+  .svc.no.svelte-ze4gzc {
+    --b: var(--ink);
+    background: transparent;
+  }
+  .svc.no.svelte-ze4gzc .r:where(.svelte-ze4gzc) {
+    font-weight: 700;
+  }
+  .svc.un.svelte-ze4gzc {
+    --b: var(--ink-3);
+    border-style: dashed;
+    background: transparent;
+  }
+  .svc.un.svelte-ze4gzc .r:where(.svelte-ze4gzc) {
+    color: var(--ink-3);
+  }
+  .strip-note.svelte-ze4gzc {
+    margin-top: 10px;
+    font: italic 12px/1.5 var(--sans);
+    color: var(--ink-3);
+  }
+  .strip-note.svelte-ze4gzc b {
+    color: var(--ink-2);
+    font-style: normal;
+  }
+
+  /* The thread: the band's own dots down the left, one line per state. */
+  .thread.svelte-ze4gzc {
+    position: relative;
+    padding-left: 26px;
+  }
+  .thread.svelte-ze4gzc::before {
+    content: '';
+    position: absolute;
+    left: 6px;
+    top: 6px;
+    bottom: 6px;
+    width: 0;
+    border-left: 1px solid var(--hair-2);
+  }
+  .ev.svelte-ze4gzc {
+    position: relative;
+    margin: 0 0 9px;
+    font: 12.5px/1.45 var(--sans);
+    color: var(--ink-2);
+  }
+  .ev.svelte-ze4gzc::before {
+    content: '';
+    position: absolute;
+    left: -24px;
+    top: 6px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--void);
+    border: 1.4px solid var(--ink-3);
+  }
+  .ev.ok.svelte-ze4gzc::before {
+    border-color: var(--ok);
+    background: var(--ok);
+  }
+  .ev.fault.svelte-ze4gzc::before {
+    border-color: var(--ink);
+    background: var(--ink);
+  }
+  .ev.live.svelte-ze4gzc::before {
+    border-color: var(--ink);
+    background: var(--void);
+    border-width: 2px;
+  }
+  .ev.svelte-ze4gzc .t:where(.svelte-ze4gzc) {
+    font: 11px var(--mono);
+    color: var(--ink-3);
+    display: inline-block;
+    width: 120px;
+  }
+  .ev.svelte-ze4gzc b:where(.svelte-ze4gzc) {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .ev.svelte-ze4gzc .live {
+    color: var(--ink);
+    font-weight: 700;
+  }
+  .ev.svelte-ze4gzc .ip {
+    font: 11.5px var(--mono);
+    color: var(--ink);
+  }
+  .more.svelte-ze4gzc {
+    color: var(--ink-3);
+    font-style: italic;
+    font-size: 12px;
+  }
+
+  .facts.svelte-ze4gzc {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    row-gap: 6px;
+    column-gap: 12px;
+    font: 11.5px var(--mono);
+    color: var(--ink);
+  }
+  .facts.svelte-ze4gzc span:where(.svelte-ze4gzc):nth-child(odd) {
+    color: var(--ink-3);
+  }
+  .facts.svelte-ze4gzc .c {
+    color: var(--c);
+  }
+  /* Issue #54: the upgrade command spans both grid columns, under its
+     own "run this" label above it. */
+  .code-row.svelte-ze4gzc {
+    grid-column: 1 / -1;
+    position: relative;
+  }
+  .code-row.svelte-ze4gzc pre:where(.svelte-ze4gzc) {
+    margin: 0;
+    padding: 10px 64px 10px 12px;
+    background: var(--void);
+    border: 1px solid var(--hair-2);
+    border-radius: 6px;
+    font: 11px/1.5 var(--mono);
+    color: var(--ink);
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .code-row.svelte-ze4gzc .copy:where(.svelte-ze4gzc) {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    font: 600 10px var(--sans);
+    color: var(--ink-2);
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 999px;
+    padding: 3px 10px;
+    cursor: pointer;
+  }
+  .code-row.svelte-ze4gzc .copy:where(.svelte-ze4gzc):hover {
+    color: var(--ink);
+  }
+  .acts.svelte-ze4gzc {
+    margin-top: 16px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .pill.svelte-ze4gzc {
+    font: 600 11px var(--sans);
+    color: var(--accent);
+    border: 1px solid var(--hair-2);
+    border-radius: 999px;
+    padding: 3px 12px;
+    white-space: nowrap;
+  }
+  .pill.quiet.svelte-ze4gzc {
+    color: var(--ink-3);
+  }
+  button.pill.svelte-ze4gzc {
+    appearance: none;
+    background: none;
+    cursor: pointer;
+  }
+  button.pill.svelte-ze4gzc:disabled {
+    cursor: default;
+  }
+  /* Styled like App's .menu-error. */
+  .act-error.svelte-ze4gzc {
+    margin: 8px 0 0;
+    font: 11px var(--sans);
+    color: var(--ink-3);
+  }
+
+  .pgend.svelte-ze4gzc {
+    display: none;
+  }
+  .legend.svelte-ze4gzc {
+    margin-top: 26px;
+    font: 11px var(--sans);
+    color: var(--ink-3);
+    display: flex;
+    gap: 22px;
+    flex-wrap: wrap;
+  }
+  .legend.svelte-ze4gzc i:where(.svelte-ze4gzc) {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    vertical-align: -1px;
+    margin-right: 5px;
+  }
+  .legend.svelte-ze4gzc .ln:where(.svelte-ze4gzc) {
+    display: inline-block;
+    width: 22px;
+    height: 0;
+    border-top: 1.5px solid var(--c);
+    vertical-align: 3px;
+    margin-right: 6px;
+    opacity: 0.7;
+  }
+  .legend.svelte-ze4gzc .gap:where(.svelte-ze4gzc) {
+    display: inline-block;
+    width: 22px;
+    height: 0;
+    border-top: 1.5px dashed var(--ink-3);
+    vertical-align: 3px;
+    margin-right: 6px;
+  }
+  .legend.svelte-ze4gzc .tick:where(.svelte-ze4gzc) {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    border: 1px solid var(--ink-3);
+    vertical-align: -1px;
+    margin-right: 6px;
+  }
+  .legend.svelte-ze4gzc .nw:where(.svelte-ze4gzc) {
+    color: var(--now);
+  }
+
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    .pgend.svelte-ze4gzc {
+      display: block;
+      height: calc(var(--end) - 60px);
+    }
+    .top.svelte-ze4gzc,
+    .head.svelte-ze4gzc,
+    .lower.svelte-ze4gzc {
+      display: contents;
+    }
+    .grp.svelte-ze4gzc {
+      position: absolute;
+      left: 54px;
+    }
+    .hero.svelte-ze4gzc {
+      position: absolute;
+      left: 54px;
+      margin: 0;
+    }
+    .sub.svelte-ze4gzc {
+      position: absolute;
+      left: 54px;
+      width: 900px;
+      max-width: none;
+      margin: 0;
+    }
+    .col.svelte-ze4gzc {
+      position: absolute;
+    }
+    .ledger.svelte-ze4gzc {
+      left: 54px;
+      width: 1000px;
+    }
+    .thread-col.svelte-ze4gzc {
+      left: 54px;
+      width: 860px;
+      margin: 0;
+    }
+    .facts-col.svelte-ze4gzc {
+      left: 1100px;
+      width: 400px;
+    }
+    .scan-col.svelte-ze4gzc {
+      left: 54px;
+      width: 1440px;
+      margin: 0;
+    }
+    .legend.svelte-ze4gzc {
+      position: absolute;
+      left: 54px;
+      right: 80px;
+      margin: 0;
+    }
+  }
+ .svelte-ze4gzc{}
+
+  .vpage.svelte-sfa2dj {
+    padding-top: 10px;
+  }
+  .grp.svelte-sfa2dj {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .grp.svelte-sfa2dj b:where(.svelte-sfa2dj) {
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .hero.svelte-sfa2dj {
+    margin-top: 10px;
+    font: 500 26px/1.2 var(--sans);
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .hero.svelte-sfa2dj b:where(.svelte-sfa2dj) {
+    font-weight: 700;
+  }
+  .hero.svelte-sfa2dj .r:where(.svelte-sfa2dj) {
+    color: var(--alarm);
+  }
+  .hero.svelte-sfa2dj .ok:where(.svelte-sfa2dj) {
+    color: var(--ok);
+  }
+  .sub.svelte-sfa2dj {
+    margin-top: 8px;
+    max-width: 900px;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .sub.svelte-sfa2dj b:where(.svelte-sfa2dj) {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .quiet-line.svelte-sfa2dj {
+    margin-top: 28px;
+    font: italic 13px/1.5 var(--sans);
+    color: var(--ink-3);
+  }
+
+  /* AR · one address at a time: the list, then the dossier beside it. */
+  .two.svelte-sfa2dj {
+    display: grid;
+    grid-template-columns: 440px 1fr;
+    column-gap: 48px;
+    margin-top: 24px;
+    align-items: start;
+  }
+  .lh.svelte-sfa2dj {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    padding: 0 0 8px;
+    border-bottom: 1px solid var(--hair-2);
+  }
+  .li.svelte-sfa2dj {
+    appearance: none;
+    position: relative;
+    display: grid;
+    grid-template-columns: 150px 1fr;
+    column-gap: 12px;
+    row-gap: 3px;
+    align-items: baseline;
+    width: calc(100% + 14px);
+    padding: 11px 14px 11px 16px;
+    margin: 0 0 0 -14px;
+    background: none;
+    border: none;
+    border-bottom: 1px solid var(--hair);
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  .li.svelte-sfa2dj::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--k);
+  }
+  .li.sel.svelte-sfa2dj {
+    background: var(--raised);
+    border-radius: 0 8px 8px 0;
+    border-bottom-color: transparent;
+  }
+  .li.svelte-sfa2dj .mk:where(.svelte-sfa2dj) {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--accent);
+    font: 12px var(--mono);
+  }
+  .li.svelte-sfa2dj:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+  .k-sw.svelte-sfa2dj {
+    --k: var(--sweep);
+  }
+  .k-rp.svelte-sfa2dj {
+    --k: var(--repeat);
+  }
+  .k-in.svelte-sfa2dj {
+    --k: var(--inside);
+  }
+  .k-tc.svelte-sfa2dj {
+    --k: var(--touch);
+  }
+  .li.svelte-sfa2dj .ip:where(.svelte-sfa2dj) {
+    font: 12.5px var(--mono);
+    color: var(--ink);
+  }
+  .li.svelte-sfa2dj .kind:where(.svelte-sfa2dj) {
+    font: 700 10.5px var(--mono);
+    letter-spacing: 0.06em;
+    color: var(--k);
+  }
+  .li.svelte-sfa2dj .meta:where(.svelte-sfa2dj) {
+    font: 10.5px var(--mono);
+    color: var(--ink-3);
+  }
+  .li.svelte-sfa2dj .meta:where(.svelte-sfa2dj) b:where(.svelte-sfa2dj) {
+    color: var(--ink-2);
+    font-weight: 500;
+  }
+  .li.svelte-sfa2dj .meta:where(.svelte-sfa2dj) b.live:where(.svelte-sfa2dj) {
+    color: var(--alarm);
+  }
+  .cn.svelte-sfa2dj {
+    font: 10.5px var(--mono);
+    color: var(--ink-2);
+    margin-right: 9px;
+    white-space: nowrap;
+  }
+  .cn.svelte-sfa2dj i:where(.svelte-sfa2dj) {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    margin-right: 3px;
+    vertical-align: 0;
+  }
+  .opill.svelte-sfa2dj,
+  .pill.svelte-sfa2dj {
+    appearance: none;
+    background: none;
+    font: 600 11px var(--sans);
+    color: var(--accent);
+    border: 1px solid var(--hair-2);
+    border-radius: 999px;
+    padding: 3px 12px;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .opill.svelte-sfa2dj {
+    margin-top: 12px;
+  }
+  .pill.open.svelte-sfa2dj {
+    color: var(--ink);
+    background: var(--raised);
+  }
+
+  .dossier.svelte-sfa2dj {
+    padding-top: 2px;
+    min-width: 0;
+  }
+  .dossier.svelte-sfa2dj h2:where(.svelte-sfa2dj) {
+    margin: 0;
+    font: 500 24px var(--mono);
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .dossier.svelte-sfa2dj h2:where(.svelte-sfa2dj) .kind:where(.svelte-sfa2dj) {
+    font: 700 11px var(--mono);
+    letter-spacing: 0.06em;
+    vertical-align: 4px;
+  }
+  .dossier.svelte-sfa2dj h2:where(.svelte-sfa2dj) .live:where(.svelte-sfa2dj) {
+    font: 600 11px var(--sans);
+    color: var(--alarm);
+    margin-left: 10px;
+    vertical-align: 4px;
+  }
+  .say.svelte-sfa2dj {
+    margin-top: 8px;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+    max-width: 760px;
+  }
+  .say.svelte-sfa2dj b:where(.svelte-sfa2dj) {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .say.svelte-sfa2dj .ip,
+  .say.svelte-sfa2dj .client {
+    font: 12.5px var(--mono);
+    color: var(--ink);
+  }
+  .lanes.svelte-sfa2dj {
+    margin: 22px 0 6px;
+  }
+  .when.svelte-sfa2dj {
+    display: block;
+    overflow: visible;
+    max-width: 100%;
+    height: auto;
+  }
+  .when.svelte-sfa2dj .bandlab:where(.svelte-sfa2dj) {
+    font: 600 9.5px var(--mono);
+  }
+  .when.svelte-sfa2dj .ax:where(.svelte-sfa2dj) {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.12em;
+    fill: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .when.svelte-sfa2dj .ax.now:where(.svelte-sfa2dj) {
+    fill: var(--now);
+    letter-spacing: 0.06em;
+  }
+  .when.svelte-sfa2dj .brink:where(.svelte-sfa2dj) {
+    stroke: var(--now);
+    stroke-width: 1.6;
+  }
+  .facts.svelte-sfa2dj {
+    display: grid;
+    grid-template-columns: 110px 1fr 110px 1fr;
+    column-gap: 14px;
+    row-gap: 9px;
+    margin-top: 18px;
+    max-width: 820px;
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+  }
+  .facts.svelte-sfa2dj .k:where(.svelte-sfa2dj) {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.14em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    padding-top: 3px;
+  }
+  .facts.svelte-sfa2dj .v:where(.svelte-sfa2dj) {
+    color: var(--ink);
+  }
+  .facts.svelte-sfa2dj .v.m:where(.svelte-sfa2dj) {
+    font: 12px var(--mono);
+  }
+  .facts.svelte-sfa2dj .v:where(.svelte-sfa2dj) small:where(.svelte-sfa2dj) {
+    color: var(--ink-3);
+    font: 11px var(--sans);
+  }
+  .facts.svelte-sfa2dj .wide:where(.svelte-sfa2dj) {
+    grid-column: 2 / 5;
+  }
+  .acts.svelte-sfa2dj {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 16px;
+  }
+
+  /* Under 1100 wide the dossier moves below the list (ADR-0018 reflow). */
+  @media (max-width: 1099px) {
+    .two.svelte-sfa2dj {
+      grid-template-columns: 1fr;
+    }
+    .dossier.svelte-sfa2dj {
+      margin-top: 32px;
+    }
+  }
+ .svelte-sfa2dj{}
+/* #276: the settings page's shared row, panel, form and code-well styles (people, keys). Under .setkit so none leaks. */
+.setkit ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.setkit li {
+  margin: 0;
+}
+/* One row shape: the name and what they are, the facts under it, the verbs at the right. */
+.setkit .pr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 24px;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--hair);
+}
+.setkit .id {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.setkit .nm {
+  font: 500 13.5px var(--mono);
+  color: var(--ink);
+}
+.setkit .tg {
+  display: inline-block;
+  font: 10.5px/1.5 var(--mono);
+  color: var(--ink-2);
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.setkit .id .tg + .tg {
+  margin-left: -6px;
+}
+.setkit .tg.a {
+  color: var(--ink);
+}
+.setkit .fx {
+  display: block;
+  margin-top: 4px;
+  font: 11px var(--mono);
+  color: var(--ink-2);
+}
+.setkit .vb {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+}
+.setkit .said {
+  font: italic 12.5px var(--sans);
+  color: var(--ink-2);
+}
+.setkit .dt {
+  color: var(--ink-3);
+  margin: 0 9px;
+}
+.setkit .lk {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: 12.5px var(--sans);
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgba(157, 184, 232, 0.32);
+  text-underline-offset: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.setkit .lk:hover {
+  color: var(--ink);
+}
+.setkit .lk.add {
+  color: var(--accent);
+  text-decoration: none;
+}
+.setkit .addrow {
+  padding: 14px 0 0;
+}
+.setkit .go,
+.setkit .ghost {
+  background: rgba(157, 184, 232, 0.08);
+  border: 1px solid rgba(157, 184, 232, 0.55);
+  color: var(--accent);
+  font: 600 13px var(--sans);
+  letter-spacing: 0.01em;
+  border-radius: 999px;
+  padding: 8px 22px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.setkit .ghost {
+  background: transparent;
+  border-color: var(--hair-2);
+  padding: 6px 14px;
+  font-size: 12px;
+}
+.setkit .go:hover,
+.setkit .ghost:hover {
+  border-color: var(--accent);
+}
+.setkit .go:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.setkit .lk:focus-visible,
+.setkit .go:focus-visible,
+.setkit .ghost:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* The open row: the row and its form in one raised panel, the amber mark on its edge. */
+.setkit .open {
+  position: relative;
+  margin: -1px -20px 0;
+  padding: 0 19px;
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+  background: var(--raised);
+}
+.setkit .open::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 12px;
+  bottom: 12px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--now);
+}
+.setkit .open.new {
+  margin-top: 14px;
+}
+.setkit .open > .pr {
+  border-bottom: 0;
+}
+/* What will happen at the left; you, and the button, at the right. */
+.setkit .frm2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  column-gap: 56px;
+  padding: 6px 0 20px;
+}
+.setkit .open.new .frm2 {
+  padding-top: 18px;
+}
+.setkit .lead {
+  margin: 0;
+  font: 600 14px/1.4 var(--sans);
+  color: var(--ink);
+}
+.setkit .note {
+  margin: 6px 0 0;
+  max-width: 400px;
+  font: 12px/1.55 var(--sans);
+  color: var(--ink-2);
+}
+.setkit .note + .note {
+  margin-top: 2px;
+}
+.setkit .fields {
+  display: flex;
+  margin: 16px 0 16px;
+  gap: 36px;
+  align-items: flex-start;
+}
+.setkit .you {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.setkit .frm2.tall .you {
+  padding-top: 36px;
+}
+.setkit .do {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: auto;
+  padding-top: 8px;
+}
+.setkit .refuse {
+  margin: 0;
+  font: 13px/1.5 var(--sans);
+  color: var(--ink);
+}
+.setkit .frm2 .fld,
+.setkit .kl .fld {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+.setkit .fields .fld,
+.setkit .kl .fields .fld {
+  width: 232px;
+}
+.setkit .frm2 .fld .lb,
+.setkit .kl .fld .lb,
+.setkit .seg .lb {
+  font: 12px var(--sans);
+  color: var(--ink-2);
+  padding: 0;
+}
+.setkit .frm2 .fld input,
+.setkit .kl .fld input {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--hair-2);
+  border-radius: 0;
+  color: var(--ink);
+  padding: 7px 0 8px;
+  font: 15px var(--sans);
+}
+.setkit .frm2 .fld input.m,
+.setkit .kl .fld input.m {
+  font: 15px var(--mono);
+}
+.setkit .frm2 .fld input:focus-visible,
+.setkit .kl .fld input:focus-visible {
+  outline: none;
+  border-bottom-color: var(--accent);
+  box-shadow: 0 1px 0 var(--accent);
+}
+.setkit .frm2 .fld:has(input:focus-visible) .lb,
+.setkit .kl .fld:has(input:focus-visible) .lb {
+  color: var(--accent);
+}
+/* the role choice: a two-part switch */
+.setkit .seg {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  width: auto;
+}
+.setkit .seg .opts {
+  display: flex;
+  margin-top: 7px;
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  width: max-content;
+  font: 12px var(--mono);
+  color: var(--ink-2);
+  overflow: hidden;
+}
+.setkit .seg label {
+  cursor: pointer;
+  padding: 5px 14px;
+}
+.setkit .seg label.on {
+  color: var(--ink);
+  background: rgba(157, 184, 232, 0.16);
+}
+.setkit .seg label:focus-within {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+.setkit .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* the one-time code: a dark well, Copy inside the same edge */
+.setkit .codebox {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 14px 18px;
+  border: 1px solid var(--hair-2);
+  border-radius: 8px;
+  background: rgba(6, 8, 14, 0.5);
+}
+.setkit .onecode {
+  font: 20px var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+.setkit .codebox ~ .lead {
+  margin: 18px 0 0;
+}
+
+
+  /* Round 25's row (.kl), round 29's gauge (.mt) and round 31's ticked form of "keep for good", on the app's tokens. */
+  .kl.svelte-3a3b3x {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 18px;
+    align-items: baseline;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--hair);
+  }
+  .s.svelte-3a3b3x {
+    font: 14px var(--sans);
+    color: var(--ink);
+  }
+  .s.svelte-3a3b3x b:where(.svelte-3a3b3x) {
+    font-weight: 650;
+  }
+  .sm.svelte-3a3b3x {
+    grid-column: 1;
+    margin-top: 3px;
+    font: 12px/1.5 var(--sans);
+    color: var(--ink-2);
+  }
+  .sm.svelte-3a3b3x code:where(.svelte-3a3b3x) {
+    font: 11.5px var(--mono);
+  }
+  .arm.svelte-3a3b3x::before {
+    content: '';
+    position: absolute;
+    left: -14px;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--now);
+  }
+  .bar.svelte-3a3b3x {
+    grid-column: 1 / 3;
+  }
+  .kl.svelte-3a3b3x .do:where(.svelte-3a3b3x) {
+    justify-content: flex-start;
+    margin-top: 16px;
+    padding-top: 0;
+    gap: 22px;
+  }
+  .kl.svelte-3a3b3x .fields:where(.svelte-3a3b3x) {
+    margin: 14px 0 0;
+  }
+  .kl.svelte-3a3b3x .refuse:where(.svelte-3a3b3x) {
+    margin: 10px 0 0;
+  }
+  input.days.svelte-3a3b3x {
+    width: 56px;
+    margin: 0 4px;
+    padding: 2px;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--hair-2);
+    border-radius: 0;
+    color: var(--ink);
+    text-align: center;
+    font: 15px var(--mono);
+  }
+  input.days.svelte-3a3b3x:focus-visible {
+    outline: none;
+    border-bottom-color: var(--accent);
+  }
+  .opt.svelte-3a3b3x {
+    margin-left: 18px;
+  }
+  .opt.on.svelte-3a3b3x {
+    color: var(--ink);
+    text-decoration: none;
+  }
+  .opt.on.svelte-3a3b3x::before {
+    content: '✓ ';
+    color: var(--now);
+  }
+  .opt.svelte-3a3b3x:focus-within {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .kfoot.svelte-3a3b3x {
+    margin-top: 12px;
+    font: 12px var(--sans);
+    color: var(--ink-2);
+  }
+  .mt.svelte-3a3b3x {
+    display: inline-block;
+    position: relative;
+    width: 220px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--hair-2);
+    vertical-align: 1px;
+    color: var(--ink-3);
+  }
+  .mt.svelte-3a3b3x i:where(.svelte-3a3b3x) {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--f);
+    min-width: 2px;
+    border-radius: 3px;
+    background: currentColor;
+  }
+  .mt.w.svelte-3a3b3x {
+    color: var(--now);
+  }
+  .mt.r.svelte-3a3b3x {
+    color: var(--alarm);
+  }
+  .mt.svelte-3a3b3x::before {
+    content: '';
+    position: absolute;
+    left: 80%;
+    top: -4px;
+    height: 3px;
+    width: 1px;
+    background: var(--ink-3);
+  }
+  .mt.ov.svelte-3a3b3x::before {
+    display: none;
+  }
+  .mt.ov.svelte-3a3b3x::after {
+    content: '';
+    position: absolute;
+    left: var(--mark);
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    background: var(--void);
+    box-shadow: 1px 0 0 var(--ink);
+  }
+ .svelte-3a3b3x{}
+
+  .keys.svelte-15bt268 {
+    display: contents;
+  }
+ .svelte-15bt268{}
+
+  .pnl.svelte-188cqid {
+    display: contents;
+  }
+  .none.svelte-188cqid {
+    margin: 0;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--hair);
+    font: italic 12.5px var(--sans);
+    color: var(--ink-2);
+  }
+ .svelte-188cqid{}
+
+  .grp.svelte-qvwztr {
+    padding-top: 10px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .hero.svelte-qvwztr {
+    margin-top: 10px;
+    font: 500 26px/1.2 var(--sans);
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .set.svelte-qvwztr {
+    max-width: 1000px;
+    margin-top: 24px;
+  }
+  .sec.svelte-qvwztr {
+    display: grid;
+    grid-template-columns: 188px minmax(0, 1fr);
+    padding-bottom: 30px;
+  }
+  .sec-h.svelte-qvwztr {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    border-top: 1px solid var(--hair-2);
+    padding: 17px 0 0;
+  }
+  .sec-b.svelte-qvwztr {
+    border-top: 1px solid var(--hair-2);
+  }
+  .lbl.svelte-qvwztr {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-2);
+    text-transform: uppercase;
+  }
+ .svelte-qvwztr{}
+
+  .scene.svelte-1n46o8q {
+    position: relative;
+    /* The storage band's top margin stays inside, so the top bar does not
+       move down with it (#49 3c-1). */
+    display: flow-root;
+    min-height: 100vh;
+  }
+
+  .wordmark.svelte-1n46o8q {
+    position: absolute;
+    top: 18px;
+    left: 24px;
+    font-weight: 800;
+    font-size: 15px;
+    letter-spacing: 0.04em;
+  }
+  .wordmark.svelte-1n46o8q em:where(.svelte-1n46o8q) {
+    font-style: normal;
+    color: var(--accent);
+  }
+
+  .status.svelte-1n46o8q {
+    position: absolute;
+    top: 20px;
+    right: 40px;
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    font: 11px var(--mono);
+    color: var(--ink-2);
+  }
+  .status.svelte-1n46o8q .dim:where(.svelte-1n46o8q) {
+    color: var(--ink-3);
+  }
+  .status.svelte-1n46o8q .dot:where(.svelte-1n46o8q) {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ok);
+    margin-right: 5px;
+    vertical-align: 1px;
+  }
+  .status.svelte-1n46o8q .dot.off:where(.svelte-1n46o8q) {
+    background: none;
+    border: 1.5px solid var(--ink-2);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .status.svelte-1n46o8q .dot:where(.svelte-1n46o8q) {
+      animation: svelte-1n46o8q-pulse 1.8s ease-in-out infinite;
+    }
+    .status.svelte-1n46o8q .dot.off:where(.svelte-1n46o8q) {
+      animation: none;
+    }
+    @keyframes svelte-1n46o8q-pulse {
+      50% {
+        opacity: 0.4;
+      }
+    }
+  }
+  .status.svelte-1n46o8q .flag:where(.svelte-1n46o8q) {
+    color: var(--alarm);
+  }
+  .status.svelte-1n46o8q .flag:where(.svelte-1n46o8q) b:where(.svelte-1n46o8q) {
+    color: var(--void);
+    background: var(--alarm);
+    border-radius: 9px;
+    padding: 0 7px;
+    font-weight: 700;
+    font-size: 10.5px;
+  }
+  .status.svelte-1n46o8q .mute:where(.svelte-1n46o8q) {
+    color: var(--ink);
+    font-weight: 700;
+  }
+  /* issue #45's critical/degraded pill text, alongside .mute (silent)
+     and .flag (an active sweep). */
+  .status.svelte-1n46o8q .crit:where(.svelte-1n46o8q) {
+    color: var(--alarm);
+    font-weight: 700;
+  }
+  .status.svelte-1n46o8q .degr:where(.svelte-1n46o8q) {
+    color: var(--repeat);
+    font-weight: 700;
+  }
+  /* #257: the count as the way in (round 20 AR), and as the chip on the
+     visitors page itself. */
+  .status.svelte-1n46o8q .vl:where(.svelte-1n46o8q) {
+    color: var(--ink);
+    text-decoration: underline dotted var(--accent);
+    text-underline-offset: 3px;
+  }
+  .status.svelte-1n46o8q .vl.on:where(.svelte-1n46o8q) {
+    text-decoration: none;
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 4px;
+    padding: 2px 9px;
+  }
+  .status.svelte-1n46o8q .vl:where(.svelte-1n46o8q):focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .status.svelte-1n46o8q .who-box:where(.svelte-1n46o8q) {
+    position: relative;
+  }
+  .status.svelte-1n46o8q .who:where(.svelte-1n46o8q) {
+    color: var(--ink-3);
+    background: none;
+    border: 1px solid var(--hair-2);
+    border-radius: 999px;
+    padding: 2px 10px;
+    font: inherit;
+    cursor: pointer;
+  }
+  /* The sign-out menu: under the chip, right-aligned, in the shell's
+     tokens and the chip's own type. */
+  .status.svelte-1n46o8q .menu:where(.svelte-1n46o8q) {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 10;
+    min-width: 100%;
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 6px;
+    padding: 4px;
+    font: inherit;
+    white-space: nowrap;
+  }
+  .status.svelte-1n46o8q .menu:where(.svelte-1n46o8q) button:where(.svelte-1n46o8q) {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    border-radius: 4px;
+    padding: 4px 8px;
+    color: var(--ink-2);
+    font: inherit;
+    cursor: pointer;
+  }
+  .status.svelte-1n46o8q .menu:where(.svelte-1n46o8q) button:where(.svelte-1n46o8q):hover,
+  .status.svelte-1n46o8q .menu:where(.svelte-1n46o8q) button:where(.svelte-1n46o8q):focus-visible {
+    color: var(--ink);
+    background: var(--hair-2);
+    outline: none;
+  }
+  .status.svelte-1n46o8q .menu:where(.svelte-1n46o8q) .st:where(.svelte-1n46o8q) {
+    margin-left: 14px;
+    color: var(--ink-3);
+    font-size: 0.92em;
+  }
+  .status.svelte-1n46o8q .menu:where(.svelte-1n46o8q) hr:where(.svelte-1n46o8q) {
+    border: 0;
+    border-top: 1px solid var(--hair-2);
+    margin: 4px 2px;
+  }
+  .status.svelte-1n46o8q .who[aria-expanded='true']:where(.svelte-1n46o8q) {
+    color: var(--ink);
+    border-color: var(--accent);
+  }
+  .status.svelte-1n46o8q .menu-error:where(.svelte-1n46o8q) {
+    margin: 4px 8px 2px;
+    color: var(--ink-3);
+  }
+
+  .ranges.svelte-1n46o8q {
+    display: flex;
+    gap: 4px;
+    margin-right: 8px;
+  }
+  .ranges.svelte-1n46o8q button:where(.svelte-1n46o8q) {
+    background: none;
+    border: none;
+    font: 11px var(--mono);
+    color: var(--ink-3);
+    padding: 2px 9px;
+    border-radius: 4px;
+  }
+  .ranges.svelte-1n46o8q button.on:where(.svelte-1n46o8q) {
+    color: var(--ink);
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+  }
+
+  .deck.svelte-1n46o8q {
+    position: fixed;
+    right: 8px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 30px;
+    align-items: center;
+    /* Many canaries: stay inside the window and scroll, never run off it. */
+    max-height: calc(100vh - 140px);
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  /* Clear of the storage band (#49 3c-1): its 43px, twice, keeps it centred. */
+  .scene.svelte-1n46o8q:has(.ntc:where(.svelte-1n46o8q)) .deck:where(.svelte-1n46o8q) {
+    max-height: calc(100vh - 226px);
+  }
+  .deck.svelte-1n46o8q a:where(.svelte-1n46o8q) {
+    flex: none;
+    writing-mode: sideways-lr;
+    color: var(--ink-3);
+    text-decoration: none;
+    font: 500 9.5px var(--mono);
+    letter-spacing: 0.22em;
+  }
+  .deck.svelte-1n46o8q a:where(.svelte-1n46o8q):first-child {
+    text-transform: uppercase;
+  }
+  .deck.svelte-1n46o8q a.lane-lan:where(.svelte-1n46o8q) {
+    color: var(--lan);
+  }
+  .deck.svelte-1n46o8q a.lane-srv:where(.svelte-1n46o8q) {
+    color: var(--srv);
+  }
+  .deck.svelte-1n46o8q a.lane-iot:where(.svelte-1n46o8q) {
+    color: var(--iot);
+  }
+  .deck.svelte-1n46o8q a.lane-guest:where(.svelte-1n46o8q) {
+    color: var(--guest);
+  }
+  .deck.svelte-1n46o8q a:first-child.on:where(.svelte-1n46o8q),
+  .deck.svelte-1n46o8q a.pg.on:where(.svelte-1n46o8q) {
+    color: var(--ink);
+  }
+  /* #257: VISITORS, set apart from the cage and its canaries. */
+  .deck.svelte-1n46o8q a.pg.set:where(.svelte-1n46o8q) {
+    margin-top: 0;
+  }
+  .deck.svelte-1n46o8q a.pg:where(.svelte-1n46o8q) {
+    margin-top: 14px;
+    text-transform: uppercase;
+  }
+  .deck.svelte-1n46o8q a.on:where(.svelte-1n46o8q) {
+    font-size: 12px;
+    letter-spacing: 0.26em;
+  }
+  .deck.svelte-1n46o8q a:where(.svelte-1n46o8q):focus-visible,
+  .ibtn.svelte-1n46o8q:focus-visible,
+  .sheet.svelte-1n46o8q .x:where(.svelte-1n46o8q):focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+
+  /* Below 1600 wide the page is a flow (ADR-0018): the left and right
+     rails keep the canvas's 54px and 80px, the sentence and the band
+     share one grid cell (the band is drawn over the sentence's rows, as
+     on the canvas), and the rest follows in order. */
+  main.svelte-1n46o8q {
+    padding: 60px 80px 0 54px;
+    min-height: calc(100vh - 60px - 40px);
+  }
+  /* #257: the visitors page is in the flow at every size, so the footer
+     follows its last block rather than the bottom of the window. */
+  main.flow.svelte-1n46o8q {
+    min-height: 0;
+  }
+  .vgrp.svelte-1n46o8q {
+    padding-top: 10px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .top.svelte-1n46o8q {
+    display: grid;
+    margin: -60px -80px 0 -54px;
+  }
+  .top.svelte-1n46o8q > * {
+    grid-area: 1 / 1;
+  }
+  .head.svelte-1n46o8q {
+    padding: 70px 80px 0 54px;
+    align-self: start;
+    min-width: 0;
+  }
+
+  /* The sentence (issue #38): in the flow below 1600x1000; at the canvas
+     size the media query at the end of this block puts .grp/.hero/.sub at
+     gen.py's coordinates, absolute within .scene (same coordinate system as
+     the wordmark and status above). */
+  .grp.svelte-1n46o8q {
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .grp.svelte-1n46o8q .r:where(.svelte-1n46o8q) {
+    color: var(--alarm);
+  }
+  .hero.svelte-1n46o8q {
+    margin-top: 10px;
+    font: 500 26px/1.2 var(--sans);
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .hero.svelte-1n46o8q b {
+    font-weight: 700;
+  }
+  .sub.svelte-1n46o8q {
+    margin-top: 9px;
+    max-width: 900px;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .sub.svelte-1n46o8q b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .hero.svelte-1n46o8q .ok,
+  .sub.svelte-1n46o8q .ok,
+  .foot.svelte-1n46o8q .ok {
+    color: var(--ok);
+  }
+  .hero.svelte-1n46o8q .r,
+  .sub.svelte-1n46o8q .r,
+  .foot.svelte-1n46o8q .r {
+    color: var(--alarm);
+  }
+  .sub.svelte-1n46o8q .ip,
+  .foot.svelte-1n46o8q .ip {
+    font: 12.5px var(--mono);
+    color: var(--ink);
+  }
+
+  /* Loading/error, issue #39: the hero sentence's own position, but the
+     .sub font/colour -- one line, never a spinner, and nothing else on
+     the page (no band/tiles/events/footer) until the first fetch lands. */
+  .state-line.svelte-1n46o8q {
+    position: absolute;
+    left: 54px;
+    top: 94px;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .state-line.svelte-1n46o8q a:where(.svelte-1n46o8q) {
+    color: var(--accent);
+  }
+
+  /* #282 (round 30): a figure that could not be worked out, and the detail
+     line under each failure line. */
+  .hero.svelte-1n46o8q .w:where(.svelte-1n46o8q) {
+    color: var(--now);
+  }
+  .fd.svelte-1n46o8q {
+    margin: 6px 0 0;
+    font: 10.5px/1.5 var(--mono);
+    color: var(--ink-3);
+    white-space: nowrap;
+  }
+  .fd.svelte-1n46o8q .lk:where(.svelte-1n46o8q) {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: 10.5px var(--mono);
+    color: var(--ink-3);
+    margin-left: 14px;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .fd.svelte-1n46o8q .lk:where(.svelte-1n46o8q):hover {
+    color: var(--ink);
+  }
+  .fd.svelte-1n46o8q .lk:where(.svelte-1n46o8q):focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .status.svelte-1n46o8q .fd:where(.svelte-1n46o8q) {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    margin: 4px 0 0;
+  }
+  .foot.svelte-1n46o8q + .fd:where(.svelte-1n46o8q) {
+    margin: -8px 40px 0 0;
+    text-align: center;
+  }
+
+  .foot.svelte-1n46o8q {
+    display: flex;
+    padding: 22px 40px 14px 0;
+    justify-content: center;
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+  }
+  .foot.svelte-1n46o8q b {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .ibtn.svelte-1n46o8q {
+    position: absolute;
+    left: 14px;
+    bottom: 12px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1px solid var(--hair-2);
+    background: none;
+    color: var(--ink-3);
+    font: italic 600 11px Georgia, serif;
+    text-align: center;
+    line-height: 16px;
+    padding: 0;
+  }
+
+  /* #49 slice 3c-1: the storage item's gauge and the band, round 29's
+     .mt, .stg and .ntc with the app's own tokens. */
+  .status.svelte-1n46o8q .stg:where(.svelte-1n46o8q) {
+    white-space: nowrap;
+  }
+  .status.svelte-1n46o8q .stg:where(.svelte-1n46o8q) b:where(.svelte-1n46o8q) {
+    font-weight: 700;
+  }
+  .status.svelte-1n46o8q .stg.w:where(.svelte-1n46o8q) {
+    color: var(--now);
+  }
+  .status.svelte-1n46o8q .stg.r:where(.svelte-1n46o8q) {
+    color: var(--alarm);
+  }
+  .status.svelte-1n46o8q a.stg:where(.svelte-1n46o8q) {
+    text-decoration: none;
+  }
+  .mt.svelte-1n46o8q {
+    display: inline-block;
+    position: relative;
+    width: 44px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--hair-2);
+    vertical-align: 2px;
+    margin: 0 7px;
+  }
+  .mt.svelte-1n46o8q i:where(.svelte-1n46o8q) {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: var(--f);
+    min-width: 2px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  .mt.ov.svelte-1n46o8q::after {
+    content: '';
+    position: absolute;
+    left: var(--mark);
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    background: var(--void);
+    box-shadow: 1px 0 0 var(--ink);
+  }
+  /* Edge to edge under the top bar; main's own top padding follows it. */
+  .ntc.svelte-1n46o8q {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    column-gap: 40px;
+    align-items: baseline;
+    margin: 46px 0 -26px;
+    padding: 10px 40px 11px 54px;
+    background: color-mix(in srgb, var(--now) 7%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--now) 22%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--now) 22%, transparent);
+  }
+  .ntc.svelte-1n46o8q::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: -1px;
+    bottom: -1px;
+    width: 3px;
+    background: var(--now);
+  }
+  .ntc.r.svelte-1n46o8q {
+    background: color-mix(in srgb, var(--alarm) 9%, transparent);
+    border-color: color-mix(in srgb, var(--alarm) 30%, transparent);
+  }
+  .ntc.r.svelte-1n46o8q::before {
+    background: var(--alarm);
+  }
+  .ntc.svelte-1n46o8q .t:where(.svelte-1n46o8q) {
+    margin: 0;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .ntc.svelte-1n46o8q .t:where(.svelte-1n46o8q) b:where(.svelte-1n46o8q) {
+    color: var(--ink);
+    font-weight: 600;
+    margin-right: 4px;
+  }
+  .ntc.svelte-1n46o8q .nb:where(.svelte-1n46o8q),
+  .ntc.svelte-1n46o8q .a:where(.svelte-1n46o8q) {
+    white-space: nowrap;
+  }
+  .ntc.svelte-1n46o8q .lk:where(.svelte-1n46o8q) {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: 12.5px var(--sans);
+    color: var(--ink-2);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .ntc.svelte-1n46o8q .lk:where(.svelte-1n46o8q):hover {
+    color: var(--ink);
+  }
+  .ntc.svelte-1n46o8q .dt:where(.svelte-1n46o8q) {
+    color: var(--ink-3);
+    margin: 0 7px;
+  }
+
+  /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
+  @media (min-width: 1600px) and (min-height: 1000px) {
+    /* With the band, the canvas's coordinates start under it. */
+    .ntc.svelte-1n46o8q + main:where(.svelte-1n46o8q),
+    .ntc-live.svelte-1n46o8q:has(.ntc:where(.svelte-1n46o8q)) + main:where(.svelte-1n46o8q) {
+      position: relative;
+    }
+    .top.svelte-1n46o8q,
+    .head.svelte-1n46o8q {
+      display: contents;
+    }
+    .grp.svelte-1n46o8q {
+      position: absolute;
+      left: 54px;
+      top: 70px;
+      margin: 0;
+    }
+    .hero.svelte-1n46o8q {
+      position: absolute;
+      left: 54px;
+      top: 94px;
+      margin: 0;
+    }
+    .sub.svelte-1n46o8q {
+      position: absolute;
+      left: 54px;
+      top: 134px;
+      width: 900px;
+      max-width: none;
+      margin: 0;
+    }
+    /* #282: the summary's detail line, 6 px under the sub line (134 px and
+       one 20 px line), as round 30 draws it. */
+    .head.svelte-1n46o8q .fd:where(.svelte-1n46o8q) {
+      position: absolute;
+      left: 54px;
+      top: 160px;
+      margin: 0;
+    }
+    /* The footer stays in the flow, after the events (it used to be
+       pinned at the bottom of the canvas, over the fourth row). */
+  }
+
+  /* The about sheet (round 19, direction AP). */
+  .about-dim.svelte-1n46o8q {
+    position: absolute;
+    inset: 0;
+    background: rgba(6, 8, 14, 0.72);
+    z-index: 20;
+  }
+  .sheet.svelte-1n46o8q {
+    position: absolute;
+    left: 54px;
+    bottom: 110px;
+    width: 640px;
+    max-width: calc(100% - 108px);
+    box-sizing: border-box;
+    padding: 22px 26px 20px;
+    background: var(--raised);
+    border: 1px solid var(--hair-2);
+    border-radius: 10px;
+    z-index: 21;
+    font: 13px/1.55 var(--sans);
+    color: var(--ink-2);
+  }
+  .sheet.svelte-1n46o8q h2:where(.svelte-1n46o8q) {
+    margin: 0 0 2px;
+    font: 800 15px var(--sans);
+    color: var(--ink);
+    letter-spacing: 0.04em;
+  }
+  .sheet.svelte-1n46o8q h2:where(.svelte-1n46o8q) em:where(.svelte-1n46o8q) {
+    font-style: normal;
+    color: var(--accent);
+  }
+  .sheet.svelte-1n46o8q .v:where(.svelte-1n46o8q) {
+    font: 11px var(--mono);
+    color: var(--ink-3);
+    margin-bottom: 14px;
+  }
+  .sheet.svelte-1n46o8q h3:where(.svelte-1n46o8q) {
+    margin: 14px 0 4px;
+    font: 600 9.5px var(--mono);
+    letter-spacing: 0.16em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+  .sheet.svelte-1n46o8q p:where(.svelte-1n46o8q) {
+    margin: 0 0 6px;
+  }
+  .sheet.svelte-1n46o8q b:where(.svelte-1n46o8q) {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .sheet.svelte-1n46o8q code:where(.svelte-1n46o8q) {
+    font-size: 11.5px;
+  }
+  .sheet.svelte-1n46o8q .x:where(.svelte-1n46o8q) {
+    position: absolute;
+    right: 14px;
+    top: 12px;
+    background: none;
+    border: none;
+    padding: 0;
+    font: 11px var(--mono);
+    color: var(--ink-3);
+    cursor: pointer;
+  }
+ .svelte-1n46o8q{}

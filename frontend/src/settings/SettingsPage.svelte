@@ -1,12 +1,33 @@
 <script lang="ts">
   // #276 slice 3 (ADR-0021, round 28): the admin-only settings page. Each section is named in the left
-  // margin and sets its rows in one 812 px column: keep for (#49, round 31), then people and keys.
+  // margin and sets its rows in one 812 px column: keep for (#49, round 31), then people, keys and phone alerts (#60, round 32).
   import KeepFor from './KeepFor.svelte'
   import People from './People.svelte'
   import Keys from './Keys.svelte'
-  import type { StorageStatus } from '../lib/types'
+  import PhoneAlerts from './PhoneAlerts.svelte'
+  import type { PhoneAlertsStatus, StorageStatus } from '../lib/types'
 
-  let { me, hasTOTP, passkeys, storage, storageTried }: { me: string; hasTOTP: boolean; passkeys: number; storage: StorageStatus | null; storageTried: boolean } = $props()
+  let {
+    me,
+    hasTOTP,
+    passkeys,
+    storage,
+    storageTried,
+    phoneAlerts,
+    phoneAlertsTried,
+    now,
+    rereadPhoneAlerts,
+  }: {
+    me: string
+    hasTOTP: boolean
+    passkeys: number
+    storage: StorageStatus | null
+    storageTried: boolean
+    phoneAlerts: PhoneAlertsStatus | null
+    phoneAlertsTried: boolean
+    now: string
+    rereadPhoneAlerts: () => Promise<void>
+  } = $props()
 </script>
 
 <div class="grp">admins only</div>
@@ -23,6 +44,10 @@
   <section class="sec" aria-label="keys">
     <div class="sec-h"><span class="lbl">keys</span></div>
     <div class="sec-b"><Keys /></div>
+  </section>
+  <section class="sec" aria-label="phone alerts">
+    <div class="sec-h"><span class="lbl">phone alerts</span></div>
+    <div class="sec-b"><PhoneAlerts status={phoneAlerts} tried={phoneAlertsTried} {now} reread={rereadPhoneAlerts} /></div>
   </section>
 </div>
 

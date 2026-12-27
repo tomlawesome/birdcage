@@ -78,6 +78,7 @@ type runResult struct {
 	stdout, stderr string
 	exitCode       int
 	listened       bool // something accepted on a configured address while running
+	dbCreated      bool // the database file exists afterwards
 	timedOut       bool
 }
 
@@ -143,6 +144,8 @@ loop:
 	}
 	res.timedOut = ctx.Err() == context.DeadlineExceeded
 	res.stdout, res.stderr = stdout.String(), stderr.String()
+	_, statErr := os.Stat(filepath.Join(tmp, "birdcage.db"))
+	res.dbCreated = statErr == nil
 	var ee *exec.ExitError
 	switch {
 	case waitErr == nil:

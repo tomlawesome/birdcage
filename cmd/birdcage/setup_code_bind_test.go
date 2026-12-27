@@ -38,12 +38,10 @@ func (l *lockedBuffer) String() string {
 	return l.b.String()
 }
 
-// runStartup starts the binary with the given dashboard, ingest and
-// enrolment addresses and returns its combined output. When wantServing, it
-// waits until the setup-code line is logged, then stops the process;
-// otherwise it waits for exit (exited is false if it was still running at
-// the 20 second limit).
-func runStartup(t *testing.T, httpAddr, ingestAddr, enrolAddr string, wantServing bool) (output string, exited bool) {
+// startupCommand is the binary, not yet started, with the given dashboard,
+// ingest and enrolment addresses and a data directory of its own (dir), which
+// will hold the database (birdcage.db) and the CA (ca/).
+func startupCommand(ctx context.Context, t *testing.T, httpAddr, ingestAddr, enrolAddr string) (cmd *exec.Cmd, dir string) {
 	t.Helper()
 	bin := usageBinary(t)
 	tmp := t.TempDir()
@@ -55,9 +53,7 @@ func runStartup(t *testing.T, httpAddr, ingestAddr, enrolAddr string, wantServin
 	if err := os.WriteFile(keyFile, bytes.Repeat([]byte("k"), 32), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin) //nolint:gosec // test fixture, runs the binary this test just built
+	cmd = exec.CommandContext(ctx, bin) //nolint:gosec // test fixture, runs the binary this test just built
 	cmd.Dir = tmp
 	cmd.Env = append(os.Environ(),
 		envHTTPAddr+"="+httpAddr,
@@ -67,6 +63,19 @@ func runStartup(t *testing.T, httpAddr, ingestAddr, enrolAddr string, wantServin
 		"BIRDCAGE_AUTH_KEY_FILE="+keyFile,
 		envDBPath+"="+filepath.Join(tmp, "birdcage.db"),
 	)
+	return cmd, tmp
+}
+
+// runStartup starts the binary with the given dashboard, ingest and
+// enrolment addresses and returns its combined output. When wantServing, it
+// waits until the setup-code line is logged, then stops the process;
+// otherwise it waits for exit (exited is false if it was still running at
+// the 20 second limit).
+func runStartup(t *testing.T, httpAddr, ingestAddr, enrolAddr string, wantServing bool) (output string, exited bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd, _ := startupCommand(ctx, t, httpAddr, ingestAddr, enrolAddr)
 	var out lockedBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {

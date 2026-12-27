@@ -12,8 +12,8 @@ import (
 // dashboard API's own list, api.DashboardRoutePaths (#210).
 func TestDashboardPathsCoverEveryRoute(t *testing.T) {
 	routes := api.DashboardRoutePaths()
-	if len(routes) < 16 {
-		t.Fatalf("api.DashboardRoutePaths() has %d routes, want at least 16", len(routes))
+	if len(routes) < 17 {
+		t.Fatalf("api.DashboardRoutePaths() has %d routes, want at least 17", len(routes))
 	}
 	concrete := func(route string) string { return strings.ReplaceAll(route, "{id}", "scanner-a") }
 

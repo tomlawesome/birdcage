@@ -11,6 +11,9 @@ export class FakeEventSource {
   close() {}
 }
 
+/** A phone alert channel that is not set up. */
+const OFF = { configured: false, host: null, topic: null, last_success_at: null, last_failure_at: null, failing_since: null, reason: null, status: null, dropped_24h: 0, repeats: 0 }
+
 function dashboard() {
   return {
     'GET /api/canaries': jsonReply(quiet.canaries),
@@ -18,6 +21,7 @@ function dashboard() {
     'GET /api/trace': jsonReply(quiet.trace),
     'GET /api/history': jsonReply({ range: '14d', since: quiet.trace.now, until: quiet.trace.now, periods: [], summary: [] }),
     'GET /api/mail': jsonReply({ configured: false, last_sent_at: null, failing_since: null, last_error: null, pending: 0, suppressed: 0 }),
+    'GET /api/settings/phone-alerts': () => jsonReply({ ntfy: OFF, apprise: OFF }),
   }
 }
 

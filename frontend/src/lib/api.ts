@@ -17,12 +17,14 @@ import type {
   CanaryPageResponse,
   HistoryResponse,
   MailStatus,
+  PhoneAlertsStatus,
   StorageStatus,
   Range,
   RunsResponse,
   TraceResponse,
   VisitorsResponse,
 } from './types'
+import type { PhoneTestResult } from './phoneAlerts'
 
 /** A refused or failed request. `status` is the HTTP status. `kind` is
  * the problem document's class -- the text after `#` in its `type`
@@ -152,6 +154,8 @@ interface Fixture {
   mail?: MailStatus
   /** #49 slice 3c-1: a scene without the block reads as plenty of room. */
   storage?: StorageStatus
+  /** #60 slice 3: a scene without the block reads as both phone alert channels off. */
+  phoneAlerts?: PhoneAlertsStatus
 }
 
 type SceneName =
@@ -202,6 +206,18 @@ type SceneName =
   // #49: a burst of 1,500 ssh knocks in a minute, folded to five lines and
   // a count, and an ordinary inside row beside it (round 25).
   | 'repeat-line'
+  // #60 (round 32): the phone alerts screen's scenes, the sweep night with the status each state of the drawing
+  // needs (dev/fixtures/phone-alerts.json holds the blocks, and the storage answer for the two with a storage band).
+  | 'phone-off'
+  | 'phone-new'
+  | 'phone-ok'
+  | 'phone-failing'
+  | 'phone-one-of-two'
+  | 'phone-both'
+  | 'phone-with-storage'
+  | 'phone-with-storage-over'
+  | 'phone-test-moved'
+  | 'phone-test-failed'
 
 const SCENES: SceneName[] = [
   'quiet',
@@ -225,6 +241,16 @@ const SCENES: SceneName[] = [
   'ax-totp-off',
   'ax-passkeys',
   'repeat-line',
+  'phone-off',
+  'phone-new',
+  'phone-ok',
+  'phone-failing',
+  'phone-one-of-two',
+  'phone-both',
+  'phone-with-storage',
+  'phone-with-storage-over',
+  'phone-test-moved',
+  'phone-test-failed',
 ]
 
 // Static imports (not a dynamic fetch of the JSON file) so a production
@@ -256,6 +282,19 @@ async function loadFixture(scene: SceneName): Promise<Fixture> {
       return (await import('../dev/fixtures/quiet.json')) as unknown as Fixture
     case 'repeat-line':
       return (await import('../dev/fixtures/repeat-line.json')) as unknown as Fixture
+    case 'phone-off':
+    case 'phone-new':
+    case 'phone-ok':
+    case 'phone-failing':
+    case 'phone-one-of-two':
+    case 'phone-both':
+    case 'phone-with-storage':
+    case 'phone-with-storage-over':
+    case 'phone-test-moved':
+    case 'phone-test-failed': {
+      const [night, blocks] = await Promise.all([import('../dev/fixtures/night.json'), import('../dev/fixtures/phone-alerts.json')])
+      return { ...(night as unknown as Fixture), ...(blocks.default as unknown as Record<string, Partial<Fixture>>)[scene] }
+    }
     case 'canary-quiet':
       return (await import('../dev/fixtures/canary-quiet.json')) as unknown as Fixture
     case 'canary-failed':
@@ -430,6 +469,26 @@ export async function fetchStorage(background = false): Promise<StorageStatus> {
     )
   }
   return getJSON<StorageStatus>('/api/storage', background)
+}
+
+/** GET /api/settings/phone-alerts (#60 slice 3): whether each phone alert channel is on and how its sending goes.
+ * Admins only. A scene fixture without a `phoneAlerts` block answers as both channels off. */
+export async function fetchPhoneAlerts(background = false): Promise<PhoneAlertsStatus> {
+  const scene = fixtureScene()
+  if (scene) {
+    const off = { configured: false, host: null, topic: null, last_success_at: null, last_failure_at: null, failing_since: null, reason: null, status: null, dropped_24h: 0 }
+    return (await loadFixture(scene)).phoneAlerts ?? { ntfy: off, apprise: off }
+  }
+  const r = await getJSON<PhoneAlertsStatus>('/api/settings/phone-alerts', background)
+  // An answer without both channels is a failed read, not a status.
+  if (!r || typeof r.ntfy !== 'object' || !r.ntfy || typeof r.apprise !== 'object' || !r.apprise) throw new Error('phone alerts: unexpected answer')
+  return r
+}
+
+/** POST /api/admin/phone-alerts/test (#60): sends a test alert on every channel that is on, at the same time.
+ * No body. Rejects with the ApiError sendJSON throws (429 `test-alert-too-soon`, 403 `admin-writes-off`, ...). */
+export function sendPhoneAlertsTest(): Promise<PhoneTestResult> {
+  return sendJSON<PhoneTestResult>('POST', '/api/admin/phone-alerts/test')
 }
 
 /** GET /api/canaries/{id} (issues #118, #221): one canary's own page -- the canary as

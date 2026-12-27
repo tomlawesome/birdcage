@@ -16,23 +16,50 @@ import (
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
-const authResetUsage = "usage: birdcage auth reset"
+const (
+	authUsage               = "usage: birdcage auth reset | reseal | forget-browsers <account>"
+	authResetUsage          = "usage: birdcage auth reset"
+	authForgetBrowsersUsage = "usage: birdcage auth forget-browsers <account>"
+)
 
 // errAuthResetDeclined is the operator answering anything but `reset`:
 // a non-zero exit after the plain line already printed under the prompt.
 var errAuthResetDeclined = errors.New("auth reset not confirmed")
 
-// runAuth dispatches `birdcage auth <reset>` (#164).
+// runAuth dispatches `birdcage auth <reset|reseal|forget-browsers>` (#164,
+// #313, #189).
 func runAuth(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if len(args) < 1 {
-		return errors.New(authResetUsage)
+		return errors.New(authUsage)
 	}
 	switch args[0] {
 	case "reset":
 		return runAuthResetCommand(args[1:], stdin, stdout, stderr)
+	case "reseal":
+		return runAuthResealCommand(args[1:], stdin, stdout, stderr)
+	case "forget-browsers":
+		return runAuthForgetBrowsersCommand(args[1:], stdout, stderr)
 	default:
-		return fmt.Errorf("unknown auth subcommand %q (want reset)", args[0])
+		return fmt.Errorf("unknown auth subcommand %q (want reset, reseal or forget-browsers)", args[0])
 	}
+}
+
+// readAuthCommandKey reads and checks the sign-in key an `auth` subcommand
+// opens the stores with. need ends the error for an unset key file: which
+// command needs the key, and what for.
+func readAuthCommandKey(need string, stderr io.Writer) ([]byte, error) {
+	keyFile := os.Getenv(envAuthKeyFile)
+	if keyFile == "" {
+		return nil, fmt.Errorf("%s is not set: %s", envAuthKeyFile, need)
+	}
+	key, err := readSecretFile(slog.New(slog.NewTextHandler(stderr, nil)), envAuthKeyFile, keyFile, false)
+	if err != nil {
+		return nil, err
+	}
+	if len(key) < persist.MinKeyBytes {
+		return nil, fmt.Errorf("%s=%q holds %d bytes; it must hold at least %d", envAuthKeyFile, keyFile, len(key), persist.MinKeyBytes)
+	}
+	return key, nil
 }
 
 // runAuthResetCommand implements `birdcage auth reset` (#164, design call
@@ -49,16 +76,9 @@ func runAuthResetCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 	if len(args) != 0 {
 		return errors.New(authResetUsage)
 	}
-	keyFile := os.Getenv(envAuthKeyFile)
-	if keyFile == "" {
-		return fmt.Errorf("%s is not set: auth reset needs the sign-in key to read the accounts", envAuthKeyFile)
-	}
-	key, err := readSecretFile(slog.New(slog.NewTextHandler(stderr, nil)), envAuthKeyFile, keyFile, false)
+	key, err := readAuthCommandKey("auth reset needs the sign-in key to read the accounts", stderr)
 	if err != nil {
 		return err
-	}
-	if len(key) < persist.MinKeyBytes {
-		return fmt.Errorf("%s=%q holds %d bytes; it must hold at least %d", envAuthKeyFile, keyFile, len(key), persist.MinKeyBytes)
 	}
 
 	database, err := openCanaryDB()
@@ -87,7 +107,7 @@ func runAuthResetCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 		"If this follows a restore, stop: put the right database back (docs/configuration.md, Backup and restore).\n"+
 		"Continuing lets the next start issue a setup code, and whoever uses it becomes a new admin. Agents, findings and history are kept.\n"+
 		"Type reset to continue: ", describeAccountHistory(history))
-	if !readConfirmation(stdin) {
+	if !readConfirmation(stdin, "reset") {
 		_, _ = fmt.Fprintln(stderr, "\nnot confirmed; nothing changed")
 		return errAuthResetDeclined
 	}
@@ -118,5 +138,57 @@ func runAuthResetCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 	committed = true
 
 	_, _ = fmt.Fprintln(stdout, "reset recorded; the next start writes a setup code to its log for the new first admin")
+	return nil
+}
+
+// runAuthForgetBrowsersCommand implements `birdcage auth forget-browsers
+// <account>` (#189): the way back for an admin whose sign-in is held as
+// unusual when no other admin can allow it. It forgets the browsers and
+// countries the account has signed in from, with any held sign-in and
+// allowance, and changes no password, second step or session. The change
+// and its audit row are one transaction. A running server picks it up
+// without a restart.
+func runAuthForgetBrowsersCommand(args []string, stdout, stderr io.Writer) error {
+	if len(args) != 1 {
+		return errors.New(authForgetBrowsersUsage)
+	}
+	key, err := readAuthCommandKey("auth forget-browsers needs the sign-in key to read the accounts", stderr)
+	if err != nil {
+		return err
+	}
+
+	database, err := openCanaryDB()
+	if err != nil {
+		return err
+	}
+	defer closeCanaryDB(database)
+
+	ctx := context.Background()
+	tx, err := database.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	committed := false
+	defer rollbackCanaryTx(tx, &committed)
+
+	username, err := auth.ForgetBrowsers(tx, key, args[0])
+	if err != nil {
+		return err
+	}
+	if _, err := audit.Append(ctx, tx, audit.Entry{
+		Action:      "auth.browsers_forgotten",
+		Target:      username,
+		Reason:      "remembered browsers and countries, any held sign-in and any allowance forgotten",
+		TriggeredBy: "cli",
+		CreatedAt:   time.Now().UTC(),
+	}); err != nil {
+		return fmt.Errorf("record auth forget-browsers audit entry: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	committed = true
+
+	_, _ = fmt.Fprintf(stdout, "Remembered browsers for %q forgotten: the next sign-in from any browser is not held.\n", username)
 	return nil
 }

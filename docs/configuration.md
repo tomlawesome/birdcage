@@ -168,13 +168,12 @@ for SQLite, or the `DATABASE_URL` database for Postgres). Back the database up
 before upgrading; to roll back, restore that backup (or that row) as well as
 running the earlier image.
 
-From the release after 0.2.0, birdcage also rewrites all its sign-in data
-(the `accounts`, `tokens` and `signins` rows) in a newer sealed format when
-it starts, and logs a `re-sealed` line for each one it rewrites. Older
+Release 0.2.1 also rewrote all the sign-in data (the `accounts`, `tokens`
+and `signins` rows) in a newer sealed format when it started. Older
 releases cannot read that format, so going back to one needs a copy of the
-database taken before the upgrade. The rewrite happens early in start-up, so
-even a start that is then refused (for example by the sign-in continuity
-check) may already have rewritten some of it.
+database taken before the upgrade. From 0.3.0 the server no longer rewrites
+it; `birdcage auth reseal` is the only thing that does (see
+[Sign-in data in the old format](#sign-in-data-in-the-old-format)).
 
 ### Sign-in accounts after a restore
 
@@ -211,6 +210,39 @@ the next start log a setup code. It deletes nothing: agents, findings and
 history are kept. It prints no setup code itself. The reset is used up
 once an account exists, so if the accounts go missing again later,
 birdcage refuses again. There is no setting that turns the check off.
+
+### Sign-in data in the old format
+
+Releases before 0.2.1 sealed the sign-in data (the `accounts`, `tokens`
+and `signins` rows of `auth_documents`) in an older format. Release 0.2.1
+rewrote it when it started. From 0.3.0, birdcage refuses the old format:
+it does not start, changes none of the sign-in data, logs no setup code,
+and the error names the parts that are old. `birdcage auth reset` stops
+with the same error.
+
+You will meet this in two honest cases: you upgraded straight from 0.2.0
+or older, or you put back a database backup made by one. In either case
+stop birdcage and run `birdcage auth reseal` in a one-off container (see
+[Commands that only touch the database](#commands-that-only-touch-the-database)).
+It lists what is old and waits for you to type `reseal`; anything else
+changes nothing. Then start birdcage again.
+
+**If you did neither, do not run it.** Someone who can write to the
+database has put an old copy of the sign-in data back, and running the
+command would make its accounts, passwords and API tokens the current
+ones. Restore the whole database from your newest backup and check who
+can write to it. If the error says some of the sign-in data is already in
+the current format, this database has been rewritten before, so a plain
+upgrade is not the cause.
+
+birdcage cannot tell these cases apart by itself: the old data looks the
+same in both. That is why the step is yours. The check only covers data
+from before 0.2.1; an old copy made by 0.2.1 or later is still accepted
+after a restart.
+
+By the time birdcage refuses, it has already updated the database's
+tables for this release. Going back to an older release still needs the
+backup you took before upgrading.
 
 ## Keeping old findings: `BIRDCAGE_FINDINGS_RETENTION_DAYS`
 
@@ -584,7 +616,7 @@ and revocation, and the like) are written to the audit log.
 | Setting | Needed | What it does |
 | --- | --- | --- |
 | `BIRDCAGE_AUTH_KEY_FILE` | **yes** | Path to a file of at least 32 bytes that every sign-in store is sealed under. Birdcage will not start without it. |
-| `BIRDCAGE_PUBLIC_URL` | no | The address people type to reach the dashboard, such as `https://birdcage.example.net`. Passkeys and SSO are built from it; without it both stay off. The admin actions on the canary page (run a self-test now, maintenance, delete protected alerts) also need it: they accept only requests from this address, and without it they are refused (birdcage logs a warning at start). |
+| `BIRDCAGE_PUBLIC_URL` | no | The address people type to reach the dashboard, such as `https://birdcage.example.net`. Passkeys and SSO are built from it; without it both stay off. The admin actions on the canary page (run a self-test now, maintenance, delete protected alerts) and sending a test phone alert also need it: they accept only requests from this address, and without it they are refused (birdcage logs a warning at start). |
 | `BIRDCAGE_AUTH_ADMIN_PASSKEY` | no | `required` or `optional`; overrides the admin-passkey rule below. Matched without regard to case and ignoring spaces around it. Any other value is refused, and so is `required` where browsers cannot make a passkey (see below). |
 | `BIRDCAGE_PASSWORD_LIST_UPDATES` | no | `off` (the default) or `on`, matched without regard to case. `on` starts the daily fetch of the common-password list; unset or `off` uses only the list shipped inside the release. Any other value is refused at start-up. See [the common-password list](#the-common-password-list-an-outbound-fetch). |
 | `BIRDCAGE_GEOIP_IPINFO_TOKEN_FILE` | no | Path to a file holding your IPinfo access token. Turns on country lookup, using IPinfo's free Lite data. Not together with MaxMind: setting both is refused with "choose one country provider". |
@@ -713,7 +745,17 @@ and cannot be opened without it, so they cannot be recovered. Back it up
 **separately from the database**: a backup that holds both together gives
 whoever reads it everything. Changing the file to a different one has the
 same effect as losing it: birdcage refuses to start rather than treat the
-existing accounts as empty and offer a new setup code.
+existing accounts as empty and offer a new setup code. The error says the
+sign-in data was sealed under a different key, and `birdcage auth reset`
+stops with the same error; neither changes anything. Put the original key
+file back. If nobody changed the key, the stored sign-in data has been
+replaced or damaged: restore the whole database from a backup together with
+the key file it was made with, and check who can write to the database.
+
+Sign-in data from before 0.2.1 is refused before the key is tried; see
+[Sign-in data in the old format](#sign-in-data-in-the-old-format). If the
+key file is also the wrong one, `birdcage auth reseal` says a store "did
+not decrypt". The remedy for that is the same as above.
 
 To take a copy, and to put a copy back into the volume with the same
 owner and mode:
@@ -744,7 +786,11 @@ a phone, laptop or security key) follows the address:
   alone does not lift it.
 - **Optional** otherwise: an IP address, plain `http://`, or no public URL
   (passkeys are then off), because browsers cannot make a passkey in those
-  cases and the block could never lift.
+  cases and the block could never lift. A host name that is not a full
+  domain name, such as `https://nas`, turns passkeys off too.
+
+When `BIRDCAGE_PUBLIC_URL` is set but passkeys are off, birdcage logs one
+line at start (level `info`) beginning `passkeys are off:`, with the reason.
 
 `BIRDCAGE_AUTH_ADMIN_PASSKEY` overrides this. The value is matched exactly
 as follows: surrounding spaces are ignored, and case does not matter
@@ -828,8 +874,8 @@ one as `docker exec birdcage /birdcage <command>`; the examples in these
 docs write it that way. They do not read the
 key file, open the sign-in stores, or write a setup code.
 
-`ca reset` and `auth reset` are for a birdcage that refuses to start, so
-there is no running container to `exec` into. Stop the container
+`ca reset`, `auth reset` and `auth reseal` are for a birdcage that refuses
+to start, so there is no running container to `exec` into. Stop the container
 (`docker stop birdcage`) and run them in a one-off container with the
 same volumes and settings as the server; `-it` lets you type the
 confirmation word:
@@ -842,11 +888,19 @@ docker run --rm -it \
   ghcr.io/tomlawesome/birdcage:latest auth reset
 ```
 
+If your server uses Postgres, or its own `BIRDCAGE_DB_PATH`, add the same
+`DATABASE_URL` or `BIRDCAGE_DB_PATH` here. Without it the command opens the
+default SQLite file, which is not the server's database.
+
 Then start birdcage again (`docker start birdcage`).
 
-`birdcage auth reset` is the exception: it reads `BIRDCAGE_AUTH_KEY_FILE`
-to count the accounts, but changes none and writes no setup code (see
-[Sign-in accounts after a restore](#sign-in-accounts-after-a-restore)).
+`birdcage auth reset` and `birdcage auth reseal` are the exceptions: both
+read `BIRDCAGE_AUTH_KEY_FILE`. `auth reset` counts the accounts and changes
+no sign-in data (see
+[Sign-in accounts after a restore](#sign-in-accounts-after-a-restore));
+`auth reseal` rewrites the sign-in data, but only after you type `reseal`
+(see [Sign-in data in the old format](#sign-in-data-in-the-old-format)).
+Neither writes a setup code.
 
 ## Running as a different user
 
@@ -1292,11 +1346,267 @@ row in `audit_log` with the address as its target. Input refused before
 any of that (an address that is not a bare IP, or a missing or unusable
 reason) writes no row.
 
+## Phone alerts
+
+Birdcage can send an alert to your phone for the few events that cannot
+wait until you next sign in. It sends to an ntfy server you run, and, if
+you set it up, to an Apprise API server you run. It keeps no list of
+phones: a phone is added by signing in to your ntfy server and removed by
+removing its user there.
+
+These settings are not the stored canary alerts.
+`BIRDCAGE_ALERTS_KEEP_DAYS` and `BIRDCAGE_ALERTS_MAX_BYTES` are about
+those; see ["Keeping old alerts, mail and
+history"](#keeping-old-alerts-mail-and-history).
+
+Phone alerts are off until you set a channel up. Lock down your ntfy server
+first: see ["Setting up the servers"](#setting-up-the-servers) below.
+
+| Variable | What it is |
+| --- | --- |
+| `BIRDCAGE_ALERTS_NTFY_URL` | The address of your ntfy server, e.g. `https://ntfy.example.com`. No path. |
+| `BIRDCAGE_ALERTS_NTFY_TOPIC` | The one topic alerts go to. Letters, digits, `_` and `-`, at most 64. |
+| `BIRDCAGE_ALERTS_NTFY_TOKEN_FILE` | Path to a file holding the ntfy access token (`tk_...`). |
+| `BIRDCAGE_ALERTS_APPRISE_URL` | The address of your Apprise API server. It may have a path, for one behind a reverse proxy. |
+| `BIRDCAGE_ALERTS_APPRISE_KEY` | The ID of the saved configuration on that server. Letters, digits, `_` and `-`, at most 128. Treat it as a secret: whoever has it may be able to send through it. |
+| `BIRDCAGE_ALERTS_APPRISE_TAG` | Optional. Only services with this tag get the alert. Needed for a `locked` login. |
+| `BIRDCAGE_ALERTS_APPRISE_USER` | Optional. The user name, if your Apprise server asks for one. |
+| `BIRDCAGE_ALERTS_APPRISE_PASSWORD_FILE` | Optional. Path to a file holding that user's password. |
+| `BIRDCAGE_ALERTS_CA_FILE` | Optional. A PEM file to check both servers' certificates against, for a private CA. Unset, the system roots are used. |
+| `BIRDCAGE_ALERTS_ALLOW_HTTP` | `true` allows an `http://` address. Unset or `false` refuses one. |
+
+### Each channel: all of its settings, or none
+
+ntfy is on when its three settings are all set. Apprise is on when its URL
+and key are both set. Both may be on; each alert then goes to both.
+
+Set only part of a channel and birdcage refuses to start, and names the
+setting you need to fix. It refuses a wrong value the same way. It checks
+the settings without using the network, so a server that is down does not
+stop the start. A change to any of them needs a restart.
+
+There is no way to skip the certificate check. Birdcage follows no redirect,
+so set the address the server ends up at.
+
+With `BIRDCAGE_ALERTS_ALLOW_HTTP=true` and an `http://` address, the token
+or password and the text of every alert cross the network unprotected.
+Birdcage logs a `WARN` at each start that says so. Use it only on a network
+you trust all of.
+
+### The token and password files
+
+The ntfy token and the Apprise password are read from files only. There is
+no setting for the token or the password itself, for the reason given under
+["Prefer the password file"](#prefer-the-password-file) above. In Docker
+Compose:
+
+```yaml
+services:
+  birdcage:
+    environment:
+      BIRDCAGE_ALERTS_NTFY_URL: https://ntfy.example.com
+      BIRDCAGE_ALERTS_NTFY_TOPIC: birdcage-alerts
+      BIRDCAGE_ALERTS_NTFY_TOKEN_FILE: /run/secrets/birdcage_ntfy_token
+    secrets:
+      - birdcage_ntfy_token
+
+secrets:
+  birdcage_ntfy_token:
+    file: ./secrets/ntfy-token
+```
+
+Each file must be readable by the user birdcage runs as and must not be
+empty. One line ending at the end is trimmed. The token, the password and
+the Apprise key are never logged and never shown.
+
+### What sends an alert
+
+| Kind | When | Level | Title |
+| --- | --- | --- | --- |
+| `deploy-token-reuse` | A deploy token is presented to enrolment after it was already used. Audit action `enrolment.deploy_token_reuse`. | critical | `Birdcage: a deploy token was used twice` |
+
+Two more messages are not events: the test alert, and a summary when more
+than five warnings arrive in ten minutes. A quiet week sends none. Adding a
+kind is a product change made on an issue.
+
+The event is always written to the audit log first. If that write fails, no
+alert is sent. The same alert is sent at most once an hour on each channel.
+Enrolment never waits for an alert: a reused token is refused just as
+quickly when your alert server is down.
+
+### What an alert holds, and what it never does
+
+An alert holds a fixed title and a fixed text. Birdcage fills in only times
+and counts. It never holds a token, a password, a key, a person's name, an
+IP address, a canary's name, or any text that came from outside.
+
+The alert opens the dashboard at `BIRDCAGE_PUBLIC_URL` when that is an
+`https://` address, and has no link otherwise. You sign in as usual: the
+link carries no token.
+
+Your ntfy server keeps each message on disk, for 12 hours by default.
+Apprise passes each one on to the services you chose.
+
+### When sending fails
+
+ntfy gets up to three tries, 5 and then 30 seconds apart. Apprise is tried
+again only when the connection could not be made, because by then no service
+can have had the alert. After that the alert is dropped. Nothing is sent
+again when the server comes back: the audit log has the record.
+
+Birdcage logs one `WARN` line for each alert that failed, with a fixed
+reason such as `token-refused` or `cannot-connect`. Its health check stays
+green. `GET /api/settings/phone-alerts` tells a signed-in admin the same
+things for each channel: when an alert was last accepted, since when sending
+has been failing and why, and how many alerts were dropped in the last 24
+hours. All but the count of dropped alerts survive a restart.
+
+While sending fails, every admin sees an amber line under the top bar, on
+every page: "Phone alerts to ntfy have been failing since 14:02." and the
+reason. When both channels fail it reads "Phone alerts have been failing
+since" the earlier time, then each channel with its own reason. The line has
+a `settings` link (left out on the settings page) and no `hide`: it goes when
+an alert or a test is accepted. Under the storage line when both show. Only
+admins are shown it. In Settings, the `phone alerts` section has a row for
+each channel with the pill `off`, `on` or `failing`; a failing row says
+"Failing since 14:02:" and why, then, if any, "2 alerts dropped in the last
+24 hours." A channel that is on and has dropped alerts ends its facts line
+with the same count. If birdcage cannot read the status before its first good
+read, the notice shows nothing and the section says "Could not load the phone
+alerts. Try again." After a good read, a failed one leaves the last answer up.
+
+When birdcage stops, it gives the alerts still waiting 5 seconds to go out.
+It drops the rest and logs how many.
+
+### Checking phone alerts work
+
+```sh
+docker exec birdcage /birdcage alerts test
+```
+
+sends a real test alert on each channel that is set up, and prints what each
+server said:
+
+```
+ntfy: Accepted by the server; check your phone.
+apprise: not set up
+```
+
+It exits 0 when every channel that is set up accepted the alert, and 1
+otherwise. It works with no `BIRDCAGE_PUBLIC_URL` set. You can send one test
+every 10 seconds; sooner than that it says `wait a few seconds` and sends
+nothing. Each test is a row in the audit log, `phone_alerts.test`.
+
+Settings does the same: the `phone alerts` section has `send a test alert`
+at the right of its last row. While it sends, the words `sending…` take the
+button's place, for up to 10 seconds. Under the sentence you get one line for
+each channel that is on, for example "ntfy: Accepted by the server; check
+your phone." or "Apprise: The user name or password was refused." Pressed
+again inside the 10 seconds it says "Wait a few seconds, then try again."
+With no channel set up it says "Nothing to test: no channel is set up." and
+has no button. With no `BIRDCAGE_PUBLIC_URL` the button is refused like every
+other change in Settings: "Changes are off on this server until
+BIRDCAGE_PUBLIC_URL is set. birdcage alerts test on the host still works."
+A test counts as a send: an accepted one clears the notice, a failed one
+brings it up.
+
+"Accepted" means the server took the alert. Only your phone can tell you
+that it arrived.
+
+| It says | What to look at |
+| --- | --- |
+| `the server's name was not found` | The host name in the URL, and the DNS server the container uses. |
+| `could not connect to the server` | The port, a firewall, and whether the server is running. |
+| `the server did not answer in 10 seconds` | The server's own log. |
+| `the server's certificate is not trusted` | `BIRDCAGE_ALERTS_CA_FILE`, if the certificate comes from a private CA. |
+| `the server redirected; set its final address` | The URL. Set the address the server redirects to. |
+| `the token was refused, or may not write to this topic` | The ntfy token, the topic, and the sender's access to it. |
+| `the user name or password was refused` | The Apprise user name and password. |
+| `the server has nothing at this address` | The URL, and for Apprise the key. |
+| `the server is limiting how often birdcage may send` | The server's rate limits. |
+| `the server had an error` | The server's own log. |
+| `Apprise reported a failed service, or no service has the tag` | Each service in the Apprise configuration, and its tag. |
+| `the server refused with status N` | What that HTTP status means to the server. |
+
+### Setting up the servers
+
+**Lock down your ntfy server.** A new ntfy server lets anyone who can reach
+it read and write any topic. In `server.yml`, then restart ntfy:
+
+```
+base-url: "https://ntfy.example.com"     # the address your phone uses
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+```
+
+Then give birdcage a user that may only write to its one topic, and your
+phone a user that may only read it. Each `user add` asks you to choose a
+password; you need the phone's one below, and birdcage uses the token
+instead of its password:
+
+```
+ntfy user add birdcage-sender
+ntfy access birdcage-sender birdcage-alerts write-only
+ntfy token add --label=birdcage birdcage-sender
+ntfy user add myphone
+ntfy access myphone birdcage-alerts read-only
+```
+
+Put the token (`tk_...`) in a file only birdcage can read and name that file
+in `BIRDCAGE_ALERTS_NTFY_TOKEN_FILE`. Set `BIRDCAGE_ALERTS_NTFY_URL` to your
+server's address and `BIRDCAGE_ALERTS_NTFY_TOPIC` to `birdcage-alerts`. A
+token can do everything its user can, so the limit is the user: one sender
+user per app, never an admin's token. In the ntfy phone app, add your
+server, sign in as `myphone`, subscribe to the topic. Restart birdcage, run
+`birdcage alerts test`, and check that it arrives. Removing a phone is
+removing its user.
+
+Mount the file read-only into the container, owned by the user birdcage
+runs as, the way the mail password file is mounted
+(["Prefer the password file"](#prefer-the-password-file) above). Birdcage
+reads it once at start, so a new token needs a restart.
+
+**iPhone.** Apple does not let an app hold a connection open, so an iPhone
+hears of a new alert promptly only if your server asks ntfy.sh to wake it:
+
+```
+upstream-base-url: "https://ntfy.sh"
+```
+
+Restart ntfy after adding it. `base-url` above must be exactly the address
+you typed into the phone app, and the phone must be able to reach it: both
+sides work out the wake-up from that address, so if they differ the phone is
+not woken and nothing reports an error.
+
+With this set, for each alert your server sends ntfy.sh the alert's ID, a
+SHA-256 of the topic's address and the fixed words "New message". ntfy.sh
+passes that through Google's and Apple's push services, and sees when it was
+sent and the network address it came from. The alert's title and text never
+leave your server: the phone fetches them from it. To turn it off, remove
+the line; alerts then arrive when you open the app, within 20 to 30 minutes
+while the phone is in use, or hours otherwise. Android needs none of this.
+
+**Apprise (optional, off until you set it).** Apprise forwards each alert to
+services you choose. Every service you add receives the alert's title, text
+and link, and a hosted one (chat, SMS, email) can read and keep them. Add
+only services you would trust with that. Apprise API has no sign-in by
+default: set `APPRISE_AUTH_REQUIRED=yes` with an administrator name and
+password, `APPRISE_CONFIG_LOCK=yes` and `APPRISE_STATELESS_MODE=disabled`,
+and do not expose it to the internet. Do not give birdcage the
+administrator's login, which can read every saved service address: create a
+login for this one configuration (`POST /auth/<key>`, access `locked`; the
+exact request is in Apprise API's README, and was not tried here) and use
+that. A `locked` login must name a tag, so tag every service in the
+configuration and set `BIRDCAGE_ALERTS_APPRISE_TAG` to it. Without a tag,
+Apprise sends only to untagged services and still answers 200.
+
 ## Other environment variables
 
 See ["Outbound mail"](#outbound-mail) above for the `BIRDCAGE_MAIL_*`
 variables, ["CrowdSec"](#crowdsec) above for the `BIRDCAGE_CROWDSEC_*`
-variables, ["Sign-in"](#sign-in) above for `BIRDCAGE_AUTH_KEY_FILE`,
+variables, ["Phone alerts"](#phone-alerts) above for the
+`BIRDCAGE_ALERTS_NTFY_*` and `BIRDCAGE_ALERTS_APPRISE_*` variables,
+`BIRDCAGE_ALERTS_CA_FILE` and `BIRDCAGE_ALERTS_ALLOW_HTTP`, ["Sign-in"](#sign-in) above for `BIRDCAGE_AUTH_KEY_FILE`,
 `BIRDCAGE_PUBLIC_URL`, `BIRDCAGE_AUTH_ADMIN_PASSKEY`, `BIRDCAGE_PASSWORD_LIST_UPDATES`, `BIRDCAGE_TRUSTED_PROXIES`,
 `BIRDCAGE_CLIENT_IP_HEADER`, `BIRDCAGE_GEOIP_*` and `BIRDCAGE_OIDC_*`, ["Dashboard TLS"](#dashboard-tls) above for `BIRDCAGE_HTTP_ADDR`,
 `BIRDCAGE_HTTP_TLS_CERT`, `BIRDCAGE_HTTP_TLS_KEY` and
