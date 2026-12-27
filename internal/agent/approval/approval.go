@@ -17,6 +17,8 @@
 //   - The message is small. A mailbox is attacker-reachable input, and
 //     an approval is a few kilobytes of text; MaxRawSize refuses
 //     anything larger before a parser sees a byte of it.
+//   - The header is well formed, by RFC 5322 sections 2.2 and 3.6.8;
+//     see checkHeader.
 //   - Exactly one DKIM signature is valid and was made by the domain of
 //     the pinned From address. Not "at least one": a message can carry
 //     several signatures, and accepting any one of them would let a
@@ -198,6 +200,12 @@ func Verify(ctx context.Context, raw []byte, rules Rules) (Approval, error) {
 	// not a valid message anyway, so promoting it to CRLF cannot change
 	// the meaning of a message that was valid to begin with.
 	raw = normalizeLineEndings(raw)
+
+	// Before anything parses the message, so that every reader below
+	// starts from a well-formed header.
+	if err := checkHeader(raw); err != nil {
+		return Approval{}, err
+	}
 
 	msg, err := netmail.ReadMessage(bytes.NewReader(raw))
 	if err != nil {
@@ -381,7 +389,7 @@ func verifySignature(ctx context.Context, raw []byte, wantDomain string, resolve
 	// below unambiguously belongs to the signature that was accepted.
 	var matchingRaw []map[string]string
 	for _, s := range sigs {
-		if strings.EqualFold(s["d"], wantDomain) {
+		if sameDomain(s["d"], wantDomain) {
 			matchingRaw = append(matchingRaw, s)
 		}
 	}
@@ -417,7 +425,7 @@ func verifySignature(ctx context.Context, raw []byte, wantDomain string, resolve
 	var accepted *dkim.Verification
 	var lastErr error
 	for _, v := range verifications {
-		if !strings.EqualFold(v.Domain, wantDomain) {
+		if !sameDomain(v.Domain, wantDomain) {
 			continue
 		}
 		if v.Err != nil {
@@ -554,7 +562,7 @@ func sameAddress(got, pinned string) bool {
 	if !ok {
 		return false
 	}
-	return gotLocal == pinnedLocal && strings.EqualFold(gotDomain, pinnedDomain)
+	return gotLocal == pinnedLocal && sameDomain(gotDomain, pinnedDomain)
 }
 
 // subjectCarries reports whether subject contains token, trying the
