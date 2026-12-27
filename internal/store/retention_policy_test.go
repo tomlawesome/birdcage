@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -580,6 +581,63 @@ func TestPF1F1_AfterARunNoAlertIsUndecided(t *testing.T) {
 			t.Error("an already protected row lost its mark")
 		}
 	})
+}
+
+// The prune's DELETE itself refuses an undecided alert, whatever the read saw:
+// here an alert is decided when read and undecided when deleted. The next run
+// marks it, then removes it if it is not protected.
+func TestPF1F1_PruneDeleteRefusesAnAlertUndecidedSinceTheRead(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		src      string
+		keptLast bool // still stored, protected, after the second run
+	}{
+		{"internet source", "203.0.113.9", false},
+		{"inside source with credentials", addrLAN, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, database *db.DB) {
+				policy := RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365}
+				id := bSeed(t, database, bRow{label: "turned", canary: "turned", src: tc.src, raw: rawCreds, at: ts(keepAgo(t, 400, 0))})
+
+				named := false
+				t.Cleanup(func() { retentionBeforeDelete = nil })
+				retentionBeforeDelete = func(tx db.Conn, table string, keys []any) {
+					if table != "alerts" || !slices.Contains(keys, any(id)) {
+						return
+					}
+					named = true
+					if _, err := tx.ExecContext(context.Background(), `UPDATE alerts SET protected_decided = 0 WHERE id = ?`, id); err != nil {
+						t.Errorf("make the alert undecided: %v", err)
+					}
+				}
+				res := runKeep(t, database, policy)
+				retentionBeforeDelete = nil
+				if !named {
+					t.Fatal("precondition: the DELETE should name the alert")
+				}
+				if !alertPresent(t, database, "turned") {
+					t.Fatal("the prune removed an alert that was undecided by then")
+				}
+				if res.Alerts != 0 {
+					t.Errorf("RetentionResult.Alerts = %d, want 0", res.Alerts)
+				}
+				if rows := keepAuditRows(t, database, AuditActionAlertsPruned); len(rows) != 0 {
+					t.Errorf("audit rows count an alert that was kept: %v", rows)
+				}
+
+				runKeep(t, database, policy)
+				if got := alertPresent(t, database, "turned"); got != tc.keptLast {
+					t.Fatalf("after the next run: alert present = %v, want %v", got, tc.keptLast)
+				}
+				if tc.keptLast {
+					if got := alertMark(t, database, "turned"); got != 1 {
+						t.Errorf("after the next run: protected = %d, want 1", got)
+					}
+				}
+			})
+		})
+	}
 }
 
 // --- acceptance 6 (the part that is not configuration) -----------------

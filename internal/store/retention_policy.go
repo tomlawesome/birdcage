@@ -255,6 +255,11 @@ var retentionBatchCommitted func(kind string, rows int)
 // re-checked, before the candidates are read.
 var retentionBatchChecked func(kind string)
 
+// retentionBeforeDelete, when non-nil, is called inside a prune batch's
+// transaction after the candidates are read and before the first DELETE, only
+// when at least one is due, with a copy of the due keys.
+var retentionBeforeDelete func(tx db.Conn, table string, keys []any)
+
 // RunRetention decides the alerts still undecided (before any alert prune),
 // then prunes alerts, sent mail and history, each kind independently: a
 // kind that fails is reported in the returned error (a *RetentionError
@@ -734,6 +739,9 @@ func (k *kindRun) batch(ctx context.Context, spec pruneSpec, cur cursor, lastSpe
 
 	deleted := map[string]int64{}
 	if len(due) > 0 {
+		if retentionBeforeDelete != nil {
+			retentionBeforeDelete(tx, spec.table, append([]any(nil), due...))
+		}
 		in := `(` + placeholders(len(due)) + `)`
 		for _, t := range spec.alsoDelete {
 			res, err := tx.ExecContext(ctx, `DELETE FROM `+t+` WHERE `+spec.key+` IN `+in, due...)

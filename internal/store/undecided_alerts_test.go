@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,20 +74,26 @@ func TestPF1F1_BudgetKeepsAnAlertThatShouldBeProtected(t *testing.T) {
 		bSeed(t, database, bRow{label: older[0], at: ts(now.Add(-100 * time.Hour))})
 		bSeed(t, database, bRow{label: older[1], raw: rawCreds, at: ts(now.Add(-99 * time.Hour))})
 
-		if res := bRun(t, database, undecidedBudget, now); !res.Ran {
-			t.Fatal("precondition: the clean-up should run")
-		}
+		size := bCounted(t, database)
+		assertHeld(t, bRun(t, database, undecidedBudget, now), size)
 		if !alertPresent(t, database, "inside") {
 			t.Fatal("the budget removed an inside alert before anything had decided whether it is protected")
 		}
 		for _, l := range older {
-			if bPresent(t, database, l) {
-				t.Errorf("%s: a decided, unprotected alert older than the undecided one was not removed", l)
+			if !bPresent(t, database, l) {
+				t.Errorf("%s: removed while an older version's alert was still undecided", l)
 			}
 		}
 
 		runKeep(t, database, RetentionPolicy{AlertsDays: 180, MailDays: 30, HistoryDays: 365})
-		bRun(t, database, undecidedBudget, now)
+		if res := bRun(t, database, undecidedBudget, now); !res.Ran || res.Held {
+			t.Errorf("after marking: Ran = %v, Held = %v; want a normal clean-up", res.Ran, res.Held)
+		}
+		for _, l := range older {
+			if bPresent(t, database, l) {
+				t.Errorf("%s: a decided, unprotected alert was not removed after marking", l)
+			}
+		}
 		if !alertPresent(t, database, "inside") {
 			t.Fatal("the budget removed the inside alert after marking")
 		}
@@ -134,29 +141,22 @@ func seedAroundUndecided(t *testing.T, database *db.DB) (at string, older, newer
 }
 
 // The budget's cursors are stored and only move forward, so a clean-up that
-// walked past an undecided alert could never come back for it. It waits at
-// the oldest undecided alert instead, and goes on once that one is decided.
-func TestPF1F1_BudgetWaitsAtTheOldestAndStrandsNothing(t *testing.T) {
+// walked past an undecided alert could never come back for it. It starts no run
+// while one is undecided: no removal, no cursor, no address marked. It takes
+// everything once that one is decided.
+func TestPF1F1_BudgetHoldsWhileAnAlertIsUndecidedAndStrandsNothing(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		now := keepClock(t)
-		at, older, newer := seedAroundUndecided(t, database)
+		_, older, newer := seedAroundUndecided(t, database)
+		size := bCounted(t, database)
 
-		bRun(t, database, undecidedBudget, now)
-		for _, l := range older {
-			if bPresent(t, database, l) {
-				t.Errorf("%s: a decided alert older than the undecided one was not removed", l)
-			}
+		assertHeld(t, bRun(t, database, undecidedBudget, now), size)
+		assertAroundPresent(t, database, older, newer)
+		if n := count(t, database, `SELECT COUNT(*) FROM alert_prune_cursors`); n != 0 {
+			t.Errorf("%d cursors were stored, want 0", n)
 		}
-		if !alertPresent(t, database, "undecided") {
-			t.Fatal("the budget removed an undecided alert")
-		}
-		for _, l := range newer {
-			if !bPresent(t, database, l) {
-				t.Errorf("%s: the clean-up went past the undecided alert", l)
-			}
-		}
-		if n := count(t, database, `SELECT COUNT(*) FROM alert_prune_cursors WHERE last_received_at >= ?`, at); n != 0 {
-			t.Errorf("%d stored cursors are at or past the undecided alert; it could never be removed later", n)
+		if n := count(t, database, `SELECT COUNT(*) FROM alert_source_marks`); n != 0 {
+			t.Errorf("%d addresses were marked, want 0", n)
 		}
 
 		runKeep(t, database, keepAllAlerts)
@@ -167,7 +167,7 @@ func TestPF1F1_BudgetWaitsAtTheOldestAndStrandsNothing(t *testing.T) {
 		if alertPresent(t, database, "undecided") {
 			t.Error("the alert, now decided unprotected, was left behind by the budget")
 		}
-		for _, l := range newer {
+		for _, l := range slices.Concat(older, newer) {
 			if bPresent(t, database, l) {
 				t.Errorf("%s was left behind by the budget after marking", l)
 			}
@@ -175,8 +175,8 @@ func TestPF1F1_BudgetWaitsAtTheOldestAndStrandsNothing(t *testing.T) {
 	})
 }
 
-// While marking fails every time the budget still removes nothing undecided,
-// and says every day that it is over.
+// While marking fails every time the budget removes nothing at all, and says
+// every day that it is over and what it is waiting for.
 func TestPF1F1_BudgetKeepsThemWhileMarkingKeepsFailing(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		now := keepClock(t)
@@ -189,38 +189,45 @@ func TestPF1F1_BudgetKeepsThemWhileMarkingKeepsFailing(t *testing.T) {
 			if _, err := RunRetention(context.Background(), database, keepAllAlerts, at); err == nil {
 				t.Fatalf("day %d: precondition: RunRetention should fail to mark", day)
 			}
-			bRun(t, database, undecidedBudget, at)
+			if res := bRun(t, database, undecidedBudget, at); !res.Held {
+				t.Errorf("day %d: Held = false, want true", day)
+			}
 			for _, l := range []string{"undecided", "undecided-inside"} {
 				if !alertPresent(t, database, l) {
 					t.Errorf("day %d: the budget removed %s although marking never succeeded", day, l)
 				}
 			}
 			for _, l := range older {
-				if bPresent(t, database, l) {
-					t.Errorf("day %d: %s: a decided alert older than every undecided one was not removed", day, l)
+				if !bPresent(t, database, l) {
+					t.Errorf("day %d: %s: removed while alerts were undecided", day, l)
 				}
 			}
 			if st := bStatus(t, database, undecidedBudget); st.State != BudgetStateOver {
 				t.Errorf("day %d: state = %q, want %q", day, st.State, BudgetStateOver)
 			}
-			if rows := keepAuditRows(t, database, AuditBudgetExceeded); len(rows) != day+1 {
+			rows := keepAuditRows(t, database, AuditBudgetExceeded)
+			if len(rows) != day+1 {
 				t.Errorf("day %d: %d %s audit rows, want %d", day, len(rows), AuditBudgetExceeded, day+1)
+			}
+			for _, row := range rows {
+				if !strings.Contains(row, heldText) || strings.Contains(row, "every clean-up step is exhausted") {
+					t.Errorf("day %d: the audit row does not say the clean-up is waiting: %s", day, row)
+				}
 			}
 		}
 	})
 }
 
-// Two synthetic alerts, one undecided. A decided one that is older goes at
-// once. One of exactly the same time is not older, so it is kept until the
-// undecided one is decided, and is removable then.
-func TestPF1F1_BudgetRemovesOnlyWhatIsOlderThanTheOldestUndecided(t *testing.T) {
+// Two synthetic alerts, one undecided. The decided one is kept until the other
+// is decided, whether it is older or of exactly the same time, and is removable
+// then.
+func TestPF1F1_BudgetRemovesNothingEitherSideOfAnUndecidedAlert(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		older    time.Duration
-		keptOnce bool
+		name  string
+		older time.Duration
 	}{
-		{"one second older", time.Second, false},
-		{"exact tie", 0, true},
+		{"one second older", time.Second},
+		{"exact tie", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			forEachEngine(t, func(t *testing.T, database *db.DB) {
@@ -229,12 +236,13 @@ func TestPF1F1_BudgetRemovesOnlyWhatIsOlderThanTheOldestUndecided(t *testing.T) 
 				seedAlert(t, database, keepAlert{label: "undecided", synthetic: true, at: ts(at)})
 				bSeed(t, database, bRow{label: "decided", synthetic: true, at: ts(at.Add(-tc.older))})
 
-				bRun(t, database, undecidedBudget, now)
+				size := bCounted(t, database)
+				assertHeld(t, bRun(t, database, undecidedBudget, now), size)
 				if !alertPresent(t, database, "undecided") {
 					t.Fatal("the budget removed an undecided alert")
 				}
-				if got := bPresent(t, database, "decided"); got != tc.keptOnce {
-					t.Errorf("decided alert present = %v, want %v", got, tc.keptOnce)
+				if !bPresent(t, database, "decided") {
+					t.Error("the decided alert was removed while the other was undecided")
 				}
 
 				runKeep(t, database, keepAllAlerts)

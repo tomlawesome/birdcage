@@ -95,7 +95,9 @@ type DiskBudgetPolicy struct {
 // when the run began and ended. Ran is false when the check found the size not
 // over the budget (or the budget off) and did nothing. TimedOut is true when
 // the run stopped at the work limit with work left. UnderTarget is true when
-// the run ended at or under 90% of the budget.
+// the run ended at or under 90% of the budget. Held is for a check that started
+// no run because an alert older than 24 hours is undecided (issue #235); nothing
+// sets it yet.
 type DiskBudgetResult struct {
 	Ran         bool
 	Removed     [7]int64
@@ -104,6 +106,7 @@ type DiskBudgetResult struct {
 	LastStep    int
 	UnderTarget bool
 	TimedOut    bool
+	Held        bool
 }
 
 // AlertBudgetStatus is everything slice 3c's route shows (B19). ProtectedLevel
