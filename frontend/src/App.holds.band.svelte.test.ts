@@ -344,7 +344,7 @@ describe('the reads', () => {
     expect(holdReads(server).length - at).toBeLessThanOrEqual(5)
   })
 
-  it('the poll stops when the admin signs out of the page (the reading page is gone)', async () => {
+  it('the poll stops when the page is taken down (unmounted); a real sign-out is tested in App.holds.session.svelte.test.ts', async () => {
     const server = mount({ holds: LOCKED_BO })
     await vi.waitFor(() => expect(holdReads(server).length).toBe(1))
     cleanup()
