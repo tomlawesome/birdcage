@@ -103,16 +103,19 @@ CI-only tools, never linked or shipped:
   job. A CI fixture only: never linked, never shipped. It runs on the job's
   own Docker network, which has no way out (`E2E_NET_INTERNAL`), with no
   `upstream-base-url`, so it calls nothing and nothing is sent to ntfy.sh;
-  its tokens are made in the job and never leave it.
+  its tokens are made in the job and never leave it. Not done: no
+  vulnerability scan and no look inside the image for bundled licences. The
+  scanner this repo's CI uses (Trivy, pinned in `scripts/ensure-trivy.sh`)
+  is not installed on the build host, and installing it was out of scope.
 - `caronc/apprise` container image (the Apprise API server, Chris Caron,
   MIT; the Apprise library inside it is BSD-2-Clause) -- the real Apprise
   API server `e2e:alerts` sends to, 2.4.0, pinned by digest in
   `scripts/e2e/alerts-stack.sh`; owner approval on #60 for this one closed
   job. A CI fixture only: never linked, never shipped. Same closed network;
   its one saved service points at a listener inside the stack, so it calls
-  nothing outside it. Not done: a search of the wider vulnerability
-  databases and a look inside the image for bundled files under other
-  licences.
+  nothing outside it. Not done: no vulnerability scan (Trivy, the CI's
+  scanner, is not installed on the build host) and no look inside the image
+  for bundled files under other licences.
 
 Frontend (`frontend/package.json`), dev-only, never shipped:
 

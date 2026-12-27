@@ -198,6 +198,19 @@ docker start "$ALERTS_NTFY" >/dev/null || fail "starting ntfy again failed"
   || fail "ntfy did not come back" "$ALERTS_NTFY"
 
 # =====================================================================
+step "a good command-line test clears the failure on the same route, with no restart"
+[ "$(channel_state ntfy failing_since)" != null ] || fail "ntfy no longer shows failing_since before the command ran"
+started_at="$(docker inspect --format '{{.State.StartedAt}}' "$E2E_BIRDCAGE")"
+wait=$((LAST_TEST + 11 - $(date +%s)))
+[ "$wait" -le 0 ] || sleep "$wait"
+out="$(docker exec "$E2E_BIRDCAGE" /birdcage alerts test 2>&1)" || fail "birdcage alerts test failed with ntfy back: $out"
+LAST_TEST="$(date +%s)"
+[ "$(channel_state ntfy failing_since)" = null ] \
+  || fail "GET /api/settings/phone-alerts still shows ntfy failing_since=$(channel_state ntfy failing_since) after a good command-line test" "$E2E_BIRDCAGE"
+[ "$(docker inspect --format '{{.State.StartedAt}}' "$E2E_BIRDCAGE")" = "$started_at" ] || fail "birdcage was restarted"
+ok "failing_since is empty on the route after the command-line test; birdcage not restarted"
+
+# =====================================================================
 # The try-out table. One `alerts test` makes one request per channel at
 # the same time, so each call below tries one ntfy case and one Apprise
 # case together. Inside 10 seconds of the last test the command refuses,
@@ -254,17 +267,18 @@ row() {
   echo "ROW | $1 | $2 | $3 | $4 | $5 | $6 | $7"
 }
 
-# db_row <channel> prints what birdcage stored for a channel after the
-# command ran: last success, last failure, its reason code and status.
-# The command runs in its own process and writes the database; the running
-# server keeps its own copy in memory (step 3's API reads that one), so
-# the try-out reads the stored row, which is also what the command wrote.
+# db_row <channel> prints what birdcage says about a channel after the
+# command ran, from GET /api/settings/phone-alerts (the server re-reads the
+# stored state on every GET, so the command's write shows without a restart):
+# last success, last failure, its reason code and status. Everything the
+# table needs is on the route, so no stored row is read.
 db_row() {
-  "$E2E_STACK" query "select coalesce(last_success_at,''),coalesce(last_failure_at,''),coalesce(last_failure_reason,''),coalesce(last_failure_status,'') from phone_alert_state where channel = '$1'"
+  helper "curl -sS --max-time 10 --cacert $(admin_cacert) -H @/work/alerts-cookie.h $BIRDCAGE_URL/api/settings/phone-alerts" \
+    | jq -r --arg c "$1" '.[$c] | [(.last_success_at // ""), (.last_failure_at // ""), (.reason // ""), (.status // "" | tostring)] | join("|")'
 }
 
 # check_channel <server> <case> <page says> <channel> <server status> <expected server status> <expected reason> <expected status>
-# Works out from the stored row whether the command's last test on the
+# Works out from the route's state whether the command's last test on the
 # channel was accepted or failed (whichever time moved), compares it with
 # the server's own answer to the same request sent by hand, and prints one
 # table row.
