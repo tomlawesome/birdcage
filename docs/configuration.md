@@ -595,12 +595,15 @@ else has no `SETTINGS` and is refused the page.
 
 After 5 failed sign-ins within a minute, from one client address or
 against one account, further tries are answered with `429` for a while.
-Repeated lockouts grow longer, up to an hour.
+Repeated lockouts grow longer, up to an hour. A lockout lifts itself.
+Another admin can end it sooner with `unlock` on the person's row under
+`SETTINGS`. `unlock` asks for your own password, and is never offered on
+your own row.
 
 After 50 failed sign-ins in a row an account's password sign-in is
-disabled. Another admin can lift it with
-`POST /api/auth/users/{id}/unlock` (the dashboard has no screen for it
-yet). If no admin can,
+disabled. Another admin can lift it with `unlock` under `SETTINGS`, the
+same way, or with `POST /api/auth/users/{id}/unlock` and the body
+`{"password": "..."}`, the calling admin's own password. If no admin can,
 restart birdcage: when it opens with the only admin disabled it logs
 `lift the disable with unlock code <code>`, naming the account, whatever
 `BIRDCAGE_LOG_LEVEL` is set to. Send that
@@ -632,6 +635,74 @@ token, licence-key and client-secret files; the key file is used exactly as
 it is. None of them is ever logged. If a secret file can be read by group
 or others, birdcage logs a warning naming the path and mode, and carries on:
 Compose, Swarm and Kubernetes mount secrets that way by default.
+
+### A sign-in from a new browser or country is held
+
+Birdcage remembers the browsers an account has signed in from (up to
+three, each for 45 days after its last use). When a country provider is
+set (see [Country lookup](#country-lookup)), it also remembers the
+countries (each for 90 days). A sign-in is held when the password and
+second step are right, but the account has remembered browsers and this
+browser is not one of them, or the account has remembered countries and
+this country is not one of them. Without a country provider, only the
+browser is checked. An account that remembers nothing yet is not held:
+that sign-in becomes its first remembered browser.
+
+**What the person sees.** If the account has a passkey that works at the
+address in `BIRDCAGE_PUBLIC_URL`, the page says `Prove it’s you` and asks
+for the passkey. With the passkey they are in, and the browser is
+remembered. They have 15 minutes. A person who signed in with a passkey
+in the first place is let through. With no passkey that works, the page
+says `Your sign-in was held`, and nothing is let through. A sign-in
+through SSO is treated the same way: the person is sent back to the
+sign-in page, to the passkey step or to the held message.
+
+**What an admin does.** Another admin opens `SETTINGS`, finds the held
+line on the person's row and chooses `allow next sign-in`, then types
+their own password. The person's next sign-in gets through from any
+browser or place, once, within ten minutes. They sign in again
+themselves. After that, a new browser or country is held again. Every
+admin sees a held sign-in in the band under the top bar, which can be
+hidden once seen. `allow next sign-in` is never offered on your own row.
+The held sign-in is not cleared by `unlock`; it has to be allowed.
+
+**If you are the only admin.** No other admin can allow you. If your
+sign-in was held in a browser and you have no passkey that works, follow
+these steps:
+
+1. Stay in the browser that was held. Within 15 minutes, read birdcage's
+   log on the host and find the line that says `escape code`.
+2. On the sign-in page choose `Have an escape code from birdcage’s log?`,
+   type the code, `Sign in with the code`.
+3. If there is no such line, the code is too old, or you sign in with SSO:
+   on the host run `birdcage auth forget-browsers <your account>`, then
+   sign in as usual. Birdcage need not be restarted.
+
+The log line reads `... let that attempt through with escape code <code>
+(valid 15 minutes ...)`. It is written whatever `BIRDCAGE_LOG_LEVEL` is
+set to, goes nowhere else, and is lost if birdcage restarts. The code
+works only in the browser that was held, and only once. Birdcage limits
+how many codes it writes in an hour; sign in again for a new code. No
+code is written for an SSO sign-in, or while another admin could allow
+you.
+
+**When you upgrade.** No account is held merely by upgrading. A sign-in
+is held only from a browser the account does not already remember:
+
+| The admin's situation | What happens |
+| --- | --- |
+| Same browser as a sign-in in the last 45 days | Straight in. |
+| No sign-in for over 45 days, or never signed in | Not held; in, and that browser becomes the first one remembered. (A country counts only with a country provider set and a country seen within 90 days.) |
+| Still signed in during the upgrade | Sessions carry over; nothing is asked. |
+| New or cleared browser, has a passkey, `BIRDCAGE_PUBLIC_URL` set | Password and second step, then `Prove it’s you`: the passkey, and in. If the passkey was the second step already: in. |
+| New or cleared browser, no usable passkey (none, or `BIRDCAGE_PUBLIC_URL` unset or changed) | `Your sign-in was held`. Birdcage writes an escape code to its log. Use the steps above. |
+| SSO-only admin on a new browser | Held; no escape code. Run `birdcage auth forget-browsers` as in step 3. |
+
+If you are the only admin, check before you upgrade that you can use
+one of these ways in: a passkey that works at your `BIRDCAGE_PUBLIC_URL`,
+or access to the host to read the log or run the command. Other people
+who are held wait for an admin, or for a browser and place they have
+signed in from before.
 
 ### Running behind a reverse proxy
 
@@ -901,6 +972,23 @@ no sign-in data (see
 `auth reseal` rewrites the sign-in data, but only after you type `reseal`
 (see [Sign-in data in the old format](#sign-in-data-in-the-old-format)).
 Neither writes a setup code.
+
+`birdcage auth forget-browsers <account>` is for an admin whose sign-in is
+held with no other way in (see
+[A sign-in from a new browser or country is held](#a-sign-in-from-a-new-browser-or-country-is-held)).
+It reads `BIRDCAGE_AUTH_KEY_FILE` too, and takes the same database
+settings as the server. It makes the named account forget the browsers
+and countries it has signed in from, with any held sign-in and any
+allowance of the next one. Then the next sign-in from any browser is not
+held, and that browser is remembered. It changes no password, second step
+or session, and records `auth.browsers_forgotten` in the audit log. It
+takes only the account name, no other option. An unknown name changes
+nothing and exits with an error. Unlike the commands above, it can run
+while birdcage is running, and birdcage need not be restarted:
+
+```sh
+docker exec birdcage /birdcage auth forget-browsers <account>
+```
 
 ## Running as a different user
 
