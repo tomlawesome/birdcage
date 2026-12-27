@@ -26,6 +26,29 @@ export const SETUP_TIMED_OUT = 'Set-up timed out: the entry you scanned no longe
 /** Choose screen, an account that needs a passkey where none can be made. */
 export const PASSKEY_ONLY_STUCK = 'This account needs a passkey, and none can be made at this address.'
 export const SIGN_IN_AS_SOMEONE_ELSE = 'Sign in as someone else'
+
+// A held sign-in (#189): round 33's words, character for character.
+const NOT_RECOGNISED = 'but birdcage doesn’t recognise this browser or place on your account'
+const SSO_WENT_THROUGH = 'Your SSO sign-in went through, '
+export const HELD_HEADING = 'Your sign-in was held'
+export const HELD_WHY = `Everything you entered was right, ${NOT_RECOGNISED}, so it stopped here.`
+export const HELD_WHY_SSO = `${SSO_WENT_THROUGH}${NOT_RECOGNISED}, so it stopped here.`
+export const ASK_AN_ADMIN =
+  'Ask an admin to allow your next sign-in, then sign in again within ten minutes. Or use a browser and place you’ve signed in from before.'
+export const PROVE_HEADING = 'Prove it’s you'
+export const PROVE_WHY = `Your password and code were right, ${NOT_RECOGNISED}. Your passkey settles it.`
+export const PROVE_WHY_SSO = `${SSO_WENT_THROUGH}${NOT_RECOGNISED}. Your passkey settles it.`
+export const NO_PASSKEY = `No passkey with you? ${ASK_AN_ADMIN}`
+export const HAVE_ESCAPE_CODE = 'Have an escape code from birdcage’s log?'
+export const ESCAPE_HEADING = 'Enter the escape code'
+export const ESCAPE_WHY =
+  'If you’re the only admin who could act, birdcage wrote a one-time escape code to its log when it held you, on the line that says “escape code”. It works from this browser only, for 15 minutes.'
+export const ESCAPE_WHY_SSO =
+  'Escape codes are only written for a password sign-in. If you’re the only admin who could act, sign in with your password; if that is held too, birdcage writes a one-time escape code to its log.'
+export const ENTER_ESCAPE_CODE = 'Enter the escape code from birdcage’s log.'
+export const SIGN_IN_WITH_CODE = 'Sign in with the code'
+export const BACK_TO_SIGN_IN = 'Back to sign in'
+
 const PASSKEY_READY = 'Fingerprint, face or device PIN.'
 /** The passkey key's line when passkeys are not ready, by passkeys.status. */
 const PASSKEY_UNAVAILABLE: Record<string, string> = {
@@ -47,6 +70,9 @@ export interface Message {
 /** The problem class of a failure, or '' (a network failure, a non-problem body). */
 export const kindOf = (err: unknown) => (err instanceof ApiError ? err.kind : '')
 export const statusOf = (err: unknown) => (err instanceof ApiError ? err.status : 0)
+/** Everything was right, and the sign-in was held for its browser or
+ * place (#189): 403 sign-in-refused, and no other 403. */
+export const isHeld = (err: unknown) => statusOf(err) === 403 && kindOf(err) === 'sign-in-refused'
 /** The server's detail, for the two places the specification shows it. */
 export const detailOf = (err: unknown) => (err instanceof ApiError ? err.detail : '')
 
