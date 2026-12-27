@@ -73,7 +73,15 @@ const (
 	storeAccounts = "accounts"
 	storeTokens   = "tokens"
 	storeSignIns  = "signins"
+
+	// sealFloor is the lowest sealed-format version birdcage accepts
+	// (#313). Only releases before 0.2.1 wrote version 1. It is a literal,
+	// as gauntlet asks, so a gauntlet upgrade cannot move it.
+	sealFloor = 2
 )
+
+// storeNames is every store, in the order errors and reports name them.
+var storeNames = []string{storeAccounts, storeTokens, storeSignIns}
 
 // Config is everything Open needs. Only Key is required.
 type Config struct {
@@ -159,9 +167,10 @@ type Service struct {
 // key, a key that cannot open the stored documents, and any setting
 // gauntlet refuses.
 //
-// Before any store opens, each is re-sealed in place as a version 2
-// envelope (#313), with one log line per store rewritten; a store that
-// cannot be re-sealed makes Open fail, naming it.
+// Before any store opens, all three are read, and one still in the old
+// sealed format (version 1, from a release before 0.2.1) makes Open fail,
+// naming every such store and writing nothing (#313). Open never rewrites
+// old data: only ResealOld does, for `birdcage auth reseal`.
 //
 // Background work starts only once everything has opened: a daily token
 // sweep, the common-password list refresher when DataDir is set, and the
@@ -170,8 +179,8 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	if len(cfg.Key) < persist.MinKeyBytes {
-		return nil, fmt.Errorf("auth: the sign-in key is %d bytes; it must be at least %d (BIRDCAGE_AUTH_KEY_FILE)", len(cfg.Key), persist.MinKeyBytes)
+	if err := checkKeyLength(cfg.Key); err != nil {
+		return nil, err
 	}
 
 	// Unwound if a later step fails, so a refused start leaves nothing running.
@@ -184,14 +193,14 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 	}
 
 	// One keyring seals every store; each store's name is its label.
-	// Every store is re-sealed in place before anything opens it, so each
-	// stored document is a version 2 envelope (#313); see resealStores.
-	keys, err := persist.NewKeyring(cfg.Key)
+	// Every store is read before anything opens it, and old-format data is
+	// refused there (#313); see resealStores.
+	keys, err := flooredKeyring(cfg.Key)
 	if err != nil {
-		return nil, fmt.Errorf("auth: sign-in key: %w", err)
+		return nil, err
 	}
 	stores := map[string]*persist.Encrypted{}
-	for _, name := range []string{storeAccounts, storeTokens, storeSignIns} {
+	for _, name := range storeNames {
 		b, err := sealedStore(database, keys, name)
 		if err != nil {
 			return nil, err
@@ -232,7 +241,7 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		// BreachCheck stays nil: no Have I Been Pwned lookups (ADR-0016 decision 6).
 	})
 	if err != nil {
-		return fail(fmt.Errorf("auth: open accounts: %w", explainWrongKey(err)))
+		return fail(fmt.Errorf("auth: open accounts: %w", explainSealError(storeAccounts, err)))
 	}
 
 	tokensDoc := stores[storeTokens]
@@ -242,13 +251,13 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 		Kinds: []gauntlet.TokenKind{gauntlet.TokenKindAPI},
 	})
 	if err != nil {
-		return fail(fmt.Errorf("auth: open tokens: %w", explainWrongKey(err)))
+		return fail(fmt.Errorf("auth: open tokens: %w", explainSealError(storeTokens, err)))
 	}
 
 	signInsDoc := stores[storeSignIns]
 	signIns, err := gauntlet.OpenSignInHistory(signInsDoc, gauntlet.SignInHistoryOptions{Log: log})
 	if err != nil {
-		return fail(fmt.Errorf("auth: open sign-in history: %w", explainWrongKey(err)))
+		return fail(fmt.Errorf("auth: open sign-in history: %w", explainSealError(storeSignIns, err)))
 	}
 	undo = append(undo, func() { _ = signIns.Close() })
 
@@ -367,6 +376,28 @@ func Open(ctx context.Context, database *db.DB, cfg Config, log *slog.Logger) (*
 	return s, nil
 }
 
+// checkKeyLength refuses a key shorter than gauntlet accepts.
+func checkKeyLength(key []byte) error {
+	if len(key) < persist.MinKeyBytes {
+		return fmt.Errorf("auth: the sign-in key is %d bytes; it must be at least %d (BIRDCAGE_AUTH_KEY_FILE)", len(key), persist.MinKeyBytes)
+	}
+	return nil
+}
+
+// flooredKeyring is the keyring every sign-in store is opened with: key,
+// refusing any document below sealFloor before the key is tried (#313).
+func flooredKeyring(key []byte) (*persist.Keyring, error) {
+	keys, err := persist.NewKeyring(key)
+	if err != nil {
+		return nil, fmt.Errorf("auth: sign-in key: %w", err)
+	}
+	floored, err := keys.RequireSealVersion(sealFloor)
+	if err != nil {
+		return nil, fmt.Errorf("auth: sign-in key: %w", err)
+	}
+	return floored, nil
+}
+
 // sealedStore wraps the named auth_documents row in gauntlet's encryption
 // under keys, with the store's name as its label.
 func sealedStore(database *db.DB, keys *persist.Keyring, name string) (*persist.Encrypted, error) {
@@ -377,25 +408,39 @@ func sealedStore(database *db.DB, keys *persist.Keyring, name string) (*persist.
 	return b, nil
 }
 
-// resealStores rewrites each store's document as a version 2 envelope
-// under the current key (#313), through gauntlet's Reseal, which writes
-// against the version it read. A store already current, or never written,
-// is left alone and not logged. A failure names the store and stops
-// start-up; Reseal writes nothing for a document it cannot open.
+// resealStores refuses old-format data and otherwise makes sure each
+// store's document is sealed under the current key (#313), through
+// gauntlet's Reseal, which writes against the version it read. A store
+// already current, or never written, is left alone and not logged; with
+// one key and the floor on stores, that is every store. A failure names
+// the store and stops start-up; Reseal writes nothing for a document it
+// cannot open.
 //
 // Every store is read before the first is rewritten, so a store sealed
 // under another key stops start-up with nothing written to any of them
-// (#350). Any other read failure is left for Reseal to report.
+// (#350), and one error names every store in the old format. The wrong key
+// is reported first. Any other read failure is left for Reseal to report.
 func resealStores(ctx context.Context, stores map[string]*persist.Encrypted, log *slog.Logger) error {
-	for _, name := range []string{storeAccounts, storeTokens, storeSignIns} {
-		if _, err := stores[name].Load(ctx); errors.Is(err, persist.ErrUnknownKey) {
-			return fmt.Errorf("auth: open the %s store: %w", name, explainWrongKey(err))
+	var tooOld oldSealError
+	for _, name := range storeNames {
+		snap, err := stores[name].Load(ctx)
+		switch {
+		case errors.Is(err, persist.ErrUnknownKey):
+			return fmt.Errorf("auth: open the %s store: %w", name, explainSealError(name, err))
+		case errors.Is(err, persist.ErrSealTooOld):
+			tooOld.stores = append(tooOld.stores, name)
+			tooOld.err = err
+		case err == nil && snap.Exists:
+			tooOld.mixed = true
 		}
 	}
-	for _, name := range []string{storeAccounts, storeTokens, storeSignIns} {
+	if len(tooOld.stores) > 0 {
+		return fmt.Errorf("auth: %w", &tooOld)
+	}
+	for _, name := range storeNames {
 		resealed, err := stores[name].Reseal(ctx)
 		if err != nil {
-			return fmt.Errorf("auth: re-seal the %s store: %w", name, explainWrongKey(err))
+			return fmt.Errorf("auth: re-seal the %s store: %w", name, explainSealError(name, err))
 		}
 		if resealed {
 			log.Info(fmt.Sprintf("re-sealed the %s store in the current format", name))
@@ -418,11 +463,45 @@ func (e *wrongKeyError) Error() string {
 
 func (e *wrongKeyError) Unwrap() error { return e.err }
 
-// explainWrongKey gives err birdcage's own wording when a sign-in store
-// was sealed under another key, and returns any other error as it is.
-func explainWrongKey(err error) error {
-	if errors.Is(err, persist.ErrUnknownKey) {
+// oldSealError replaces the text of a persist.ErrSealTooOld failure, whose
+// own advice (take the floor off, call Reseal) names nothing an operator
+// can do in birdcage (#313). It still unwraps to the original error.
+type oldSealError struct {
+	// stores are the stores in the old format, in storeNames order.
+	stores []string
+	// mixed is whether another store is already in the current format,
+	// which only a release from 0.2.1 on can have written.
+	mixed bool
+	err   error
+}
+
+func (e *oldSealError) Error() string {
+	text := "the stored sign-in data (" + strings.Join(e.stores, ", ") + ") is in the old sealed format, which this release refuses; nothing was changed. "
+	if e.mixed {
+		return text + "The rest is already in the current format, so release 0.2.1 or later has rewritten this database before: " +
+			"either a rewrite was interrupted, or an old copy has been put back since. " +
+			"Run `birdcage auth reseal` only if you put that copy back yourself or a rewrite was interrupted. " +
+			"Otherwise do not run it: restore the whole database from your newest backup, " +
+			"and check who can write to the database. See \"Sign-in data in the old format\" in docs/configuration.md"
+	}
+	return text + "If you have just upgraded from a release before 0.2.1, or you put back a backup made by one, " +
+		"stop birdcage and run `birdcage auth reseal` once, then start again. " +
+		"If you did neither, someone else has put an old copy back: do not run it, " +
+		"restore the whole database from your newest backup, " +
+		"and check who can write to the database. See \"Sign-in data in the old format\" in docs/configuration.md"
+}
+
+func (e *oldSealError) Unwrap() error { return e.err }
+
+// explainSealError gives err birdcage's own wording when the named sign-in
+// store was sealed under another key or in the old format, and returns any
+// other error as it is.
+func explainSealError(name string, err error) error {
+	switch {
+	case errors.Is(err, persist.ErrUnknownKey):
 		return &wrongKeyError{err}
+	case errors.Is(err, persist.ErrSealTooOld):
+		return &oldSealError{stores: []string{name}, err: err}
 	}
 	return err
 }

@@ -40,9 +40,26 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   before removing anything if it is missing or does not take the address.
   Until you use the flag, both commands print what they did before. See
   `docs/enrolment.md`.
+- `birdcage auth reseal` rewrites sign-in data in the old sealed format
+  into the current one, after you type `reseal` to confirm. It is only for
+  a database from before 0.2.1 that you upgraded or restored yourself
+  (#313).
 
 ### Changed
 
+- **Check before upgrading from 0.2.0 or older.** birdcage now refuses
+  sign-in data in the old sealed format, the one releases before 0.2.1
+  wrote. If you have run 0.2.1, your data was already rewritten and there
+  is nothing to do. If you upgrade straight from 0.2.0 or older, or put
+  back a database backup made by one, birdcage refuses to start, leaves
+  the sign-in data as it was, and tells you to run `birdcage auth reseal`
+  once in a one-off container. By then it has already updated the
+  database's tables, so going back to the older release needs the backup
+  you took before upgrading. Upgrading through 0.2.1 first avoids the step. This stops
+  someone who can write to the database, but does not have the key, from
+  putting back sign-in data from before 0.2.1. It does not stop a newer
+  old copy being put back. See "Sign-in data in the old format" in
+  `docs/configuration.md` (#313).
 - Four new problem kinds for scripts that call the API:
   `admin-writes-off` and `wrong-address` (403, the second with a
   `public_url` member), `selftest-not-ready` and `selftest-no-ports`
@@ -126,8 +143,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   file other than the one the accounts were sealed under now says what to
   do: put the original key file back, or restore the database together with
   its key file. Before, it suggested a setting birdcage does not have.
-  When upgrading from a version before 0.2.1, the old wording still
-  appears (#350).
+  Sign-in data from before 0.2.1 is refused before the key is tried (see
+  above); `birdcage auth reseal` with the wrong key file there still says a
+  store "did not decrypt" (#350).
 - When `BIRDCAGE_PUBLIC_URL` is set but passkeys cannot work there, the
   start-up log now says so and why: an IP address, a host name that is not
   a full domain name, or an address that is not https (#350).
