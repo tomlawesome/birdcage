@@ -7,11 +7,15 @@
 -- failing_since is the first failure since the last success, NULL while the
 -- latest send succeeded. last_failure_reason is a fixed code of
 -- internal/phonealert, never an error's text or anything secret.
+-- revision is the row's version: it goes up by one on every save, and a save
+-- lands only if the writer holds the stored one, so results are ordered by it
+-- and not by wall time.
 CREATE TABLE IF NOT EXISTS phone_alert_state (
     channel             TEXT NOT NULL PRIMARY KEY,
     last_success_at     TEXT,
     last_failure_at     TEXT,
     last_failure_reason TEXT,
     last_failure_status INTEGER,
-    failing_since       TEXT
+    failing_since       TEXT,
+    revision            INTEGER NOT NULL
 );

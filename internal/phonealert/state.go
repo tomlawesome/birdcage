@@ -2,6 +2,7 @@ package phonealert
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -74,8 +75,8 @@ type channel struct {
 	// many are dropped.
 	drops map[int64]int
 
-	// saving is held while a result is recorded and stored, so the last
-	// write is the newest state. It is taken before Service.mu.
+	// saving is held while a result is read, recorded and stored, so this
+	// process's saves do not race each other. It is taken before Service.mu.
 	saving sync.Mutex
 }
 
@@ -174,20 +175,12 @@ func (s *Service) Status(now time.Time) Status {
 	return Status{Ntfy: s.ntfy.status(now), Apprise: s.apprise.status(now)}
 }
 
-// latest is when a channel's newest result came, or the zero time.
-func latest(state store.PhoneAlertState) time.Time {
-	var out time.Time
-	for _, at := range []*time.Time{state.LastSuccessAt, state.LastFailureAt} {
-		if at != nil && at.After(out) {
-			out = *at
-		}
-	}
-	return out
-}
-
-// refresh takes over each stored state that is newer than the one in memory:
-// the last run's at start-up, and another process's after that. When the read
-// fails memory stands, which is no reason not to send. The caller must not
+// refresh takes over each stored state whose revision is higher than the one
+// held in memory: the last run's at start-up, and another process's after
+// that. Wall time does not decide, so a clock set back cannot hide a newer
+// result. An unreadable row only moves the held revision up, so the next
+// save mends it. When the read fails memory stands, which is no reason not
+// to send; rows that could be read are used even then. The caller must not
 // hold mu, which Offer needs.
 func (s *Service) refresh(ctx context.Context) {
 	if s.store == nil {
@@ -196,13 +189,17 @@ func (s *Service) refresh(ctx context.Context) {
 	states, err := s.store.LoadPhoneAlertStates(ctx)
 	if err != nil {
 		s.log.Error("could not read the stored phone alert state", slog.Any("error", err))
-		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, state := range states {
 		for _, c := range s.channels() {
-			if c.name == state.Channel && latest(state).After(latest(c.state)) {
+			if c.name != state.Channel || state.Revision <= c.state.Revision {
+				continue
+			}
+			if state.Unreadable {
+				c.state.Revision = state.Revision
+			} else {
 				c.state = state
 			}
 		}
@@ -210,8 +207,10 @@ func (s *Service) refresh(ctx context.Context) {
 }
 
 // settle records what a send or a test came to: in the state, in the log
-// when it failed, and in the store. A failed write is logged and the copy in
-// memory stands.
+// when it failed, and in the store. A write that lost to another process's
+// is not retried: this result is logged, and the stored row is taken over. A
+// write that failed is logged and the copy in memory stands, with its held
+// revision, so the next save still works.
 func (s *Service) settle(c *channel, kind alertKind, o outcome, attempts int) {
 	// Not tied to Stop: a result reached while stopping is still stored.
 	ctx, cancel := context.WithTimeout(context.Background(), storeTimeout)
@@ -221,7 +220,6 @@ func (s *Service) settle(c *channel, kind alertKind, o outcome, attempts int) {
 	s.refresh(ctx)
 
 	s.mu.Lock()
-	// The time is taken after the refresh, so this result is the newest.
 	c.record(o, s.now())
 	state := c.state
 	s.mu.Unlock()
@@ -238,7 +236,17 @@ func (s *Service) settle(c *channel, kind alertKind, o outcome, attempts int) {
 	if s.store == nil {
 		return
 	}
-	if err := s.store.SavePhoneAlertState(ctx, state); err != nil {
+	err := s.store.SavePhoneAlertState(ctx, state)
+	switch {
+	case err == nil:
+		s.mu.Lock()
+		// A refresh may have taken the row over since; never go back.
+		c.state.Revision = max(c.state.Revision, state.Revision+1)
+		s.mu.Unlock()
+	case errors.Is(err, store.ErrPhoneAlertStale):
+		s.log.Warn("the phone alert state was saved by another process first; using theirs", slog.String("channel", c.name))
+		s.refresh(ctx)
+	default:
 		s.log.Error("could not store the phone alert state", slog.String("channel", c.name), slog.Any("error", err))
 	}
 }
