@@ -312,8 +312,12 @@ for the admin's password and second step again.
   the visitor tried (a credential, path, share, file, caller or command) or
   has a raw record that is not readable OpenCanary data. The mark is set when
   the alert arrives and never changes: removing a range later does not
-  unprotect it. Alerts stored before this version are marked once, before the
-  first removal; if that fails, no alert is removed until it succeeds.
+  unprotect it. Alerts stored by an older version, before an upgrade or during
+  a rollback, are marked at the next hourly run, before it removes any alert
+  by age; if that fails, the log says so every hour and no alert is removed by
+  age until it succeeds. The disk budget never removes an alert that has not
+  been checked either: while any alert older than 24 hours is unchecked it
+  removes nothing at all (see below).
   Internet sources are never protected.
 - **Only an admin removes protected alerts**, with `DELETE
   /api/admin/alerts/protected` from a signed-in browser session (there is no
@@ -404,6 +408,15 @@ reached, and a band hidden at one step comes back when a later step is reached.
 - From step 4 the keep period is no longer being held. If every step is used up
   and the total is still over the budget, nothing more is removed, writing
   continues, and the state reads `over budget`.
+- While an alert older than 24 hours has not been checked for protection yet
+  (after an upgrade, or after going back to an older version), the clean-up
+  removes nothing: until every alert is checked it cannot keep to the order
+  above. If the total is over the budget meanwhile, the state reads `over
+  budget`, and birdcage writes one `alerts.budget_exceeded` audit row and one
+  WARN log line saying it is waiting, repeated once a day while it lasts.
+  Checking is done by the hourly run and normally takes minutes. If it keeps
+  failing, the hourly ERROR `retention failed for alerts` says why, and nothing
+  is removed by size until it succeeds: the disk can fill.
 - The check does nothing until this process has recounted the running total
   once (the first hourly retention run, retried each hour with an ERROR line if
   it fails). That first run comes about 5 minutes after start-up, so the budget
@@ -418,9 +431,10 @@ reached, and a band hidden at one step comes back when a later step is reached.
   whether it got to 90%). The count of rows removed is kept in the database
   with each batch until an audit row reports it, so a failure or a kill loses
   no count: the row is then written by the closing attempt of the failed run, or
-  by the next minute's check, marked `"incomplete": true`. Going over budget with nothing left to remove
-  writes one `alerts.budget_exceeded` audit row and one WARN log line, repeated
-  once a day while it lasts.
+  by the next minute's check, marked `"incomplete": true`. Going over budget with nothing left to remove,
+  or while the clean-up is waiting for unchecked alerts, writes one
+  `alerts.budget_exceeded` audit row and one WARN log line, repeated once a day
+  while it lasts.
 - Protected alerts are counted apart. When they reach 80% of
   `BIRDCAGE_ALERTS_PROTECTED_MAX_BYTES`, and again at 100%, birdcage writes one
   WARN log line and one `alerts.protected_store_warning` audit row, repeated once
