@@ -796,7 +796,7 @@
   let status = $derived(statusTry?.ok ? statusTry.value : null)
   let statusFail = $derived(statusTry && !statusTry.ok ? statusTry.fail : null)
   let sentenceTry = $derived(
-    data && trace ? failures.attempt('the summary', () => computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit)) : null,
+    data && trace ? failures.attempt('the summary', () => computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit, visitorsTotal ?? undefined)) : null,
   )
   let sentence = $derived(sentenceTry?.ok ? sentenceTry.value : null)
   let sentenceFail = $derived(sentenceTry && !sentenceTry.ok ? sentenceTry.fail : null)
@@ -813,7 +813,7 @@
           ? failures.attempt('the footer', () => visitorsFooter(visitors, activeRange, visitorsTotal ?? visitors.length))
           : route.name === 'settings'
             ? null
-            : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit)),
+            : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit, visitorsTotal ?? undefined)),
   )
   let footer = $derived(footerTry?.ok ? footerTry.value : null)
   let footerFail = $derived(footerTry && !footerTry.ok ? footerTry.fail : null)
@@ -1171,7 +1171,7 @@
       <Tiles {canaries} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
       <History {history} failed={historyFailed} range={activeRange} />
       {/if}
-      <Events {canaries} {visitors} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
+      <Events {canaries} {visitors} total={visitorsTotal ?? undefined} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
     {/if}
     <Drawn onshown={pageDrawn} />
     </svelte:boundary>

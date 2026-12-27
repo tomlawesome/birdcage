@@ -145,6 +145,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   range, not just how many it has loaded, and "older" keeps the whole list
   you opened up to date on every refresh instead of dropping an address
   (#235). `/api/visitors` gains `total`.
+- The cage page now says how many addresses are in the range, not how many
+  rows it holds (at most 100), in the summary, the footer and the events
+  heading ("100 of 250 visitors") (#357).
 - Release mirroring copies every image's version and attestation tags
   and checks every `latest` before it moves any public `latest`, so a
   failure part-way no longer leaves the public registry with a mix of old
