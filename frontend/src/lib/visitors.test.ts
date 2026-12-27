@@ -4,7 +4,7 @@
 // listHeader(shown, total).
 import { describe, expect, it } from 'vitest'
 import night from '../dev/fixtures/night.json'
-import { groupLine, heroLine, hitSpan, listHeader, visitorsFooter } from './visitors'
+import { groupLine, heroLine, hitSpan, joinKept, listHeader, visitorsFooter } from './visitors'
 import type { Visitor } from './types'
 
 const rows = (night.visitors.visitors as Visitor[]).slice(0, 3).map((v) => ({ ...v, still_arriving: false }))
@@ -80,5 +80,55 @@ describe('hitSpan: days (#235)', () => {
     expect(span('2026-09-12T10:00:00Z', '2026-09-12T10:08:00Z')).toBe('8 min')
     expect(span('2026-09-12T10:00:00Z', '2026-09-12T10:00:00Z', 1)).toBe('once')
     expect(span('2026-09-11T23:50:00Z', '2026-09-12T00:10:00Z')).toBe('20 min · 2 distinct days')
+  })
+})
+
+// #357 (finding P): kept rows (cursor pages read past the 1000-row window) shown
+// under the refreshed window. joinKept(window, kept, now, range).
+describe('joinKept (#357)', () => {
+  const now = '2026-09-12T22:00:00Z'
+  const v = (ip: string, last_at: string, hits = 1): Visitor => ({ ...(night.visitors.visitors[0] as Visitor), source_ip: ip, last_at, hits, still_arriving: false })
+  const ips = (rows: Visitor[]) => rows.map((r) => r.source_ip)
+
+  it('empty kept gives empty', () => {
+    expect(joinKept([v('198.51.100.1', '2026-09-12T21:00:00Z')], [], now, '14d')).toEqual([])
+  })
+
+  it('drops addresses that are in the window', () => {
+    const win = [v('198.51.100.1', '2026-09-12T21:30:00Z', 9)]
+    const kept = [v('198.51.100.1', '2026-09-12T20:00:00Z', 2), v('198.51.100.2', '2026-09-12T19:00:00Z')]
+    expect(ips(joinKept(win, kept, now, '14d'))).toEqual(['198.51.100.2'])
+  })
+
+  it('drops a row older than the range start, keeps one inside', () => {
+    const kept = [v('198.51.100.1', '2026-09-12T20:00:00Z'), v('198.51.100.2', '2026-09-12T20:59:00Z'), v('198.51.100.3', '2026-09-12T21:30:00Z')]
+    // 1 h range: the start is 21:00:00; the first two are before it.
+    expect(ips(joinKept([], kept, now, '1h'))).toEqual(['198.51.100.3'])
+    expect(ips(joinKept([], kept, now, '24h'))).toHaveLength(3)
+    const old = v('198.51.100.9', '2026-08-01T00:00:00Z')
+    expect(joinKept([], [old], now, '14d')).toEqual([])
+    expect(ips(joinKept([], [old], now, '90d'))).toEqual(['198.51.100.9'])
+  })
+
+  it('one row per address', () => {
+    const kept = [v('198.51.100.1', '2026-09-12T20:00:00Z'), v('198.51.100.1', '2026-09-12T20:00:00Z'), v('198.51.100.2', '2026-09-12T19:00:00Z')]
+    expect(ips(joinKept([], kept, now, '14d')).sort()).toEqual(['198.51.100.1', '198.51.100.2'])
+  })
+
+  it('orders by last_at newest first, then address descending at the same instant', () => {
+    const kept = [
+      v('198.51.100.3', '2026-09-12T19:00:00Z'),
+      v('198.51.100.1', '2026-09-12T20:00:00Z'),
+      v('198.51.100.9', '2026-09-12T20:00:00Z'),
+      v('198.51.100.5', '2026-09-12T20:00:00Z'),
+    ]
+    expect(ips(joinKept([], kept, now, '14d'))).toEqual(['198.51.100.9', '198.51.100.5', '198.51.100.1', '198.51.100.3'])
+  })
+
+  // R2 of "After the fix review": a kept row is still arriving only within five minutes of trace.now.
+  it('a kept row marked arriving stays marked 4 minutes after its last_at, and is not marked at 6', () => {
+    const arriving = (at: string): Visitor => ({ ...v('198.51.100.7', at), still_arriving: true })
+    expect(joinKept([], [arriving('2026-09-12T21:56:00Z')], now, '14d')[0].still_arriving).toBe(true)
+    expect(joinKept([], [arriving('2026-09-12T21:54:00Z')], now, '14d')[0].still_arriving).toBe(false)
   })
 })

@@ -7,6 +7,7 @@ import { worstCanary } from './rules'
 import { formatClockShort } from './time'
 import { rangeNoun } from './narrative'
 import { buildQuietStory, computeQuietDays } from './quietStory'
+import { visitorCount } from './numbers'
 import { numberToWords, wordOrNumber } from './words'
 import type { Segment } from './types'
 
@@ -16,6 +17,7 @@ export function computeFooter(
   range: Range,
   now: string,
   lastHit: LastHit | null = null,
+  visitorTotal?: number,
 ): Segment[] {
   const arriving = visitors.find((v) => v.kind === 'sweep' && v.still_arriving)
   if (arriving) {
@@ -78,9 +80,10 @@ export function computeFooter(
   }
 
   if (visitors.length > 0) {
+    const n = visitorCount(visitors.length, visitorTotal)
     return [
       { text: 'no sweep tonight · ' },
-      { text: `${wordOrNumber(visitors.length)} visitor${visitors.length === 1 ? '' : 's'}`, bold: true },
+      { text: `${wordOrNumber(n)} visitor${n === 1 ? '' : 's'}`, bold: true },
       { text: ` in the ${rangeNoun(range)}` },
     ]
   }

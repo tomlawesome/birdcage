@@ -22,11 +22,12 @@
   let {
     canaries,
     visitors,
+    total,
     trace,
     range,
     role,
     onchanged,
-  }: { canaries: Canary[]; visitors: Visitor[]; trace: TraceResponse; range: Range; role?: string; onchanged?: () => void } = $props()
+  }: { canaries: Canary[]; visitors: Visitor[]; total?: number; trace: TraceResponse; range: Range; role?: string; onchanged?: () => void } = $props()
 
   let canaryById = $derived(new Map(canaries.map((c) => [c.id, c])))
   let actError: { key: string; text: string } | null = $state(null)
@@ -94,7 +95,7 @@
   const EMPTY_QUIET =
     "Nothing yet. The cage has heard no heartbeat and no visitor; the first event here will be a canary's first heartbeat."
   let noneEnrolled = $derived(canaries.length === 0)
-  let heading = $derived(noneEnrolled ? { segments: [{ text: 'events · none yet' }], showQuietLine: true } : computeEventsHeading(canaries, visitors, range))
+  let heading = $derived(noneEnrolled ? { segments: [{ text: 'events · none yet' }], showQuietLine: true } : computeEventsHeading(canaries, visitors, range, total))
   // Same test as buildEventRows uses, so the heading and rows move down
   // for a dropped-out canary whatever state won its headline status.
   let silentCanaries = $derived(canaries.filter(isSilent))

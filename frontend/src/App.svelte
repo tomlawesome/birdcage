@@ -173,6 +173,8 @@
     canaryFailed = false
     canaryRuns = null
     visitorsTotal = null
+    visitorsNext = null
+    visitorsNextFor = null
     visitorsWant = undefined
   }
 
@@ -355,6 +357,10 @@
   // #235: the number of addresses in the range, beside the loader's data
   // (which holds the list itself); the reply's total, else the rows.
   let visitorsTotal: number | null = $state(null)
+  /** The window reply's next_cursor, kept with the total it came with (#357). */
+  let visitorsNext: string | null = $state(null)
+  /** The range and window size that reply was asked with: its cursor is good only for those. */
+  let visitorsNextFor: { range: RangeKey; want: number | undefined } | null = $state.raw(null)
   // #235: the visitors page's one growing window: how many rows "older"
   // asked for, for the range it was asked in. Unset, the server's default
   // page applies. Cleared when the range changes or the page is left.
@@ -676,6 +682,8 @@
         if (current() && want === visitorsWindow) {
           loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
           visitorsTotal = v.total ?? v.visitors.length
+          visitorsNext = v.next_cursor ?? null
+          visitorsNextFor = { range, want }
           retryPage(false)
         }
       } catch {
@@ -796,7 +804,7 @@
   let status = $derived(statusTry?.ok ? statusTry.value : null)
   let statusFail = $derived(statusTry && !statusTry.ok ? statusTry.fail : null)
   let sentenceTry = $derived(
-    data && trace ? failures.attempt('the summary', () => computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit)) : null,
+    data && trace ? failures.attempt('the summary', () => computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit, visitorsTotal ?? undefined)) : null,
   )
   let sentence = $derived(sentenceTry?.ok ? sentenceTry.value : null)
   let sentenceFail = $derived(sentenceTry && !sentenceTry.ok ? sentenceTry.fail : null)
@@ -813,7 +821,7 @@
           ? failures.attempt('the footer', () => visitorsFooter(visitors, activeRange, visitorsTotal ?? visitors.length))
           : route.name === 'settings'
             ? null
-            : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit)),
+            : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit, visitorsTotal ?? undefined)),
   )
   let footer = $derived(footerTry?.ok ? footerTry.value : null)
   let footerFail = $derived(footerTry && !footerTry.ok ? footerTry.fail : null)
@@ -1112,6 +1120,7 @@
         <VisitorsPage
           {visitors}
           total={visitorsTotal ?? visitors.length}
+          nextCursor={visitorsNextFor?.range === activeRange && visitorsNextFor.want === visitorsWindow ? visitorsNext : null}
           {canaries}
           {trace}
           range={activeRange}
@@ -1171,7 +1180,7 @@
       <Tiles {canaries} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
       <History {history} failed={historyFailed} range={activeRange} />
       {/if}
-      <Events {canaries} {visitors} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
+      <Events {canaries} {visitors} total={visitorsTotal ?? undefined} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
     {/if}
     <Drawn onshown={pageDrawn} />
     </svelte:boundary>
