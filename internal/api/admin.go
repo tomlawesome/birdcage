@@ -13,6 +13,7 @@ import (
 
 	"github.com/tomlawesome/birdcage/internal/audit"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/phonealert"
 	"github.com/tomlawesome/birdcage/internal/problem"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
@@ -61,7 +62,7 @@ func actorFrom(ctx context.Context) string {
 	return a
 }
 
-// adminRouteSpecs is the entire admin write API: five unsafe routes, in
+// adminRouteSpecs is the entire admin write API: six unsafe routes, in
 // their own table so the dashboard table and its read-only test stay as
 // they are.
 func adminRouteSpecs(h *handler) []dashboardRouteSpec {
@@ -71,6 +72,7 @@ func adminRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodDelete, "/api/admin/canaries/{id}/maintenance", h.handleAdminMaintenanceClear},
 		{http.MethodDelete, "/api/admin/alerts/protected", h.handleAdminProtectedDelete},
 		{http.MethodPut, "/api/admin/settings/keep/{kind}", h.handleAdminSettingsKeep},
+		{http.MethodPost, "/api/admin/phone-alerts/test", h.handleAdminPhoneAlertTest},
 	}
 }
 
@@ -93,7 +95,14 @@ func NewAdminHandlerWithStepUp(database *db.DB, now func() time.Time, runner Sel
 // start-up read them, and the alert budget its answer reports. Without it
 // that route treats every period as unset on the host with a zero default.
 func NewAdminHandlerWithKeep(database *db.DB, now func() time.Time, runner SelfTestRunner, stepUp StepUpFunc, storage StorageConfig) http.Handler {
-	return newAdminHandler(&handler{db: database, now: now, runner: runner, stepUp: stepUp, storage: storage})
+	return NewAdminHandlerWithPhoneAlerts(database, now, runner, stepUp, storage, nil)
+}
+
+// NewAdminHandlerWithPhoneAlerts is NewAdminHandlerWithKeep with the service
+// POST /api/admin/phone-alerts/test sends through (issue #60), nil when no
+// channel is set up; cmd/birdcage uses it.
+func NewAdminHandlerWithPhoneAlerts(database *db.DB, now func() time.Time, runner SelfTestRunner, stepUp StepUpFunc, storage StorageConfig, alerts *phonealert.Service) http.Handler {
+	return newAdminHandler(&handler{db: database, now: now, runner: runner, stepUp: stepUp, storage: storage, alerts: alerts})
 }
 
 func newAdminHandler(h *handler) http.Handler {

@@ -559,3 +559,35 @@ export interface KeepStatus {
   /** The alert budget in force, 0 for no limit. */
   limit_bytes: number
 }
+
+/** One phone alert channel as GET /api/settings/phone-alerts answers it (#60). */
+interface PhoneAlertChannel {
+  configured: boolean
+  host: string | null
+  /** The ntfy topic; always null for Apprise. */
+  topic: string | null
+  last_success_at: string | null
+  last_failure_at: string | null
+  /** The first failure since the last success. Only this says sending fails
+   * now: `reason` and `status` stay after a success. */
+  failing_since: string | null
+  reason:
+    | 'name-not-found'
+    | 'cannot-connect'
+    | 'timed-out'
+    | 'certificate-not-trusted'
+    | 'redirected'
+    | 'token-refused'
+    | 'not-found'
+    | 'rate-limited'
+    | 'server-error'
+    | 'service-failed'
+    | 'refused-status'
+    | null
+  status: number | null
+  dropped_24h: number
+}
+export interface PhoneAlertsStatus {
+  ntfy: PhoneAlertChannel
+  apprise: PhoneAlertChannel
+}

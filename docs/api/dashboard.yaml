@@ -775,6 +775,55 @@ paths:
         "503":
           $ref: "#/components/responses/SetupRequired"
 
+  /api/settings/phone-alerts:
+    get:
+      operationId: getPhoneAlertsStatus
+      summary: How each phone alert channel is doing
+      description: |
+        Admin session only. A read API token is answered `404`, as on every
+        admin route; a session below admin is `403`. It answers from what
+        birdcage holds in memory when the database cannot be read, so it has
+        no `500`. No secret is in it. The test action is
+        `POST /api/admin/phone-alerts/test`, outside this document.
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: Both channels, set up or not.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/CacheControlNoStore"
+            X-Content-Type-Options:
+              $ref: "#/components/headers/NoSniff"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PhoneAlertsStatus"
+        "401":
+          $ref: "#/components/responses/SignInRequired"
+        "403":
+          description: The caller's account is below admin (class `forbidden`, detail "this route needs an admin account"; the same class with "an API token cannot use this route" if a token is somehow in the request context), or gauntlet's forced-auth door.
+          content:
+            application/problem+json:
+              schema:
+                anyOf:
+                  - allOf:
+                      - $ref: "#/components/schemas/Problem"
+                      - properties:
+                          type:
+                            const: /docs/api/errors.md#forbidden
+                          title:
+                            const: Forbidden
+                          status:
+                            const: 403
+                  - $ref: "#/components/schemas/GateProblem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "503":
+          $ref: "#/components/responses/SetupRequired"
+
 components:
   securitySchemes:
     sessionCookie:
@@ -785,7 +834,7 @@ components:
     readApiToken:
       type: http
       scheme: bearer
-      description: A read API token. It reaches only the routes in this document, except `GET /api/settings/keep`, which answers it `404`.
+      description: A read API token. It reaches only the routes in this document, except `GET /api/settings/keep` and `GET /api/settings/phone-alerts`, which answer it `404`.
 
   headers:
     CacheControlNoStore:
@@ -1994,3 +2043,50 @@ components:
         variable:
           type: string
           description: The host environment variable that sets this period.
+
+    PhoneAlertsStatus:
+      type: object
+      additionalProperties: false
+      required: [ntfy, apprise]
+      properties:
+        ntfy:
+          $ref: "#/components/schemas/PhoneAlertChannel"
+        apprise:
+          $ref: "#/components/schemas/PhoneAlertChannel"
+    PhoneAlertChannel:
+      type: object
+      additionalProperties: false
+      required: [configured, host, topic, last_success_at, last_failure_at, failing_since, reason, status, dropped_24h]
+      properties:
+        configured:
+          type: boolean
+          description: Whether the channel is set up on the host. When it is not, every other member is `null` or 0.
+        host:
+          type: [string, "null"]
+          description: The alert server's host, with its port if one is set.
+        topic:
+          type: [string, "null"]
+          description: The ntfy topic. Always `null` for Apprise.
+        last_success_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the server last accepted an alert or a test. `null` when it never has.
+        last_failure_at:
+          type: [string, "null"]
+          format: date-time
+          description: When an alert or a test last failed. It stays after a success.
+        failing_since:
+          type: [string, "null"]
+          format: date-time
+          description: The first failure since the last success. `null` while the latest send succeeded, so this is the member that says whether sending fails now.
+        reason:
+          type: [string, "null"]
+          enum: [name-not-found, cannot-connect, timed-out, certificate-not-trusted, redirected, token-refused, not-found, rate-limited, server-error, service-failed, refused-status, null]
+          description: Why the last failure failed. It stays after a success, like `last_failure_at`.
+        status:
+          type: [integer, "null"]
+          description: The HTTP status of the last failure. `null` when no answer came.
+        dropped_24h:
+          type: integer
+          minimum: 0
+          description: Alerts given up on in the last 24 hours, counted since birdcage started.

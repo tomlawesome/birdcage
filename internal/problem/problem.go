@@ -45,6 +45,7 @@ var kinds = []kind{
 	{http.StatusConflict, "selftest-no-ports", "this canary has no ports to probe, so there is nothing to self-test"},
 	{http.StatusRequestEntityTooLarge, "too-large", "the request body is too large"},
 	{http.StatusTooManyRequests, "too-many-requests", "too many requests: wait, then try again"},
+	{http.StatusTooManyRequests, "test-alert-too-soon", "wait a few seconds, then try again"},
 	{http.StatusInternalServerError, "internal-error", "something went wrong on the server; the server log has the details"},
 	{http.StatusServiceUnavailable, "unavailable", "this is not available right now: try again later"},
 }

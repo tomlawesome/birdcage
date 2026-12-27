@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/phonealert"
 	"github.com/tomlawesome/birdcage/internal/problem"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
@@ -63,6 +64,9 @@ type handler struct {
 	// in force (issue #49 slice 3c, C14), for GET /api/storage: like
 	// mailConfigured, facts the database does not hold.
 	storage StorageConfig
+	// alerts is the phone alert service (issue #60), nil when no channel
+	// is set up; every method of it is safe on nil.
+	alerts *phonealert.Service
 }
 
 // StorageConfig is what GET /api/storage and the keep-for routes need from
@@ -105,9 +109,16 @@ func NewHandlerWithHub(database *db.DB, internalRanges []*net.IPNet, hub *stream
 }
 
 // NewHandlerWithStorage is NewHandlerWithHub with the settings GET
-// /api/storage reports (issue #49 slice 3c, C14); cmd/birdcage uses it.
+// /api/storage reports (issue #49 slice 3c, C14).
 func NewHandlerWithStorage(database *db.DB, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig, storage StorageConfig) http.Handler {
-	return newHandlerWithHub(database, time.Now, internalRanges, hub, mailConfigured, birdcageVersion, upgrade, storage)
+	return NewHandlerWithPhoneAlerts(database, internalRanges, hub, mailConfigured, birdcageVersion, upgrade, storage, nil)
+}
+
+// NewHandlerWithPhoneAlerts is NewHandlerWithStorage with the service GET
+// /api/settings/phone-alerts reports (issue #60), nil when no channel is set
+// up; cmd/birdcage uses it.
+func NewHandlerWithPhoneAlerts(database *db.DB, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig, storage StorageConfig, alerts *phonealert.Service) http.Handler {
+	return serveDashboard(&handler{db: database, now: time.Now, internalRanges: internalRanges, hub: hub, mailConfigured: mailConfigured, birdcageVersion: birdcageVersion, upgrade: upgrade, storage: storage, alerts: alerts})
 }
 
 // newHandler is newHandlerWithHub with a hub of its own, mail off and no
@@ -145,7 +156,10 @@ func newHandlerWithUpgrade(database *db.DB, now func() time.Time, birdcageVersio
 }
 
 func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig, storage StorageConfig) http.Handler {
-	h := &handler{db: database, now: now, internalRanges: internalRanges, hub: hub, mailConfigured: mailConfigured, birdcageVersion: birdcageVersion, upgrade: upgrade, storage: storage}
+	return serveDashboard(&handler{db: database, now: now, internalRanges: internalRanges, hub: hub, mailConfigured: mailConfigured, birdcageVersion: birdcageVersion, upgrade: upgrade, storage: storage})
+}
+
+func serveDashboard(h *handler) http.Handler {
 	protected := dashboardRoutes(h)
 
 	// Each known route is registered individually (rather than mounting
@@ -172,6 +186,7 @@ func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*
 	mux.Handle("/api/mail", protected)
 	mux.Handle("/api/storage", protected)
 	mux.Handle(SettingsKeepPath, protected)
+	mux.Handle(SettingsPhoneAlertsPath, protected)
 	mux.HandleFunc("/", notFoundJSON)
 	return mux
 }
@@ -188,14 +203,14 @@ type dashboardRouteSpec struct {
 	handler http.HandlerFunc
 }
 
-// dashboardRouteSpecs is birdcage's entire dashboard API -- sixteen GET
+// dashboardRouteSpecs is birdcage's entire dashboard API -- seventeen GET
 // routes (including /api/stream, issue #44, /api/history, issue #56,
 // /api/mail, issue #55, /api/scans, issue #108 slice 1,
 // /api/canaries/{id}, issue #221, and its old alias /api/canary,
 // issue #118, /api/canaries/{id}/runs, issue #116, /api/findings,
 // issue #109, /api/storage, issue #49 slice 3c, and /api/settings/keep,
-// issue #49, which internal/auth lets only an admin session read; see
-// AdminOnlyRead) -- and nothing else.
+// issue #49, and /api/settings/phone-alerts, issue #60, which internal/auth
+// lets only an admin session read; see AdminOnlyRead) -- and nothing else.
 //
 // Owner, 2026-09-26: the dashboard API stays read-only. Login exists now
 // (#8), but a read API token is answered by this very handler (see
@@ -227,6 +242,7 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodGet, "/api/mail", h.handleMail},
 		{http.MethodGet, "/api/storage", h.handleStorage},
 		{http.MethodGet, SettingsKeepPath, h.handleSettingsKeep},
+		{http.MethodGet, SettingsPhoneAlertsPath, h.handleSettingsPhoneAlerts},
 	}
 }
 
