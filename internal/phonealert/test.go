@@ -16,7 +16,6 @@ const (
 	auditTestAction = "phone_alerts.test"
 	auditTestTarget = "phone-alerts"
 	testInterval    = 10 * time.Second
-	auditTimeout    = 5 * time.Second
 )
 
 // What a test alert came to on one channel.
@@ -29,6 +28,9 @@ const (
 // ErrTooSoon is Test's answer less than 10 seconds after the last one, or
 // while it is still being sent. Nothing was sent and nothing recorded.
 var ErrTooSoon = errors.New("phone alerts: a test alert was sent less than 10 seconds ago")
+
+// errStopped is Test's answer once Stop has begun.
+var errStopped = errors.New("phone alerts: birdcage is stopping")
 
 // TestResult is what a test alert came to on both channels.
 type TestResult struct {
@@ -51,10 +53,13 @@ type ChannelResult struct {
 //
 // A second test within 10 seconds is refused with ErrTooSoon, by a lock and
 // by the age of the last audit row, which another process may have written.
+// That row comes only once the servers have answered, so a second process can
+// still start its own test while this one waits.
 //
 // A test that has begun runs to its end whatever happens to ctx, at most
-// about 10 seconds, so what was sent is always recorded. An error after
-// sending means only that the audit row was not written.
+// about 10 seconds, so what was sent is always recorded. Only Stop cuts it
+// short: the result then says timed-out, and the channel's state stands. An
+// error after sending means only that the audit row was not written.
 func (s *Service) Test(ctx context.Context, database *db.DB, actor string) (TestResult, error) {
 	off := ChannelResult{Result: resultNotSetUp, Reason: new(string(ReasonNotSetUp))}
 	result := TestResult{Ntfy: off, Apprise: off}
@@ -65,7 +70,23 @@ func (s *Service) Test(ctx context.Context, database *db.DB, actor string) (Test
 		return TestResult{}, ErrTooSoon
 	}
 	defer s.testing.Unlock()
-	last, err := lastTestRow(ctx, database)
+	// Under mu, so Stop either waits for this test or is seen here.
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return TestResult{}, errStopped
+	}
+	s.workers.Add(1)
+	s.mu.Unlock()
+	defer s.workers.Done()
+
+	readCtx, cancelRead := context.WithTimeout(ctx, storeTimeout)
+	defer cancelRead()
+	defer context.AfterFunc(s.testCtx, cancelRead)()
+	last, err := lastTestRow(readCtx, database)
+	if s.testCtx.Err() != nil {
+		return TestResult{}, errStopped
+	}
 	if err != nil {
 		return TestResult{}, err
 	}
@@ -73,20 +94,19 @@ func (s *Service) Test(ctx context.Context, database *db.DB, actor string) (Test
 		return TestResult{}, ErrTooSoon
 	}
 
-	ctx = context.WithoutCancel(ctx)
 	var sending sync.WaitGroup
 	for _, one := range []struct {
 		c    *channel
 		into *ChannelResult
 	}{{s.ntfy, &result.Ntfy}, {s.apprise, &result.Apprise}} {
 		if one.c != nil {
-			sending.Go(func() { *one.into = s.testChannel(ctx, one.c) })
+			sending.Go(func() { *one.into = s.testChannel(one.c) })
 		}
 	}
 	sending.Wait()
 	s.lastTest = s.now()
 
-	ctx, cancel := context.WithTimeout(ctx, auditTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeTimeout)
 	defer cancel()
 	_, err = audit.Append(ctx, database, audit.Entry{
 		Action:      auditTestAction,
@@ -101,10 +121,14 @@ func (s *Service) Test(ctx context.Context, database *db.DB, actor string) (Test
 	return result, nil
 }
 
-func (s *Service) testChannel(ctx context.Context, c *channel) ChannelResult {
+func (s *Service) testChannel(c *channel) ChannelResult {
 	a := testAlert()
-	o := c.target.attempt(ctx, s.transport, a, "", s.now)
-	s.settle(c, a.kind, o, 1, s.now())
+	o := c.target.attempt(s.testCtx, s.transport, a, "", s.now)
+	if s.testCtx.Err() != nil && o.reason != "" && o.status == 0 {
+		// Stop ended the attempt; that is not the server's failure.
+		return ChannelResult{Result: resultFailed, Reason: new(string(ReasonTimedOut))}
+	}
+	s.settle(c, a.kind, o, 1)
 	if o.reason == "" {
 		return ChannelResult{Result: resultAccepted, Status: &o.status}
 	}
