@@ -46,7 +46,10 @@
       const r = await sendPhoneAlertsTest()
       if (alive) answers = testAnswers(r)
     } catch (err) {
-      if (!alive) return
+      if (!alive) {
+        await reread()
+        return
+      }
       if (gone(err)) notifySignedOut()
       else if (err instanceof ApiError && err.status === 429 && err.kind === 'test-alert-too-soon') answers = [{ text: TOO_SOON, alert: true }]
       else if (err instanceof ApiError && err.status === 403 && err.kind === 'admin-writes-off') answers = [{ text: writeErrorText('selftest', err), alert: true, host: true }]
@@ -54,11 +57,12 @@
     } finally {
       busy = false
     }
-    if (!alive) return
     await reread()
+    if (!alive) return
     // The verb was replaced while sending, which drops focus: it comes back to the verb.
     await tick()
-    if (alive && !rootEl?.contains(document.activeElement)) rootEl?.querySelector<HTMLElement>('button.lk')?.focus({ preventScroll: true })
+    const ae = document.activeElement
+    if (alive && (ae === null || ae === document.body)) rootEl?.querySelector<HTMLElement>('button.lk')?.focus({ preventScroll: true })
   }
 </script>
 

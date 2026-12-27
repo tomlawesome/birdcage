@@ -953,7 +953,7 @@
     {#if phoneBand && !(stg && bandShown && stg.band.red)}{@render phoneNotice(phoneBand)}{/if}
   </div>
   {#if stg && bandShown && stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
-  {#if phoneBand && stg && bandShown && stg.band.red}<div class="ntc-live" role="status">{@render phoneNotice(phoneBand)}</div>{/if}
+  <div class="ntc-live" role="status">{#if phoneBand && stg && bandShown && stg.band.red}{@render phoneNotice(phoneBand)}{/if}</div>
 
   <main
     aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : route.name === 'settings' ? (isAdmin ? 'settings' : 'admins only') : 'the cage'}
@@ -1670,6 +1670,8 @@
   @media (min-width: 1600px) and (min-height: 1000px) {
     /* With the band, the canvas's coordinates start under it. */
     .ntc + main,
+    .ntc + .ntc-live + main,
+    .ntc-live:has(.ntc) + .ntc-live + main,
     .ntc-live:has(.ntc) + main {
       position: relative;
     }

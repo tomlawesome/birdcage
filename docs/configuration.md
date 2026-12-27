@@ -1471,8 +1471,9 @@ admins are shown it. In Settings, the `phone alerts` section has a row for
 each channel with the pill `off`, `on` or `failing`; a failing row says
 "Failing since 14:02:" and why, then, if any, "2 alerts dropped in the last
 24 hours." A channel that is on and has dropped alerts ends its facts line
-with the same count. If birdcage cannot read the status, the notice shows
-nothing and the section says "Could not load the phone alerts. Try again."
+with the same count. If birdcage cannot read the status before its first good
+read, the notice shows nothing and the section says "Could not load the phone
+alerts. Try again." After a good read, a failed one leaves the last answer up.
 
 When birdcage stops, it gives the alerts still waiting 5 seconds to go out.
 It drops the rest and logs how many.
