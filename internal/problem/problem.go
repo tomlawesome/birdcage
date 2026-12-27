@@ -43,6 +43,7 @@ var kinds = []kind{
 	{http.StatusConflict, "conflict", "the request conflicts with what is stored"},
 	{http.StatusConflict, "selftest-not-ready", "this canary has not been heard from yet, so there is nothing to self-test"},
 	{http.StatusConflict, "selftest-no-ports", "this canary has no ports to probe, so there is nothing to self-test"},
+	{http.StatusConflict, "no-local-password", "this account has no password on this server to confirm the request with"},
 	{http.StatusRequestEntityTooLarge, "too-large", "the request body is too large"},
 	{http.StatusTooManyRequests, "too-many-requests", "too many requests: wait, then try again"},
 	{http.StatusInternalServerError, "internal-error", "something went wrong on the server; the server log has the details"},
