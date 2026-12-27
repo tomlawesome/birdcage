@@ -6,7 +6,7 @@
   import { onDestroy, tick, untrack } from 'svelte'
   import { getJSON, notifySignedOut, sendJSON } from '../lib/api'
   import { ENTER_APP_CODE, ENTER_PASSWORD, statusOf } from '../door/messages'
-  import type { StorageStatus } from '../lib/types'
+  import type { KeepStatus, StorageStatus } from '../lib/types'
   import { formatLimit } from '../lib/storage'
   import {
     KEEP_FOOT,
@@ -27,7 +27,6 @@
     savedLine,
     storageRows,
     type KeepKind,
-    type KeepStatus,
   } from '../lib/keep'
   import Field from '../account/Field.svelte'
   import { gone, sentence } from './refusal'

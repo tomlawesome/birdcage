@@ -110,15 +110,15 @@ func TestUnmarkedBearerRequestRecordsTokenUse(t *testing.T) {
 // a cookie session and the mark is real activity, so it moves the idle expiry
 // exactly as an unmarked request does (compare TestMarkedRequestDoesNotMoveTheIdleExpiry).
 func TestMarkedPostMovesTheIdleExpiry(t *testing.T) {
-	idle := auth.NewIdleClock(t)
+	auth.SetSessionIdle(t, testIdleLimit)
+	clk := newFakeClock()
 	database := openDatabase(t)
-	sys := startSystem(t, database, testKey('a'))
+	sys := startSystemOnClock(t, database, testKey('a'), clk)
 	admin := sys.signInFirstAdmin(t)
-	idle.Arm(testIdleLimit) // set-up is done: only now does the short limit count
 	base := sys.server.URL
-	signed := time.Now()
+	signed := clk.Now()
 
-	sleepUntil(signed.Add(testIdleLimit / 2))
+	clk.Advance(testIdleLimit / 2)
 	status, body := call(t, admin, http.MethodPost, base+"/api/tokens",
 		map[string]string{"name": "marked-post", "password": testAdminPassword},
 		mergeHeaders(marked, withCSRF))
@@ -126,10 +126,10 @@ func TestMarkedPostMovesTheIdleExpiry(t *testing.T) {
 		t.Fatalf("marked POST /api/tokens at half the idle limit: status %d, want 201; body=%s", status, body)
 	}
 
-	sleepUntil(signed.Add(testIdleLimit + time.Second))
+	clk.Advance(testIdleLimit/2 + time.Second)
 	status, body = call(t, admin, http.MethodGet, base+"/api/stats", nil, unmarked)
 	if status != http.StatusOK {
-		t.Errorf("unmarked GET /api/stats %s after sign-in, %s after a marked POST, inside the %s idle limit: status %d, want 200 (a marked POST is real activity); body=%s",
-			time.Since(signed).Round(time.Millisecond), testIdleLimit/2, testIdleLimit, status, body)
+		t.Errorf("unmarked GET /api/stats %s after sign-in on the gate clock, %s after a marked POST, inside the %s idle limit: status %d, want 200 (a marked POST is real activity); body=%s",
+			clk.Now().Sub(signed), testIdleLimit/2+time.Second, testIdleLimit, status, body)
 	}
 }

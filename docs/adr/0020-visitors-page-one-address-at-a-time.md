@@ -48,5 +48,7 @@ when strip on the cage's events (AS).
 
 - The build adds no new API field of its own; paging uses `next_before`. The
   picture reads `enrolled_at` from `GET /api/canaries`.
+  (Note, 2026-12-11: paging now uses `next_cursor` and `cursor=`, per #220;
+  `next_before` stays one release.)
 - The pixel gate gains the page's scenes: many addresses, one picked, empty.
 - The cage page's status strip and rail change; their baselines move.

@@ -45,8 +45,12 @@ type Canary struct {
 	// LureHostname and LureAddress (#141) are what the lure conf was
 	// rendered with at enrol, kept so an upgrade can render it again.
 	// Empty when none was recorded. Never serialised.
-	LureHostname       string     `json:"-"`
-	LureAddress        string     `json:"-"`
+	LureHostname string `json:"-"`
+	LureAddress  string `json:"-"`
+	// LureNetwork (#334) is the Docker network this canary's address holder
+	// joins, kept so an upgrade can print it again. Empty when none was
+	// recorded. Never serialised.
+	LureNetwork        string     `json:"-"`
 	Ports              string     `json:"ports"` // display form, e.g. "ssh 22 · http 80 · smb 445"
 	HeartbeatIntervalS int        `json:"-"`
 	EnrolledAt         time.Time  `json:"-"`
@@ -151,6 +155,12 @@ type Canary struct {
 	// means configured but not answering; true means answering.
 	AgentSMBLureUp *bool `json:"-"`
 	AgentSNMPUp    *bool `json:"-"`
+
+	// AgentSNMPPort (#235) is the UDP port the agent's SNMP listener
+	// reported binding on its last heartbeat (a nil overwrites). nil
+	// means no port is known -- SNMP off, the bind failed, or the agent
+	// predates the field -- and readers then use 161 (SNMPPortOrDefault).
+	AgentSNMPPort *int `json:"-"`
 
 	// LastSeenAddr (issue #46 item 1) is the peer host of this canary's
 	// most recent accepted ingest heartbeat, set by
@@ -362,6 +372,41 @@ type SelfTestCanary struct {
 	// a self-test target for each that is non-nil.
 	SMBLureUp *bool
 	SNMPUp    *bool
+	// SNMPPort is the agent's last reported SNMP port (#235); see
+	// Canary.AgentSNMPPort. nil means 161 (SNMPPortOrDefault).
+	SNMPPort *int
+}
+
+// DefaultSNMPPort is the port assumed for an agent that reports none: the
+// standard SNMP port, and what every agent bound before #235 let an
+// operator move it.
+const DefaultSNMPPort = 161
+
+// SNMPPortOrDefault is the port to probe or show for a stored agent SNMP
+// port: the reported one, or DefaultSNMPPort when none is stored.
+func SNMPPortOrDefault(p *int) int {
+	if p == nil {
+		return DefaultSNMPPort
+	}
+	return *p
+}
+
+// nullableInt converts a stored nullable INTEGER to an *int.
+func nullableInt(v *int64) *int {
+	if v == nil {
+		return nil
+	}
+	n := int(*v)
+	return &n
+}
+
+// intToNullable is nullableInt's write side: nil binds to SQL NULL.
+func intToNullable(n *int) *int64 {
+	if n == nil {
+		return nil
+	}
+	v := int64(*n)
+	return &v
 }
 
 // nullableBool converts a stored nullable 0/1 INTEGER to a *bool.
@@ -437,7 +482,7 @@ func PersonaServesPort(personaName string, port int) bool {
 // per-minute tick to filter down to the ones with a LastSeenAddr and at
 // least one port.
 func ListHoneypotCanariesForSelfTest(ctx context.Context, database *db.DB) ([]SelfTestCanary, error) {
-	rows, err := database.QueryContext(ctx, `SELECT id, persona, ports, last_seen_addr, registered_at, agent_smb_lure_up, agent_snmp_up FROM agents WHERE kind = ?`, string(agentkind.Honeypot))
+	rows, err := database.QueryContext(ctx, `SELECT id, persona, ports, last_seen_addr, registered_at, agent_smb_lure_up, agent_snmp_up, agent_snmp_port FROM agents WHERE kind = ?`, string(agentkind.Honeypot))
 	if err != nil {
 		return nil, fmt.Errorf("query honeypot canaries: %w", err)
 	}
@@ -451,11 +496,13 @@ func ListHoneypotCanariesForSelfTest(ctx context.Context, database *db.DB) ([]Se
 			portsRaw      string
 			registeredAt  *string
 			smbUp, snmpUp *int64
+			snmpPort      *int64
 		)
-		if err := rows.Scan(&sc.ID, &personaName, &portsRaw, &sc.LastSeenAddr, &registeredAt, &smbUp, &snmpUp); err != nil {
+		if err := rows.Scan(&sc.ID, &personaName, &portsRaw, &sc.LastSeenAddr, &registeredAt, &smbUp, &snmpUp, &snmpPort); err != nil {
 			return nil, fmt.Errorf("scan honeypot canary: %w", err)
 		}
 		sc.SMBLureUp, sc.SNMPUp = nullableBool(smbUp), nullableBool(snmpUp)
+		sc.SNMPPort = nullableInt(snmpPort)
 		sc.Kind = agentkind.Honeypot
 		sc.Pending = registeredAt == nil
 		sc.Ports = parsePorts(portsRaw)
@@ -473,7 +520,7 @@ func ListHoneypotCanariesForSelfTest(ctx context.Context, database *db.DB) ([]Se
 // internal/selftestsched's pending retry re-mints each one's proof, by
 // kind, until it passes.
 func ListPendingCanariesForSelfTest(ctx context.Context, database *db.DB) ([]SelfTestCanary, error) {
-	rows, err := database.QueryContext(ctx, `SELECT id, kind, persona, ports, last_seen_addr, agent_smb_lure_up, agent_snmp_up FROM agents WHERE registered_at IS NULL`)
+	rows, err := database.QueryContext(ctx, `SELECT id, kind, persona, ports, last_seen_addr, agent_smb_lure_up, agent_snmp_up, agent_snmp_port FROM agents WHERE registered_at IS NULL`)
 	if err != nil {
 		return nil, fmt.Errorf("query pending canaries: %w", err)
 	}
@@ -487,11 +534,13 @@ func ListPendingCanariesForSelfTest(ctx context.Context, database *db.DB) ([]Sel
 			personaName   string
 			portsRaw      string
 			smbUp, snmpUp *int64
+			snmpPort      *int64
 		)
-		if err := rows.Scan(&sc.ID, &kind, &personaName, &portsRaw, &sc.LastSeenAddr, &smbUp, &snmpUp); err != nil {
+		if err := rows.Scan(&sc.ID, &kind, &personaName, &portsRaw, &sc.LastSeenAddr, &smbUp, &snmpUp, &snmpPort); err != nil {
 			return nil, fmt.Errorf("scan pending canary: %w", err)
 		}
 		sc.SMBLureUp, sc.SNMPUp = nullableBool(smbUp), nullableBool(snmpUp)
+		sc.SNMPPort = nullableInt(snmpPort)
 		sc.Kind = agentkind.Kind(kind)
 		sc.Pending = true
 		sc.Ports = parsePorts(portsRaw)
@@ -516,9 +565,10 @@ func SelfTestCanaryByID(ctx context.Context, database *db.DB, canaryID string) (
 		personaName   string
 		registeredAt  *string
 		smbUp, snmpUp *int64
+		snmpPort      *int64
 	)
-	row := database.QueryRowContext(ctx, `SELECT id, kind, persona, ports, last_seen_addr, registered_at, agent_smb_lure_up, agent_snmp_up FROM agents WHERE id = ?`, canaryID)
-	if err := row.Scan(&sc.ID, &kind, &personaName, &portsRaw, &sc.LastSeenAddr, &registeredAt, &smbUp, &snmpUp); err != nil {
+	row := database.QueryRowContext(ctx, `SELECT id, kind, persona, ports, last_seen_addr, registered_at, agent_smb_lure_up, agent_snmp_up, agent_snmp_port FROM agents WHERE id = ?`, canaryID)
+	if err := row.Scan(&sc.ID, &kind, &personaName, &portsRaw, &sc.LastSeenAddr, &registeredAt, &smbUp, &snmpUp, &snmpPort); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return SelfTestCanary{}, false, nil
 		}
@@ -529,6 +579,7 @@ func SelfTestCanaryByID(ctx context.Context, database *db.DB, canaryID string) (
 	sc.Ports = parsePorts(portsRaw)
 	sc.Persona = personaName
 	sc.SMBLureUp, sc.SNMPUp = nullableBool(smbUp), nullableBool(snmpUp)
+	sc.SNMPPort = nullableInt(snmpPort)
 	return sc, true, nil
 }
 
@@ -598,10 +649,10 @@ func InsertCanary(ctx context.Context, database db.Conn, c Canary) error {
 		storedSMBShares = c.SMBShares
 	}
 	_, err := database.ExecContext(ctx, `
-		INSERT INTO agents (id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, registered_at, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO agents (id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, registered_at, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address, lure_network)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Name, c.Lane, string(c.Kind), persona, c.Ports, interval, c.EnrolledAt.UTC().Format(receivedAtLayout), registeredAt,
-		storedSMBLure, storedSMBWorkgroup, storedSMBShares, nullIfEmpty(c.LureHostname), nullIfEmpty(c.LureAddress))
+		storedSMBLure, storedSMBWorkgroup, storedSMBShares, nullIfEmpty(c.LureHostname), nullIfEmpty(c.LureAddress), nullIfEmpty(c.LureNetwork))
 	if err != nil {
 		return fmt.Errorf("insert canary: %w", err)
 	}
@@ -716,6 +767,12 @@ type AgentHeartbeat struct {
 	// meaning that listener is configured off.
 	SMBLureUp *bool
 	SNMPUp    *bool
+
+	// SNMPPort (#235): the UDP port the agent's SNMP listener bound,
+	// stored as given -- nil overwrites with NULL, meaning no port is
+	// known and readers use 161. The ingest handler has already refused
+	// a value outside 1-65535.
+	SNMPPort *int
 }
 
 // RecordCanaryAgentHeartbeat records that canaryID's agent phoned home at
@@ -772,11 +829,12 @@ func RecordCanaryAgentHeartbeat(ctx context.Context, database *db.DB, canaryID s
 		SET agent_version = ?, agent_queue_depth = ?, agent_log_read_ok = ?, agent_last_event_id = ?,
 			agent_dropped = ?, agent_rejected = ?, agent_event_id_collisions = ?, agent_position_found = ?,
 			poisoner_names = ?, agent_opencanary_up = ?,
-			agent_smb_lure_up = ?, agent_snmp_up = ?
+			agent_smb_lure_up = ?, agent_snmp_up = ?, agent_snmp_port = ?
 		WHERE id = ?`,
 		report.AgentVersion, report.QueueDepth, logReadOK, report.LastEventID,
 		report.Dropped, report.Rejected, report.EventIDCollisions, positionFound,
-		poisonerNames, openCanaryUp, boolToNullable(report.SMBLureUp), boolToNullable(report.SNMPUp), canaryID); err != nil {
+		poisonerNames, openCanaryUp, boolToNullable(report.SMBLureUp), boolToNullable(report.SNMPUp),
+		intToNullable(report.SNMPPort), canaryID); err != nil {
 		return fmt.Errorf("update agent self-report: %w", err)
 	}
 	return nil
@@ -865,8 +923,36 @@ func AnyClientCertsIssued(ctx context.Context, database *db.DB) (bool, error) {
 // returned Canary as BirdcageVersion, the JSON field the dashboard reads
 // "current is Y" from.
 func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWindow time.Duration, birdcageVersion string) ([]Canary, error) {
+	return loadCanaries(ctx, database, now, rangeWindow, birdcageVersion, "")
+}
+
+// GetCanary is ListCanaries for one canary (issue #221): the same Canary
+// ListCanaries would return for id, read by id rather than by loading
+// every canary and scanning for it. ErrCanaryNotFound when id names no
+// canary.
+func GetCanary(ctx context.Context, database *db.DB, id string, now time.Time, rangeWindow time.Duration, birdcageVersion string) (Canary, error) {
+	if id == "" {
+		return Canary{}, ErrCanaryNotFound
+	}
+	canaries, err := loadCanaries(ctx, database, now, rangeWindow, birdcageVersion, id)
+	if err != nil {
+		return Canary{}, err
+	}
+	if len(canaries) == 0 {
+		return Canary{}, ErrCanaryNotFound
+	}
+	return canaries[0], nil
+}
+
+// loadCanaries is ListCanaries' and GetCanary's one body: every canary
+// when id is empty, else only that one.
+func loadCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWindow time.Duration, birdcageVersion, id string) ([]Canary, error) {
 	now = now.UTC()
 
+	where, args := "", []any{}
+	if id != "" {
+		where, args = "WHERE id = ? ", append(args, id)
+	}
 	rows, err := database.QueryContext(ctx, `
 		SELECT id, name, lane, kind, persona, ports, heartbeat_interval_s, enrolled_at, last_heartbeat_at, agent_log_read_ok,
 			agent_dropped, agent_rejected, agent_event_id_collisions, agent_position_found, last_seen_addr, registered_at,
@@ -874,8 +960,8 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 			credential_dual_use_addrs, credential_dual_use_addrs_at,
 			credential_dual_use_versions, credential_dual_use_versions_at,
 			db_refresh_failing_since, db_refresh_error, agent_opencanary_up,
-			agent_smb_lure_up, agent_snmp_up, maintenance_until
-		FROM agents ORDER BY id`)
+			agent_smb_lure_up, agent_snmp_up, agent_snmp_port, maintenance_until
+		FROM agents `+where+`ORDER BY id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query canaries: %w", err)
 	}
@@ -900,6 +986,7 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 			agentOpenCanaryUp  *int64
 			agentSMBLureUp     *int64
 			agentSNMPUp        *int64
+			agentSNMPPort      *int64
 			maintenanceUntil   *string
 		)
 		if err := rows.Scan(&c.ID, &c.Name, &c.Lane, &kind, &c.Persona, &portsRaw, &c.HeartbeatIntervalS, &enrolledAt, &lastHeartbeatAt, &agentLogReadOK,
@@ -907,7 +994,7 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 			&agentVersion, &poisonerNames,
 			&c.dualUse.addrs, &c.dualUse.addrsAt, &c.dualUse.versions, &c.dualUse.versionsAt,
 			&dbFailingSince, &dbRefreshError, &agentOpenCanaryUp,
-			&agentSMBLureUp, &agentSNMPUp, &maintenanceUntil); err != nil {
+			&agentSMBLureUp, &agentSNMPUp, &agentSNMPPort, &maintenanceUntil); err != nil {
 			return nil, fmt.Errorf("scan canary: %w", err)
 		}
 		if c.maintenanceUntil, err = parseNullableTime(maintenanceUntil, "maintenance_until"); err != nil {
@@ -951,6 +1038,7 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 			c.AgentOpenCanaryUp = &up
 		}
 		c.AgentSMBLureUp, c.AgentSNMPUp = nullableBool(agentSMBLureUp), nullableBool(agentSNMPUp)
+		c.AgentSNMPPort = nullableInt(agentSNMPPort)
 		if registeredAt != nil {
 			t, err := time.Parse(receivedAtLayout, *registeredAt)
 			if err != nil {
@@ -969,7 +1057,7 @@ func ListCanaries(ctx context.Context, database *db.DB, now time.Time, rangeWind
 		return nil, fmt.Errorf("iterate canaries: %w", err)
 	}
 
-	hits, err := hitsSinceByInstance(ctx, database, now, rangeWindow)
+	hits, err := hitsSinceByInstance(ctx, database, now, rangeWindow, id)
 	if err != nil {
 		return nil, err
 	}
@@ -1071,19 +1159,27 @@ func applyStatus(c *Canary, now time.Time) {
 // canaries' counts up directly -- an instance_id with no alerts in the
 // window is simply absent from the map, which a zero-value map lookup
 // already reads back as 0.
-func hitsSinceByInstance(ctx context.Context, database *db.DB, now time.Time, rangeWindow time.Duration) (map[string]int64, error) {
+//
+// A non-empty instanceID counts that one instance only (GetCanary).
+func hitsSinceByInstance(ctx context.Context, database *db.DB, now time.Time, rangeWindow time.Duration, instanceID string) (map[string]int64, error) {
 	// synthetic = 0 (issue #46 item 2): this is the Hits count
 	// ListCanaries attaches to every tile, which must never count
 	// birdcage's own scheduled self-test as a hit.
 	since := now.Add(-rangeWindow).Format(receivedAtLayout)
 	nowStr := now.Format(receivedAtLayout)
+	args := []any{since, nowStr}
+	only := ""
+	if instanceID != "" {
+		only = " AND instance_id = ?"
+		args = append(args, instanceID)
+	}
 	query := fmt.Sprintf(`
 		SELECT instance_id, COALESCE(SUM(repeats), 0) FROM alerts
-		WHERE %s AND %s AND synthetic = 0
+		WHERE %s AND %s AND synthetic = 0%s
 		GROUP BY instance_id`,
-		receivedAtCompare(database.Engine, ">="), receivedAtCompare(database.Engine, "<="))
+		receivedAtCompare(database.Engine, ">="), receivedAtCompare(database.Engine, "<="), only)
 
-	rows, err := database.QueryContext(ctx, query, since, nowStr)
+	rows, err := database.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query hits per instance: %w", err)
 	}

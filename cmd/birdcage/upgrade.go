@@ -124,6 +124,10 @@ func cliUpgradeConfig(ctx context.Context, getenv func(string) string, database 
 // given; they are validated, and written in the same transaction as the
 // token, only if still none is recorded, so a failed run records nothing.
 //
+// --network records the Docker network the holder joins (#334), or replaces
+// the recorded one, in that same transaction. A recorded network that cannot
+// be used is refused before the mint, until --network replaces it.
+//
 // Only an agent birdcage already shows as agent_out_of_date gets one
 // (store.ErrAgentNotBehind). Everything read-only happens first, so a
 // failure before the mint burns nothing; the mint and its audit row
@@ -131,11 +135,12 @@ func cliUpgradeConfig(ctx context.Context, getenv func(string) string, database 
 // command goes to stdout alone, so it can be copied or redirected whole;
 // the note saying how long it is good for goes to stderr, before it.
 func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	const usage = "usage: birdcage agent upgrade-command <agent_id> [--hostname <hostname> --address <address>]"
+	const usage = "usage: birdcage agent upgrade-command <agent_id> [--hostname <hostname> --address <address>] [--network <name>]"
 	fs := flag.NewFlagSet("agent upgrade-command", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	hostnameFlag := fs.String("hostname", "", "hostname the lure's banners show (a canary enrolled before #141 only)")
 	addressFlag := fs.String("address", "", "address the lure's banners show (a canary enrolled before #141 only)")
+	networkFlag := fs.String("network", "", "Docker network on the canary's host the address holder joins; recorded for later upgrades")
 	// The agent id comes first; flags follow it.
 	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
 		return errors.New(usage)
@@ -147,6 +152,10 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 	if (*hostnameFlag == "") != (*addressFlag == "") {
 		return errors.New("--hostname and --address go together: give both or neither")
 	}
+	// Whether it was given, not whether it is empty: `--network ""` is
+	// refused by the name check, like any other unusable name.
+	networkSet := false
+	fs.Visit(func(f *flag.Flag) { networkSet = networkSet || f.Name == "network" })
 
 	database, err := openCanaryDB()
 	if err != nil {
@@ -175,6 +184,10 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 		}
 		return err
 	}
+	if networkSet && facts.Kind != agentkind.Honeypot {
+		return fmt.Errorf("--network applies to a %s only: agent %s is a %s",
+			agentkind.Honeypot, term.Escape(agentID), term.Escape(string(facts.Kind)))
+	}
 	if facts.Kind == agentkind.Honeypot && (facts.LureHostname == "" || facts.LureAddress == "") {
 		if *hostnameFlag == "" {
 			return fmt.Errorf("agent %s has no recorded lure hostname or address (it was enrolled before they were kept): give --hostname and --address, the name and address its lure should show, so the upgrade delivers the right conf",
@@ -201,6 +214,24 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 	}
 	if recordIdentity {
 		in.OpenCanaryConf = newConf
+	}
+	if networkSet {
+		in.HolderNetwork = *networkFlag
+	}
+	// Checked here, before the mint, whether the network came from the flag
+	// or the database; the error never repeats a stored value.
+	if networkSet || in.HolderNetwork != "" {
+		in.HolderAddress = facts.LureAddress
+		if recordIdentity {
+			in.HolderAddress = *addressFlag
+		}
+		if err := runcmd.CheckHolderNetwork(in.HolderNetwork, in.HolderAddress); err != nil {
+			if networkSet {
+				return err
+			}
+			return fmt.Errorf("the network recorded for agent %s cannot be used, so no upgrade token was minted; run the command again with --network and the right name: %w",
+				term.Escape(agentID), err)
+		}
 	}
 
 	tx, err := database.Begin(ctx)
@@ -231,10 +262,18 @@ func runAgentUpgradeCommand(args []string, getenv func(string) string, stdout, s
 			return err
 		}
 	}
+	if networkSet {
+		if err := store.SetCanaryLureNetwork(ctx, tx, agentID, *networkFlag); err != nil {
+			return err
+		}
+	}
 	reason := fmt.Sprintf("minted via CLI; single use, valid until %s; its window would cover agent builds %q and %q",
 		tok.ExpiresAt.Format(time.RFC3339), tok.FromVersion, tok.ToVersion)
 	if recordIdentity {
 		reason += fmt.Sprintf("; recorded lure identity hostname %q, address %q (--hostname, --address)", *hostnameFlag, *addressFlag)
+	}
+	if networkSet {
+		reason += fmt.Sprintf("; recorded holder network %q (--network)", *networkFlag)
 	}
 	if _, err := audit.Append(ctx, tx, audit.Entry{
 		Action:      "canary.upgrade_token_minted",

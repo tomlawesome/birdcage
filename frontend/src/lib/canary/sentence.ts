@@ -535,11 +535,9 @@ function stateSentence(input: CanaryPageInput, status: Canary['status']): Canary
       return {
         hero: [{ text: canary.name, cls: 'c' }, { text: "'s certificate renewal has stalled.", bold: true }],
         sub: [
-          canary.renewal_stalled_escalated
-            ? { text: "It hasn't renewed its certificate in over a day past its renewal point." }
-            : {
-                text: `Its certificate passed its renewal point ${agoWords(canary.renewal_stalled_for_s ?? 0)} and the agent hasn't renewed it.`,
-              },
+          {
+            text: `Its certificate passed its renewal point ${agoWords(canary.renewal_stalled_for_s ?? 0)} and the agent hasn't renewed it.`,
+          },
           {
             text:
               ' It still phones home on the old certificate — nothing is being missed yet, but it will stop ' +

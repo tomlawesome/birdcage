@@ -5,6 +5,7 @@ import { render } from '@testing-library/svelte'
 import { describe, expect, it } from 'vitest'
 import Tiles from './Tiles.svelte'
 import type { Canary, TraceResponse } from './lib/types'
+import { CANARY_BASE } from './test/canaryBase'
 
 const trace: TraceResponse = { now: '2026-09-12T22:04:00Z', range: '24h', canaries: [], last_hit: null }
 
@@ -12,6 +13,7 @@ function canary(overrides: Partial<Canary> = {}): Canary {
   return {
     id: 'canary-iot',
     name: 'canary-iot',
+    ...CANARY_BASE,
     lane: 'iot',
     ports: 'ssh 22',
     status: 'ok',

@@ -356,7 +356,8 @@ func TestB23_AStatementPastTheLimitFailsTheBatchAndRemovesNothing(t *testing.T) 
 
 // B23, B24, B29, #49 criterion 11: while a run goes with a budget of 1 byte,
 // an alert inserted meanwhile is stored and kept, and waits behind at most
-// one clean-up batch; one run returns in time having removed a lot.
+// one clean-up batch; one run returns having removed a lot. A hung run is stopped by
+// the floodHang context below, which fails the run's error check.
 //
 // The wait is checked as a count of batches, not as seconds (#290): a
 // wall-clock bound on an insert failed on the busy shared runner while no
@@ -384,7 +385,7 @@ func TestB23_AStatementPastTheLimitFailsTheBatchAndRemovesNothing(t *testing.T) 
 // can wait only on a row lock inside the server, e.g. the alert_storage
 // running total), and WaitCount sees none of that; a Postgres version would
 // need the server's own wait state (pg_stat_activity), not this signal.
-func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
+func TestB23_FloodIngestIsNotBlockedAndOneRunFinishes(t *testing.T) {
 	if raceEnabled {
 		t.Skip("slow real-disk test; run without -race by the test:go CI job (#49, owner 126a)")
 	}
@@ -506,9 +507,6 @@ func TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime(t *testing.T) {
 		if err != nil {
 			t.Errorf("RunDiskBudget: %v", err)
 		}
-		if elapsed > floodHang*scale {
-			t.Errorf("one run took %s, want it back within %s", elapsed, floodHang*scale)
-		}
 		var removed int64
 		for _, n := range res.Removed {
 			removed += n
@@ -562,8 +560,17 @@ func TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow(t *testing.T) {
 				stopRuns() // step 5's first two passes are exhausted: stop before the third takes the day firsts
 			}
 		}
-		for i := 0; runCtx.Err() == nil && i < 20; i++ {
-			_, _ = RunDiskBudget(runCtx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t).Add(time.Duration(i)*time.Minute))
+		// Run until step 5's first two passes are exhausted, however many runs a
+		// slow host needs; no count of slow runs ends the loop. It ends when the
+		// hook stops it, when no flood row is left (used up), or at the deadline.
+		// "now" moves at most 19 minutes, the range the test always used, so no
+		// run can change what the keep rules take. The only expected error is the
+		// cancel from the hook; any other fails the test at once.
+		for i := 0; runCtx.Err() == nil &&
+			count(t, database, `SELECT COUNT(*) FROM alerts WHERE source_ip = ?`, floodIP) > 0; i++ {
+			if _, err := RunDiskBudget(runCtx, database, DiskBudgetPolicy{MaxBytes: 1}, keepClock(t).Add(time.Duration(min(i, 19))*time.Minute)); err != nil && runCtx.Err() == nil {
+				t.Fatalf("RunDiskBudget: %v", err)
+			}
 		}
 		left := floodIDs(t, database, floodIP)
 		for id := range firsts {
@@ -799,8 +806,9 @@ func TestB27_FloodIsJudgedInFewPagesMarkedAndNeverJudgedAgain(t *testing.T) {
 		floodFixture(t, database)
 		pages := recordJudgePages(t)
 		scale := time.Duration(bRaceScale)
+		setStatementLimit(t, floodHang) // not about the limit (#312)
 		runOnce := func(minutes int) {
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second*scale)
+			ctx, cancel := context.WithTimeout(context.Background(), floodHang*scale) // stops a hung test only
 			defer cancel()
 			rec := recordBudget(t)
 			rec.after = func(int, []int64) { cancel() } // the first batch that deletes ends the run

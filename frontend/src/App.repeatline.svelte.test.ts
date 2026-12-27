@@ -42,7 +42,7 @@ describe('the dossier draws a burst as a block (R10, R11, R13)', () => {
           : { ...c, hits: [] },
       ),
     }
-    stubApi({ visitors: [burst], next_before: null }, trace)
+    stubApi({ visitors: [burst], next_cursor: null }, trace)
     location.hash = '#/visitors'
     render(App)
     await waitFor(() => expect(entries().length).toBeGreaterThan(0))

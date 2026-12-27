@@ -21,6 +21,7 @@ function hitsFor(n: number, ip = IP): TraceHit[] {
     service: 'ssh',
     tried: `try-${String(i).padStart(2, '0')}`,
     client: '',
+    repeats: 1,
   }))
 }
 

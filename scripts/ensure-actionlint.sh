@@ -40,7 +40,7 @@ sha256_of() {
 # without touching the network, the same shape as ensure-cosign.sh.
 fetch() {
   local url="$1" dest="$2"
-  curl -fsSL "$url" -o "$dest"
+  curl -fsSL --connect-timeout 20 --max-time 120 --max-filesize 20000000 "$url" -o "$dest"
 }
 
 # install_dir='' | resolved from $1, else $ACTIONLINT_INSTALL_DIR, else

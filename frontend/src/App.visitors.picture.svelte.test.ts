@@ -74,7 +74,7 @@ describe('the when picture', () => {
 
   it('a visitor seen only in the last minute still shows, clamped to the brink', async () => {
     const v: Visitor = { ...REPEAT, kind: 'touch', first_at: '2026-09-12T22:04:31Z', last_at: '2026-09-12T22:04:31Z', hits: 1, canaries: [{ id: 'canary-lan', hits: 1 }], still_arriving: true }
-    stubApi({ visitors: [v], next_before: null }, emptyTrace)
+    stubApi({ visitors: [v], next_cursor: null }, emptyTrace)
     const svg = await open()
     const ts = ticks(svg)
     expect(ts.length).toBeGreaterThan(0)
@@ -84,7 +84,7 @@ describe('the when picture', () => {
 
   it('a hit stamped after "now" is clamped, not drawn outside the picture', async () => {
     const v: Visitor = { ...REPEAT, last_at: '2026-09-12T22:30:00Z', first_at: '2026-09-12T22:30:00Z', hits: 1, canaries: [{ id: 'canary-lan', hits: 1 }] }
-    stubApi({ visitors: [v], next_before: null }, emptyTrace)
+    stubApi({ visitors: [v], next_cursor: null }, emptyTrace)
     const svg = await open()
     const ts = ticks(svg)
     expect(ts.length).toBeGreaterThan(0)
@@ -95,7 +95,7 @@ describe('the when picture', () => {
   it('range starting before enrolment: hatch and "the cage goes up · <ddd d mon>"', async () => {
     // Round-20 scene 2: 90 d range, cage enrolled 12 Aug.
     const canaries = night.canaries.canaries.map((c) => ({ ...c, enrolled_at: '2026-08-12T14:00:00Z' }))
-    stubApi({ visitors: [{ ...REPEAT, first_at: '2026-08-12T14:02:00Z', last_at: '2026-08-18T05:37:00Z' }], next_before: null })
+    stubApi({ visitors: [{ ...REPEAT, first_at: '2026-08-12T14:02:00Z', last_at: '2026-08-18T05:37:00Z' }], next_cursor: null })
     const orig = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<unknown>
     vi.stubGlobal('fetch', (url: string, i?: RequestInit) => (url.startsWith('/api/canaries') ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ canaries }) }) : orig(url, i)))
     location.hash = '#/visitors'

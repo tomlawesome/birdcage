@@ -444,12 +444,19 @@ func main() {
 		refuse()
 	}
 
-	// Every start-up step that can refuse has passed: only now may the
-	// setup and unlock codes reach the log.
+	// Bind every listener first, then announce, then serve: a refused
+	// start or a bind failure (address in use) must print no setup code.
+	mainLog := logging.New("birdcage")
+	lns, err := listenAll(dashboardServer, cfg.httpSelection.Mode, unixPath, ingestServer, enrolServer, httpLog, mainLog)
+	if err != nil {
+		refuse()
+	}
+
+	// Every start-up step that can refuse has passed and every listener is
+	// bound: only now may the setup and unlock codes reach the log.
 	authService.ReleaseCodes()
 
-	mainLog := logging.New("birdcage")
-	if err := serveAll(ctx, stop, dashboardServer, cfg.httpSelection.Mode, unixPath, ingestServer, enrolServer, httpLog, ingestLog, enrolLog, mainLog); err != nil {
+	if err := serveBound(ctx, stop, lns, dashboardServer, cfg.httpSelection.Mode, unixPath, ingestServer, enrolServer, httpLog, ingestLog, enrolLog, mainLog); err != nil {
 		refuse()
 	}
 }

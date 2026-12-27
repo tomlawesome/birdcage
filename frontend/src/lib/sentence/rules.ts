@@ -399,13 +399,11 @@ function rule2RotationStalled(c: Canary, canaries: Canary[], now: string, lastHi
  * certificate itself expires -- so nothing is missed yet, but the clock
  * is running. */
 function rule2RenewalStalled(c: Canary, canaries: Canary[], now: string, lastHit: LastHit | null): SentenceResult {
-  const opening: Segment[] = c.renewal_stalled_escalated
-    ? [{ text: "It hasn't renewed its certificate in over a day past its renewal point." }]
-    : [
-        { text: 'Its certificate passed its renewal point ' },
-        { text: agoWords(c.renewal_stalled_for_s ?? 0), bold: true },
-        { text: " and the agent hasn't renewed it." },
-      ]
+  const opening: Segment[] = [
+    { text: 'Its certificate passed its renewal point ' },
+    { text: agoWords(c.renewal_stalled_for_s ?? 0), bold: true },
+    { text: " and the agent hasn't renewed it." },
+  ]
   return {
     rule: 2,
     hero: [...quietBut(now, lastHit), { text: `${c.name}'s certificate renewal has stalled.`, bold: true }],

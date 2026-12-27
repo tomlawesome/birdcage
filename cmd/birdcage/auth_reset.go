@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
@@ -52,7 +53,7 @@ func runAuthResetCommand(args []string, stdin io.Reader, stdout, stderr io.Write
 	if keyFile == "" {
 		return fmt.Errorf("%s is not set: auth reset needs the sign-in key to read the accounts", envAuthKeyFile)
 	}
-	key, err := readSecretFile(envAuthKeyFile, keyFile, false)
+	key, err := readSecretFile(slog.New(slog.NewTextHandler(stderr, nil)), envAuthKeyFile, keyFile, false)
 	if err != nil {
 		return err
 	}

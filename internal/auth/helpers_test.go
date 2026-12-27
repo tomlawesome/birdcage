@@ -60,6 +60,7 @@ var dashboardPaths = []string{
 	"/api/stats",
 	"/api/canaries",
 	"/api/canary?id=scanner-a",
+	"/api/canaries/scanner-a",
 	"/api/canaries/scanner-a/runs",
 	"/api/scans",
 	"/api/findings",
@@ -69,6 +70,14 @@ var dashboardPaths = []string{
 	"/api/history",
 	"/api/mail",
 	"/api/storage",
+}
+
+// dashboardPathsTestedElsewhere lists the dashboard routes (as internal/api
+// lists them) that dashboardPaths leaves out because other tests cover their
+// sign-in rules, with the test that does. TestDashboardPathsCoverEveryRoute
+// checks this and dashboardPaths against the product's own list.
+var dashboardPathsTestedElsewhere = map[string]string{
+	api.SettingsKeepPath: "admin only: TestTK4_GetKeepIsAdminOnly (settings_keep_test.go) covers no credential -> 401, non-admin session -> 403, admin session -> 200",
 }
 
 // openDatabase returns a fresh, migrated SQLite database.
@@ -156,6 +165,24 @@ type system struct {
 	log      *logCapture
 	server   *httptest.Server
 	database *db.DB
+	// now is the clock the gate reads when a test installed one
+	// (startSystemOnClock); nil means the real clock.
+	now func() time.Time
+	// recoveryCodes are the codes issued when registerFirstAdmin confirmed
+	// the authenticator app (the confirm response carries them, once).
+	recoveryCodes []string
+}
+
+// counter is the authenticator app's 30-second step on the clock the gate
+// reads, so a code the helpers make is one the gate accepts.
+func (s *system) counter() uint64 {
+	if s.now != nil {
+		if t := s.now().Unix(); t > 0 {
+			return uint64(t) / 30
+		}
+		return 0
+	}
+	return counterNow()
 }
 
 // startSystem opens the service over database with key and serves it.
@@ -301,10 +328,17 @@ func (s *system) registerFirstAdmin(t *testing.T, client *http.Client) string {
 		t.Fatalf("enrol response has no secret: %v; body=%s", err, body)
 	}
 
-	status, body = post(t, client, base+"/api/auth/totp/confirm", map[string]string{"code": totpCode(t, enrol.Secret, counterNow())})
+	status, body = post(t, client, base+"/api/auth/totp/confirm", map[string]string{"code": totpCode(t, enrol.Secret, s.counter())})
 	if status != http.StatusOK {
 		t.Fatalf("confirm authenticator app: status %d, want 200; body=%s", status, body)
 	}
+	var confirmed struct {
+		RecoveryCodes []string `json:"recoveryCodes"`
+	}
+	if err := json.Unmarshal(body, &confirmed); err != nil {
+		t.Fatalf("confirm response is not JSON: %v; body=%s", err, body)
+	}
+	s.recoveryCodes = confirmed.RecoveryCodes
 	status, body = post(t, client, base+"/api/auth/recovery-codes/confirm", struct{}{})
 	if status != http.StatusOK {
 		t.Fatalf("confirm recovery codes saved: status %d, want 200; body=%s", status, body)
@@ -324,7 +358,7 @@ func (s *system) signIn(t *testing.T, secret string) *http.Client {
 	if status != http.StatusOK || !strings.Contains(string(body), "totp") {
 		t.Fatalf("password step: status %d body=%s, want 200 asking for a totp code", status, body)
 	}
-	status, body = post(t, client, base+"/api/auth/login/factor", map[string]string{"code": totpCode(t, secret, counterNow()+1)})
+	status, body = post(t, client, base+"/api/auth/login/factor", map[string]string{"code": totpCode(t, secret, s.counter()+1)})
 	if status != http.StatusOK {
 		t.Fatalf("second-factor step: status %d, want 200; body=%s", status, body)
 	}

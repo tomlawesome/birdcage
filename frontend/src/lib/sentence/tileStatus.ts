@@ -54,7 +54,6 @@ export interface TileCanaryInput {
   // source addresses and/or the two agent build versions seen.
   renewal_stalled?: boolean
   renewal_stalled_for_s?: number
-  renewal_stalled_escalated?: boolean
   certificate_expired?: boolean
   credential_conflict?: CredentialConflict
   // Issue #54: the running build and birdcage's own stamped version --
@@ -303,11 +302,9 @@ function otherStateLine(canary: TileCanaryInput, now: string): Segment[] | null 
     case 'renewal_stalled': {
       // ADR-0012 Part B (#130): rotation_stalled's certificate twin --
       // the agent renews its own certificate from half-life (ADR-0012
-      // B2) rather than birdcage issuing one, so the not-escalated
-      // clause names that instead of "a fresh token".
-      const what = canary.renewal_stalled_escalated
-        ? 'no renewal completed in over a day'
-        : "past its renewal point, not yet renewed"
+      // B2) rather than birdcage issuing one, so the clause names that
+      // instead of "a fresh token".
+      const what = 'past its renewal point, not yet renewed'
       return [
         {
           text: `⏳ renewal stalled ${durationExact(canary.renewal_stalled_for_s ?? 0)} · ${what} — check the agent can reach ingest`,

@@ -4,7 +4,7 @@
 // module); docs/design/sign-in-screens.md is the specification.
 import { fixturePasskeys, fixtureTotpOff, getJSON, inFixtureMode } from './api'
 
-type PasskeyStatus = 'ready' | 'unset' | 'ip' | 'insecure'
+type PasskeyStatus = 'ready' | 'unset' | 'ip' | 'insecure' | 'host-refused'
 
 export interface SessionState {
   setupRequired: boolean

@@ -95,7 +95,7 @@ func getenvMap(m map[string]string) func(string) string {
 }
 
 func TestCrowdsecAddHappyPath(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	srv, posted := cliFakeLAPI(t)
 	env := crowdsecEnv(t, srv)
 
@@ -131,7 +131,7 @@ func TestCrowdsecAddHappyPath(t *testing.T) {
 }
 
 func TestCrowdsecAddFlagBeforeAddress(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	srv, posted := cliFakeLAPI(t)
 	var stdout, stderr bytes.Buffer
 	if err := runCrowdsec([]string{"add", "--reason", "order", "203.0.113.10"}, getenvMap(crowdsecEnv(t, srv)), &stdout, &stderr); err != nil {
@@ -143,7 +143,7 @@ func TestCrowdsecAddFlagBeforeAddress(t *testing.T) {
 }
 
 func TestCrowdsecAddUsageErrors(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	srv, posted := cliFakeLAPI(t)
 	env := crowdsecEnv(t, srv)
 	cases := [][]string{
@@ -168,7 +168,7 @@ func TestCrowdsecAddUsageErrors(t *testing.T) {
 }
 
 func TestCrowdsecAddNotConfigured(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	var stdout, stderr bytes.Buffer
 	err := runCrowdsec([]string{"add", "203.0.113.9", "--reason", "x"}, getenvMap(nil), &stdout, &stderr)
 	if err == nil || !strings.Contains(err.Error(), crowdsec.EnvLAPIURL) {
@@ -177,7 +177,7 @@ func TestCrowdsecAddNotConfigured(t *testing.T) {
 }
 
 func TestCrowdsecAddHalfConfiguredRefuses(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	srv, posted := cliFakeLAPI(t)
 	env := crowdsecEnv(t, srv)
 	delete(env, crowdsec.EnvPasswordFile)
@@ -192,7 +192,7 @@ func TestCrowdsecAddHalfConfiguredRefuses(t *testing.T) {
 }
 
 func TestCrowdsecAddRefusesHTTPURL(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	srv, posted := cliFakeLAPI(t)
 	env := crowdsecEnv(t, srv)
 	env[crowdsec.EnvLAPIURL] = "http://" + strings.TrimPrefix(srv.URL, "https://")
@@ -207,7 +207,7 @@ func TestCrowdsecAddRefusesHTTPURL(t *testing.T) {
 }
 
 func TestCrowdsecAddWrongPasswordIsRecordedNotLeaked(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	srv, posted := cliFakeLAPI(t)
 	env := crowdsecEnv(t, srv)
 	if err := os.WriteFile(env[crowdsec.EnvPasswordFile], []byte("wrong-password"), 0o600); err != nil {
@@ -239,7 +239,7 @@ func TestCrowdsecAddWrongPasswordIsRecordedNotLeaked(t *testing.T) {
 }
 
 func TestCrowdsecAddFloorRefusalNeverContactsTheLAPI(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	srv, posted := cliFakeLAPI(t)
 	env := crowdsecEnv(t, srv)
 	env[neverblock.EnvAllow] = "203.0.113.200"
@@ -271,7 +271,7 @@ func TestCrowdsecAddFloorRefusalNeverContactsTheLAPI(t *testing.T) {
 // connection trusted: with it pointed at some other certificate the
 // command fails before login and nothing is posted.
 func TestCrowdsecCAPoolIsReallyUsed(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	srv, posted := cliFakeLAPI(t)
 	env := crowdsecEnv(t, srv)
 	// Not a second httptest server: every httptest server presents Go's

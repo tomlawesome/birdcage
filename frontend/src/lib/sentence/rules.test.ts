@@ -4,6 +4,7 @@ import silentFixture from '../../dev/fixtures/silent.json'
 import nightFixture from '../../dev/fixtures/night.json'
 import { computeSentence, plainText } from './index'
 import type { Canary, LastHit, Visitor } from '../types'
+import { CANARY_BASE } from '../../test/canaryBase'
 
 const quiet = quietFixture as {
   canaries: { canaries: Canary[] }
@@ -66,8 +67,8 @@ describe('rule 2 -- any silent canary (silent fixture)', () => {
 
 describe('rule 3 -- visitors in range, none tonight (hand-built)', () => {
   const canaries: Canary[] = [
-    { id: 'canary-lan', name: 'canary-lan', lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 3 },
-    { id: 'canary-srv', name: 'canary-srv', lane: 'srv', ports: 'ssh 22 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 1 },
+    { id: 'canary-lan', name: 'canary-lan', ...CANARY_BASE, lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 3 },
+    { id: 'canary-srv', name: 'canary-srv', ...CANARY_BASE, lane: 'srv', ports: 'ssh 22 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 1 },
   ]
   const visitors: Visitor[] = [
     {
@@ -163,6 +164,7 @@ describe('rule 2 -- issue #45 health states (hand-built)', () => {
     return {
       id,
       name: id,
+      ...CANARY_BASE,
       lane: 'lan',
       ports: 'ssh 22',
       status,
@@ -400,7 +402,7 @@ describe('rule 2 -- issue #45 health states (hand-built)', () => {
 
   // ADR-0012 Part B: renewal_stalled is rotation_stalled's certificate
   // twin, same shape, same degraded severity.
-  it('renewal stalled, not escalated: names the certificate past its renewal point', () => {
+  it('renewal stalled: names the certificate past its renewal point', () => {
     const bad = canary('canary-iot', 'renewal_stalled', { renewal_stalled: true, renewal_stalled_for_s: 1200 })
     const s = computeSentence(fleet(bad), [], '14d', now, lastHit)
     expect(s.rule).toBe(2)
@@ -410,19 +412,6 @@ describe('rule 2 -- issue #45 health states (hand-built)', () => {
         'home every minute on the old certificate — nothing is being missed yet, but it will stop working once ' +
         "the certificate expires. Check the agent can reach birdcage's ingest listener. The other three are fine.",
     )
-  })
-
-  it('renewal stalled, escalated: claims only what both triggers make true', () => {
-    const bad = canary('canary-iot', 'renewal_stalled', {
-      renewal_stalled: true,
-      renewal_stalled_for_s: 93600,
-      renewal_stalled_escalated: true,
-    })
-    const s = computeSentence(fleet(bad), [], '14d', now, lastHit)
-    const text = plainText(s.sub)
-    expect(text).toContain("It hasn't renewed its certificate in over a day past its renewal point.")
-    expect(text).not.toContain('passed its renewal point')
-    expect(text).toContain('nothing is being missed')
   })
 
   it('renewal stalled is ranked with rotation stalled, both outrank pending', () => {

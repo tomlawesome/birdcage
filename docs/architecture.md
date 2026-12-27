@@ -88,6 +88,23 @@ advance:
 Accounts, sessions and tokens follow mikroview's shapes (ADR-0003); their
 storage is designed with #8.
 
+## API compatibility
+
+The dashboard API at `/api/` has no version in its path, on purpose.
+Instead:
+
+- Within a minor release (v0.3.x) changes are additive only: new routes,
+  new fields, new optional parameters.
+- A removal or rename is announced in `CHANGELOG.md` one minor release
+  ahead, and the old name keeps working for that release. The current
+  example: v0.3.0 replaces `next_before`/`before=` and `truncated` with
+  `next_cursor`/`cursor=` (see [docs/api/paging.md](api/paging.md)) and
+  keeps the old names until v0.4.0 (#311, drop the one-release API compatibility shims).
+- Read-token users should parse only the fields they need, pin those field
+  names, and ignore unknown fields.
+- Errors follow [docs/api/errors.md](api/errors.md) (RFC 9457 problem
+  documents).
+
 ## Deployment and branching
 
 See [ADR-0002](adr/0002-gitflow-branching.md) for the `dev` -> `preview` ->

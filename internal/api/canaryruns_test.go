@@ -405,8 +405,8 @@ func TestRunsRouteRejectsMutatingMethods(t *testing.T) {
 	if rec2.Code != http.StatusNotFound {
 		t.Fatalf("GET /api/canaries/x/other: status = %d, want 404; body=%s", rec2.Code, rec2.Body.String())
 	}
-	if ct := rec2.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("GET /api/canaries/x/other: Content-Type = %q, want application/json", ct)
+	if ct := rec2.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Errorf("GET /api/canaries/x/other: Content-Type = %q, want application/problem+json (#217)", ct)
 	}
 }
 

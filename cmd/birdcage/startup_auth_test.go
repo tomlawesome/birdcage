@@ -54,6 +54,23 @@ func TestLoadStartupConfigRefusesWithoutAuthKeyFile(t *testing.T) {
 	if !strings.Contains(err.Error(), testEnvAuthKeyFile) {
 		t.Errorf("error = %q, want it to name %s", err.Error(), testEnvAuthKeyFile)
 	}
+	assertMakeAndMountHelp(t, err.Error(), "")
+}
+
+// assertMakeAndMountHelp checks msg says how to make a key file and that it
+// must be mounted. strip is removed first (a path whose temp directory could
+// supply the word "mount" by itself); empty means nothing to remove.
+func assertMakeAndMountHelp(t *testing.T, msg, strip string) {
+	t.Helper()
+	if strip != "" {
+		msg = strings.ReplaceAll(msg, strip, "<path>")
+	}
+	if !strings.Contains(msg, "head -c 32 /dev/urandom") {
+		t.Errorf("error = %q, want it to say how to make a key file (head -c 32 /dev/urandom)", msg)
+	}
+	if !strings.Contains(strings.ToLower(msg), "mount") {
+		t.Errorf("error = %q, want it to say the key file must be mounted", msg)
+	}
 }
 
 // TestLoadStartupConfigRefusesMissingAuthKeyFile: a key file that does not
@@ -256,7 +273,8 @@ func TestLoadStartupConfigAcceptsPasskeyRuleWhereBrowsersCanMakeOne(t *testing.T
 
 // TestLoadStartupConfigMissingAuthKeyFileSaysHowToMakeAndMountOne is review
 // fix 12: a key file that does not exist is refused with the same help the
-// unset and too-short cases give. That is how to make one
+// unset case gives (the too-short case prints only the make half, no mount
+// advice). That is how to make one
 // (`head -c 32 /dev/urandom > key`) and that it must be mounted, and the
 // error still names the setting.
 func TestLoadStartupConfigMissingAuthKeyFileSaysHowToMakeAndMountOne(t *testing.T) {
@@ -271,10 +289,5 @@ func TestLoadStartupConfigMissingAuthKeyFileSaysHowToMakeAndMountOne(t *testing.
 	if !strings.Contains(msg, testEnvAuthKeyFile) {
 		t.Errorf("error = %q, want it to name %s", msg, testEnvAuthKeyFile)
 	}
-	if !strings.Contains(msg, "head -c 32 /dev/urandom") {
-		t.Errorf("error = %q, want it to say how to make a key file (head -c 32 /dev/urandom)", msg)
-	}
-	if !strings.Contains(strings.ToLower(msg), "mount") {
-		t.Errorf("error = %q, want it to say the key file must be mounted", msg)
-	}
+	assertMakeAndMountHelp(t, msg, "")
 }

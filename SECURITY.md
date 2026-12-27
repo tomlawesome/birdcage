@@ -251,7 +251,9 @@ only at the point that text is displayed, per surface:
   kind and the certificate's OU must agree with the route's allowed set,
   checked independently, so a compromised registry row and a stolen
   certificate each have to defeat a different check. A kind refusal is
-  `403 {"error":"forbidden"}`, deliberately not the uniform 401 above --
+  a `403` problem document (`type`, `title`, `status`, and `forbidden` as
+  both `detail` and `error`, which ingest answers still carry),
+  deliberately not the uniform 401 above --
   the credential is fine, it is simply not this route's -- audited as
   `ingest.kind_refused` (the route disallows this canary's registered
   kind) or `ingest.kind_mismatch` (the certificate's OU is absent,
@@ -352,6 +354,8 @@ only at the point that text is displayed, per surface:
   routes (`/api/auth/*`, `/api/tokens`) sit beside the ones below. A read
   API token reaches only the read-only routes below, never an account or
   token route. See [docs/configuration.md](docs/configuration.md#sign-in).
+  What a read-token client can rely on staying stable is in
+  [API compatibility](docs/architecture.md#api-compatibility).
 
   | Route                      | Method | Auth                          |
   | -------------------------- | ------ | ----------------------------- |
@@ -360,6 +364,7 @@ only at the point that text is displayed, per surface:
   | `/api/instances`           | GET    | session or read API token     |
   | `/api/stats`               | GET    | session or read API token     |
   | `/api/canaries`            | GET    | session or read API token     |
+  | `/api/canaries/{id}`       | GET    | session or read API token     |
   | `/api/canary`              | GET    | session or read API token     |
   | `/api/canaries/{id}/runs`  | GET    | session or read API token     |
   | `/api/scans`               | GET    | session or read API token     |
@@ -378,14 +383,15 @@ only at the point that text is displayed, per surface:
   operator-accepted, fixed) and the version that fixes them -- which is
   a map of the fleet's weak points to anyone who can fetch it. By default
   it lists open and accepted findings only (`?state=fixed` or `?state=all`
-  for the rest), at most 1,000 of them (`?limit=` up to 5,000), with
-  `truncated` set when the list was cut (issue #213). `/api/scans`
+  for the rest), at most 1,000 per page (`?limit=` up to 5,000), with
+  `next_cursor` set when more remain (issues #213, #220). `/api/scans`
   is the lesser version of the same exposure: receipts and counts, not
   finding bodies, for every scan birdcage has recorded.
   `/api/settings/keep` (issue #49) is the one dashboard read refused to a
   read API token (404) and to any account below admin (403), both RFC 9457
   problem+json: it names the keep periods in force and where each was set.
-  A failed read is a 500 `{"error": "internal error"}`.
+  A failed read is a 500 RFC 9457 problem document
+  (`application/problem+json`: `type`, `title`, `status`, `detail`).
   `internal/api/api.go`'s `dashboardRouteSpecs` is the list this table
   mirrors, and `TestSecurityDocListsEveryDashboardRoute` fails when a
   route is registered there without a row here.
@@ -445,7 +451,7 @@ only at the point that text is displayed, per surface:
   method (405), no signed-in account (401) and no step-up on this server
   (503) are RFC 9457 problem+json, as on the other admin routes; a refused
   step-up is the sign-in library's own refusal; and the route's own errors
-  are `{"error": ...}` JSON: 400 `invalid days` (a bad `days` or `from`, or
+  are problem documents too, the text in `detail`: 400 `invalid days` (a bad `days` or `from`, or
   any other field), 409 `set on the host`, 409 `changed` (`from` is no
   longer in force; nothing stored), 500 `internal error`.
 
