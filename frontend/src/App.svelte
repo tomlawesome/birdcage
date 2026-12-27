@@ -172,6 +172,8 @@
     canaryPage = null
     canaryFailed = false
     canaryRuns = null
+    visitorsTotal = null
+    visitorsWant = undefined
   }
 
   async function check() {
@@ -356,7 +358,14 @@
   // #235: the visitors page's one growing window: how many rows "older"
   // asked for, for the range it was asked in. Unset, the server's default
   // page applies. Cleared when the range changes or the page is left.
-  let visitorsWant: { range: RangeKey; n: number } | undefined = $state(undefined)
+  let visitorsWant = $state<{ range: RangeKey; n: number }>()
+  // That window as the loader uses it: only on the visitors page and in the
+  // range it was asked for. A value, not the object, so dropping a stale
+  // one does not make the loader run again.
+  let visitorsWindow = $derived(route.name === 'visitors' && visitorsWant?.range === activeRange ? visitorsWant.n : undefined)
+  // The canary whose page, runs and history are held (none: the fleet's
+  // history). Read only by the loader, so not state.
+  let shownFor: string | undefined
 
   // Issue #56's fourth read. Kept out of the Promise.all below on
   // purpose: the state history is a section of the page, not the page,
@@ -544,17 +553,33 @@
     // Read here so the effect re-subscribes on navigation: moving to a
     // canary page must fetch that page now, not on the next 30 s tick.
     const currentRoute = route
-    // The window size the visitors page holds, only on that page and in
-    // the range it was asked for; a stale one is dropped.
-    const wantNow = () => (currentRoute.name === 'visitors' && visitorsWant?.range === range ? visitorsWant.n : undefined)
-    const want = wantNow()
-    if (currentRoute.name !== 'visitors' || (visitorsWant && visitorsWant.range !== range)) {
-      if (untrack(() => visitorsWant)) visitorsWant = undefined
-    }
+    const want = visitorsWindow
+    // Narrowed to one canary on its own page: the section there is a
+    // thread of that canary's states, not the fleet's.
+    const historyCanary = currentRoute.name === 'canary' ? currentRoute.id : undefined
+    untrack(() => {
+      // A window asked for on a page or in a range since left is dropped.
+      if (want === undefined && visitorsWant) visitorsWant = undefined
+      // Nothing of the canary (or fleet) just left is drawn as this page's.
+      if (historyCanary !== shownFor) {
+        shownFor = historyCanary
+        history = null
+        historyFailed = false
+        canaryPage = null
+        canaryFailed = false
+        canaryRuns = null
+      }
+    })
     // A reply is applied only while its range is still the one showing
     // and the door has not shown since it left (epoch).
     const gen = epoch
     const current = () => range === activeRange && gen === epoch
+    // What belongs to one canary (its page, runs and history) is applied
+    // only while that canary's page is still the one showing.
+    const onPage = () => current() && historyCanary === shownFor
+    // False once this run of the effect is replaced: the new run has
+    // loaded for itself, so a refresh queued here must not run (#235).
+    let live = true
     let inFlight = false
     let again = false
     // Whether the queued re-read is a background one (#190): a write's is not.
@@ -569,28 +594,25 @@
       // a range we've since left" check as the three reads below, so the
       // history section refreshes on the poll and on a pushed event
       // exactly as the rest of the page does.
-      // Narrowed to one canary on its own page: the section there is a
-      // thread of that canary's states, not the fleet's.
-      const historyCanary = currentRoute.name === 'canary' ? currentRoute.id : undefined
       const historyLoad = fetchHistory(range, historyCanary, background)
         .then((h) => {
-          if (!current()) return
+          if (!onPage()) return
           history = h
           historyFailed = false
         })
         .catch(() => {
-          if (current()) historyFailed = true
+          if (onPage()) historyFailed = true
         })
       const canaryLoad =
         currentRoute.name === 'canary'
           ? fetchCanary(currentRoute.id, range, background)
               .then((p) => {
-                if (!current()) return
+                if (!onPage()) return
                 canaryPage = p
                 canaryFailed = false
               })
               .catch(() => {
-                if (current()) {
+                if (onPage()) {
                   canaryPage = null
                   canaryFailed = true
                 }
@@ -603,14 +625,12 @@
         currentRoute.name === 'canary'
           ? fetchCanaryRuns(currentRoute.id, background)
               .then((r) => {
-                if (current()) canaryRuns = r
+                if (onPage()) canaryRuns = r
               })
               .catch(() => {
-                if (current()) canaryRuns = null
+                if (onPage()) canaryRuns = null
               })
-          : Promise.resolve().then(() => {
-              if (gen === epoch) canaryRuns = null
-            })
+          : Promise.resolve()
       // Same tick, same "drop a response for a range we've since left"
       // check. Range-free itself -- "is mail working" is not a question
       // about a window -- but still guarded, so a slow response landing
@@ -641,7 +661,7 @@
       try {
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background, undefined, want), fetchTrace(range, background)])
         // A slower reply for a smaller window must not overwrite a larger one.
-        if (current() && want === wantNow()) {
+        if (current() && want === visitorsWindow) {
           loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
           visitorsTotal = v.total ?? v.visitors.length
           retryPage(false)
@@ -663,7 +683,7 @@
           again = false
           const bg = againBackground
           againBackground = true
-          if (current()) void load(bg)
+          if (live && current()) void load(bg)
         }
       }
     }
@@ -681,7 +701,10 @@
     }
     load()
     const interval = setInterval(() => void load(true), REFRESH_MS)
-    return () => clearInterval(interval)
+    return () => {
+      live = false
+      clearInterval(interval)
+    }
   })
 
   // Issue #44: birdcage pushes a server-sent event whenever an alert is

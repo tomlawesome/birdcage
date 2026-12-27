@@ -286,7 +286,7 @@ describe('D: the page does not wear the last page\'s data while its own is out (
     expect(document.body.textContent).not.toContain('canary-a')
     expect(document.body.textContent).not.toContain(A_HISTORY)
     expect(document.querySelector('.hero')).toBeNull()
-    expect(waiting()).toMatch(/listening for/)
+    expect(waiting()).toMatch(/listening\s+for/)
     heldHistory.forEach((h) => h.release())
     heldRuns.forEach((h) => h.release())
     heldPage[0].release()
