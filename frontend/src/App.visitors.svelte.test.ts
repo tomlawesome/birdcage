@@ -330,6 +330,102 @@ describe('the list (section 4)', () => {
     expect(await screen.findByRole('link', { name: /250 visitors/ })).toBeTruthy()
   })
 
+  // #357: the cage page's hero, footer and events heading read the range's
+  // total, like the strip does. Rows that are not arriving, so rule 3 and the
+  // plain footer apply.
+  describe('the cage page counts the total (#357)', () => {
+    const calm = () => nightVisitors.slice(0, 3).map((v) => ({ ...v, still_arriving: false }))
+    const cageText = () => {
+      const heading = [...document.querySelectorAll('.grp')].map((e) => squash(e.textContent)).find((t) => t.startsWith('events'))
+      return {
+        strip: squash(screen.getByRole('status', { name: 'Status' }).textContent),
+        hero: squash(document.querySelector('.hero')?.textContent),
+        foot: squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent),
+        heading: heading ?? '',
+      }
+    }
+    const openCage = async () => {
+      location.hash = ''
+      render(App)
+      await screen.findByRole('link', { name: /visitors/ })
+      await waitFor(() => expect(cageText().heading).toMatch(/visitors/))
+    }
+
+    it('3 rows, total 250: strip, hero, footer and heading', async () => {
+      stubApi({ visitors: calm(), total: 250, next_cursor: null })
+      await openCage()
+      const t = cageText()
+      expect(t.strip).toContain('250 visitors')
+      expect(t.hero).toContain('250 visitors in the')
+      expect(t.foot).toContain('250 visitors')
+      expect(t.heading).toContain('3 of 250 visitors')
+    })
+
+    it('a reply with no total: strip, hero, footer and heading count the rows', async () => {
+      stubApi({ visitors: calm(), next_cursor: null })
+      await openCage()
+      const t = cageText()
+      expect(t.strip).toContain('3 visitors')
+      expect(t.hero).toContain('Three visitors')
+      expect(t.foot).toContain('three visitors')
+      expect(t.heading).toContain('3 visitors')
+      expect(t.heading).not.toContain(' of ')
+    })
+
+    it('a range change with the second reply held back: all four keep the first reply, then all four show two', async () => {
+      const m = stubApi({ visitors: calm(), total: 250, next_cursor: null })
+      const base = globalThis.fetch
+      let release: (() => void) | undefined
+      vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+        if (url.startsWith('/api/visitors') && url.includes('range=24h')) {
+          return new Promise((resolve) => {
+            release = () => resolve({ ok: true, status: 200, json: () => Promise.resolve({ visitors: calm().slice(0, 2), total: 2, next_cursor: null }) } as Response)
+          })
+        }
+        return base(url, init)
+      })
+      await openCage()
+      await fireEvent.click(screen.getByRole('button', { name: '24 h' }))
+      await waitFor(() => expect(release).toBeDefined())
+      const held = cageText()
+      expect(held.strip).toContain('250 visitors')
+      expect(held.hero).toContain('250 visitors in the')
+      expect(held.foot).toContain('250 visitors')
+      expect(held.heading).toContain('3 of 250 visitors')
+      release?.()
+      await waitFor(() => expect(cageText().strip).toContain('2 visitors'))
+      const done = cageText()
+      expect(done.hero).toContain('Two visitors')
+      expect(done.foot).toContain('two visitors')
+      expect(done.heading).toContain('2 visitors')
+      expect(done.heading).not.toContain(' of ')
+      expect(m.visitorUrls().some((u) => u.searchParams.get('range') === '24h')).toBe(true)
+    })
+
+    it('a failed poll after a good one: the figures stay', async () => {
+      let fail = false
+      const ev = streamEvents()
+      stubApi({ visitors: calm(), total: 250, next_cursor: null })
+      const base = globalThis.fetch
+      const seen: string[] = []
+      vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+        if (fail && url.startsWith('/api/visitors')) {
+          seen.push(url)
+          return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as Response)
+        }
+        return base(url, init)
+      })
+      await openCage()
+      fail = true
+      ev.fire?.()
+      await waitFor(() => expect(seen.length).toBeGreaterThan(0))
+      const t = cageText()
+      expect(t.strip).toContain('250 visitors')
+      expect(t.hero).toContain('250 visitors in the')
+      expect(t.heading).toContain('3 of 250 visitors')
+    })
+  })
+
   it('seam (#235): a refresh after "older ▸" still lists the address the newcomer pushed off page one', async () => {
     let rows = six()
     const ev = streamEvents()
