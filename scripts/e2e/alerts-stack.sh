@@ -191,7 +191,7 @@ tools() { # run a command in a helper-image container on the alerts network
 ntfy_ready() {
   local attempt
   for attempt in $(seq 1 60); do
-    if tools "curl -sS --max-time 5 --cacert /tls/ca.pem https://$NTFY/v1/health" 2>/dev/null | grep -q '"healthy": *true'; then
+    if grep -q '"healthy": *true' <<< "$(tools "curl -sS --max-time 5 --cacert /tls/ca.pem https://$NTFY/v1/health" 2>/dev/null)"; then
       log "$NTFY answered /v1/health over TLS (attempt $attempt)"
       return 0
     fi
@@ -283,7 +283,7 @@ run_apprise() {
 apprise_ready() {
   local attempt
   for attempt in $(seq 1 90); do
-    if tools "curl -sS --max-time 5 -K /ops/apprise-admin.curl -o /dev/null -w '%{http_code}' http://$APPRISE:8000/status" 2>/dev/null | grep -q '^200$'; then
+    if grep -q '^200$' <<< "$(tools "curl -sS --max-time 5 -K /ops/apprise-admin.curl -o /dev/null -w '%{http_code}' http://$APPRISE:8000/status" 2>/dev/null)"; then
       log "$APPRISE answered /status (attempt $attempt)"
       return 0
     fi
