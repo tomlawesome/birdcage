@@ -86,12 +86,6 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   putting back sign-in data from before 0.2.1. It does not stop a newer
   old copy being put back. See "Sign-in data in the old format" in
   `docs/configuration.md` (#313).
-- The first clean-up after the upgrade checks every stored alert once more
-  for whether it must be protected, using the inside ranges you have set
-  now. If you widened `BIRDCAGE_INTERNAL_RANGES` since an alert arrived, it
-  may now be protected and kept past its keep period. No alert loses its
-  protection. An admin can remove protected alerts with
-  `DELETE /api/admin/alerts/protected` (#235).
 - Four new problem kinds for scripts that call the API:
   `admin-writes-off` and `wrong-address` (403, the second with a
   `public_url` member), `selftest-not-ready` and `selftest-no-ports`
@@ -217,7 +211,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   has not been checked. The first run after this upgrade checks every stored
   alert once, which can take a while on a large database; until it has, the
   disk budget removes nothing, and says so in the audit log if the alerts
-  are over the budget (#235).
+  are over the budget. That check uses the inside ranges set now, so if you
+  widened `BIRDCAGE_INTERNAL_RANGES` since an alert arrived, the alert may
+  become protected; no alert loses its protection. An admin can remove
+  protected alerts with `DELETE /api/admin/alerts/protected` (#235).
 
 ### Deprecated
 
