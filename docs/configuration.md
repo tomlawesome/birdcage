@@ -666,16 +666,16 @@ admin sees a held sign-in in the band under the top bar, which can be
 hidden once seen. `allow next sign-in` is never offered on your own row.
 The held sign-in is not cleared by `unlock`; it has to be allowed.
 
-**If you are the only admin.** No other admin can allow you. If your
-sign-in was held in a browser and you have no passkey that works, follow
-these steps:
+**If no other admin can allow you.** You are the only admin, or every
+other admin is held too. If your sign-in was held in a browser and you
+have no passkey that works, follow these steps:
 
 1. Stay in the browser that was held. Within 15 minutes, read birdcage's
    log on the host and find the line that says `escape code`.
 2. On the sign-in page choose `Have an escape code from birdcage’s log?`,
    type the code, `Sign in with the code`.
 3. If there is no such line, the code is too old, or you sign in with SSO:
-   on the host run `birdcage auth forget-browsers <your account>`, then
+   on the host, run `birdcage auth forget-browsers <your account>`, then
    sign in as usual. Birdcage need not be restarted.
 
 The log line reads `... let that attempt through with escape code <code>
@@ -683,19 +683,20 @@ The log line reads `... let that attempt through with escape code <code>
 set to, goes nowhere else, and is lost if birdcage restarts. The code
 works only in the browser that was held, and only once. Birdcage limits
 how many codes it writes in an hour; sign in again for a new code. No
-code is written for an SSO sign-in, or while another admin could allow
-you.
+code is written for an SSO sign-in, or while another admin's sign-in is
+not disabled. Birdcage cannot tell that the other admin is held as well,
+or signs in only with SSO and so cannot allow you: use step 3 then.
 
 **When you upgrade.** No account is held merely by upgrading. A sign-in
 is held only from a browser the account does not already remember:
 
 | The admin's situation | What happens |
 | --- | --- |
-| Same browser as a sign-in in the last 45 days | Straight in. |
+| Same browser as a sign-in in the last 45 days, and still one of the account's last three | Straight in. (With a country provider set, a new country is held.) |
 | No sign-in for over 45 days, or never signed in | Not held; in, and that browser becomes the first one remembered. (A country counts only with a country provider set and a country seen within 90 days.) |
-| Still signed in during the upgrade | Sessions carry over; nothing is asked. |
+| Still signed in during the upgrade | The restart signs you out. You sign in again, and the other rows say what happens. |
 | New or cleared browser, has a passkey, `BIRDCAGE_PUBLIC_URL` set | Password and second step, then `Prove it’s you`: the passkey, and in. If the passkey was the second step already: in. |
-| New or cleared browser, no usable passkey (none, or `BIRDCAGE_PUBLIC_URL` unset or changed) | `Your sign-in was held`. Birdcage writes an escape code to its log. Use the steps above. |
+| New or cleared browser, no usable passkey (none, or `BIRDCAGE_PUBLIC_URL` unset or changed) | `Your sign-in was held`. Another admin can allow you. If none can, use the steps above. |
 | SSO-only admin on a new browser | Held; no escape code. Run `birdcage auth forget-browsers` as in step 3. |
 
 If you are the only admin, check before you upgrade that you can use

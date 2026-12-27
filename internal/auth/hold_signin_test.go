@@ -563,15 +563,15 @@ func TestHoldAllowedByAnAdminOnce(t *testing.T) {
 	f.wantNoSecret(t, holdWrongPassword, testAdminPassword, holdViewerPassword)
 }
 
-// Section 5: upgrading holds nobody in a browser the account already used.
-// Gauntlet writes the same record of a browser at every sign-in whatever the
-// policy, so the store left by the first service is the one an install has.
-func TestHoldNobodyInTheirOwnBrowserAfterAnUpgrade(t *testing.T) {
+// Section 5: a restart, which every upgrade is, holds nobody in a browser the
+// account already used. Both services here are this build: that an older
+// release's store is read the same way is not shown by this test.
+func TestHoldNobodyInTheirOwnBrowserAfterARestart(t *testing.T) {
 	f := newHoldFx(t, "")
 	f.createViewer(t)
 	own := newClient(t)
 	status, body := f.viewerLogin(t, own)
-	f.wantIn(t, "sign-in before the upgrade", own, status, body)
+	f.wantIn(t, "sign-in before the restart", own, status, body)
 
 	f.reopen(t, auth.Config{Key: f.key}, nil)
 
@@ -580,12 +580,12 @@ func TestHoldNobodyInTheirOwnBrowserAfterAnUpgrade(t *testing.T) {
 	status, body = f.viewerLogin(t, own)
 	f.wantIn(t, "viewer in their own browser", own, status, body)
 	if f.holdUserAs(t, f.admin, holdViewerName).HeldSignIn != nil {
-		t.Error("the upgrade left a held sign-in")
+		t.Error("the restart left a held sign-in")
 	}
 	// The baseline came across: another browser is held at once.
 	unknown := newClient(t)
 	status, body = f.viewerLogin(t, unknown)
-	f.wantHeld(t, "unknown browser after the upgrade", unknown, status, body)
+	f.wantHeld(t, "unknown browser after the restart", unknown, status, body)
 }
 
 // Section 5: the way back for a lone admin with no code to hand. What
