@@ -6,13 +6,13 @@ import { within } from '@testing-library/svelte'
 import { jsonReply } from './door/testkit'
 import { NOW, PA, status, boot as bootPhone, body } from './App.phonealerts.kit'
 
-export { FakeEventSource, NOW, body, squash, storageRow, firstBand, ready, reads as storageReads } from './App.phonealerts.kit'
+export { FakeEventSource, NOW, body, squash, storageRow, ready } from './App.phonealerts.kit'
 export { ADMIN_PW, alertIn, btn, field, lastBtn, row, settings, type } from './App.settings.kit'
 import { squash } from './App.phonealerts.kit'
 
 export const HOLDS = 'GET /api/settings/sign-in-holds'
 export const HOLDS_PATH = '/api/settings/sign-in-holds'
-export const USERS = 'GET /api/auth/users'
+const USERS = 'GET /api/auth/users'
 export const USERS_PATH = '/api/auth/users'
 export const HIDDEN_KEY = 'birdcage.holdsBandHidden'
 export const BACKGROUND = 'x-birdcage-background'
@@ -23,7 +23,6 @@ export const T_LOCKED = '2026-09-05T22:19:00Z' // 22:19, today
 export const T_HELD = '2026-09-05T21:52:00Z' // 21:52, today
 export const T_DISABLED = '2026-09-06T21:47:00Z' // tomorrow 21:47
 export const T_ALLOWED = '2026-09-05T22:14:00Z' // 22:14, today
-export const T_OTHER = '2026-09-05T22:41:00Z' // 22:41, today
 
 /** The hold entries of GET /api/settings/sign-in-holds. */
 export const lockedHold = (id: string, username: string, until = T_LOCKED) => ({ id, username, kind: 'locked', until })
@@ -37,11 +36,10 @@ export const AVERY = { ...base, id: 'u1', username: 'avery', role: 'admin', last
 export const INES = { ...base, id: 'u2', username: 'ines', role: 'viewer', lastLogin: '2026-09-05T19:04:31Z' }
 export const BO = { ...base, id: 'u3', username: 'bo', role: 'viewer', lastLogin: '2026-09-04T22:04:31Z' }
 export const KIT = { ...base, id: 'u4', username: 'kit', role: 'viewer', lastLogin: '2026-09-04T20:00:00Z' }
-export const THREE = [AVERY, INES, BO]
 export const OTHER_VERBS = ['make admin', 'reset password', 'clear second steps', 'remove']
 
 /** What a row says of a hold, from the drawing's markup: the `.h` pills (`.r` red), the `.hold` strips, the result line. */
-export const FIREFOX_WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0'
+const FIREFOX_WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0'
 export const lockedRow = (p: Record<string, unknown>, until = T_LOCKED) => ({ ...p, lockedUntil: until })
 export const disabledRow = (p: Record<string, unknown>, until = T_DISABLED) => ({ ...p, disabledUntil: until })
 export const heldRow = (p: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
