@@ -100,8 +100,8 @@ func bSeedSpread(t *testing.T, database *db.DB, ip, canary, prefix string, start
 		t.Fatalf("begin: %v", err)
 	}
 	for i := 0; i < n; i++ {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, event_id)
-			VALUES (?, ?, 22, 'ssh', ?, ?, 0, ?)`, canary, ip, raw, ts(start.Add(time.Duration(i)*step)), fmt.Sprintf("%s-%d", prefix, i)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, event_id, protected_decided)
+			VALUES (?, ?, 22, 'ssh', ?, ?, 0, ?, 1)`, canary, ip, raw, ts(start.Add(time.Duration(i)*step)), fmt.Sprintf("%s-%d", prefix, i)); err != nil {
 			_ = tx.Rollback()
 			t.Fatalf("seed spread: %v", err)
 		}
@@ -114,8 +114,8 @@ func bSeedSpread(t *testing.T, database *db.DB, ip, canary, prefix string, start
 // The flood fixture (addendum): SQLite, one outside address, one canary, 5
 // rows a minute, nothing tried, repeats 1. One INSERT ... SELECT builds it.
 const floodSQL = `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ? - 1)
-	INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, protected, repeats, event_id)
-	SELECT ?, ?, 22, 'ssh', ?, strftime('%Y-%m-%dT%H:%M:%SZ', ? + i * 12, 'unixepoch'), 0, 0, 1, ? || i FROM n`
+	INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, protected, repeats, event_id, protected_decided)
+	SELECT ?, ?, 22, 'ssh', ?, strftime('%Y-%m-%dT%H:%M:%SZ', ? + i * 12, 'unixepoch'), 0, 0, 1, ? || i, 1 FROM n`
 
 const (
 	floodIP     = "203.0.113.7"

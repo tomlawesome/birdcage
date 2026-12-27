@@ -73,6 +73,7 @@ var noBadRequest = map[string]bool{
 	"/api/storage":            true,
 	SettingsKeepPath:          true,
 	phoneAlertStatusPath:      true,
+	SettingsSignInHoldsPath:   true,
 }
 
 // TestEveryDashboardRouteFailsAsProblem (#217): walk the route table and

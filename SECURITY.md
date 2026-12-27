@@ -394,6 +394,7 @@ only at the point that text is displayed, per surface:
   | `/api/storage`             | GET    | session or read API token     |
   | `/api/settings/keep`       | GET    | admin session only            |
   | `/api/settings/phone-alerts` | GET  | admin session only            |
+  | `/api/settings/sign-in-holds` | GET | admin session only            |
 
   `/api/findings` is the one to weigh first when deciding who may be
   given an account or a token: it returns every agent's standing findings store (issue
@@ -405,12 +406,15 @@ only at the point that text is displayed, per surface:
   `next_cursor` set when more remain (issues #213, #220). `/api/scans`
   is the lesser version of the same exposure: receipts and counts, not
   finding bodies, for every scan birdcage has recorded.
-  `/api/settings/keep` (issue #49) and `/api/settings/phone-alerts` (issue
-  #60) are the two dashboard reads refused to a read API token (404) and to
+  `/api/settings/keep` (issue #49), `/api/settings/phone-alerts` (issue
+  #60) and `/api/settings/sign-in-holds` (issue #189) are the three dashboard
+  reads refused to a read API token (404) and to
   any account below admin (403), both RFC 9457 problem+json. The first names
   the keep periods in force and where each was set. The second names the
   alert server's host, the ntfy topic and how sending is going; it never
-  holds the token, the password or the Apprise key.
+  holds the token, the password or the Apprise key. The third names the
+  accounts that are locked out or disabled now, or have a held sign-in, and
+  when; it never holds the browser's text or the country.
   A failed read is a 500 RFC 9457 problem document
   (`application/problem+json`: `type`, `title`, `status`, `detail`).
   `internal/api/api.go`'s `dashboardRouteSpecs` is the list this table

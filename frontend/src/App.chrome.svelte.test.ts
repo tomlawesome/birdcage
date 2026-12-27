@@ -157,7 +157,7 @@ describe('the about sheet (#168 S2)', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('opens with the version, how to read the page, and where visitors, audit log and settings live', async () => {
+  it('opens with the version, how to read the page, and where the audit log and settings live', async () => {
     stubFetch(outOfDate as unknown as Fx)
     const { container } = render(App)
     await ready(container)
@@ -168,10 +168,27 @@ describe('the about sheet (#168 S2)', () => {
     // (No image-digest field exists in the API types today.)
     expect(text).toContain('0.1.1+edc3691a')
     expect(text).toMatch(/how to read/i)
-    expect(text).toMatch(/visitors/i)
     expect(text).toMatch(/audit log/i)
     expect(text).toMatch(/settings/i)
     expect(text).toContain('birdcage settings set')
+  })
+
+  // #235 point 2: Visitors is on the dashboard now (its own page); the section keeps the rest word for word.
+  it('"what is not on the dashboard yet" no longer names Visitors, and keeps the audit log and settings', async () => {
+    stubFetch()
+    const { container } = render(App)
+    await ready(container)
+    await fireEvent.click(screen.getByRole('button', { name: 'About birdcage' }))
+    const sheet = await screen.findByRole('dialog', { name: /about birdcage/i })
+    const heading = [...sheet.querySelectorAll('h3')].find((h) => /not on the dashboard yet/i.test(h.textContent ?? ''))
+    expect(heading).toBeTruthy()
+    const section: string[] = []
+    for (let e = heading!.nextElementSibling; e && e.tagName !== 'H3'; e = e.nextElementSibling) section.push(e.textContent?.replace(/\s+/g, ' ').trim() ?? '')
+    const text = section.join(' ')
+    expect(text).not.toMatch(/visitors/i)
+    expect(text).not.toContain('every address that touched a canary')
+    expect(text).toContain('Audit log — every admin action is written, append-only, to the database. Nothing reads it back yet.')
+    expect(text).toContain('Settings — set on the host with birdcage settings set and the environment (docs/configuration.md).')
   })
 
   it('a close button dismisses it', async () => {

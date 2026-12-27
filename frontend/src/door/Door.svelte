@@ -9,7 +9,7 @@
   // The password typed during this visit is held here, in memory only,
   // so a second step owed straight after signing in does not ask for it
   // again. It is dropped as soon as it cannot be needed: on the way back
-  // to sign in, and on entering.
+  // to sign in, when the sign-in is held, and on entering.
   //
   // Each screen awaits the promise proceed() returns, so it stays busy
   // (and a second submit sends nothing) until the session has been read
@@ -26,6 +26,7 @@
   import Bars from './Bars.svelte'
   import type { Cage } from './bars'
   import CodeStep from './CodeStep.svelte'
+  import Escape from './Escape.svelte'
   import Expired from './Expired.svelte'
   import FirstRun from './FirstRun.svelte'
   import NewPassword from './NewPassword.svelte'
@@ -55,13 +56,17 @@
     frozenAt?: number
   } = $props()
 
-  type Screen = 'signin' | 'code' | 'firstrun' | 'choose' | 'newpassword' | 'expired' | 'in'
+  type Screen = 'signin' | 'held' | 'escape' | 'code' | 'firstrun' | 'choose' | 'newpassword' | 'expired' | 'in'
   let current: SessionState = $state(untrack(() => session))
-  let screen: Screen = $state(untrack(() => doorFor(session)))
-  let held = $state('')
+  // What the SSO callback put in the address; read only when the door
+  // opens on sign in.
+  const back = untrack(() => (doorFor(session) === 'signin' ? ssoReturn() : null))
+  let screen: Screen = $state(untrack(() => back?.screen ?? doorFor(session)))
+  // The sign-in now held, or owing a passkey, came by SSO.
+  let bySso = $state(back?.screen === 'held' || back?.screen === 'code')
+  let typed = $state('')
   let methods: string[] = $state([])
-  // ?ssoError is read only when the door opens on sign in.
-  let notice: Message | null = $state(untrack(() => (doorFor(session) === 'signin' ? ssoNotice() : null)))
+  let notice: Message | null = $state(back?.notice ?? null)
   // Each new arrival at a screen remounts it, so it starts clean.
   let visit = $state(0)
 
@@ -287,21 +292,29 @@
     swap,
   })
 
-  /** ?ssoError=<code> from the SSO callback: shown once, then removed
-   * from the address (other parameters stay). */
-  function ssoNotice(): Message | null {
+  /** ?ssoError=<code> or ?prove=1 from the SSO callback: which screen
+   * and message it means, once; both are then removed from the address
+   * (other parameters and the hash stay). */
+  function ssoReturn(): { screen: Screen; notice?: Message } | null {
     if (typeof location === 'undefined') return null
     const q = new URLSearchParams(location.search)
     const code = q.get('ssoError')
-    if (code === null) return null
+    const prove = q.get('prove')
+    if (code === null && prove === null) return null
     q.delete('ssoError')
+    q.delete('prove')
     const rest = q.toString()
     history.replaceState(history.state, '', location.pathname + (rest ? '?' + rest : '') + location.hash)
+    if (code === null) return { screen: prove === '1' ? 'code' : 'signin' }
+    if (code === 'refused') return { screen: 'held' }
     return {
-      text:
-        code === 'not_permitted'
-          ? 'Your account signed in but is not permitted to use this birdcage.'
-          : 'SSO sign-in failed. Try again, or sign in with your password.',
+      screen: 'signin',
+      notice: {
+        text:
+          code === 'not_permitted'
+            ? 'Your account signed in but is not permitted to use this birdcage.'
+            : 'SSO sign-in failed. Try again, or sign in with your password.',
+      },
     }
   }
 
@@ -312,7 +325,7 @@
       else void cage.to({ side: dimOf(next), mid: dimOf(next) }, 300)
     }
     void swap(() => {
-      if (next === 'signin') held = ''
+      if (next === 'signin' || next === 'held' || next === 'escape') typed = ''
       notice = why
       screen = next
       visit++
@@ -339,7 +352,7 @@
       const next = doorFor(s)
       if (next === 'in') {
         entered = true
-        held = ''
+        typed = ''
         if (still) screen = 'in'
         onenter(s)
         if (!still) await new Promise<never>(() => {})
@@ -348,7 +361,7 @@
     return reading
   }
 
-  const keep = (pw: string) => (held = pw)
+  const keep = (pw: string) => (typed = pw)
 </script>
 
 <div class="door" data-state={screen} class:at-door={atDoor && !leaving} class:leaving class:lit={lit || leaving} class:zap={zapping} bind:this={doorEl}>
@@ -357,19 +370,37 @@
     <div class="stack" bind:this={stackEl}>
       <div class="wm-box"><span class="wm">BIRD<em>CAGE</em></span></div>
       {#key visit}
-        {#if screen === 'signin'}
+        {#if screen === 'signin' || screen === 'held'}
           <SignIn
             ssoAvailable={current.ssoAvailable}
             {notice}
+            hold={screen === 'held' ? (bySso ? 'sso' : 'password') : null}
             onaccount={(pw) => (keep(pw), proceed())}
-            onsecondfactor={(list, pw) => ((methods = list), keep(pw), go('code'))}
+            onsecondfactor={(list, pw) => ((methods = list), (bySso = false), keep(pw), go('code'))}
+            onheld={() => ((bySso = false), go('held'))}
+            onescape={() => go('escape')}
           />
         {:else if screen === 'code'}
-          <CodeStep {methods} onaccount={proceed} ontimedout={() => go('signin', { text: TIMED_OUT })} />
+          <CodeStep
+            {methods}
+            ssoProve={bySso}
+            onaccount={proceed}
+            ontimedout={() => go('signin', { text: TIMED_OUT })}
+            onheld={() => go('held')}
+            onescape={() => go('escape')}
+          />
+        {:else if screen === 'escape'}
+          <Escape
+            sso={bySso}
+            ssoAvailable={current.ssoAvailable}
+            onaccount={proceed}
+            ontimedout={() => go('signin', { text: TIMED_OUT })}
+            onsignin={() => go('signin')}
+          />
         {:else if screen === 'firstrun'}
           <FirstRun oncreated={(pw) => (keep(pw), proceed())} onconflict={proceed} />
         {:else if screen === 'choose'}
-          <SecondStep session={current} password={held} onpassword={keep} ondone={proceed} onsignin={() => go('signin')} />
+          <SecondStep session={current} password={typed} onpassword={keep} ondone={proceed} onsignin={() => go('signin')} />
         {:else if screen === 'newpassword'}
           <NewPassword onchanged={(pw) => (keep(pw), proceed())} onsignin={() => go('signin')} />
         {:else if screen === 'expired'}

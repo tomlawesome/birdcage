@@ -8,45 +8,77 @@
   import { readLoginReply } from '../lib/auth'
   import { CeremonyError, getAssertion } from '../lib/webauthn'
   import Alert from './Alert.svelte'
-  import { ENTER_APP_CODE, ENTER_RECOVERY_CODE, FAILED, INCORRECT_CODE, kindOf, statusOf, TOO_MANY, type Message } from './messages'
+  import {
+    ENTER_APP_CODE,
+    ENTER_RECOVERY_CODE,
+    FAILED,
+    HAVE_ESCAPE_CODE,
+    INCORRECT_CODE,
+    isHeld,
+    kindOf,
+    NO_PASSKEY,
+    PROVE_HEADING,
+    PROVE_WHY,
+    PROVE_WHY_SSO,
+    statusOf,
+    TOO_MANY,
+    type Message,
+  } from './messages'
   import { pressed, useMotion } from './motion'
 
   let {
     methods,
+    ssoProve = false,
     onaccount,
     ontimedout,
+    onheld,
+    onescape,
   }: {
     methods: string[]
+    /** An SSO sign-in that owes a passkey (?prove=1): straight to it. */
+    ssoProve?: boolean
     /** Signed in. Busy until the promise it returns settles. */
     onaccount: () => void | Promise<void>
     /** The pending login is gone: sign in again from the start. */
     ontimedout: () => void
+    /** Everything was right and the sign-in was held. */
+    onheld: () => void
+    /** To the escape-code screen. */
+    onescape: () => void
   } = $props()
 
   type Mode = 'totp' | 'recovery' | 'passkey'
   const hasTotp = $derived(methods.includes('totp'))
   const hasPasskey = $derived(methods.includes('passkey'))
-  let mode: Mode = $state(untrack(() => (methods.includes('totp') ? 'totp' : methods.includes('passkey') ? 'passkey' : 'recovery')))
-  // A sign-in held for a passkey after its code (`prove`): finished with
-  // the prove routes, and nothing else is offered.
-  let prove = $state(false)
+  let mode: Mode = $state(untrack(() => (ssoProve ? 'passkey' : methods.includes('totp') ? 'totp' : methods.includes('passkey') ? 'passkey' : 'recovery')))
+  // A sign-in held for a passkey after its code or after SSO (`prove`):
+  // finished with the prove routes. Without the passkey, an admin or the
+  // escape code is the way; no other second step is offered.
+  let prove = $state(untrack(() => ssoProve))
 
   let code = $state('')
   let busy = $state(false)
   let prompting = $state(false)
   let msg: Message | null = $state(null)
   let codeEl: HTMLInputElement | undefined = $state()
+  let headingEl: HTMLHeadingElement | undefined = $state()
   const motion = useMotion()
 
   const subtitle = $derived(
-    mode === 'passkey'
-      ? 'Your password was right. Use your passkey to finish signing in.'
-      : mode === 'recovery'
-        ? 'Your password was right. Enter one of your recovery codes to finish signing in.'
-        : 'Your password was right. Enter the current code from your authenticator app to finish signing in.',
+    prove
+      ? ssoProve
+        ? PROVE_WHY_SSO
+        : PROVE_WHY
+      : mode === 'passkey'
+        ? 'Your password was right. Use your passkey to finish signing in.'
+        : mode === 'recovery'
+          ? 'Your password was right. Enter one of your recovery codes to finish signing in.'
+          : 'Your password was right. Enter the current code from your authenticator app to finish signing in.',
   )
 
-  onMount(() => codeEl?.focus({ preventScroll: true }))
+  // Proving it has no field: the heading takes focus, so a screen reader
+  // hears where it is.
+  onMount(() => (prove ? headingEl : codeEl)?.focus({ preventScroll: true }))
 
   async function switchTo(next: Mode) {
     mode = next
@@ -58,6 +90,7 @@
 
   function refused(err: unknown) {
     if (statusOf(err) === 401 && kindOf(err) === 'step-expired') ontimedout()
+    else if (isHeld(err)) onheld()
     else if (statusOf(err) === 429) msg = { text: TOO_MANY }
     else msg = { text: FAILED }
   }
@@ -77,6 +110,8 @@
         prove = true
         mode = 'passkey'
         code = ''
+        await tick()
+        headingEl?.focus({ preventScroll: true })
       } else msg = { text: FAILED }
       motion.answered()
     } catch (err) {
@@ -127,7 +162,7 @@
 </script>
 
 <form class="f-code" novalidate aria-busy={busy && !prompting} onsubmit={submitCode}>
-  <h1>{mode === 'passkey' ? 'Use your passkey' : 'Enter your code'}</h1>
+  <h1 bind:this={headingEl} tabindex="-1">{prove ? PROVE_HEADING : mode === 'passkey' ? 'Use your passkey' : 'Enter your code'}</h1>
   <p class="subtitle">{subtitle}</p>
   {#if mode === 'passkey'}
     <Alert {msg} />
@@ -149,7 +184,10 @@
     <Alert {msg} />
     <button class="submit" disabled={busy}>Continue</button>
   {/if}
-  {#if !prove}
+  {#if prove}
+    <p class="aside">{NO_PASSKEY}</p>
+    <button type="button" class="link" disabled={busy} onclick={onescape}>{HAVE_ESCAPE_CODE}</button>
+  {:else}
     {#if mode !== 'passkey' && hasPasskey}
       <button type="button" class="link" disabled={busy} onclick={() => switchTo('passkey')}>Use your passkey instead</button>
     {/if}

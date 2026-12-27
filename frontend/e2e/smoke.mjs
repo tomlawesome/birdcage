@@ -38,6 +38,7 @@
 // printed on a failure goes through signin.mjs's redactSecrets first.
 import { launchBrowser, resolveBrowserName } from './browser.mjs'
 import { getFreePorts } from './ports.mjs'
+import { holdsJourneys } from './holds.mjs'
 import { checkBeforeFirstAdmin, firstAdminThroughScreens, hide, redactCodes, redactSecrets, removeOnExit, setupCodeFrom, signInAgain, writeAuthKeyFile } from './signin.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
@@ -247,7 +248,7 @@ async function main() {
     ok(`name chip: ${who}`)
 
     step('signing out from the name menu, then in again with the password and an authenticator code (issue #8)')
-    await signInAgain(page, account, ok)
+    const again = await signInAgain(page, account, ok)
     const whoAgain = (await page.locator('.status .who').textContent({ timeout: 10000 }))?.trim()
     if (whoAgain !== `${username} (admin)`) throw new Error(`name chip after signing in again: got ${JSON.stringify(whoAgain)}`)
     ok(`name chip: ${whoAgain}`)
@@ -433,6 +434,18 @@ async function main() {
     ok(`event from ${LIVE_HIT_SOURCE_IP} reached the page within ${sseDeadlineMs}ms of the push -- the SSE path, not the 30s poll`)
     if (consoleErrors.length > 0) {
       throw new Error(`browser console errors after the live event: ${consoleErrors.join(' | ')}`)
+    }
+
+    // Last of the journeys, before birdcage is killed: it takes 70 to 95 s
+    // (about 200 s on a slow run), longer than the 180 s the seeded canaries'
+    // heartbeats stay fresh after seeding, so any step above that reads LIVE
+    // or the time since seeding must come first. It needs only the admin
+    // signed in (account: again, its code step is not used afterwards) and
+    // leaves the page on the main page, which the next step does not need.
+    step('held sign-ins and locked accounts from a second browser profile: allow, escape code, unlock (issue #189)')
+    await holdsJourneys({ base, browser, page, account: again, birdcageLog: () => birdcageLog, log: ok })
+    if (consoleErrors.length > 0) {
+      throw new Error(`browser console errors during the held sign-in journeys: ${consoleErrors.join(' | ')}`)
     }
 
     step('a failing API is handled: the page says something useful, not blank')

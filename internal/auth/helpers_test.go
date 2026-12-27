@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -79,6 +80,7 @@ var dashboardPaths = []string{
 var dashboardPathsTestedElsewhere = map[string]string{
 	api.SettingsKeepPath: "admin only: TestTK4_GetKeepIsAdminOnly (settings_keep_test.go) covers no credential -> 401, non-admin session -> 403, admin session -> 200",
 	phoneAlertsGet:       "admin only: TestPhoneAlertStatusIsAdminOnly (phone_alerts_test.go) covers the same, and a read token -> 404",
+	holdsPath:            "admin only: TestHoldsRouteIsAdminOnly (holds_route_test.go) covers the same four callers",
 }
 
 // openDatabase returns a fresh, migrated SQLite database.
@@ -172,6 +174,9 @@ type system struct {
 	// recoveryCodes are the codes issued when registerFirstAdmin confirmed
 	// the authenticator app (the confirm response carries them, once).
 	recoveryCodes []string
+	// browser is the client the admin last signed in with, a browser the
+	// account remembers. signIn starts from what it remembers.
+	browser *http.Client
 }
 
 // counter is the authenticator app's 30-second step on the clock the gate
@@ -306,6 +311,7 @@ func counterNow() uint64 { return uint64(time.Now().Unix()) / 30 }
 // and returns the app's secret. client is left signed in.
 func (s *system) registerFirstAdmin(t *testing.T, client *http.Client) string {
 	t.Helper()
+	s.browser = client
 	codes := s.log.setupCodes()
 	if len(codes) != 1 {
 		t.Fatalf("setup codes in the log = %v, want exactly one", codes)
@@ -347,13 +353,36 @@ func (s *system) registerFirstAdmin(t *testing.T, client *http.Client) string {
 	return enrol.Secret
 }
 
-// signIn signs the admin in from a fresh browser: password, then a code
+// signedOutBrowser returns a client with no session that is still the browser
+// from is: it carries only the remembered-browser cookie. A client without it
+// is a browser the account has never used, and its sign-in is held (#189).
+func signedOutBrowser(t *testing.T, base string, from *http.Client) *http.Client {
+	t.Helper()
+	client := newClient(t)
+	if from == nil {
+		return client
+	}
+	at, err := url.Parse(base + "/api/auth/login")
+	if err != nil {
+		t.Fatalf("parse %s: %v", base, err)
+	}
+	for _, c := range from.Jar.Cookies(at) {
+		if c.Name == "gate_known_browser" {
+			c.Path = "/api/auth"
+			client.Jar.SetCookies(at, []*http.Cookie{c})
+		}
+	}
+	return client
+}
+
+// signIn signs the admin in with no session, from the browser the account was
+// set up in: password, then a code
 // from the authenticator app. The code is for the NEXT 30-second step, which
 // the server accepts within its one-step window and which differs from the
 // step already spent confirming the app (a code is single-use).
 func (s *system) signIn(t *testing.T, secret string) *http.Client {
 	t.Helper()
-	client := newClient(t)
+	client := signedOutBrowser(t, s.server.URL, s.browser)
 	base := s.server.URL
 	status, body := post(t, client, base+"/api/auth/login", map[string]string{"username": testAdminName, "password": testAdminPassword})
 	if status != http.StatusOK || !strings.Contains(string(body), "totp") {
@@ -363,6 +392,7 @@ func (s *system) signIn(t *testing.T, secret string) *http.Client {
 	if status != http.StatusOK {
 		t.Fatalf("second-factor step: status %d, want 200; body=%s", status, body)
 	}
+	s.browser = client // each sign-in replaces the remembered-browser cookie
 	return client
 }
 

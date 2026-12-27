@@ -14,7 +14,9 @@ import (
 // ADR-0020). The tests that run the built binary use their own process.
 func TestMain(m *testing.M) {
 	gauntlettest.UseCheapPasswordHashes(m)
-	os.Exit(m.Run())
+	code := m.Run()
+	removeUsageBinary()
+	os.Exit(code)
 }
 
 // Issue #49 slice 2b follow-up: the server as main.go builds it must have a

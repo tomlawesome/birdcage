@@ -16,7 +16,7 @@ import { agoWords } from './duration'
 import { formatClock, formatClockShort } from './time'
 import { canariesPhrase, minutesPhrase, rangeNoun, servicesNarrative, triedNarrative } from './narrative'
 import { buildQuietStory, computeQuietDays } from './quietStory'
-import { groupThousands } from './numbers'
+import { groupThousands, visitorCount } from './numbers'
 import { portForService } from './ports'
 import { wordOrNumber } from './words'
 import { shortVersion } from './version'
@@ -38,13 +38,13 @@ function weekday(iso: string): string {
   return new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' }).format(new Date(iso))
 }
 
-function rule1(visitor: Visitor, canaries: Canary[], visitors: Visitor[], range: Range, now: string): SentenceResult {
+function rule1(visitor: Visitor, canaries: Canary[], visitors: Visitor[], range: Range, now: string, n: number): SentenceResult {
   const total = canaries.length
   const touched = visitor.canaries.length
   const minutes = Math.max(0, Math.round((new Date(now).getTime() - new Date(visitor.first_at).getTime()) / 60_000))
   const services = servicesNarrative(visitor.services)
   const tried = triedNarrative(visitor.tried)
-  const more = visitors.length - 1
+  const more = n - 1
   return {
     rule: 1,
     hero: [{ text: 'One address is walking the cage.', bold: true, cls: 'r' }],
@@ -472,7 +472,7 @@ function rule2UpgradeInProgress(c: Canary, canaries: Canary[], now: string, last
  * {canary} :{port}."), so this builds one line per visitor kind present
  * rather than reproducing a literal transcript. Covered by a hand-built
  * test (issue #38), not a pixel comparison. */
-function rule3(visitors: Visitor[], canaries: Canary[], range: Range): SentenceResult {
+function rule3(visitors: Visitor[], canaries: Canary[], range: Range, n: number): SentenceResult {
   const byId = new Map(canaries.map((c) => [c.id, c]))
   const kinds: Visitor['kind'][] = ['sweep', 'repeat', 'inside', 'touch']
   const lines: string[] = []
@@ -507,7 +507,7 @@ function rule3(visitors: Visitor[], canaries: Canary[], range: Range): SentenceR
     rule: 3,
     hero: [
       {
-        text: `${capitalize(wordOrNumber(visitors.length))} visitor${visitors.length === 1 ? '' : 's'} in the ${rangeNoun(range)}, none tonight.`,
+        text: `${capitalize(wordOrNumber(n))} visitor${n === 1 ? '' : 's'} in the ${rangeNoun(range)}, none tonight.`,
       },
     ],
     sub: lines.map((text, i) => ({ text: i === 0 ? text : ` ${text}` })),
@@ -605,7 +605,9 @@ export function computeSentence(
   range: Range,
   now: string,
   lastHit: LastHit | null = null,
+  visitorTotal?: number,
 ): SentenceResult {
+  const n = visitorCount(visitors.length, visitorTotal)
   // A fleet with no canaries enrolled yet has no "worst" and no newest
   // heartbeat for rule4's reduce to start from -- say so plainly rather
   // than falling through into rules that all assume at least one canary.
@@ -614,7 +616,7 @@ export function computeSentence(
   }
 
   const arriving = visitors.find((v) => v.kind === 'sweep' && v.still_arriving)
-  if (arriving) return rule1(arriving, canaries, visitors, range, now)
+  if (arriving) return rule1(arriving, canaries, visitors, range, now, n)
 
   // Rule 2, widened by #45: the fleet's worst-ranked unhealthy canary
   // speaks, in health.go's order. The slot is where silent always sat
@@ -652,7 +654,7 @@ export function computeSentence(
     }
   }
 
-  if (visitors.length > 0) return rule3(visitors, canaries, range)
+  if (visitors.length > 0) return rule3(visitors, canaries, range, n)
 
   return rule4(canaries, now, lastHit)
 }

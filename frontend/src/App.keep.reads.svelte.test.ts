@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
-import { stubBrowser } from './door/testkit'
+import { jsonReply, problem, stubBrowser } from './door/testkit'
 import { FakeEventSource, KEEP_ROUTE, TODAY_NOW, body, boot, keepBody, keepRoutes, putPath, reads } from './App.keep.kit'
 
 const POLL_MS = 30_000
@@ -73,5 +73,63 @@ describe('TFK9: the keep route is read on opening Settings and after a save, not
     await vi.waitFor(() => expect(keepReads(server)).toBe(2))
     await vi.advanceTimersByTimeAsync(POLL_MS * 3)
     expect(keepReads(server)).toBe(2)
+  })
+})
+
+// #235 point 6: a failed first read is asked again at the next reading of the dashboard (a new storage answer),
+// never while a period is shown, never on a timer of KeepFor's own.
+describe('#235: a failed first read of the keep route is asked again at the next reading', () => {
+  const FAILED = 'server-error'
+  async function mountWith(replies: Response[]) {
+    const k = keepRoutes(keepBody())
+    const server = boot(body(), { hash: '#/settings', routes: { ...k.routes, ['GET ' + KEEP_ROUTE]: replies } })
+    await vi.waitFor(() => expect(keepReads(server)).toBe(1))
+    await settle()
+    return server
+  }
+  const reading = async () => {
+    FakeEventSource.instances.find((s) => !s.closed)!.onmessage?.({ data: '' })
+    await settle()
+  }
+  const rows = () => region().querySelectorAll('.kl').length
+  const errorLine = () => region().querySelector('p.refuse')
+
+  it('the next reading asks again; when it answers, the rows show and the error line goes', async () => {
+    const server = await mountWith([problem(FAILED, 500, 'could not read the settings'), jsonReply(keepBody())])
+    expect(errorLine()).toBeTruthy()
+    expect(rows()).toBe(0)
+    await reading()
+    await vi.waitFor(() => expect(keepReads(server)).toBe(2))
+    await vi.waitFor(() => expect(rows()).toBeGreaterThanOrEqual(3))
+    expect(errorLine()).toBeNull()
+  })
+
+  it('it keeps asking at each reading until one answers', async () => {
+    const bad = () => problem(FAILED, 500, 'could not read the settings')
+    const server = await mountWith([bad(), bad(), jsonReply(keepBody())])
+    await reading()
+    await vi.waitFor(() => expect(keepReads(server)).toBe(2))
+    await settle()
+    expect(rows()).toBe(0)
+    expect(errorLine()).toBeTruthy()
+    await reading()
+    await vi.waitFor(() => expect(keepReads(server)).toBe(3))
+    await vi.waitFor(() => expect(rows()).toBeGreaterThanOrEqual(3))
+    expect(errorLine()).toBeNull()
+  })
+
+  it('control: it does not ask again on a timer of its own', async () => {
+    const server = await mountWith([problem(FAILED, 500, 'could not read the settings'), jsonReply(keepBody())])
+    await vi.advanceTimersByTimeAsync(POLL_MS - 5000)
+    expect(keepReads(server)).toBe(1)
+    expect(rows()).toBe(0)
+  })
+
+  it('control: while a period is shown, a new reading does not ask again', async () => {
+    const server = await mountWith([jsonReply(keepBody())])
+    await vi.waitFor(() => expect(rows()).toBeGreaterThanOrEqual(3))
+    await reading()
+    await reading()
+    expect(keepReads(server)).toBe(1)
   })
 })

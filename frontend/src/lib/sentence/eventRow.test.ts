@@ -328,6 +328,41 @@ describe('computeEventsHeading', () => {
   })
 })
 
+// #357: the heading sits on a list, so it says how many rows it lists of how
+// many there are: "100 of 250 visitors". computeEventsHeading takes a new
+// last argument, visitorTotal.
+describe('computeEventsHeading with a visitor total (#357)', () => {
+  const rows = (n: number): Visitor[] => Array.from({ length: n }, (_, i) => visitor({ kind: 'touch', source_ip: `198.51.100.${i + 1}` }))
+
+  it('100 rows, total 250: bold "100 of 250 visitors", then " · newest first"', () => {
+    const h = computeEventsHeading(canaries, rows(100), '14d', 250)
+    expect(plainText(h.segments)).toBe('events · 14 days · 100 of 250 visitors · newest first')
+    expect(h.segments.find((s) => s.bold)?.text).toBe('100 of 250 visitors')
+    expect(h.segments.at(-1)?.text).toBe(' · newest first')
+    expect(h.showQuietLine).toBe(false)
+  })
+
+  it.each([
+    ['100 (equal)', 100],
+    ['undefined', undefined],
+    ['50 (smaller)', 50],
+  ])('100 rows, total %s: "100 visitors", as today', (_name, total) => {
+    const h = computeEventsHeading(canaries, rows(100), '14d', total)
+    expect(plainText(h.segments)).toBe('events · 14 days · 100 visitors · newest first')
+    expect(h.segments.find((s) => s.bold)?.text).toBe('100 visitors')
+  })
+
+  it.each([
+    ['0', 0],
+    ['undefined', undefined],
+  ])('no rows, a silent canary, total %s: "no visitors" as today', (_name, total) => {
+    const withSilent: Canary[] = [{ ...canaries[0], status: 'silent' }, canaries[1]]
+    const h = computeEventsHeading(withSilent, [], '14d', total)
+    expect(plainText(h.segments)).toBe('events · 14 days · 1 · no visitors')
+    expect(h.showQuietLine).toBe(false)
+  })
+})
+
 describe('whoSentence: poisoner answered a name nobody should answer', () => {
   const poisoned = (mac: string) =>
     visitor({

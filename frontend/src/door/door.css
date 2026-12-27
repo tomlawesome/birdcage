@@ -128,6 +128,30 @@
   letter-spacing: 0.3em;
   font-size: 16px;
 }
+/* round 33: a held sign-in, the passkey way through, the escape code */
+.door .escape-field {
+  letter-spacing: 0.08em;
+  font-size: 14px;
+}
+.door .f-held .subtitle + .subtitle {
+  margin: -8px 0 10px;
+}
+.door .f-held .divider,
+.door .f-held .sso {
+  width: 260px;
+}
+.door .f-code .aside {
+  text-wrap: balance;
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-2);
+  text-align: center;
+}
+/* Focused only so that a screen reader reads it; not a control. */
+.door h1:focus {
+  outline: none;
+}
 /* A refusal is ink text, never red (decision 1). */
 .door .error {
   margin: 0 -60px;

@@ -50,8 +50,9 @@ or trimmed).
 
 The order, oldest first within a step, each step used up before the next, a run
 ending at 90% of the budget (high and low watermarks), nothing under 24 hours
-old and nothing protected ever removed (both conditions in every DELETE
-statement itself):
+old, nothing protected and nothing not yet checked for protection
+(`protected_decided = 0`, #235) ever removed (all three conditions in every
+DELETE statement itself, beside B33's timestamp condition):
 
 1. synthetic rows;
 2. outside one-off addresses, nothing tried, except each address's first row of
@@ -73,9 +74,10 @@ transactions with a stored keyset cursor (the age-based clean-up's shape).
 row in the transaction of its last batch (or, when the 20-second limit ends the
 run, in one small closing transaction). The state the screen will need is one
 row, `alert_prune_state` (last run, last step, `ok`, `trimming`, `keep period
-not held`, `over budget`, the protected-store level). Going over budget writes
-`alerts.budget_exceeded` and a WARN, once a day while it lasts. Protected alerts
-are warned about at 80% and 100% of their own size setting
+not held`, `over budget`, the protected-store level). Going over budget with
+nothing left to remove, or while the clean-up is waiting for unchecked alerts,
+writes `alerts.budget_exceeded` and a WARN, once a day while it lasts. Protected
+alerts are warned about at 80% and 100% of their own size setting
 (`alerts.protected_store_warning`), never removed. On Postgres the batches of two
 server processes take turns through one advisory lock.
 
@@ -146,3 +148,19 @@ all its rows in one statement. What changed, inside the same design:
 - The budget check waits for the totals recount; rows whose `received_at` is not
   a timestamp are never removed; the last step reported is the step of the last
   batch executed; the disk size on Linux is blocks times fragment size.
+
+## Addendum: alerts not yet checked for protection (#235, 2026-12-27)
+
+An alert stored by an older version carries no decision on whether it is
+protected until the hourly run has checked it. The DELETE never removes such a
+row. That alone is not enough: the stored cursors only move forward, so a run
+that walked past unchecked rows would never come back for them in their own
+step, and the order would collapse to oldest first. A run that stopped at the
+oldest unchecked row instead (the first build) emptied every step on the older
+part while less valuable rows sat untouched on the newer part. So the clean-up
+fails closed: while any alert older than 24 hours is unchecked, a check that
+finds the size over the budget starts no run and moves no cursor. It sets the
+state to `over budget` and writes `alerts.budget_exceeded` and a WARN saying it
+is waiting, at once and once a day while it lasts. If checking keeps failing,
+nothing is removed by size and the disk can fill; the hourly ERROR for the
+failed check says why.

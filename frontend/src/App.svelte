@@ -23,7 +23,7 @@
   // the door shows and no dashboard route is requested. A 401 from any
   // read later brings the door back -- over the dimmed dashboard when the
   // session can be resumed, the full sign-in otherwise.
-  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchPhoneAlerts, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
+  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchPhoneAlerts, fetchSignInHolds, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
   import { onMount, tick, untrack } from 'svelte'
   import AuthApp from './account/AuthApp.svelte'
   import ChangePassword from './account/ChangePassword.svelte'
@@ -31,9 +31,10 @@
   import RecoveryCodes from './account/RecoveryCodes.svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
-  import type { CanaryPageResponse, HistoryResponse, MailStatus, PhoneAlertsStatus, RunsResponse, StorageStatus, Visitor } from './lib/types'
+  import type { CanaryPageResponse, HistoryResponse, MailStatus, PhoneAlertsStatus, RunsResponse, SignInHold, StorageStatus, Visitor } from './lib/types'
   import { storageView } from './lib/storage'
   import { phoneNotice as phoneNoticeOf } from './lib/phoneAlerts'
+  import { holdsNotice, isHidden, type HiddenHold, type HoldCover, type HoldsLine } from './lib/holds'
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
@@ -166,9 +167,15 @@
     storageTried = false
     phoneAlerts = null
     phoneAlertsTried = false
+    holds = []
+    landing = null
     canaryPage = null
     canaryFailed = false
     canaryRuns = null
+    visitorsTotal = null
+    visitorsNext = null
+    visitorsNextFor = null
+    visitorsWant = undefined
   }
 
   async function check() {
@@ -347,12 +354,34 @@
   let canaryRuns: RunsResponse | null = $state(null)
 
   let loaderState: LoaderState = $state(initialLoaderState)
-  // #257: the visitors read's paging cursor, kept beside the loader's data
-  // (which holds the list itself) for the visitors page's "older" pill.
+  // #235: the number of addresses in the range, beside the loader's data
+  // (which holds the list itself); the reply's total, else the rows.
+  let visitorsTotal: number | null = $state(null)
+  /** The window reply's next_cursor, kept with the total it came with (#357). */
   let visitorsNext: string | null = $state(null)
-  // Every address the visitors page has loaded, older pages included
-  // (VisitorsPage's onlist); the footer counts these, as the hero does.
-  let visitorsLoaded: Visitor[] | null = $state(null)
+  /** The range and window size that reply was asked with: its cursor is good only for those. */
+  let visitorsNextFor: { range: RangeKey; want: number | undefined } | null = $state.raw(null)
+  // #235: the visitors page's one growing window: how many rows "older"
+  // asked for, for the range it was asked in. Unset, the server's default
+  // page applies. Cleared when the range changes or the page is left.
+  let visitorsWant = $state<{ range: RangeKey; n: number }>()
+  // That window as the loader uses it: only on the visitors page and in the
+  // range it was asked for. A value, not the object, so dropping a stale
+  // one does not make the loader run again.
+  let visitorsWindow = $derived(route.name === 'visitors' && visitorsWant?.range === activeRange ? visitorsWant.n : undefined)
+  // The canary whose page, runs and history are held (none: the fleet's
+  // history). Read only by the loader, so not state.
+  let shownFor: string | undefined
+  /** The canary whose page is showing now, if any. */
+  const shownCanary = () => (route.name === 'canary' ? route.id : undefined)
+
+  /** The visitors page's "older": ask for a hundred more rows. The same
+   * number again means the last ask failed: read again at once. */
+  function olderVisitors() {
+    const n = Math.min(1000, visitors.length + 100)
+    if (n === visitorsWindow) refetchNow()
+    else visitorsWant = { range: activeRange, n }
+  }
 
   // Issue #56's fourth read. Kept out of the Promise.all below on
   // purpose: the state history is a section of the page, not the page,
@@ -399,6 +428,59 @@
       .finally(() => {
         if (gen === epoch && mine === phoneSeq) phoneAlertsTried = true
       })
+  }
+  // #189: the accounts locked out, disabled or with a held sign-in, an admin's alone, read on the same refresh and
+  // again after a change to an account. A failed read leaves the last answer in place and draws nothing of its own.
+  let holds: SignInHold[] = $state([])
+  /** This browser's clock at the last read: what "today" and "tomorrow" are counted from. */
+  let holdsNow = $state(new Date().toISOString())
+  let holdsSeq = 0
+  /** Only the newest read counts, as for the phone alerts. */
+  function readHolds(background = false): Promise<void> {
+    if (!isAdmin) return Promise.resolve()
+    const gen = epoch
+    const mine = ++holdsSeq
+    return fetchSignInHolds(background)
+      .then((list) => {
+        if (gen !== epoch || mine !== holdsSeq) return
+        readHiddenHolds()
+        holds = list
+        holdsNow = new Date().toISOString()
+      })
+      .catch(() => {
+        // Leave the last known answer in place; the clock still moves on, so an ended line goes.
+        holdsNow = new Date().toISOString()
+      })
+  }
+  // The held sign-ins an admin hid in this browser, by account and time: a later one on the same account shows.
+  // Read at the first answer after sign-in, never before; without storage, hide lasts until reload.
+  const HOLDS_HIDDEN_KEY = 'birdcage.holdsBandHidden'
+  let hiddenHolds: HiddenHold[] = $state([])
+  let hiddenHoldsRead = false
+  function readHiddenHolds() {
+    if (hiddenHoldsRead) return
+    hiddenHoldsRead = true
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(HOLDS_HIDDEN_KEY) ?? '[]')
+      if (Array.isArray(stored)) hiddenHolds = stored.filter((x): x is HiddenHold => typeof x?.id === 'string' && typeof x?.at === 'string').map(({ id, at }) => ({ id, at }))
+    } catch {
+      // No storage, or not our list: nothing is hidden.
+    }
+  }
+  function hideHolds(hides: HiddenHold[]) {
+    // What was hidden before stays only while it still names a hold, so the list does not grow.
+    hiddenHolds = [...hiddenHolds.filter((x) => holds.some((h) => h.kind === 'held' && isHidden(h, [x]))), ...hides]
+    try {
+      localStorage.setItem(HOLDS_HIDDEN_KEY, JSON.stringify(hiddenHolds))
+    } catch {
+      // No storage: hidden until reload.
+    }
+  }
+  /** The notice's `people` was pressed: the people section takes the reader to the first held row, once. */
+  let landing: HoldCover[] | null = $state(null)
+  function goPeople(e: MouseEvent, covers: HoldCover[]) {
+    goSettings(e)
+    if (location.hash === settingsHref && e.defaultPrevented) landing = covers
   }
   // C22: the band an operator hid in this browser, keyed by its cause (the
   // `show` id, plus the episode's start for removed and keep-broken, and for
@@ -480,19 +562,46 @@
   })
 
   $effect(() => {
-    // Nothing is fetched while the door is (or may be) showing.
-    if (phase !== 'in') return
-    if (!tabVisible) return
     const range = activeRange
     // Read here so the effect re-subscribes on navigation: moving to a
     // canary page must fetch that page now, not on the next 30 s tick.
     const currentRoute = route
+    const want = visitorsWindow
+    // Narrowed to one canary on its own page: the section there is a
+    // thread of that canary's states, not the fleet's.
+    const historyCanary = currentRoute.name === 'canary' ? currentRoute.id : undefined
+    untrack(() => {
+      // A window asked for on a page or in a range since left is dropped.
+      if (want === undefined && visitorsWant) visitorsWant = undefined
+      // Nothing of the canary (or fleet) just left is drawn as this page's.
+      if (historyCanary !== shownFor) {
+        shownFor = historyCanary
+        history = null
+        historyFailed = false
+        canaryPage = null
+        canaryFailed = false
+        canaryRuns = null
+      }
+    })
+    // Nothing is fetched while the door is (or may be) showing. Below the
+    // clearing above: the page can still be moved while the session is
+    // being checked.
+    if (phase !== 'in') return
+    if (!tabVisible) return
     // A reply is applied only while its range is still the one showing
     // and the door has not shown since it left (epoch).
     const gen = epoch
     const current = () => range === activeRange && gen === epoch
+    // What belongs to one canary (its page, runs and history) is applied
+    // only while that canary's page is still the one showing.
+    const onPage = () => current() && historyCanary === shownCanary()
+    // False once this run of the effect is replaced: the new run has
+    // loaded for itself, so a refresh queued here must not run (#235).
+    let live = true
     let inFlight = false
     let again = false
+    // Whether the queued re-read is a background one (#190): a write's is not.
+    let againBackground = true
     // `background`: the poll and a pushed event's refresh mark their reads so
     // the server does not count them as activity (#190); the first load, a
     // range change, a write's refetch and the return to the tab do not.
@@ -503,28 +612,25 @@
       // a range we've since left" check as the three reads below, so the
       // history section refreshes on the poll and on a pushed event
       // exactly as the rest of the page does.
-      // Narrowed to one canary on its own page: the section there is a
-      // thread of that canary's states, not the fleet's.
-      const historyCanary = currentRoute.name === 'canary' ? currentRoute.id : undefined
       const historyLoad = fetchHistory(range, historyCanary, background)
         .then((h) => {
-          if (!current()) return
+          if (!onPage()) return
           history = h
           historyFailed = false
         })
         .catch(() => {
-          if (current()) historyFailed = true
+          if (onPage()) historyFailed = true
         })
       const canaryLoad =
         currentRoute.name === 'canary'
           ? fetchCanary(currentRoute.id, range, background)
               .then((p) => {
-                if (!current()) return
+                if (!onPage()) return
                 canaryPage = p
                 canaryFailed = false
               })
               .catch(() => {
-                if (current()) {
+                if (onPage()) {
                   canaryPage = null
                   canaryFailed = true
                 }
@@ -537,14 +643,12 @@
         currentRoute.name === 'canary'
           ? fetchCanaryRuns(currentRoute.id, background)
               .then((r) => {
-                if (current()) canaryRuns = r
+                if (onPage()) canaryRuns = r
               })
               .catch(() => {
-                if (current()) canaryRuns = null
+                if (onPage()) canaryRuns = null
               })
-          : Promise.resolve().then(() => {
-              if (gen === epoch) canaryRuns = null
-            })
+          : Promise.resolve()
       // Same tick, same "drop a response for a range we've since left"
       // check. Range-free itself -- "is mail working" is not a question
       // about a window -- but still guarded, so a slow response landing
@@ -571,11 +675,15 @@
           if (current()) storageTried = true
         })
       const phoneLoad = readPhoneAlerts(background)
+      const holdsLoad = readHolds(background)
       try {
-        const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
-        if (current()) {
+        const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background, undefined, want), fetchTrace(range, background)])
+        // A slower reply for a smaller window must not overwrite a larger one.
+        if (current() && want === visitorsWindow) {
           loaderState = onFetchSuccess({ canaries: c.canaries, visitors: v.visitors, trace: t })
+          visitorsTotal = v.total ?? v.visitors.length
           visitorsNext = v.next_cursor ?? null
+          visitorsNextFor = { range, want }
           retryPage(false)
         }
       } catch {
@@ -587,23 +695,36 @@
         await mailLoad
         await storageLoad
         await phoneLoad
+        await holdsLoad
         await canaryLoad
         await runsLoad
         inFlight = false
         if (again) {
           again = false
-          if (current()) void load()
+          const bg = againBackground
+          againBackground = true
+          if (live && current()) void load(bg)
         }
       }
     }
-    triggerRefresh = () => void load(true)
-    triggerWriteRefresh = () => {
+    // A refresh asked for while a read is in flight is queued behind it,
+    // so a pushed event's alert is not dropped until the next poll (#235).
+    triggerRefresh = () => {
       if (inFlight) again = true
-      else void load()
+      else void load(true)
+    }
+    triggerWriteRefresh = () => {
+      if (inFlight) {
+        again = true
+        againBackground = false
+      } else void load()
     }
     load()
     const interval = setInterval(() => void load(true), REFRESH_MS)
-    return () => clearInterval(interval)
+    return () => {
+      live = false
+      clearInterval(interval)
+    }
   })
 
   // Issue #44: birdcage pushes a server-sent event whenever an alert is
@@ -683,7 +804,7 @@
   let status = $derived(statusTry?.ok ? statusTry.value : null)
   let statusFail = $derived(statusTry && !statusTry.ok ? statusTry.fail : null)
   let sentenceTry = $derived(
-    data && trace ? failures.attempt('the summary', () => computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit)) : null,
+    data && trace ? failures.attempt('the summary', () => computeSentence(canaries, visitors, activeRange, trace.now, trace.last_hit, visitorsTotal ?? undefined)) : null,
   )
   let sentence = $derived(sentenceTry?.ok ? sentenceTry.value : null)
   let sentenceFail = $derived(sentenceTry && !sentenceTry.ok ? sentenceTry.fail : null)
@@ -697,10 +818,10 @@
           ? failures.attempt('the footer', () => canaryFooter({ page: canaryPage!, trace, visitors, history }))
           : null
         : route.name === 'visitors'
-          ? failures.attempt('the footer', () => visitorsFooter(visitorsLoaded ?? visitors, activeRange))
+          ? failures.attempt('the footer', () => visitorsFooter(visitors, activeRange, visitorsTotal ?? visitors.length))
           : route.name === 'settings'
             ? null
-            : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit)),
+            : failures.attempt('the footer', () => computeFooter(canaries, visitors, activeRange, trace.now, trace.last_hit, visitorsTotal ?? undefined)),
   )
   let footer = $derived(footerTry?.ok ? footerTry.value : null)
   let footerFail = $derived(footerTry && !footerTry.ok ? footerTry.fail : null)
@@ -765,6 +886,7 @@
   // #49 slice 3c-1: what the storage item and band draw, nothing behind the
   // door (C23). The since clock is the page's: trace.now, else the browser's.
   let phoneBand = $derived(isAdmin && phoneAlerts ? phoneNoticeOf(phoneAlerts, trace?.now ?? new Date().toISOString()) : null)
+  let accounts = $derived(isAdmin ? holdsNotice(holds, holdsNow, hiddenHolds) : { red: null, amber: null })
   let stg = $derived(phase === 'in' ? storageView(storage, trace?.now ?? new Date().toISOString()) : null)
   let bandShown = $derived(stg !== null && !(stg.band.hide && bandHiddenKey === stg.key))
 
@@ -841,26 +963,26 @@
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="mute">{status.silentName} silent {status.silentFor}</span></span
       >
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {:else if status.kind === 'critical'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="crit">{status.label}</span></span
       >
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {:else if status.kind === 'degraded'}
       <span
         ><span class="dot off" aria-hidden="true"></span>{status.okCount} of {status.total} phoning home &middot;
         <span class="degr">{status.label}</span></span
       >
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {:else if status.kind === 'live'}
       <span><span class="dot" aria-hidden="true"></span>LIVE &middot; {status.total} agents</span>
       {#if status.flagCount > 0}<span class="flag">&#9873; <b>{status.flagCount}</b></span>{/if}
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {:else}
       <span><span class="dot" aria-hidden="true"></span>QUIET &middot; {status.okCount} of {status.total} phoning home</span>
-      {@render visitorsSlot(status.visitorCount)}
+      {@render visitorsSlot(visitorsTotal ?? status.visitorCount)}
     {/if}
     <!-- issue #55: after the visitors count, in the strip's own voice
          and its existing classes -- muted for "off" and "ok", the alarm
@@ -940,20 +1062,30 @@
     </div>
   {/snippet}
   <!-- #60 slice 3 (round 32): the phone alerts notice, the same markup in amber, under the storage band when both
-       show, with `settings` at its right end except on the settings page, and no `hide`. A red storage band sits
-       outside the amber status region, so the notice has a status region of its own after it. -->
+       show, with `settings` at its right end except on the settings page, and no `hide`. -->
   {#snippet phoneNotice(b: { bold: string; rest: string })}
     <div class="ntc">
       <p class="t"><b>{b.bold}</b> {b.rest}</p>
       <span class="a">{#if route.name !== 'settings'}<a class="lk" href={settingsHref} onclick={goSettings}>settings</a>{/if}</span>
     </div>
   {/snippet}
+  <!-- #189 (round 33): the accounts notice, on the settings page too. Red is a disabled sign-in. -->
+  {#snippet accountsNotice(b: HoldsLine, red: boolean)}
+    <div class="ntc" class:r={red} role={red ? 'alert' : undefined}>
+      <p class="t"><b>{b.bold}</b> {b.rest}</p>
+      <span class="a"
+        ><a class="lk" href={settingsHref} onclick={(e) => goPeople(e, b.covers)}>people</a>{#if b.hide}<span class="dt">&middot;</span><button type="button" class="lk" onclick={() => hideHolds(b.hides)}>hide</button>{/if}</span
+      >
+    </div>
+  {/snippet}
+  <!-- Red lines first, each an alert outside the status region; then the amber ones. Storage, phone alerts, accounts. -->
+  {#if stg && bandShown && stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
+  {#if accounts.red}{@render accountsNotice(accounts.red, true)}{/if}
   <div class="ntc-live" role="status">
     {#if stg && bandShown && !stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
-    {#if phoneBand && !(stg && bandShown && stg.band.red)}{@render phoneNotice(phoneBand)}{/if}
+    {#if phoneBand}{@render phoneNotice(phoneBand)}{/if}
+    {#if accounts.amber}{@render accountsNotice(accounts.amber, false)}{/if}
   </div>
-  {#if stg && bandShown && stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
-  <div class="ntc-live" role="status">{#if phoneBand && stg && bandShown && stg.band.red}{@render phoneNotice(phoneBand)}{/if}</div>
 
   <main
     aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : route.name === 'settings' ? (isAdmin ? 'settings' : 'admins only') : 'the cage'}
@@ -974,7 +1106,7 @@
     <svelte:boundary onerror={pageFailed}>
     {#if route.name === 'settings'}
       {#if isAdmin && session?.username}
-        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} {phoneAlerts} {phoneAlertsTried} now={trace?.now ?? new Date().toISOString()} rereadPhoneAlerts={() => readPhoneAlerts()} />
+        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} {phoneAlerts} {phoneAlertsTried} now={trace?.now ?? new Date().toISOString()} rereadPhoneAlerts={() => readPhoneAlerts()} rereadHolds={() => readHolds()} {landing} onlanded={() => (landing = null)} />
       {:else if session?.role !== undefined && !isAdmin}
         <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
       {:else}
@@ -985,7 +1117,16 @@
       <!-- #257: the visitors page. Until the first read lands (or while it
            fails) only the neutral group line shows; the footer says why. -->
       {#if data && trace}
-        <VisitorsPage {visitors} nextCursor={visitorsNext} {canaries} {trace} range={activeRange} rangeLabel={RANGE_LABELS[activeRange]} onlist={(l) => (visitorsLoaded = l)} />
+        <VisitorsPage
+          {visitors}
+          total={visitorsTotal ?? visitors.length}
+          nextCursor={visitorsNextFor?.range === activeRange && visitorsNextFor.want === visitorsWindow ? visitorsNext : null}
+          {canaries}
+          {trace}
+          range={activeRange}
+          rangeLabel={RANGE_LABELS[activeRange]}
+          onolder={olderVisitors}
+        />
       {:else}
         <div class="vgrp">visitors &middot; {RANGE_LABELS[activeRange]}</div>
       {/if}
@@ -1039,7 +1180,7 @@
       <Tiles {canaries} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
       <History {history} failed={historyFailed} range={activeRange} />
       {/if}
-      <Events {canaries} {visitors} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
+      <Events {canaries} {visitors} total={visitorsTotal ?? undefined} {trace} range={activeRange} role={session?.role} onchanged={refetchNow} />
     {/if}
     <Drawn onshown={pageDrawn} />
     </svelte:boundary>
@@ -1090,9 +1231,6 @@
         touching that canary; the sentence above it says what the cage makes of the range chosen at the top right.
       </p>
       <h3>what is not on the dashboard yet</h3>
-      <p>
-        <b>Visitors</b> &mdash; every address that touched a canary is in the events, newest first, with its raw lines.
-      </p>
       <p>
         <b>Audit log</b> &mdash; every admin action is written, append-only, to the database. Nothing reads it back
         yet.
@@ -1669,9 +1807,7 @@
   /* The 1600x1000 canvas, as drawn: every block at its own coordinates. */
   @media (min-width: 1600px) and (min-height: 1000px) {
     /* With the band, the canvas's coordinates start under it. */
-    .ntc + main,
     .ntc + .ntc-live + main,
-    .ntc-live:has(.ntc) + .ntc-live + main,
     .ntc-live:has(.ntc) + main {
       position: relative;
     }

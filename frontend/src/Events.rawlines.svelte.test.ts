@@ -109,3 +109,77 @@ describe('raw lines: the heading copy (#168 review fix 3)', () => {
     expect(text).not.toMatch(/every hit/i)
   })
 })
+
+// #235 point 9: an address's opened raw lines stay open when a refresh brings a later hit from it. The open
+// state belongs to the address and the kind of row, not to the row's last_at.
+describe('raw lines stay open across a refresh (#235)', () => {
+  const later = (v: Visitor, last_at: string, hits: number): Visitor => ({ ...v, last_at, hits })
+  const buttons = (c: HTMLElement) => [...c.querySelectorAll<HTMLButtonElement>('.row button')].filter((e) => /^raw lines/.test(e.textContent?.trim() ?? ''))
+  const top = (el: Element) => parseFloat((el as HTMLElement).style.getPropertyValue('--top'))
+  const OTHER = '198.51.100.77'
+  const other: Visitor = { ...visitor, source_ip: OTHER, first_at: '2026-09-12T19:00:00Z', last_at: '2026-09-12T19:30:00Z', hits: 2, tried: [] }
+
+  it('the block stays open, with the new line, when a later hit from the address arrives', async () => {
+    const { container, rerender } = render(Events, { canaries, visitors: [visitor], trace: traceWith(hitsFor(3)), range: '24h' })
+    await fireEvent.click(buttons(container)[0])
+    expect(container.querySelectorAll('.raw .l')).toHaveLength(3)
+    await rerender({ canaries, visitors: [later(visitor, '2026-09-12T22:01:00Z', 4)], trace: traceWith(hitsFor(4)), range: '24h' })
+    expect(buttons(container)[0].getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelectorAll('.raw .l')).toHaveLength(4)
+  })
+
+  it('the row below follows the new number of lines', async () => {
+    const mk = (v: Visitor, n: number) => ({ canaries, visitors: [v, other], trace: traceWith([...hitsFor(n), ...hitsFor(2, OTHER)]), range: '24h' as const })
+    const { container, rerender } = render(Events, mk(visitor, 3))
+    await fireEvent.click(buttons(container)[0])
+    const below = () => container.querySelectorAll('.row')[1]
+    const before = top(below())
+    await rerender(mk(later(visitor, '2026-09-12T22:01:00Z', 5), 5))
+    expect(top(below())).toBe(before + 2 * 19)
+  })
+
+  it('control: a refresh with nothing new keeps it open', async () => {
+    const { container, rerender } = render(Events, { canaries, visitors: [visitor], trace: traceWith(hitsFor(3)), range: '24h' })
+    await fireEvent.click(buttons(container)[0])
+    await rerender({ canaries, visitors: [{ ...visitor }], trace: traceWith(hitsFor(3)), range: '24h' })
+    expect(buttons(container)[0].getAttribute('aria-expanded')).toBe('true')
+    expect(container.querySelectorAll('.raw .l')).toHaveLength(3)
+  })
+
+  it('control: a block left closed stays closed across a refresh', async () => {
+    const { container, rerender } = render(Events, { canaries, visitors: [visitor], trace: traceWith(hitsFor(3)), range: '24h' })
+    await rerender({ canaries, visitors: [later(visitor, '2026-09-12T22:01:00Z', 4)], trace: traceWith(hitsFor(4)), range: '24h' })
+    expect(buttons(container)[0].getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelector('.raw')).toBeNull()
+  })
+
+  it('control: another address stays closed when the open one refreshes', async () => {
+    const { container, rerender } = render(Events, { canaries, visitors: [visitor, other], trace: traceWith([...hitsFor(3), ...hitsFor(2, OTHER)]), range: '24h' })
+    await fireEvent.click(buttons(container)[0])
+    await rerender({ canaries, visitors: [later(visitor, '2026-09-12T22:01:00Z', 4), other], trace: traceWith([...hitsFor(4), ...hitsFor(2, OTHER)]), range: '24h' })
+    const [a, b] = buttons(container)
+    expect(a.getAttribute('aria-expanded')).toBe('true')
+    expect(b.getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelectorAll('.raw')).toHaveLength(1)
+  })
+
+  it('control: the same address with another kind of row is a separate row, and stays closed', async () => {
+    const touch: Visitor = { ...visitor, kind: 'touch', last_at: '2026-09-12T21:30:00Z', hits: 1 }
+    const trace = traceWith(hitsFor(3))
+    const { container, rerender } = render(Events, { canaries, visitors: [visitor, touch], trace, range: '24h' })
+    expect(buttons(container)).toHaveLength(2)
+    await fireEvent.click(buttons(container)[0])
+    await rerender({ canaries, visitors: [later(visitor, '2026-09-12T22:01:00Z', 4), touch], trace: traceWith(hitsFor(4)), range: '24h' })
+    const [a, b] = buttons(container)
+    expect(a.getAttribute('aria-expanded')).toBe('true')
+    expect(b.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('control: it can still be closed after a refresh', async () => {
+    const { container, rerender } = render(Events, { canaries, visitors: [visitor], trace: traceWith(hitsFor(3)), range: '24h' })
+    await fireEvent.click(buttons(container)[0])
+    await rerender({ canaries, visitors: [later(visitor, '2026-09-12T22:01:00Z', 4)], trace: traceWith(hitsFor(4)), range: '24h' })
+    await fireEvent.click(buttons(container)[0])
+    expect(container.querySelector('.raw')).toBeNull()
+  })
+})

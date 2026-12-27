@@ -54,9 +54,25 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   action, and `birdcage alerts test` does the same from the host. While
   sending fails, admins see a notice. See `docs/configuration.md`, "Phone
   alerts", which also says how to lock down the ntfy server first.
+- Admins have `unlock` and `allow next sign-in` under `SETTINGS` (#189).
+  `unlock` ends a lockout or a disabled sign-in. `allow next sign-in`
+  lets a held sign-in through, once, within ten minutes. Both ask for
+  your own password and are never offered on your own row. A band under
+  the top bar tells admins of a lockout or a held sign-in.
+- The sign-in page has a screen for a held sign-in and an escape-code
+  screen for the only admin (#189). `birdcage auth forget-browsers
+  <account>` makes an account forget its remembered browsers and
+  countries, so its next sign-in is not held. See "A sign-in from a new
+  browser or country is held" in `docs/configuration.md`.
 
 ### Changed
 
+- **Check before upgrading if you are the only admin.** A sign-in from a
+  browser or country birdcage has not seen on the account is now held,
+  not only recorded (#189). With a passkey you get through yourself;
+  otherwise an admin allows your next sign-in under `SETTINGS`. If you
+  are the only admin, see "A sign-in from a new browser or country is
+  held" in `docs/configuration.md` before upgrading.
 - **Check before upgrading from 0.2.0 or older.** birdcage now refuses
   sign-in data in the old sealed format, the one releases before 0.2.1
   wrote. If you have run 0.2.1, your data was already rewritten and there
@@ -87,6 +103,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   404 for an unknown path. Sign-in routes (`/api/auth/*`, `/api/tokens`)
   keep their own problem types and `/enrol/*` keeps `{"error": ...}`. See
   `docs/api/errors.md` (#217).
+- **Breaking for scripts that call the API.** `POST
+  /api/auth/users/{id}/unlock` now needs the calling admin's own password,
+  sent as `{"password": "..."}`. It used to take no body, and a call
+  without one is now a 400. An admin with no password of their own, who
+  signs in only through SSO, is refused with a 409 (#189).
 - **Breaking for scripts that call the API.** `GET /api/scans` no longer
   returns every scan ever recorded. It returns the newest 1000, or `limit`
   of them up to 5000, and `next_cursor` says whether more remain. A script
@@ -109,6 +130,26 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An upgrade block pasted in a directory you cannot write to no longer
+  removes a canary's lures before it fails. It now checks that it can write
+  `opencanary.conf` first, and stops with nothing removed if not (#235).
+- Small screen faults (#235): the new recovery codes sheet cannot be closed
+  while the codes are being made; a visitor's span reads "1 day" and whole
+  days rounded down; an empty visitors list no longer mentions 90 days;
+  changing a password after an administrator reset it shows the server's
+  reason instead of the identity-provider sentence; a keep-periods form
+  whose first read failed asks again at the next refresh; a scanner no
+  longer shows a persona; and an address's open raw lines stay open when a
+  refresh brings a later hit.
+- The visitors page now says how many addresses touched a canary in the
+  range, not just how many it has loaded, and "older" keeps the whole list
+  you opened up to date on every refresh instead of dropping an address
+  (#235). `/api/visitors` gains `total`.
+- The cage page now says how many addresses are in the range, not how many
+  rows it holds (at most 100), in the summary, the footer and the events
+  heading ("100 of 250 visitors") (#357).
+- The visitors page reaches every address in the range again: past 1000,
+  "older" reads on page by page, as it did in 0.2.1 (#357).
 - Release mirroring copies every image's version and attestation tags
   and checks every `latest` before it moves any public `latest`, so a
   failure part-way no longer leaves the public registry with a mix of old
@@ -134,6 +175,10 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - An event row no longer names one port when the visitor touched
   several services or canaries; it names the services and the canary
   count instead (#245).
+- A wrong password or code when you shorten how long data is kept now
+  says so and keeps the number you typed. Before, the dashboard loaded
+  again with no explanation. An admin with no password of their own is now
+  told that one is needed (#235).
 - A canary tile in maintenance no longer has the critical outline (#235).
 - The queued self-test poll sends no requests while the tab is hidden and
   resumes when it is visible again (#235).
@@ -159,6 +204,17 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 - When `BIRDCAGE_PUBLIC_URL` is set but passkeys cannot work there, the
   start-up log now says so and why: an IP address, a host name that is not
   a full domain name, or an address that is not https (#350).
+- Going back to an older birdcage on the same database and then upgrading
+  again no longer loses alerts that should be kept for good. Alerts the
+  older version stored are now checked at the next hourly run, before any
+  alert is removed by age, and the disk budget never removes an alert that
+  has not been checked. The first run after this upgrade checks every stored
+  alert once, which can take a while on a large database; until it has, the
+  disk budget removes nothing, and says so in the audit log if the alerts
+  are over the budget. That check uses the inside ranges set now, so if you
+  widened `BIRDCAGE_INTERNAL_RANGES` since an alert arrived, the alert may
+  become protected; no alert loses its protection. An admin can remove
+  protected alerts with `DELETE /api/admin/alerts/protected` (#235).
 
 ### Deprecated
 

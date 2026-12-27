@@ -108,3 +108,63 @@ describe('the footer and pending canaries (issue #155)', () => {
     expect(plainText(f)).toBe('thirty-five quiet days · canary-iot needs attention — quiet is only good news while the cage is sound')
   })
 })
+
+// #357: the "visitors in the fortnight" figure is the range's total, not the
+// rows held. computeFooter takes a new last argument, visitorTotal.
+describe('the footer visitor total (#357)', () => {
+  const canaries: Canary[] = [
+    { id: 'canary-lan', name: 'canary-lan', ...CANARY_BASE, lane: 'lan', ports: '', status: 'ok', last_heartbeat_at: null, hits: 0 },
+    { id: 'canary-srv', name: 'canary-srv', ...CANARY_BASE, lane: 'srv', ports: '', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  ]
+  const rows = (n: number): Visitor[] =>
+    Array.from({ length: n }, (_, i) => ({
+      source_ip: `198.51.100.${i + 1}`,
+      kind: 'touch',
+      first_at: `2026-09-${10 + i}T03:00:00Z`,
+      last_at: `2026-09-${10 + i}T03:00:00Z`,
+      hits: 1,
+      canaries: [{ id: 'canary-srv', hits: 1 }],
+      services: ['ftp'],
+      tried: ['anonymous / (empty)'],
+      clients: [],
+      latest_client: '',
+      still_arriving: false,
+    }))
+  const now = '2026-09-14T00:00:00Z'
+  const footer = (r: Visitor[], total?: number) => plainText(computeFooter(canaries, r, '14d', now, null, total))
+
+  it('3 rows, total 250: "no sweep tonight · 250 visitors in the fortnight"', () => {
+    expect(footer(rows(3), 250)).toBe('no sweep tonight · 250 visitors in the fortnight')
+  })
+
+  it.each([
+    ['undefined', undefined],
+    ['equal (3)', 3],
+    ['smaller (2)', 2],
+  ])('3 rows, total %s: three visitors, as today', (_name, total) => {
+    expect(footer(rows(3), total)).toBe('no sweep tonight · three visitors in the fortnight')
+  })
+
+  it('arriving branch: same with and without a total', () => {
+    const t = (total?: number) => plainText(computeFooter(night.canaries.canaries, night.visitors.visitors, '14d', night.trace.now, null, total))
+    expect(t(250)).toBe(t())
+  })
+
+  it('silent branch: same with and without a total', () => {
+    const t = (total?: number) =>
+      plainText(computeFooter(silent.canaries.canaries, silent.visitors.visitors, '14d', silent.trace.now, silent.trace.last_hit, total))
+    expect(t(250)).toBe(t())
+  })
+
+  it('attention branch: same with and without a total', () => {
+    const t = (total?: number) =>
+      plainText(computeFooter(alerts.canaries.canaries, alerts.visitors.visitors, '14d', alerts.trace.now, alerts.trace.last_hit, total))
+    expect(t(250)).toBe(t())
+  })
+
+  it('registering branch: same with and without a total', () => {
+    const pending = [{ ...canaries[0], status: 'pending' as const }, canaries[1]]
+    const t = (total?: number) => plainText(computeFooter(pending, [], '14d', alerts.trace.now, alerts.trace.last_hit, total))
+    expect(t(250)).toBe(t())
+  })
+})

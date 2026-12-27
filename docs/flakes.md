@@ -422,3 +422,11 @@ TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
   nudge for the genuinely new event 21 (hub subscriber lost?)", 15.5 s in,
   during a full local Go run on a busy host. The package passed when run
   alone on the same code. Cause not established. First sighting; not touched.
+
+## TestAcceptance13_RunPrunesRowsThatBecomeEligibleLaterWithNoIngest (internal/retentionsched)
+
+- 2026-12-27 · 82126dc · pipeline 8723 (!347) / test:go, job 104660 ·
+  postgres subtest: "timed out waiting for a later tick to remove the alert
+  that became eligible". The test's own 5 s wait ran out; the package took
+  113 s against 28 s in pipeline 8719, which passed on the same code. Run
+  again as job 104734. The wait is now 60 s.
