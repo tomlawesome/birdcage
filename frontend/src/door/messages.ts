@@ -32,6 +32,7 @@ const PASSKEY_UNAVAILABLE: Record<string, string> = {
   unset: 'No public address is set. Passkeys need one.',
   ip: 'The public address is an IP. Passkeys need a domain name.',
   insecure: 'The public address is http. Passkeys need https.',
+  'host-refused': 'Passkeys cannot use this host name. They need a full domain name.',
 }
 const PASSKEY_UNAVAILABLE_OTHER = 'Passkeys need an https web address.'
 export const passkeyLine = (status: string | undefined) =>

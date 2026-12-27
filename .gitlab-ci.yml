@@ -138,6 +138,25 @@ include:
   - project: ai/agent-infra
     ref: 5a0d280912edb1ab736c4576821f40c3249da3a3  # dev-landing/v2
     file: scripts/dev-landing/ci-template.yml
+  # private-details: the shared scan for personal details in the full commit
+  # history (ai/agent-infra). `sha` must equal `ref`, and both move together
+  # when the tag moves. `since` is the commit the history is scanned from:
+  # older commits hold findings that cannot be rewritten.
+  - project: ai/agent-infra
+    ref: 0f873ed021bef05bb7cdbce3e11ce90a39da27e7  # private-details/v6
+    file: scripts/private-details/ci-template.yml
+    inputs:
+      sha: 0f873ed021bef05bb7cdbce3e11ce90a39da27e7
+      since: 35911eb446cd5ae09d58c09fee9f6f159d7b8117
+  # release-record (#353): the shared check of docs/releases/v<VERSION>.md
+  # (ai/agent-infra). `sha` must equal `ref`, and both move together. `steps`
+  # is the heading of docs/releasing.md that holds the numbered steps.
+  - project: ai/agent-infra
+    ref: f1562302d231378e6d11187ae096b95a150cfda4
+    file: scripts/release-record/ci-template.yml
+    inputs:
+      sha: f1562302d231378e6d11187ae096b95a150cfda4
+      steps: Cutting a release
 
 # Which pipelines are created. Before the batch snippets there was no
 # `workflow:`, so GitLab's default applied: a pipeline for every source (push,
@@ -215,8 +234,8 @@ workflow:
     - if: $CI_COMMIT_BRANCH == "preview"
     - if: $CI_COMMIT_BRANCH == "main"
 
-# The higher bar (#91, docs/ci-hops.md): extra jobs, run only on the merge
-# request into `main` and sitting on `preview`, where a Postgres-only
+# The higher bar (#91, docs/ci-hops.md): extra jobs, run only on merge
+# requests into `preview` or `main` and on `preview` itself, where a Postgres-only
 # regression is worth catching before -- and after -- the promotion lands.
 # Nothing here replaces the gate above, and nothing was moved out of it; the gate's own
 # jobs still run at these hops too, because `*gate` names them as well.
@@ -224,7 +243,7 @@ workflow:
 # A push to `main` runs none of the gate or the higher bar (#327): `main`
 # ships the images `preview` built and validated, and release:promote refuses
 # a tree that differs from the one proven there. The first local rule in
-# each gate block stops it (`.not_on_main_push`, as in ai/orbit);
+# each gate block stops it;
 # scripts/ci-release-guard.py --main-push fails if any other job can run.
 .higher_bar: &higher_bar
   rules:
@@ -284,33 +303,6 @@ workflow:
         - /bin/sh
         - -c
         - exec dockerd-entrypoint.sh --registry-mirror="http://$CI_IMAGE_CACHE_DOCKERHUB" --insecure-registry="$CI_IMAGE_CACHE_DOCKERHUB" --insecure-registry="$CI_IMAGE_CACHE_GHCR" --insecure-registry="$CI_IMAGE_CACHE_MCR"
-  variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
-
-# The poisoner job's own Docker-in-Docker (#187, owner 99b, note 71929). The
-# job image and the dind service are build:isolated-base candidates (built
-# from .dind's and .dind_service's pinned images) in this project's registry,
-# pinned here by literal digest; no docker.io and no CI_IMAGE_CACHE_* mirror
-# (the cache sits on the owner's network, which the isolated runner cannot
-# reach). It extends neither template, and it is not on the shared `docker`
-# runner tag.
-.dind_isolated:
-  # Both images from this project's registry, by literal digest (#187, note
-  # 71929): the Responder runner's firewall lets through only the GitLab host
-  # and its registry on 443, and the resolver. Pinned by the owner
-  # (docs/testing.md, "The trusted job image"); the same two digests are in
-  # the runner's allowed_images/allowed_services. Candidates come from
-  # build:isolated-base. The runner pulls them with DOCKER_AUTH_CONFIG from
-  # its own config.toml. No mirror, no insecure registry, no other registry.
-  # Pinned from build:isolated-base job 68105 (d178ac2).
-  image:
-    name: $CI_REGISTRY_IMAGE/isolated/cli@sha256:df9c2a472ff04af5f0b3622dcb6d9a6d79c5cf7344367b417cfc78136132ceab
-    pull_policy: if-not-present
-  services:
-    - name: $CI_REGISTRY_IMAGE/isolated/dind@sha256:eefa750a6f8bd3adbbdc400659d6d3bb5b2210eaaf022a4006a96913eae4a38f
-      alias: docker
-      pull_policy: if-not-present
   variables:
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
@@ -375,15 +367,17 @@ policy:promotion-hop:
 # Every other job of a promotion pipeline waits on it through
 # `needs: [{job: release_readiness, optional: true}]`. Optional: on any
 # pipeline without this job (MRs into dev or a batch, pushes, the push that
-# lands on dev) the need is ignored, so nothing else slows. Only four cheap
-# jobs start beside it: policy:promotion-hop, policy:release-record,
-# lint:gitleaks and lint:flake-check (#215 D6). scripts/release-readiness.test.sh
-# fails if any other job gains `needs: []`.
+# lands on dev) the need is ignored, so nothing else slows. Only six cheap
+# jobs start beside it: policy:promotion-hop, release-record and
+# release-record-policy (#353), lint:gitleaks, private-details (#314) and
+# lint:flake-check (#215 D6).
+# scripts/release-readiness.test.sh fails if any other job gains `needs: []`.
 #
 # Exit 3 (something unchecked) fails the job like 1: CI never leaves a
 # check unchecked. BIRDCAGE_READ_TOKEN (Reporter, read_api only; masked and
 # protected) lets it read the review issues; the script never prints it.
-# GIT_DEPTH 0: the record's guide-commit and sign-off are checked in history.
+# GIT_DEPTH 0: what the source contains is checked in history. Of the release
+# record it checks only the review: line; the release-record job checks the rest.
 # A green job never replaces the owner's approval of the promotion.
 # ---------------------------------------------------------------------------
 release_readiness:
@@ -407,24 +401,18 @@ release_readiness:
     - git fetch --quiet --tags origin "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
     - python3 scripts/release-readiness.py --target "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" --remote origin
 
-# The fence on the one release/vX.Y.Z MR per release (#215, owner answer
-# 41b; the exception is recorded centrally): straight into dev, changing only
-# CHANGELOG.md and docs/releases/v<VERSION>.md. Starts at once (seconds).
-policy:release-record:
-  stage: lint
-  image: $PYTHON_ALPINE_IMAGE
+# The release record (#353). Both job bodies come from the include above; this
+# only starts them at once, so a bad record fails before the slow stages.
+# release-record checks the record on an MR into preview or main.
+# release-record-policy is the fence on the one release/vX.Y.Z MR per release
+# (#215, owner answer 41b; the exception is recorded centrally): straight into
+# dev, changing only CHANGELOG.md and docs/releases/v<VERSION>.md. Set nothing
+# else here: the template owns the rest, its empty before_script included.
+release-record:
   needs: []
-  interruptible: true
-  variables:
-    GIT_DEPTH: 0
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_SOURCE_BRANCH_NAME =~ /^release\//'
-  before_script:
-    - apk add --no-cache git >/dev/null
-    - git config --global --add safe.directory "$CI_PROJECT_DIR"
-  script:
-    - git fetch --quiet origin "+refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}:refs/remotes/origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
-    - python3 scripts/release-record-policy.py --remote origin
+
+release-record-policy:
+  needs: []
 
 # ---------------------------------------------------------------------------
 # LINT
@@ -436,6 +424,9 @@ lint:go:
   <<: [*static_gate, *git_safe]
   script:
     - go build ./...
+    # The shared passkey browser file is gauntlet's own, unedited (#343).
+    # After the build, which downloads the module it is compared with.
+    - scripts/passkey-file.sh check
     - go vet ./...
     - |
       files=$(git ls-files '*.go')
@@ -538,103 +529,6 @@ lint:ci:
     - python3 scripts/go-fetch-guard.py
     - scripts/go-fetch-guard.test.sh
 
-# The pinned fixture scope needs a project Owner's own note (#187, owner 97a):
-# the check hashes the stack and journey scripts, the pin, the check itself and
-# its test, and the e2e:poisoner, lint:fixture-scope, .dind and .gate blocks,
-# and fails unless a note on #187 by a member with access level 50 (read from
-# the members API at check time, matched by numeric id, no id kept in this
-# repository) has a line reading exactly `Approve responder scope <fingerprint>`.
-# Agents post as Claude, so none can approve a scope change. RESPONDER_SCOPE_TOKEN is
-# a masked, file-type CI variable holding a read-only project access token
-# (Reporter, read_api, with an expiry); without it the check fails closed.
-lint:fixture-scope:
-  <<: *static_gate
-  stage: lint
-  image: $PYTHON_ALPINE_IMAGE
-  needs: [{job: release_readiness, optional: true}]
-  # #271: exit 3 (no Owner approval, nothing else wrong) only warns, and the
-  # script lets 3 through only for batch-a and batch-b; elsewhere it is 1.
-  allow_failure:
-    exit_codes: [3]
-  variables:
-    GIT_DEPTH: "1"
-  before_script:
-    # PyYAML, pinned with hashes, reads .gitlab-ci.yml strictly.
-    - 'pip install --quiet --require-hashes --only-binary :all: -r ci/requirements-ci.txt'
-    # git, for fetching the check from a protected ref below; the python
-    # alpine image has none.
-    - command -v git >/dev/null || apk add --no-cache git >/dev/null
-  script:
-    # #258 SEC-7: a change could weaken the checkout's own copy of the check
-    # in the same commit, so the job never runs it. It always runs the copy on
-    # a protected ref: `git fetch --depth=1 origin refs/heads/<ref>` and
-    # `git show FETCH_HEAD:scripts/responder-scope-check.py`, refusing on a
-    # failed fetch or a missing, empty or over-1-MiB file. The ref is the
-    # merge request's target branch, else the pipeline's own branch, and must
-    # be batch-a, batch-b, dev, preview or main; anything else, no branch at
-    # all, or an MR pipeline with no target name is refused.
-    # #262: a fail-closed trust-anchor lookup with an ordered fallback list of
-    # equally trusted sources. Only when the target was fetched but has no copy
-    # (the check is new there) does the job try dev, preview, main, batch-b,
-    # batch-a in that order, skipping the target; a ref that cannot be fetched
-    # or lacks the file is skipped with one line, the first copy found runs,
-    # and none refuses. The list is hard-coded, never a CI variable, which a
-    # merge request can override. An empty or over-1-MiB chosen copy refuses
-    # without trying further. SEC-7 holds: the code that judges still comes
-    # only from protected branches that change by merge, never the checkout,
-    # and a change deleting the script cannot reach the fallback, because its
-    # target still has a copy and that copy refuses a missing file.
-    # The notes and members URLs come from CI_API_V4_URL and CI_PROJECT_ID,
-    # which a merge request's own variables can override. That is accepted on
-    # this feedback layer: the code that judges now comes from a protected
-    # ref, and the isolated runner's pre_build_script
-    # (scripts/runner/responder-isolated-pre-build.sh), which takes the API
-    # base from config.toml alone, is the layer that enforces.
-    - |
-      target="${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}"
-      if [ -n "${CI_MERGE_REQUEST_IID:-}" ] && [ -z "$target" ]; then
-        echo "lint:fixture-scope: a merge-request pipeline with no target branch name; refusing"; exit 1
-      fi
-      [ -n "$target" ] || target="${CI_COMMIT_BRANCH:-}"
-      case "$target" in
-        batch-a|batch-b|dev|preview|main) ;;
-        *) echo "lint:fixture-scope: branch '$target' is not batch-a, batch-b, dev, preview or main, so there is no protected copy of the check to run; refusing"; exit 1 ;;
-      esac
-      git fetch --quiet --depth=1 origin "refs/heads/$target" \
-        || { echo "lint:fixture-scope: could not fetch refs/heads/$target; refusing"; exit 1; }
-      check="$(mktemp)"
-      from="$target"
-      if ! git show "FETCH_HEAD:scripts/responder-scope-check.py" > "$check" 2>/dev/null; then
-        echo "lint:fixture-scope: $target has no scripts/responder-scope-check.py; trying the other protected refs"
-        from=""
-        for ref in dev preview main batch-b batch-a; do
-          [ "$ref" != "$target" ] || continue
-          if ! git fetch --quiet --depth=1 origin "refs/heads/$ref" 2>/dev/null; then
-            echo "lint:fixture-scope: could not fetch refs/heads/$ref; skipping"; continue
-          fi
-          if git show "FETCH_HEAD:scripts/responder-scope-check.py" > "$check" 2>/dev/null; then
-            from="$ref"; break
-          fi
-          echo "lint:fixture-scope: $ref has no scripts/responder-scope-check.py; skipping"
-        done
-        [ -n "$from" ] || { echo "lint:fixture-scope: no protected ref carries scripts/responder-scope-check.py; refusing"; exit 1; }
-      fi
-      size="$(wc -c < "$check")"
-      [ "$size" -gt 0 ] || { echo "lint:fixture-scope: the check on $from is empty; refusing"; exit 1; }
-      [ "$size" -le 1048576 ] || { echo "lint:fixture-scope: the check on $from is over 1 MiB; refusing"; exit 1; }
-      echo "lint:fixture-scope: running the check from $from"
-      rc=0
-      python3 -I "$check" check --root . --api-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues/187/notes" --members-url "$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all" || rc=$?
-      # #271: an unapproved scope (3) warns for batch-a and batch-b only; the
-      # target decides, never the source branch. Anywhere else it blocks.
-      if [ "$rc" -eq 3 ]; then
-        case "$target" in
-          batch-a|batch-b) echo "lint:fixture-scope: warning only on $target; a project Owner must approve before this reaches dev" ;;
-          *) echo "lint:fixture-scope: an unapproved scope blocks on $target"; rc=1 ;;
-        esac
-      fi
-      exit "$rc"
-
 # ---------------------------------------------------------------------------
 # Every scripts/*.test.sh, in one job (#100). Before this, three of the
 # thirteen suites ran anywhere: the two guard suites in lint:ci and the pip
@@ -668,9 +562,8 @@ lint:scripts:
     # scratch repository.
     # xz: scripts/ensure-shellcheck.test.sh packs and unpacks .tar.xz
     # fixtures, as the real shellcheck release is .tar.xz (#199).
-    # sed: GNU sed, not busybox's; scripts/responder-scope-check.test.sh edits
-    # files with `0,/re/` addresses and `\n` in replacements, which busybox
-    # sed does not read, so those edits silently hit nothing (#187).
+    # sed: GNU sed, not busybox's; the suites edit files with it, and an
+    # edit busybox sed does not read silently hits nothing (#187).
     - apk add --no-cache bash curl git xz sed >/dev/null
     - 'pip install --quiet --require-hashes --only-binary :all: -r ci/requirements-ci.txt'
   script:
@@ -699,10 +592,10 @@ lint:scripts:
       found=$((found + 1))
       echo "--- scripts/e2e/totp.test.sh"
       if sh scripts/e2e/totp.test.sh; then :; else failed="$failed scripts/e2e/totp.test.sh"; fi
-      # #274: the fixture pull's own docker config, with a fake docker; no stack.
+      # #351: how the stacks run the printed commands, with a fake docker; no stack.
       found=$((found + 1))
-      echo "--- scripts/e2e/fixture-pull.test.sh"
-      if bash scripts/e2e/fixture-pull.test.sh; then :; else failed="$failed scripts/e2e/fixture-pull.test.sh"; fi
+      echo "--- scripts/e2e/printed-run.test.sh"
+      if bash scripts/e2e/printed-run.test.sh; then :; else failed="$failed scripts/e2e/printed-run.test.sh"; fi
       if [ -n "$failed" ]; then
         echo "failed suites:$failed"
         exit 1
@@ -746,6 +639,7 @@ test:release-scripts:
         scripts/publish-image.test.sh \
         scripts/attest-tested-image.test.sh \
         scripts/mirror-image.test.sh \
+        scripts/mirror-release.test.sh \
         scripts/release-version.test.sh \
         scripts/release-candidate.test.sh \
         scripts/release-note.test.sh \
@@ -892,6 +786,19 @@ lint:gitleaks:
   script:
     - scripts/gitleaks-scan.test.sh
     - scripts/gitleaks-scan.sh .
+
+# private-details (#314): the job body comes from the include above; this only
+# sets where it runs, the same pipelines as lint:gitleaks. Nothing the template
+# owns (script, image, its variables) is set here. No *git_safe, unlike
+# lint:gitleaks: that anchor adds a before_script, and the template's image
+# needs no safe-directory step (the sibling projects run it without one).
+private-details:
+  stage: lint
+  extends: .dev-landing-check
+  <<: *fast_gate
+  tags: [light]
+  needs: []
+  timeout: 5m
 
 # Code scanning, slice 1 of #199: actionlint and zizmor over the workflow
 # files, ruff (security rules only, ruff.toml) over the tracked Python, and
@@ -1216,6 +1123,61 @@ audit:banner-currency:
     - python3 scripts/banner-currency-check.py --personas build/opencanary/personas --suites scripts/banner-currency-suites.json
 
 # ---------------------------------------------------------------------------
+# RENOVATE (#186): dependency updates, replacing Dependabot on the GitHub
+# mirror. renovate.json at the repo root holds the policy; this job only runs
+# it. It runs only for RENOVATE=true on a pipeline schedule (daily; the
+# schedule's "Run" button also works). Every other job already stops a
+# schedule pipeline (the `never` rule in each gate, and audit:* need their own
+# schedule description), so nothing else starts in one. There is no web/API
+# path on purpose: a web or API run on dev would start the whole gate.
+# RENOVATE_TOKEN is a masked CI/CD variable the owner sets (docs/ci-hops.md,
+# "Dependency updates"); the job fails at once, without printing anything
+# secret, when it is missing. Never echo it.
+#
+# Go modules: github.com/tomlawesome/* must never reach proxy.golang.org or
+# sum.golang.org (ADR-0016 decision 1). GOPROXY=direct makes Renovate's own
+# lookups go to each module's source host, and Renovate passes these four
+# GO* variables on to the `go get` and `go mod tidy` it runs. Go still checks
+# other people's modules against sum.golang.org.
+# ---------------------------------------------------------------------------
+renovate:run:
+  stage: lint
+  # Tag AND index digest, as the other pins here (checked 2026-12-24:
+  # 44.264.1 is what the `44` tag points at; Docker Hub, read without
+  # credentials). Renovate bumps both itself.
+  image: renovate/renovate:44.264.1@sha256:35777dd4aa87beee05ba64c7728a2c5e3c70687fdb654909710bac93c697efd1
+  needs: [{job: release_readiness, optional: true}]
+  # The two tokens are CI/CD variables scoped to this environment, so only this
+  # job gets them: otherwise every job on a protected branch, npm install
+  # scripts included, would hold an api token. `access` reads the variables and
+  # records no deployment.
+  environment:
+    name: renovate
+    action: access
+  # Opens and updates merge requests through the API: never cut mid-write.
+  interruptible: false
+  rules:
+    - if: '$RENOVATE == "true" && $CI_PIPELINE_SOURCE == "schedule"'
+    - when: never
+  variables:
+    GOPROXY: direct
+    GOPRIVATE: "github.com/tomlawesome/*"
+    GONOPROXY: "github.com/tomlawesome/*"
+    GONOSUMDB: "github.com/tomlawesome/*"
+    # Docker Hub refuses anonymous callers past page 10 of a tag list, and
+    # Renovate then drops every release date, which the 3-day wait needs.
+    RENOVATE_X_DOCKER_MAX_PAGES: "10"
+    # Otherwise commits carry the token's bot address, which names the GitLab
+    # host and fails the private-details job.
+    RENOVATE_GIT_AUTHOR: "Renovate <renovate@example.invalid>"
+    RENOVATE_ONBOARDING: "false"
+    RENOVATE_REQUIRE_CONFIG: "required"
+    LOG_LEVEL: info
+  script:
+    - 'test -n "${RENOVATE_TOKEN:-}" || { echo "RENOVATE_TOKEN is not set: add it under Settings > CI/CD > Variables (docs/ci-hops.md, Dependency updates)"; exit 1; }'
+    - renovate --platform gitlab --endpoint "$CI_API_V4_URL" "$CI_PROJECT_PATH"
+
+# ---------------------------------------------------------------------------
 # TEST
 # ---------------------------------------------------------------------------
 
@@ -1238,16 +1200,22 @@ test:frontend:
   # why quoting a figure from a single run is a mistake. The dependency
   # was simply never real.
   needs: [{job: release_readiness, optional: true}]
+  # The cache holds npm's downloads, not the installed tree (#299): `npm ci`
+  # deletes node_modules before it installs, so a cached node_modules was
+  # restored, thrown away and uploaded again on every run. `npm ci` reads
+  # its download cache instead, and --prefer-offline takes a package from
+  # there without asking the registry. The `npm-` prefix keeps a run from
+  # restoring an older archive that still holds node_modules.
   cache:
     key:
-      prefix: $CI_COMMIT_REF_PROTECTED
+      prefix: npm-$CI_COMMIT_REF_PROTECTED
       files:
         - frontend/package-lock.json
     paths:
-      - frontend/node_modules/
+      - .npm/
   script:
     - cd frontend
-    - npm ci
+    - npm ci --cache "$CI_PROJECT_DIR/.npm" --prefer-offline
     # Licence gate for the npm tree (#92). It lives here, rather than in
     # lint:licences with its Go counterpart, because it needs an
     # installed node_modules and this is the only job that has one --
@@ -1449,6 +1417,22 @@ test:go:quarantine:
       pattern=$(sh scripts/ci/quarantine-pattern.sh)
       [ -n "$pattern" ] || { echo "scripts/quarantine.txt lists no test; nothing to run"; exit 0; }
       go test ./... -race -run "$pattern" -timeout=20m
+
+# The dashboard API document against the real handlers (#222). Its own Go
+# module (gate/contracttest) so the OpenAPI library never enters go.mod;
+# docs/ci-hops.md. SQLite only; the document and the handlers do not differ
+# by engine. Same rules as test:go, so a change to the document alone is
+# also checked.
+test:contract:
+  stage: test
+  image: $GOLANG_IMAGE
+  <<: [*unit_gate, *git_safe]
+  needs: [{job: release_readiness, optional: true}]
+  timeout: 15m
+  script:
+    - cd gate/contracttest
+    - go vet ./...
+    - go test ./... -race -count=1
 
 # The real binary, with the frontend build embedded, seeded from the
 # night fixture and driven by Playwright (frontend/e2e/smoke.mjs). Node
@@ -1687,6 +1671,7 @@ build:images:
         docker build --provenance=false --sbom=false \
           --build-arg VERSION="$stamp" \
           --label org.opencontainers.image.source=https://github.com/tomlawesome/birdcage \
+          --label org.opencontainers.image.revision="$CI_COMMIT_SHA" \
           --file "build/${name}/Dockerfile" --tag "$local_tag" .
         # The config ID is the identity later jobs check back against. It is
         # not the registry digest -- that only exists once something is
@@ -1723,49 +1708,15 @@ build:images:
       dotenv: release.env
     expire_in: 1 day
 
-# The helper e2e:poisoner runs inside dind (#187): the Responder runner's
-# firewall reaches only the GitLab host and its registry, so the e2e helper
-# comes from this project's registry, by the digest recorded in isolated.env.
-# It is the layer scripts/e2e/stack.sh's build_helper_image builds (keep the
-# two lines the same). It runs only inside dind, behind the firewall, and is
-# not part of the scope check's trust base, so it stays per pipeline; the job
-# image and dind are pinned in .dind_isolated (build:isolated-base).
-build:isolated-images:
-  <<: *gate
-  stage: test
-  extends: .dind
-  needs: [{job: release_readiness, optional: true}]
-  before_script:
-    - *dind_ready
-    # bash for scripts/publish-image.sh; docker:29-cli ships busybox ash.
-    - apk add --no-cache bash >/dev/null
-  script:
-    - |
-      set -eu
-      echo "$CI_REGISTRY_PASSWORD" | docker login "$CI_REGISTRY" --username "$CI_REGISTRY_USER" --password-stdin
-      printf 'FROM %s\nRUN apk add --no-cache curl openssl sqlite jq\n' "$ALPINE_IMAGE" \
-        | docker build --provenance=false --sbom=false --tag isolated-helper:local -
-      tag="$CI_REGISTRY_IMAGE/isolated/helper:ci-$CI_PIPELINE_ID"
-      docker tag isolated-helper:local "$tag"
-      digest="$(scripts/publish-image.sh "$tag" "$(docker image inspect --format '{{.Id}}' isolated-helper:local)")"
-      echo "ISOLATED_HELPER_DIGEST=$digest" > isolated.env
-      cat isolated.env
-  artifacts:
-    reports:
-      dotenv: isolated.env
-    expire_in: 1 day
-
-# Candidates for the isolated runner's trusted job image and dind service
-# (#187, note 71929: build a candidate, then promote it by pinning its
-# digest). On demand only, on the ordinary lane: .dind's pinned docker cli
-# plus bash, curl, python3 and PyYAML (the scope check's interpreter, so the
-# pre-build script installs nothing), and .dind_service's pinned dind image,
-# rebuilt as a single-platform image. Each is pushed under a sha-<commit>
-# tag (scripts/image-tag-policy.sh), outside the cleanup policy's ci-.*
-# sweep, so a pinned digest is never collected. Nothing here
-# is trusted until the owner writes the printed digests into .dind_isolated
-# and the runner's allowed_images/allowed_services and approves the new scope
-# fingerprint; that is why this block is not fingerprinted.
+# The images the real-Responder run uses beside the product's own (#187, #351;
+# docs/testing.md, "Attack-tool fixtures"). That run is not in this pipeline:
+# the owner starts it in the owner's private project, and the digests are
+# pinned there. On demand only, on the ordinary lane: .dind's pinned docker
+# cli plus bash, curl, python3 and PyYAML; .dind_service's pinned dind image,
+# rebuilt as a single-platform image; and the e2e helper. Each is pushed under
+# a sha-<commit> tag (scripts/image-tag-policy.sh), outside the cleanup
+# policy's ci-.* sweep, so a pinned digest is never collected. Nothing here is
+# used until the owner has pinned the printed digests.
 build:isolated-base:
   stage: test
   extends: .dind
@@ -1806,6 +1757,11 @@ build:isolated-base:
         "${CI_IMAGE_CACHE_DOCKERHUB}/library/docker:29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659" \
         | docker build --provenance=false --sbom=false --tag isolated-dind:local -
       push_base dind ISOLATED_DIND_DIGEST
+      # The same two lines as scripts/e2e/stack.sh's build_helper_image; keep
+      # them the same.
+      printf 'FROM %s\nRUN apk add --no-cache curl openssl sqlite jq\n' "$ALPINE_IMAGE" \
+        | docker build --provenance=false --sbom=false --tag isolated-helper:local -
+      push_base helper ISOLATED_HELPER_DIGEST
   artifacts:
     paths: [isolated-base.env]
     expire_in: 30 days
@@ -2960,158 +2916,16 @@ e2e:portscan:
     - scripts/e2e/portscan-stack.sh down
     - scripts/e2e/stack.sh down
 
-# Issue #86's poisoner, caught by the tool it exists to catch: real
-# Responder, in a sibling container on the canary's own network, answering
-# a real canary's real bait lookups. Sits at hop 1 for the same reason
-# e2e:portscan does -- the encoders and the sockets only prove anything
-# against the real image, and running Responder against them is what found
-# an mDNS parser that dropped every real answer (RFC 6762 forbids a
-# question section in a response) and a MAC missing from the first hit.
-# Neither showed up in any unit test.
-#
-# It also asserts the half that needs the real attacker: Responder stands
-# up the SMB and HTTP servers a poisoned victim would authenticate to, and
-# logs every client that reaches them. "The canary never connected to the
-# offered address" is therefore checked from the attacker's own side of the
-# wire, which is the only place that could disagree with our code.
-e2e:poisoner:
-  stage: e2e
-  extends: .dind_isolated
-  # Real Responder is on demand (#187, owner decision 103a): a manual job,
-  # never blocking a merge, offered only in pipelines that can reach the
-  # protected runner -- merge requests into dev, preview or main, and dev,
-  # preview and main pushes, except that, like the gate's heavy jobs, it is
-  # absent from a dev landing push, a batch intake and a catch-up check (#264;
-  # the three stops below come first). e2e:poisoner-synthetic runs the same
-  # journey in every pipeline; scripts/ci-e2e-guard.py allows this job to be
-  # manual only while that stand-in is at the `.gate` hop.
-  rules:
-    - !reference [.dev-landing, job_rule]
-    - !reference [.batch-intake, job_rule]
-    - !reference [.catchup-check, job_rule]
-    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "schedule"
-      when: never
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && ($CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "dev" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "preview" || $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main")'
-      when: manual
-    - if: '$CI_COMMIT_BRANCH == "dev" || $CI_COMMIT_BRANCH == "preview" || $CI_COMMIT_BRANCH == "main"'
-      when: manual
-  allow_failure: true
-  # Responder runs only on the dedicated user's own rootless Docker and
-  # runner service on the runner host (docs/testing.md, "Where it runs"): its
-  # nft output hook drops every private, link-local, shared and multicast
-  # range for that user, so nothing on the owner's network is reachable, and
-  # the runner holds the fixture's read-only deploy token in its own config.
-  # No other job carries this tag.
-  tags: [responder-isolated]
-  # build:images' dotenv names the tags this job points stack.sh at
-  # (#98), so the journey tests the bytes that would ship, not a second
-  # build of the same source. build:isolated-images' dotenv names the
-  # helper only (#187); the job image and dind are pinned in .dind_isolated.
-  needs:
-    - job: build:images
-      artifacts: true
-    - job: build:isolated-images
-      artifacts: true
-  # Four containers at once (birdcage, the base canary, this journey's own
-  # canary and Responder), and Responder is a Python process that binds a
-  # dozen sockets; the light lane's 4 CPU / 6 GB is not enough headroom.
-  variables:
-    E2E_PREFIX: birdcage-e2e-poisoner-$CI_JOB_ID
-    E2E_BIRDCAGE_IMAGE: $BIRDCAGE_BUILD_IMAGE
-    E2E_MOCKINGBIRD_IMAGE: $MOCKINGBIRD_BUILD_IMAGE
-    E2E_OPENCANARY_IMAGE: $OPENCANARY_BUILD_IMAGE
-    E2E_HOLDER_IMAGE: $HOLDER_BUILD_IMAGE
-    # The poisoner fixture. Attack tooling is never built in this
-    # repository (its mirror is public): the private fixtures project
-    # builds, scans and publishes it, and this pin is the whole of what
-    # lives here (docs/testing.md, "Attack-tool fixtures"). Moving the pin is
-    # the version check -- a one-line change, not a rebuild per pipeline.
-    # The pull uses the isolated runner's own read-only deploy token
-    # (held in that runner's own config, never
-    # a CI variable); the job token is not used and has no access.
-    E2E_POISONER_FIXTURE_IMAGE: poisoner-fixture:pinned
-    # The helper, from this project's registry (#187): stack.sh tags it as
-    # its helper instead of building one from docker.io, and it has curl, so
-    # it is also the self-test's probe image.
-    E2E_HELPER_IMAGE_SOURCE: $CI_REGISTRY_IMAGE/isolated/helper@$ISOLATED_HELPER_DIGEST
-    EGRESS_SELFTEST_IMAGE: $CI_REGISTRY_IMAGE/isolated/helper@$ISOLATED_HELPER_DIGEST
-  before_script:
-    - *dind_ready
-    # The Postgres image is on docker.io, which this runner cannot reach.
-    - '[ "${E2E_BACKEND:-sqlite}" != postgres ] || { echo "e2e:poisoner: E2E_BACKEND=postgres needs a docker.io image this runner cannot reach; refusing"; exit 1; }'
-    # The login for every pull inside dind: this project's read_registry
-    # deploy token, held only in the runner's config.toml (BIRDCAGE_REG_USER,
-    # BIRDCAGE_REG_TOKEN), as the fixtures token is. Fails closed without
-    # it; the job token is never a fallback. The job image already has bash
-    # and curl (build:isolated-images), so nothing is installed here.
-    - '[ -n "${BIRDCAGE_REG_USER:-}" ] && [ -n "${BIRDCAGE_REG_TOKEN:-}" ] || { echo "e2e:poisoner: the runner has no BIRDCAGE_REG_USER/BIRDCAGE_REG_TOKEN; refusing"; exit 1; }'
-    - printf '%s' "$BIRDCAGE_REG_TOKEN" | docker login --username "$BIRDCAGE_REG_USER" --password-stdin "$CI_REGISTRY" >/dev/null
-  script:
-    # First: prove the runner's boundary is loaded (the TEST-NET marker is
-    # refused at once, a second documentation address is dropped, and GitLab
-    # and its registry answer), in the shell and in dind, before any fixture
-    # is pulled or started.
-    - scripts/e2e/egress-selftest.sh
-    # This job's own daemon starts empty, so this pulls the images
-    # build:images pushed, by digest (#112), with the login above. Not
-    # ci-ensure-image.sh: it logs in with the job token.
-    - |
-      for pair in "$BIRDCAGE_BUILD_IMAGE=$BIRDCAGE_BUILD_DIGEST" "$MOCKINGBIRD_BUILD_IMAGE=$MOCKINGBIRD_BUILD_DIGEST" \
-                  "$OPENCANARY_BUILD_IMAGE=$OPENCANARY_BUILD_DIGEST" "$HOLDER_BUILD_IMAGE=$HOLDER_BUILD_DIGEST"; do
-        docker pull -q "${pair#*=}" >/dev/null && docker tag "${pair#*=}" "${pair%%=*}" \
-          || { echo "e2e:poisoner: pulling ${pair#*=} failed"; exit 1; }
-      done
-      # The helper is only pulled: stack.sh's build_helper_image tags it as
-      # its helper (a digest reference cannot be a tag target).
-      docker pull -q "$E2E_HELPER_IMAGE_SOURCE" >/dev/null \
-        || { echo "e2e:poisoner: pulling $E2E_HELPER_IMAGE_SOURCE failed"; exit 1; }
-    - eval "$(scripts/e2e/stack.sh up)"
-    # The poisoner fixture is pulled by the pinned digest from the fixtures
-    # project, logged in with the runner's deploy token, and tagged for the
-    # harness. It fails closed if the runner has no token.
-    - scripts/e2e/fixture-pull.sh "$E2E_POISONER_FIXTURE_IMAGE" "$(bash scripts/e2e/poisoner-stack.sh pinned-ref "$CI_REGISTRY")"
-    # One command, one EXIT trap (#187): up, poisoner.sh, then
-    # agent-settings.sh (issue #124: it reuses this same canary and fixture --
-    # poisoner.sh has already proved the canary is baiting; this pushes a live
-    # settings change to it and proves the change reaches the running
-    # container, with no restart, rather than standing up a second
-    # four-container stack for the same push), then down. The container and
-    # its network are removed however it ends.
-    # The stack runs under env -i with an explicit list, so nothing that
-    # build:images' dotenv or the project settings set (BASH_ENV, ENV, a
-    # replacement digest) reaches it; the fixture digest is the pin's alone.
-    - |
-      env -i PATH="$PATH" HOME="$HOME" DOCKER_HOST="$DOCKER_HOST" DOCKER_TLS_CERTDIR="$DOCKER_TLS_CERTDIR" \
-        DOCKER_TLS_VERIFY="$DOCKER_TLS_VERIFY" DOCKER_CERT_PATH="$DOCKER_CERT_PATH" \
-        CI_REGISTRY="$CI_REGISTRY" \
-        E2E_PREFIX="$E2E_PREFIX" E2E_STACK="$E2E_STACK" E2E_NET="$E2E_NET" E2E_BIRDCAGE="$E2E_BIRDCAGE" \
-        E2E_CANARY="$E2E_CANARY" E2E_HOLDER="$E2E_HOLDER" E2E_OPENCANARY="$E2E_OPENCANARY" \
-        E2E_OPENCANARY_IMAGE_REF="$E2E_OPENCANARY_IMAGE_REF" E2E_BACKEND="$E2E_BACKEND" \
-        E2E_DASHBOARD_MODE="$E2E_DASHBOARD_MODE" E2E_CLIENT_CERT_TTL="$E2E_CLIENT_CERT_TTL" \
-        E2E_CANARY_ID="$E2E_CANARY_ID" E2E_CANARY_NAME="$E2E_CANARY_NAME" E2E_CANARY_LANE="$E2E_CANARY_LANE" \
-        BIRDCAGE_URL="$BIRDCAGE_URL" BIRDCAGE_INGEST_URL="$BIRDCAGE_INGEST_URL" BIRDCAGE_ENROL_URL="$BIRDCAGE_ENROL_URL" \
-        E2E_BIRDCAGE_IMAGE="$E2E_BIRDCAGE_IMAGE" E2E_MOCKINGBIRD_IMAGE="$E2E_MOCKINGBIRD_IMAGE" \
-        E2E_OPENCANARY_IMAGE="$E2E_OPENCANARY_IMAGE" E2E_HOLDER_IMAGE="$E2E_HOLDER_IMAGE" \
-        E2E_POISONER_FIXTURE_IMAGE="$E2E_POISONER_FIXTURE_IMAGE" \
-        MOCKINGBIRD_BUILD_IMAGE="$MOCKINGBIRD_BUILD_IMAGE" MOCKINGBIRD_BUILD_DIGEST="$MOCKINGBIRD_BUILD_DIGEST" \
-        OPENCANARY_BUILD_IMAGE="$OPENCANARY_BUILD_IMAGE" OPENCANARY_BUILD_DIGEST="$OPENCANARY_BUILD_DIGEST" \
-        bash scripts/e2e/poisoner-stack.sh run
-  after_script:
-    # poisoner-stack.sh down first: it removes containers attached to the
-    # network stack.sh down is about to remove, the same ordering
-    # e2e:portscan's own after_script keeps.
-    - scripts/e2e/poisoner-stack.sh down
-    - scripts/e2e/stack.sh down
-
-# The same poisoner journey on the ordinary docker lane, in every pipeline
-# the other e2e journeys run in (#187, owner decision 103a). The answerer is
-# the helper image's synthetic one (scripts/e2e/live-check/attack.py answer),
+# Issue #86's poisoner detector, against a real canary's real bait lookups.
+# Sits at hop 1 for the same reason e2e:portscan does -- the encoders and the
+# sockets only prove anything against the real image. Real Responder runs the
+# same journey in the owner's private project (#187, #351; docs/testing.md,
+# "Attack-tool fixtures"), never in this pipeline. The answerer here is the
+# helper image's synthetic one (scripts/e2e/live-check/attack.py answer),
 # selected by E2E_POISONER_MODE=synthetic: it answers the canary's bait names
 # with its own address on the sealed network and serves nothing, so no
-# attack-tool fixture is pulled and no token is needed. poisoner.sh's
-# detector checks are the same as the manual job's.
+# attack-tool fixture is pulled and no token is needed. poisoner.sh's detector
+# checks are the same in both.
 e2e:poisoner-synthetic:
   stage: e2e
   extends: .dind
@@ -3937,20 +3751,10 @@ release:mirror-release:
     # release:promote is allow_failure, and a failed allow_failure job still
     # satisfies needs:, so this job starts even when promotion failed (#171).
     - 'test -n "${RELEASE_TAG:-}" || { echo "no RELEASE_TAG: release:promote did not finish"; exit 1; }'
-    - |
-      set -eu
-      for pair in "${BIRDCAGE_RELEASE_REPO}|${BIRDCAGE_MIRROR_REPO}" "${MOCKINGBIRD_RELEASE_REPO}|${MOCKINGBIRD_MIRROR_REPO}" "${NIGHTJAR_RELEASE_REPO}|${NIGHTJAR_MIRROR_REPO}" "${SMB_LURE_RELEASE_REPO}|${SMB_LURE_MIRROR_REPO}" "${HOLDER_RELEASE_REPO}|${HOLDER_MIRROR_REPO}" "${OPENCANARY_RELEASE_REPO}|${OPENCANARY_MIRROR_REPO}"; do
-        repo="${pair%|*}"
-        mirror_repo="${pair#*|}"
-        digest="$(scripts/mirror-image.sh "$repo" "$RELEASE_TAG" "$mirror_repo")"
-        scripts/mirror-image.sh "$repo" "sha256-${digest#sha256:}" "$mirror_repo"
-        # release:promote moved `latest` to this release on GitLab; copy that
-        # move too, or GHCR's `latest` stays on an old release (#304).
-        latest_digest="$(scripts/mirror-image.sh "$repo" latest "$mirror_repo")"
-        if [ "$latest_digest" != "$digest" ]; then
-          echo "${mirror_repo}:latest is ${latest_digest}, want ${RELEASE_TAG}'s ${digest}"; exit 1
-        fi
-      done
+    # Stage, check, then switch (#235): scripts/mirror-release.sh copies every
+    # image's tags first and moves the public alias only after all of them
+    # are staged and checked.
+    - scripts/mirror-release.sh "${BIRDCAGE_RELEASE_REPO}|${BIRDCAGE_MIRROR_REPO}" "${MOCKINGBIRD_RELEASE_REPO}|${MOCKINGBIRD_MIRROR_REPO}" "${NIGHTJAR_RELEASE_REPO}|${NIGHTJAR_MIRROR_REPO}" "${SMB_LURE_RELEASE_REPO}|${SMB_LURE_MIRROR_REPO}" "${HOLDER_RELEASE_REPO}|${HOLDER_MIRROR_REPO}" "${OPENCANARY_RELEASE_REPO}|${OPENCANARY_MIRROR_REPO}"
 
 # The annotated tag and the release note, created together once the digest
 # has actually moved. The order matters: promote first, name second. If

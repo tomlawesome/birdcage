@@ -12,7 +12,7 @@ export const nightVisitors = night.visitors.visitors as Visitor[]
 export const SWEEP = nightVisitors[0] // 203.0.113.42, still arriving
 export const REPEAT = nightVisitors[1] // 198.51.100.7, 221 hits
 
-export type VisitorsReply = { visitors: Visitor[]; next_before: string | null }
+export type VisitorsReply = { visitors: Visitor[]; next_cursor: string | null }
 export interface Mock {
   calls: { url: string; method: string }[]
   visitorUrls: () => URL[]

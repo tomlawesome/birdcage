@@ -40,7 +40,7 @@
     onchanged?.()
   }
 
-  const LANE_ORDER = ['lan', 'srv', 'iot', 'guest'] as const
+  const LANE_ORDER: readonly string[] = ['lan', 'srv', 'iot', 'guest']
   const RANGE_LABELS: Record<Range, string> = { '15m': '15 m', '1h': '1 h', '24h': '24 h', '14d': '14 d', '90d': '90 d' }
 
   let sortedCanaries: Canary[] = $derived(
@@ -67,7 +67,6 @@
         token_conflict_for_s: c.token_conflict_for_s,
         renewal_stalled: c.renewal_stalled,
         renewal_stalled_for_s: c.renewal_stalled_for_s,
-        renewal_stalled_escalated: c.renewal_stalled_escalated,
         certificate_expired: c.certificate_expired,
         credential_conflict: c.credential_conflict,
         agent_version: c.agent_version,
@@ -92,7 +91,7 @@
     <div
       class="tile k-{c.lane}"
       class:silent={c.status === 'silent'}
-      class:critical
+      class:critical={critical && status.maintenance === undefined}
       class:conflict={c.status === 'token_conflict' || c.status === 'credential_conflict'}
       class:degraded={c.status === 'rotation_stalled' ||
         c.status === 'renewal_stalled' ||

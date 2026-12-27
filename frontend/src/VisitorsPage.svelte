@@ -32,7 +32,7 @@
 
   let {
     visitors,
-    nextBefore,
+    nextCursor,
     canaries,
     trace,
     range,
@@ -40,7 +40,7 @@
     onlist,
   }: {
     visitors: Visitor[]
-    nextBefore: string | null
+    nextCursor: string | null
     canaries: Canary[]
     trace: TraceResponse
     range: Range
@@ -69,7 +69,7 @@
   })
   $effect(() => onlist?.(list))
   onDestroy(() => onlist?.(null))
-  let cursor = $derived(olderNext === undefined ? nextBefore : olderNext)
+  let cursor = $derived(olderNext === undefined ? nextCursor : olderNext)
 
   async function loadOlder() {
     if (!cursor || fetchingOlder) return
@@ -79,7 +79,7 @@
       const page = await fetchVisitors(asked, false, cursor)
       if (asked !== range) return
       older = [...older, ...page.visitors]
-      olderNext = page.next_before
+      olderNext = page.next_cursor
     } catch {
       // The pill stays; the next click asks again.
     } finally {

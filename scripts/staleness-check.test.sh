@@ -527,16 +527,32 @@ PYEOF
 )"
 printf '%s\n' "$slow_upstream" > "$work/upstream.json"
 printf '%s\n' "$no_config" > "$root/supply-chain/staleness.yml"
-start=$(date +%s)
-code=0; python3 "$check" --root "$root" --upstream "$work/upstream.json" --deadline 2 \
-  --json "$work/rows.json" > /dev/null 2>&1 || code=$?
-took=$(( $(date +%s) - start ))
+# A fake clock (#342): time.monotonic() and time.sleep() are replaced, a sleep
+# only moves the fake time forward, so the case never depends on how fast
+# this machine is. npm's 1.5 s answer fits; pypi's would pass the 2 s
+# deadline, so the run sleeps the 0.5 s left and gives up: 2.0 s of fake
+# time, never more.
+code=0; python3 -I - "$check" "$root" "$work/upstream.json" "$work/rows.json" \
+  "$work/clock.txt" > /dev/null 2>&1 <<'PYEOF' || code=$?
+import importlib.util, sys, time
+now = [1000.0]
+time.monotonic = lambda: now[0]
+time.sleep = lambda s: now.__setitem__(0, now[0] + s)
+spec = importlib.util.spec_from_file_location("staleness_check", sys.argv[1])
+sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
+code = sc.main(["staleness-check", "--root", sys.argv[2], "--upstream", sys.argv[3],
+                "--deadline", "2", "--json", sys.argv[4]])
+open(sys.argv[5], "w").write("%.3f" % (now[0] - 1000.0))
+sys.exit(code)
+PYEOF
+took="$(cat "$work/clock.txt" 2>/dev/null || echo missing)"
 json_ok "--deadline: the lookup after the deadline is unverifiable, deadline reached" '
 assert rows["npm:widget"]["status"] == "current", rows["npm:widget"]
 r = rows["pypi:gadget"]
 assert r["status"] == "unverifiable" and "deadline reached" in r["note"], r'
-if [ "$code" = 1 ] && [ "$took" -lt 6 ]; then echo "ok   --deadline: exit 1, finished in ${took}s"; pass=$((pass + 1))
-else echo "FAIL --deadline: exit $code after ${took}s (want 1, under 6s)"; fail=$((fail + 1)); fi
+if [ "$code" = 1 ] && python3 -c 'import sys; sys.exit(0 if 0 < float(sys.argv[1]) <= 2.0 + 1e-6 else 1)' "$took" 2>/dev/null
+then echo "ok   --deadline: exit 1, ${took}s of fake time (never past the 2 s deadline)"; pass=$((pass + 1))
+else echo "FAIL --deadline: exit $code after ${took}s of fake time (want 1, within 2s)"; fail=$((fail + 1)); fi
 
 code=0; python3 "$check" --root "$root" --upstream "$work/upstream.json" --deadline 0 > /dev/null 2>&1 || code=$?
 if [ "$code" = 2 ]; then echo "ok   --deadline 0 is a usage error"; pass=$((pass + 1))
@@ -716,6 +732,21 @@ wait_run() { # npm-time-json pypi-releases-json; sets wcode, wout
   wait_exec
 }
 wait_exec() {
+  # #308: a young newer release only waits when OSV knows no advisory fixed
+  # in it, so every young row here gets an empty answer (one {} per query:
+  # pinned, newest). Entries for rows that are not young are never asked.
+  python3 -I - "$work/dated.json" <<'PYEOF'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p))
+def post(eco, name, pin, newest):
+    body = json.dumps({"queries": [
+        {"package": {"ecosystem": eco, "name": name}, "version": v} for v in (pin, newest)]},
+        sort_keys=True, separators=(",", ":"))
+    m["POST https://api.osv.dev/v1/querybatch " + body] = json.dumps({"results": [{}, {}]})
+post("npm", "widget", "1.0.0", json.loads(m["https://registry.npmjs.org/widget/latest"])["version"])
+post("PyPI", "gadget", "2.0.0", json.loads(m["https://pypi.org/pypi/gadget/json"])["info"]["version"])
+json.dump(m, open(p, "w"))
+PYEOF
   wcode=0
   wout="$(python3 "$check" --root "$cd_root" --upstream "$work/dated.json" --today "$WT" \
     --json "$work/rows.json" 2>&1)" || wcode=$?
@@ -919,15 +950,20 @@ sc._LIMITS["timeout"] = 1.0; sc._LIMITS["deadline_at"] = None
 t = time.monotonic()
 ok, body, err = sc._fetch_with_retry("http://127.0.0.1:%s/x" % P["hang"], {})
 took = time.monotonic() - t
-assert ok is False and took < 5, (ok, err, took)'
+assert ok is False and took < 15, (ok, err, took)  # server holds 20 s; --timeout 1'
 
 net_ok "retries never sleep past --deadline (HTTP 429 is retried with 2, 4, 6 s pauses)" '
-sc._LIMITS["timeout"] = 5.0; sc._LIMITS["deadline_at"] = time.monotonic() + 3
-t = time.monotonic()
+# Fake clock (#342): a sleep only advances fake time; the 429s are real but instant.
+now = [1000.0]; slept = []
+time.monotonic = lambda: now[0]
+def fake_sleep(s):
+    slept.append(s); now[0] += s
+time.sleep = fake_sleep
+sc._LIMITS["timeout"] = 5.0; sc._LIMITS["deadline_at"] = now[0] + 3
 ok, body, err = sc._fetch_with_retry("http://127.0.0.1:%s/x" % P["r429"], {})
-took = time.monotonic() - t
-assert ok is False and took < 5, ("slept past the deadline", took, err)
-assert "deadline" in err or "429" in err, err'
+took = now[0] - 1000.0
+assert ok is False and took <= 3 and slept == [2.0], ("slept past the deadline", took, slept, err)
+assert "deadline" in err, err'
 
 net_ok "size limit: a server offering 256 MiB is a failure, not a 256 MiB body" '
 f = sc.Fetcher()
@@ -1309,6 +1345,218 @@ then echo "ok   staleness-check: no credential on a same-host https -> http redi
 else echo "FAIL staleness-check: no credential on a same-host https -> http redirect"; fail=$((fail + 1)); fi
 
 # ---------------------------------------------------------------------------
+# #308: a pinned version with a known security advisory fixed in the newer
+# release does not wait out the 3 days. Only a row about to become `waiting`
+# is looked up, with one POST https://api.osv.dev/v1/querybatch per row; the
+# fixture key is `POST <url> <body>` (body: JSON, sorted keys, no spaces).
+# The queries are, in order: the pinned version, then the newest version
+# (the Go toolchain: stdlib pinned, stdlib newest, toolchain pinned,
+# toolchain newest). Fully offline, like every case above.
+# ---------------------------------------------------------------------------
+adv_root="$work/adv-repo"
+mkdir -p "$adv_root/frontend" "$adv_root/build/opencanary" "$adv_root/supply-chain"
+cat > "$adv_root/go.mod" <<'EOF'
+module test
+
+go 1.27.4
+
+require (
+	golang.org/x/net v0.63.0
+)
+EOF
+cp "$root/frontend/package.json" "$root/frontend/package-lock.json" "$adv_root/frontend/"
+cp "$root/build/opencanary/requirements.txt" "$adv_root/build/opencanary/"
+printf 'accepted: []\nunchecked: []\nalpine-branch: {}\n' > "$adv_root/supply-chain/staleness.yml"
+
+cat > "$work/advfix.py" <<'PYEOF'
+# usage: advfix.py SPEC_JSON   -> prints an --upstream fixture
+# spec: young: kinds behind with a release 1 day old; old: kinds behind with
+# a release 40 days old; every other kind is current. answers: kind -> list
+# of id lists, one per query in order. raw: kind -> replacement for the POST
+# answer ("missing", {"status": N}, a string, or a dict). token: kinds whose
+# pinned answer carries next_page_token.
+import json, sys
+spec = json.loads(sys.argv[1])
+young, old = set(spec.get("young", [])), set(spec.get("old", []))
+answers, raw, token = spec.get("answers", {}), spec.get("raw", {}), set(spec.get("token", []))
+behind = young | old
+date = lambda k: "2026-12-11T00:00:00Z" if k in young else "2026-11-02T00:00:00Z"
+pin = {"go": "1.27.4", "gomod": "v0.63.0", "npm": "1.0.0", "pypi": "2.0.0"}
+new = {"go": "1.27.5", "gomod": "v0.65.0", "npm": "1.1.0", "pypi": "2.1.0"}
+newest = lambda k: new[k] if k in behind else pin[k]
+up = {}
+godev = [{"version": "go" + newest("go"), "stable": True}]
+if "go" in behind:
+    godev.append({"version": "go" + pin["go"], "stable": True})
+up["https://go.dev/dl/?mode=json"] = json.dumps(godev)
+up["https://api.github.com/repos/golang/go/commits/go1.27.5"] = {"commit": {"committer": {"date": date("go")}}}
+up["https://proxy.golang.org/golang.org/x/net/@latest"] = json.dumps({"Version": newest("gomod")})
+up["https://api.github.com/repos/golang/net/tags?per_page=100"] = [{"name": "v0.63.0"}, {"name": "v0.65.0"}]
+up["https://api.github.com/repos/golang/net/commits/v0.65.0"] = {"commit": {"committer": {"date": date("gomod")}}}
+up["https://registry.npmjs.org/widget/latest"] = json.dumps({"version": newest("npm")})
+up["https://registry.npmjs.org/widget"] = json.dumps({"time": {"1.0.0": "2025-01-01T00:00:00Z", "1.1.0": date("npm")}})
+up["https://pypi.org/pypi/gadget/json"] = json.dumps({"info": {"version": newest("pypi")}, "releases": {
+    "2.0.0": [{"upload_time_iso_8601": "2025-01-01T00:00:00Z"}],
+    "2.1.0": [{"upload_time_iso_8601": date("pypi")}]}})
+queries = {
+    "go": [("Go", "stdlib", "1.27.4"), ("Go", "stdlib", "1.27.5"), ("Go", "toolchain", "1.27.4"), ("Go", "toolchain", "1.27.5")],
+    "gomod": [("Go", "golang.org/x/net", "0.63.0"), ("Go", "golang.org/x/net", "0.65.0")],
+    "npm": [("npm", "widget", "1.0.0"), ("npm", "widget", "1.1.0")],
+    "pypi": [("PyPI", "gadget", "2.0.0"), ("PyPI", "gadget", "2.1.0")],
+}
+for kind in young:
+    body = json.dumps({"queries": [{"package": {"ecosystem": e, "name": n}, "version": v}
+                                   for e, n, v in queries[kind]]},
+                      sort_keys=True, separators=(",", ":"))
+    key = "POST https://api.osv.dev/v1/querybatch " + body
+    if kind in raw:
+        if raw[kind] != "missing":
+            up[key] = raw[kind]
+        continue
+    ids = answers.get(kind, [[] for _ in queries[kind]])
+    results = [{"vulns": [{"id": i} for i in lst]} if lst else {} for lst in ids]
+    if kind in token:
+        results[0]["next_page_token"] = "more"
+    up[key] = json.dumps({"results": results})
+print(json.dumps(up))
+PYEOF
+
+adv_case() { # name want-exit spec-json python-assertions (rows, out, up in scope)
+  local name="$1" want="$2" spec="$3" body="$4" got=0 out
+  python3 -I "$work/advfix.py" "$spec" > "$work/adv.json"
+  rm -f "$work/adv-rows.json"
+  out="$(python3 "$check" --root "$adv_root" --upstream "$work/adv.json" --today 2026-12-12 \
+    --json "$work/adv-rows.json" 2>&1)" || got=$?
+  if [ "$got" = "$want" ] && python3 - "$work/adv-rows.json" "$out" "$body" "$work/adv.json" <<'PYEOF' 2>&1
+import json, sys
+rows = {r["id"]: r for r in json.load(open(sys.argv[1]))["rows"]}
+out, up = sys.argv[2], json.load(open(sys.argv[4]))
+exec(sys.argv[3])
+PYEOF
+  then echo "ok   $name"; pass=$((pass + 1))
+  else echo "FAIL $name: exit $got, want $want"; echo "$out" | sed 's/^/       /'; fail=$((fail + 1)); fi
+}
+
+# 1: an advisory on the pinned version that the newest lacks, release one day
+# old: behind, the note names the id and says no wait, exit 1.
+adv_case "#308 advisory fixed in a 1-day-old release: behind, note names the id" 1 \
+  '{"young":["npm"],"answers":{"npm":[["GHSA-test-0001"],[]]}}' '
+r = rows["npm:widget"]
+assert r["status"] == "behind", r
+assert "GHSA-test-0001" in r["note"] and "per OSV" in r["note"] and "no wait" in r["note"], r
+assert r["advisories"] == ["GHSA-test-0001"], r'
+
+# 2: no advisory on the pinned version: waiting, as today (a guard).
+adv_case "#308 no advisory on the pinned version: waiting as before" 0 \
+  '{"young":["npm"]}' '
+r = rows["npm:widget"]
+assert r["status"] == "waiting", r
+assert "advisories" not in r, r'
+
+# 3: the same advisory on both versions buys nothing: waiting (a guard today).
+adv_case "#308 the same advisory on both versions: still waiting" 0 \
+  '{"young":["npm"],"answers":{"npm":[["GHSA-test-0001"],["GHSA-test-0001"]]}}' '
+r = rows["npm:widget"]
+assert r["status"] == "waiting", r
+assert "advisories" not in r, r'
+
+# 4: five fixed (one more carried by both, so not counted): three named,
+# "(+2 more)", and --json lists all five.
+adv_case "#308 five advisories fixed: note names three and (+2 more), --json lists five" 1 \
+  '{"young":["npm"],"answers":{"npm":[["GHSA-test-0001","GHSA-test-0002","GHSA-test-0003","GHSA-test-0004","GHSA-test-0005","GHSA-test-0009"],["GHSA-test-0009"]]}}' '
+r = rows["npm:widget"]
+assert r["status"] == "behind", r
+assert "fixes GHSA-test-0001, GHSA-test-0002, GHSA-test-0003 (+2 more), per OSV; no wait" in r["note"], r
+assert sorted(r["advisories"]) == ["GHSA-test-000%d" % i for i in range(1, 6)], r'
+
+# 5: a failed lookup leaves the row behind and says so: not in the fixture,
+# HTTP 500, not JSON, the wrong number of results.
+adv_fail='
+r = rows["npm:widget"]
+assert r["status"] == "behind", r
+assert "advisory lookup failed" in r["note"].lower(), r
+assert "advisories" not in r, r'
+adv_case "#308 lookup missing from the fixture: behind, lookup failed" 1 \
+  '{"young":["npm"],"raw":{"npm":"missing"}}' "$adv_fail"
+adv_case "#308 lookup answers HTTP 500: behind, lookup failed" 1 \
+  '{"young":["npm"],"raw":{"npm":{"status":500}}}' "$adv_fail"
+adv_case "#308 lookup answers text that is not JSON: behind, lookup failed" 1 \
+  '{"young":["npm"],"raw":{"npm":"this is not json"}}' "$adv_fail"
+adv_case "#308 lookup answers one result for two queries: behind, lookup failed" 1 \
+  '{"young":["npm"],"raw":{"npm":{"results":[{}]}}}' "$adv_fail"
+
+# 6: next_page_token on the pinned version's answer: the list is incomplete.
+adv_case "#308 next_page_token on the pinned answer: behind, lookup failed" 1 \
+  '{"young":["npm"],"answers":{"npm":[["GHSA-test-0001"],[]]},"token":["npm"]}' "$adv_fail"
+
+# 7: behind for more than 3 days: no POST is made. The fixture holds none, and
+# the run neither reports a missing entry nor mentions advisories.
+adv_case "#308 a row behind for more than 3 days makes no lookup" 1 \
+  '{"old":["npm"]}' '
+r = rows["npm:widget"]
+assert r["status"] == "behind", r
+assert not any(k.startswith("POST ") for k in up), up.keys()
+low = out.lower()
+assert "not in --upstream" not in low and "advisory" not in low and "osv" not in low, out'
+
+# 8: names and versions. A Go module is asked about without the leading v; the
+# Go toolchain as both stdlib and toolchain, without "go"; an advisory under
+# either name counts.
+adv_case "#308 Go module asked about without the leading v; advisory counts" 1 \
+  '{"young":["gomod"],"answers":{"gomod":[["GO-2026-7038"],[]]}}' '
+r = rows["gomod:golang.org/x/net"]
+assert r["status"] == "behind" and "GO-2026-7038" in r["note"], r'
+adv_case "#308 Go toolchain: an advisory under stdlib counts" 1 \
+  '{"young":["go"],"answers":{"go":[["GO-2026-7037"],[],[],[]]}}' '
+r = rows["go:go.mod"]
+assert r["status"] == "behind" and "GO-2026-7037" in r["note"], r'
+adv_case "#308 Go toolchain: an advisory under toolchain counts" 1 \
+  '{"young":["go"],"answers":{"go":[[],[],["GO-2026-7049"],[]]}}' '
+r = rows["go:go.mod"]
+assert r["status"] == "behind" and "GO-2026-7049" in r["note"], r'
+
+# 9: npm and PyPI together, ecosystems spelt npm and PyPI.
+adv_case "#308 npm and PyPI rows each skip the wait on their own advisory" 1 \
+  '{"young":["npm","pypi"],"answers":{"npm":[["GHSA-test-0101"],[]],"pypi":[["PYSEC-2026-1"],[]]}}' '
+assert rows["npm:widget"]["status"] == "behind" and "GHSA-test-0101" in rows["npm:widget"]["note"], rows["npm:widget"]
+assert rows["pypi:gadget"]["status"] == "behind" and "PYSEC-2026-1" in rows["pypi:gadget"]["note"], rows["pypi:gadget"]
+posts = [k for k in up if k.startswith("POST ")]
+assert any("\"ecosystem\":\"npm\"" in k for k in posts) and any("\"ecosystem\":\"PyPI\"" in k for k in posts), posts'
+
+# 10: a tool row and an action row under 3 days old: waiting, and the note
+# says no advisory lookup exists for this kind of row.
+adv_ta_root="$work/adv-ta-repo"
+mkdir -p "$adv_ta_root/scripts" "$adv_ta_root/.github/workflows" "$adv_ta_root/supply-chain"
+printf 'COSIGN_VERSION="v2.4.0"\n' > "$adv_ta_root/scripts/ensure-cosign.sh"
+printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@%s # v4.1.0\n' \
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" > "$adv_ta_root/.github/workflows/ci.yml"
+printf 'accepted: []\nunchecked: []\nalpine-branch: {}\n' > "$adv_ta_root/supply-chain/staleness.yml"
+python3 -I - > "$work/adv-ta.json" <<'PYEOF'
+import json
+c = {"commit": {"committer": {"date": "2026-12-11T00:00:00Z"}}}
+print(json.dumps({
+  "https://api.github.com/repos/sigstore/cosign/releases/latest": {"tag_name": "v2.4.1"},
+  "https://api.github.com/repos/sigstore/cosign/tags?per_page=100": [{"name": "v2.4.0"}, {"name": "v2.4.1"}],
+  "https://api.github.com/repos/sigstore/cosign/commits/v2.4.1": c,
+  "https://api.github.com/repos/actions/checkout/tags?per_page=100": [{"name": "v4.1.0"}, {"name": "v4.1.1"}],
+  "https://api.github.com/repos/actions/checkout/commits/v4.1.1": c,
+}))
+PYEOF
+ta_code=0
+ta_out="$(python3 "$check" --root "$adv_ta_root" --upstream "$work/adv-ta.json" --today 2026-12-12 \
+  --json "$work/adv-ta-rows.json" 2>&1)" || ta_code=$?
+if [ "$ta_code" = 0 ] && python3 -I - "$work/adv-ta-rows.json" <<'PYEOF' 2>&1
+import json, sys
+rows = {r["id"]: r for r in json.load(open(sys.argv[1]))["rows"]}
+for rid in ("tool:cosign", "action:actions/checkout#ci.yml"):
+    r = rows[rid]
+    assert r["status"] == "waiting", r
+    assert "no advisory lookup exists" in r["note"].lower(), r
+PYEOF
+then echo "ok   #308 tool and action rows under 3 days old: waiting, no advisory lookup exists"; pass=$((pass + 1))
+else echo "FAIL #308 tool and action rows under 3 days old: exit $ta_code, want 0"; echo "$ta_out" | sed 's/^/       /'; fail=$((fail + 1)); fi
+
+# ---------------------------------------------------------------------------
 # #320: a rate-limited GitHub answer is told apart from a real unknown date.
 # A local server plays api.github.com (the run's urlopen is pointed at it, so
 # nothing leaves this host). The tool row tool:cosign is pinned at v1.0.0;
@@ -1368,7 +1616,11 @@ PYEOF
 cat > "$work/gh_run.py" <<'PYEOF'
 # argv: check port root json-out. Runs main() with api.github.com redirected
 # to the local server; prints main's output; exits with main's code.
-import importlib.util, sys
+import importlib.util, sys, time
+# Fake clock (#342): retry pauses and the 6 s deadline run on fake time.
+now = [1000.0]
+time.monotonic = lambda: now[0]
+time.sleep = lambda s: now.__setitem__(0, now[0] + s)
 spec = importlib.util.spec_from_file_location("staleness_check", sys.argv[1])
 sc = importlib.util.module_from_spec(spec); spec.loader.exec_module(sc)
 port = sys.argv[2]
@@ -1463,6 +1715,54 @@ gh_run current ""
 gh_case "#320 run without GITHUB_TOKEN says once it is anonymous" '
 lines = [l for l in out.lower().splitlines() if "anonymous" in l]
 assert len(lines) == 1 and "logged in" not in out.lower(), out'
+
+# ---------------------------------------------------------------------------
+# #309: a tool row (ruff) is dated and waits like any other row, and one whose
+# date cannot be read says so in its note. Offline: --upstream, fixed --today.
+# ---------------------------------------------------------------------------
+cat > "$work/ruff.py" <<'PYEOF'
+import json, os, subprocess, sys, tempfile
+check, scen = sys.argv[1:3]
+date = "2026-11-20T00:00:00Z" if scen == "old" else "2026-11-29T00:00:00Z"
+root = tempfile.mkdtemp(dir=sys.argv[3])
+os.makedirs(os.path.join(root, "scripts"))
+with open(os.path.join(root, "scripts", "ensure-ruff.sh"), "w") as f:
+    f.write('RUFF_VERSION="0.17.6"\n')   # ruff tags carry no `v`
+api = "https://api.github.com/repos/astral-sh/ruff"
+fx = {f"{api}/releases/latest": {"tag_name": "0.17.7"}}
+if scen != "undated":   # undated: the tag list and the commit are not served
+    fx[f"{api}/tags?per_page=100"] = [{"name": t} for t in ("0.17.5", "0.17.6", "0.17.7")]
+    fx[f"{api}/commits/0.17.7"] = {"commit": {"committer": {"date": date}}}
+fxp, rows_p = os.path.join(root, "upstream.json"), os.path.join(root, "rows.json")
+with open(fxp, "w") as f:
+    json.dump(fx, f)
+p = subprocess.run([sys.executable, check, "--root", root, "--upstream", fxp,
+                    "--today", "2026-11-30", "--json", rows_p], capture_output=True, text=True)
+with open(rows_p) as f:
+    row = {r["id"]: r for r in json.load(f)["rows"]}["tool:ruff"]
+note, ctx = row.get("note") or "", f"exit {p.returncode}; row {row}"
+if scen == "young":
+    assert row["status"] == "waiting" and p.returncode == 0, ctx
+    assert (row.get("released") or "").startswith("2026-11-29"), ctx
+else:
+    assert row["status"] == "behind" and p.returncode == 1, ctx
+if scen == "old":
+    assert (row.get("released") or "").startswith("2026-11-20"), ctx
+    assert "could not be read" not in note, ctx
+if scen == "undated":
+    assert not row.get("released") and "date could not be read" in note, ctx
+    assert "date could not be read" in p.stdout, "the printed report must say so: " + p.stdout
+PYEOF
+ruff_case() {  # ruff_case <name> <scenario>
+  if python3 -I "$work/ruff.py" "$check" "$2" "$work" >"$work/ruff.out" 2>&1; then
+    echo "ok   $1"; pass=$((pass + 1))
+  else
+    echo "FAIL $1"; tail -n 4 "$work/ruff.out" | cut -c1-400 | sed 's/^/       /'; fail=$((fail + 1))
+  fi
+}
+ruff_case "#309 ruff under 3 days old: waiting" young
+ruff_case "#309 ruff over 3 days old: behind, dated" old
+ruff_case "#309 ruff whose date cannot be read: behind, and the report says so" undated
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

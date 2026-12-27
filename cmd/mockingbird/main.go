@@ -277,7 +277,8 @@ func main() {
 			sr := currentSelfReport(version, in, poisonerDetector)
 			sr.OpenCanaryUp = ocProbe.Probe(ctx)
 			sr.SMBLureUp = ocProbe.ProbeSMBLure(ctx)
-			sr.SNMPUp = snmpUp(snmpInv)
+			sr.SNMPUp = snmpUp(snmpInv, snmpDetector)
+			sr.SNMPPort = snmpPort(snmpDetector)
 			return sr
 		}, agentSettingsState, poisonerDetector)
 	}()

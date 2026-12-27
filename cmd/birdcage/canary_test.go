@@ -14,6 +14,7 @@ import (
 
 	"github.com/tomlawesome/birdcage/internal/agentkind"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/db/dbtest"
 	"github.com/tomlawesome/birdcage/internal/ingest"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
@@ -44,6 +45,18 @@ func insertTestCanary(t *testing.T, database *db.DB, canaryID string) {
 func testDBPath(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "birdcage-cli-test.db")
+}
+
+// readyDBPath is testDBPath with the database already created and migrated
+// (a copy of dbtest's template, so the migrations are not replayed), for
+// tests of commands that only need a ready database. openCanaryDB still
+// runs on it and finds nothing left to migrate. Tests about migrating, or
+// about a missing or empty database, keep using testDBPath.
+func readyDBPath(t *testing.T) string {
+	t.Helper()
+	path := testDBPath(t)
+	dbtest.CopySQLiteTemplate(t, path)
+	return path
 }
 
 // captureStdout runs fn with os.Stdout redirected to a pipe and returns
@@ -134,7 +147,7 @@ func heartbeatStatus(h http.Handler, raw string) int {
 // for either, so this also stands as a regression test against a future
 // change that adds one.
 func TestCanaryListNeverPrintsAToken(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	mintOut, err := captureStdout(t, func() error { return runCanaryMint([]string{"canary-list-test"}) })
 	if err != nil {
@@ -168,7 +181,7 @@ func TestCanaryListNeverPrintsAToken(t *testing.T) {
 // store.LookupCanaryTokenByHash) actually compose the way both are
 // documented to.
 func TestCanaryRevokeTakesEffectImmediately(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	mintOut, err := captureStdout(t, func() error { return runCanaryMint([]string{"canary-revoke-test"}) })
 	if err != nil {
@@ -201,7 +214,7 @@ func TestCanaryRevokeTakesEffectImmediately(t *testing.T) {
 // CLI path specifically: mint and revoke are each written to the audit
 // log, under the canary they act on.
 func TestCanaryMintAndRevokeRecordAuditEntries(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	database, err := openCanaryDB()
 	if err != nil {
@@ -253,7 +266,7 @@ func TestCanaryMintAndRevokeRecordAuditEntries(t *testing.T) {
 // transaction rolled back rather than leaving an orphaned, usable token
 // with no audit trail behind it.
 func TestCanaryMintFailsWithFailedAuditWrite(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	database, err := openCanaryDB()
 	if err != nil {
@@ -293,7 +306,7 @@ func TestCanaryMintFailsWithFailedAuditWrite(t *testing.T) {
 // rotation mint leaves the presented token untouched by a failed audit
 // write.
 func TestCanaryRevokeFailsWithFailedAuditWriteAndTokenStaysLive(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	mintOut, err := captureStdout(t, func() error { return runCanaryMint([]string{"canary-revoke-fail-test"}) })
 	if err != nil {
@@ -330,7 +343,7 @@ func TestCanaryRevokeFailsWithFailedAuditWriteAndTokenStaysLive(t *testing.T) {
 // mistyped or nonexistent canary id (store.ErrCanaryNotFound) rather
 // than silently doing nothing.
 func TestCanaryRevokeUnknownID(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	err := runCanaryRevoke([]string{"no-such-canary"})
 	if !errors.Is(err, store.ErrCanaryNotFound) {
@@ -349,7 +362,7 @@ func TestCanaryRevokeUnknownID(t *testing.T) {
 // command's own stdout) and compared against the original, unescaped
 // string.
 func TestCanaryOutputEscapesControlCharactersInID(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	const canaryID = "canary-\x1b[2J-evil"
 
@@ -432,7 +445,7 @@ func assertNoRawESC(t *testing.T, label, out string) {
 // other half of issue #52's rule: an operator naming a canary in
 // Japanese must still be able to read it back, unmangled, from list.
 func TestCanaryOutputLeavesOrdinaryAndNonASCIINamesUnchanged(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	const canaryID = "canary-カナリア-東京"
 

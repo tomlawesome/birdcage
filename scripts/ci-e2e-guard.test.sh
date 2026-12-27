@@ -83,6 +83,26 @@ e2e:enrol:postgres:
   <<: *higher_bar
   script: [true]"
 
+# #351: e2e:poisoner, once allowed to be manual while its synthetic stand-in
+# ran, has no exemption by name any more.
+expect 1 "a manual e2e:poisoner is caught, stand-in or not" "stages: [e2e]
+$anchors
+e2e:poisoner-synthetic:
+  stage: e2e
+  <<: *gate
+  script: [true]
+e2e:enrol:postgres:
+  stage: e2e
+  <<: *higher_bar
+  script: [true]
+e2e:poisoner:
+  stage: e2e
+  allow_failure: true
+  rules:
+    - if: \$CI_PIPELINE_SOURCE == \"merge_request_event\"
+      when: manual
+  script: [true]"
+
 expect 1 "rules that never reach a merge request are caught" "stages: [e2e]
 $anchors
 e2e:enrol:

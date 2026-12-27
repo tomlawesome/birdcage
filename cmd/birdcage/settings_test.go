@@ -13,7 +13,7 @@ import (
 // through the CLI path specifically: a fresh database, never touched by
 // `settings set`, still lists every known key with its default value.
 func TestSettingsListShowsDefaultsWhenUnset(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	out, err := captureStdout(t, func() error { return runSettingsList(nil) })
 	if err != nil {
@@ -35,7 +35,7 @@ func TestSettingsListShowsDefaultsWhenUnset(t *testing.T) {
 // behaviour: `settings set` followed by `settings get` on the same key
 // returns exactly what was set, and `settings list` reflects it too.
 func TestSettingsSetThenGetRoundTrips(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	setOut, err := captureStdout(t, func() error {
 		return runSettingsSet([]string{"rotation_schedule", "04:30"})
@@ -72,7 +72,7 @@ func TestSettingsSetThenGetRoundTrips(t *testing.T) {
 // proved through the CLI commands rather than store.GetSetting/SetSetting
 // directly.
 func TestSettingsGetUnknownKeyFailsLoudly(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	_, err := captureStdout(t, func() error {
 		return runSettingsGet([]string{"selftest_enable"}) // typo: missing 'd'
@@ -83,7 +83,7 @@ func TestSettingsGetUnknownKeyFailsLoudly(t *testing.T) {
 }
 
 func TestSettingsSetUnknownKeyFailsLoudly(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	_, err := captureStdout(t, func() error {
 		return runSettingsSet([]string{"selftest_enable", "true"}) // typo: missing 'd'
@@ -107,7 +107,7 @@ func TestSettingsSetUnknownKeyFailsLoudly(t *testing.T) {
 // is not valid for its setting must be rejected with a message that says
 // what was wrong", proved through the CLI command.
 func TestSettingsSetInvalidValueFailsWithUsefulMessage(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	_, err := captureStdout(t, func() error {
 		return runSettingsSet([]string{"selftest_enabled", "definitely"})
@@ -123,7 +123,7 @@ func TestSettingsSetInvalidValueFailsWithUsefulMessage(t *testing.T) {
 // TestSettingsSetUsageErrors covers the argument-count checks each
 // subcommand does before ever touching the database.
 func TestSettingsSetUsageErrors(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	if err := runSettingsGet(nil); err == nil {
 		t.Error("runSettingsGet(no args) = nil error, want a usage error")

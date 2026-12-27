@@ -1,24 +1,10 @@
 // #49 keep-for screen (round 31, with round 25's KEEP and round 29's storage rows): the three keep periods
 // the cage reads and saves, and the words the Settings rows say about them and about alert storage.
 import { fillPercent, formatCount, formatLimit, formatSince, formatUsed, limitMark } from './storage'
-import type { StorageStatus } from './types'
+import type { KeepStatus, StorageStatus } from './types'
 
 export type KeepKind = 'alerts' | 'mail' | 'history'
 export const KEEP_KINDS: KeepKind[] = ['alerts', 'mail', 'history']
-
-/** One period as GET /api/settings/keep answers it (K6). `days` 0 is kept for good. */
-interface KeepPeriod {
-  days: number
-  source: 'host' | 'saved' | 'default'
-  variable: string
-}
-export interface KeepStatus {
-  alerts: KeepPeriod
-  mail: KeepPeriod
-  history: KeepPeriod
-  /** The alert budget in force, 0 for no limit. */
-  limit_bytes: number
-}
 
 export const KEEP_ROUTE = '/api/settings/keep'
 export const keepPutPath = (kind: KeepKind) => `/api/admin/settings/keep/${kind}`

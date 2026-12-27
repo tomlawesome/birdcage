@@ -17,10 +17,11 @@ function stubFetch(fixture: Fx = quiet, role = 'admin') {
     'fetch',
     vi.fn((url: string) => {
       if (url === '/api/auth/session') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ...signedIn, role }) })
-      const body = url.startsWith('/api/canaries')
-        ? fixture.canaries
-        : url.startsWith('/api/canary')
-          ? (fixture.canary as Record<string, unknown>)['canary-iot']
+      // #221: the canary page reads /api/canaries/<id>.
+      const body = /^\/api\/canaries\/[^/?]+(\?|$)/.test(url)
+        ? (fixture.canary as Record<string, unknown>)['canary-iot']
+        : url.startsWith('/api/canaries')
+          ? fixture.canaries
           : url.startsWith('/api/visitors')
             ? fixture.visitors
             : url.startsWith('/api/trace')

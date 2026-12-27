@@ -66,7 +66,7 @@ one -- see [docs/ci-hops.md](docs/ci-hops.md) for which check sits at
 which hop and why.
 
 The GitHub mirror (`tomlawesome/birdcage`) is read-only and keeps only
-CodeQL, dependency review, Dependabot and private vulnerability reporting
+CodeQL, dependency review and private vulnerability reporting
 -- no issues, no pull requests there.
 
 Secret scanning is a local gitleaks pre-commit gate plus the

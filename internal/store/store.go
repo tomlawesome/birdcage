@@ -60,9 +60,10 @@ type Alert struct {
 // syslog listener's own rows stay that way permanently (see
 // migrations/*/0004_canary_tokens.sql).
 //
-// JSON tags (issue #44) are for internal/stream's Hub, which marshals an
-// AlertInsert as-is onto GET /api/stream: nothing here decodes an
-// AlertInsert from JSON, so adding tags is purely additive.
+// The JSON tags (issue #44) are not used on the wire: internal/stream's Hub
+// takes an AlertInsert but sends GET /api/stream's subscribers only
+// {"type":"alert"}, so no alert field travels. Nothing decodes an
+// AlertInsert from JSON either.
 type AlertInsert struct {
 	InstanceID string    `json:"instance_id"`
 	SourceIP   string    `json:"source_ip"`
@@ -181,6 +182,10 @@ type AlertFilter struct {
 	// Limit caps the number of rows returned. See NormalizeLimit for the
 	// default/cap rule.
 	Limit int
+	// LookAhead fetches one row beyond the normalized Limit, so a pager
+	// can tell "there is more" from "this page is exactly the last"
+	// (issue #220) without a second query.
+	LookAhead bool
 }
 
 const (
@@ -190,10 +195,10 @@ const (
 
 // NormalizeLimit applies AlertFilter.Limit's defaulting/capping rule: a
 // limit <= 0 becomes defaultLimit, and anything above maxLimit is capped
-// to it. Exported so the API handler can compute the exact same
-// effective page size ListAlerts used (to decide whether a page was
-// short, i.e. whether next_before should be null) without duplicating
-// the two numbers above.
+// to it. The API handler validates and clamps ?limit= itself and asks
+// for one row more (AlertFilter.LookAhead) to decide whether
+// next_cursor is null (docs/api/paging.md); this rule is the store's own
+// guard for any other caller.
 func NormalizeLimit(limit int) int {
 	if limit <= 0 {
 		return defaultLimit
@@ -248,6 +253,9 @@ func receivedAtCompare(engine db.Engine, op string) string {
 // same ordering argument holds regardless.)
 func ListAlerts(ctx context.Context, database *db.DB, filter AlertFilter) ([]Alert, error) {
 	limit := NormalizeLimit(filter.Limit)
+	if filter.LookAhead {
+		limit++
+	}
 
 	var (
 		where []string
