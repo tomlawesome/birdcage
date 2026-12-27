@@ -44,6 +44,11 @@ func (f *fakeStore) SavePhoneAlertState(_ context.Context, s store.PhoneAlertSta
 		return f.fail
 	}
 	f.mu.Lock()
+	if f.states[s.Channel].Revision != s.Revision {
+		f.mu.Unlock()
+		return store.ErrPhoneAlertStale
+	}
+	s.Revision++
 	f.states[s.Channel] = s
 	f.mu.Unlock()
 	f.saved <- s
