@@ -486,6 +486,8 @@ only at the point that text is displayed, per surface:
   request can choose where birdcage connects. One test every 10 seconds is
   allowed, shared with `birdcage alerts test`; a second one is 429
   `test-alert-too-soon` with `Retry-After`, sends nothing and writes no row.
+  The command run while a test is still waiting for its server can send one
+  more: the limit counts from the row, which is written when a test ends.
   Each test writes one `phone_alerts.test` row naming the admin and the two
   results. If that row cannot be written the answer is 500, although the
   alert has gone out. With no channel set up nothing is sent, no row is

@@ -129,7 +129,9 @@ func appriseTarget(cfg *AppriseConfig) target {
 type outcome struct {
 	reason Reason
 	status int
-	// retry says another attempt may do better, no sooner than after.
+	// retry says another attempt may do better. after is the wait the
+	// server asked for; jitter changes it like any wait, so the next
+	// attempt can come a little sooner.
 	retry bool
 	after time.Duration
 }
@@ -161,7 +163,11 @@ func (t target) attempt(ctx context.Context, transport http.RoundTripper, a Aler
 		return t.failed(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	_, _ = io.CopyN(io.Discard, resp.Body, maxBody)
+	// After a 101 the body is the bare connection, which ctx no longer
+	// ends: reading it could last for ever.
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		_, _ = io.CopyN(io.Discard, resp.Body, maxBody)
+	}
 	return t.answered(resp.StatusCode, resp.Header.Get("Retry-After"), now())
 }
 

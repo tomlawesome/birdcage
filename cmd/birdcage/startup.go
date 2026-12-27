@@ -1166,7 +1166,10 @@ func serveBound(ctx context.Context, stop context.CancelFunc, lns *boundListener
 		}()
 	}
 
-	if enrolServer != nil {
+	enrolDone := make(chan struct{})
+	if enrolServer == nil {
+		close(enrolDone)
+	} else {
 		go func() {
 			enrolLog.Info(fmt.Sprintf("serving HTTPS enrolment listener on %s", enrolServer.Addr))
 			// Cert/key are already loaded into enrolServer.TLSConfig by
@@ -1179,6 +1182,7 @@ func serveBound(ctx context.Context, stop context.CancelFunc, lns *boundListener
 		}()
 
 		go func() {
+			defer close(enrolDone)
 			<-ctx.Done()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
 			defer cancel()
@@ -1204,6 +1208,12 @@ func serveBound(ctx context.Context, stop context.CancelFunc, lns *boundListener
 			stop() // idempotent; ensures every other service is asked to stop too
 		}
 	}
+
+	// Serve returns when Shutdown begins, not when the open requests end. An
+	// enrolment request may still raise a phone alert, which main stops next,
+	// so wait for those (at most httpShutdownTimeout). Not for the dashboard:
+	// an open /api/stream would hold every stop for the full time.
+	<-enrolDone
 
 	if failed {
 		return errServeFailed
