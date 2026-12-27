@@ -38,7 +38,9 @@ import (
 //     upper-bounded range (received_at<?) or a partial index;
 //   - the prune's protected = 0 test must be inside the index (a partial
 //     index, or protected in the seek), so protected old alerts are not
-//     read again by every run.
+//     read again by every run;
+//   - the hourly look for undecided alerts goes through idx_alerts_undecided
+//     by name: any other received_at index walks every alert (issue #235).
 
 // --- capturing the real SQL -------------------------------------------
 
@@ -258,6 +260,29 @@ func indexedReads(t *testing.T, database *db.DB, p alertPlan) []planIndex {
 	return out
 }
 
+// checkUndecidedReads requires that the steady-state run looks for undecided
+// alerts and that every such read uses idx_alerts_undecided. Statistics taken
+// while every alert was undecided make the ordinary received_at index look as
+// good, and that one walks every alert each hour.
+func checkUndecidedReads(t *testing.T, database *db.DB, plans []alertPlan) {
+	t.Helper()
+	found := false
+	for _, p := range plans {
+		if !regexp.MustCompile(`(?i)\bprotected_decided\s*=\s*0\b`).MatchString(p.sql) {
+			continue
+		}
+		found = true
+		for _, ix := range indexedReads(t, database, p) {
+			if ix.name != "idx_alerts_undecided" {
+				t.Errorf("undecided alerts are read through %s, want idx_alerts_undecided: %q\n  %s", ix.name, ix.line, p)
+			}
+		}
+	}
+	if !found {
+		t.Error("no captured alerts query filters on protected_decided = 0; every run must look for undecided alerts")
+	}
+}
+
 // seedProtectedOld stores n protected alerts older than any cutoff in the tests.
 func seedProtectedOld(t *testing.T, database *db.DB, n int) {
 	t.Helper()
@@ -294,10 +319,12 @@ func TestPruneAndProbeReadAlertsThroughAReceivedAtIndex(t *testing.T) {
 						t.Fatalf("ANALYZE: %v", err)
 					}
 				}
-				for _, p := range nothingDuePlans(t, database, planPolicy) {
+				plans := nothingDuePlans(t, database, planPolicy)
+				for _, p := range plans {
 					t.Logf("plan: %s", p)
 					indexedReads(t, database, p)
 				}
+				checkUndecidedReads(t, database, plans)
 			})
 		})
 	}
@@ -314,7 +341,9 @@ func TestPruneWithNothingDueDoesNotWalkEveryRecentAlert(t *testing.T) {
 		}
 		seedManyAlerts(t, database, 20000, "recent", keepAgo(t, 2, 0))
 		seedProtectedOld(t, database, 50)
-		for _, p := range nothingDuePlans(t, database, planPolicy) {
+		plans := nothingDuePlans(t, database, planPolicy)
+		checkUndecidedReads(t, database, plans)
+		for _, p := range plans {
 			t.Logf("plan: %s", p)
 			for _, ix := range indexedReads(t, database, p) {
 				paren := ""
@@ -344,7 +373,9 @@ func TestPruneDoesNotRereadProtectedOldAlertsEveryRun(t *testing.T) {
 		seedProtectedOld(t, database, 5000)
 		seedManyAlerts(t, database, 100, "recent", keepAgo(t, 2, 0))
 		found := false
-		for _, p := range nothingDuePlans(t, database, planPolicy) {
+		plans := nothingDuePlans(t, database, planPolicy)
+		checkUndecidedReads(t, database, plans)
+		for _, p := range plans {
 			t.Logf("plan: %s", p)
 			if !regexp.MustCompile(`(?i)\bprotected\s*=\s*0\b`).MatchString(p.sql) {
 				continue // the probe; it does not filter on protected
