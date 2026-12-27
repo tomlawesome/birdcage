@@ -1,7 +1,7 @@
 # Design round 32 — phone alerts (#60)
 
 Date: 2026-12-27. One direction, BC "a fourth section and a band", thirteen
-states. Drawn for the owner's verdict; nothing here is built.
+states. Approved by the owner on 2026-12-27; not built yet.
 
 ## The problem
 
@@ -168,4 +168,5 @@ server, since none of this is built.
 
 ## Owner verdicts
 
-None yet.
+- 2026-12-27, answer 64a: build it as drawn, including the line "An alert is
+  sent when a deploy token is used a second time."
