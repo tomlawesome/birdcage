@@ -265,6 +265,11 @@ func main() {
 	// trigger until #6), so the result is only logged.
 	loadCrowdsecConfig(logging.New("crowdsec"))
 
+	// Issue #60: the phone alert settings and their secret files, settled
+	// here for the same reason as mail's.
+	alertLog := logging.New("phone-alerts")
+	alertConfig, alertsOn := loadPhoneAlertConfig(alertLog)
+
 	// DATABASE_URL picks the engine (Postgres) when set; unset,
 	// cfg.dbPath passes through as a bare path, which db.Open treats
 	// as SQLite.
@@ -338,6 +343,12 @@ func main() {
 		caLog.Error(err.Error())
 		refuse()
 	}
+
+	// Issue #60: one service for the whole server, so the limits on
+	// repeats, the state admins read and the test action all see the same
+	// sends. nil when no channel is set up. Stopped below, once the
+	// listeners have stopped and while the database is still open.
+	phoneAlerts := startPhoneAlerts(alertConfig, alertsOn, database, cfg.auth.PublicURL, alertLog)
 
 	// Issue #56's canary state recorder starts once the schema is in
 	// place (a failed Start is non-fatal, per runHistoryLoop's tick
@@ -419,8 +430,8 @@ func main() {
 	// GET /api/settings/keep (admin only) and the admin save route read the
 	// same settings.
 	storageConfig := api.StorageConfig{MaxBytes: cfg.alertsMaxBytes, ProtectedMaxBytes: cfg.alertsProtectedMaxBytes, Retention: retentionPolicy}
-	apiHandler := api.NewHandlerWithStorage(database, cfg.internalRanges, hub, mailEnabled, version, startupUpgradeConfig(cfg, birdcageCA, os.Getenv),
-		storageConfig)
+	apiHandler := api.NewHandlerWithPhoneAlerts(database, cfg.internalRanges, hub, mailEnabled, version, startupUpgradeConfig(cfg, birdcageCA, os.Getenv),
+		storageConfig, phoneAlerts)
 
 	dashboardServer, unixPath, err := buildDashboardServer(cfg, birdcageCA, apiHandler, configLog, httpLog)
 	if err != nil {
@@ -434,12 +445,12 @@ func main() {
 	// it. Wrapped here, after buildDashboardServer has built the mux, and
 	// before anything serves. The admin write routes (#227: run a
 	// self-test now, set and clear maintenance, delete protected alerts,
-	// save a keep period) are mounted beside it, on the session side only,
+	// save a keep period, #60: send a test phone alert) are mounted beside it, on the session side only,
 	// with the real scheduler as their runner.
-	adminHandler := api.NewAdminHandlerWithKeep(database, time.Now, selfTestScheduler, authService.StepUp, storageConfig)
+	adminHandler := api.NewAdminHandlerWithPhoneAlerts(database, time.Now, selfTestScheduler, authService.StepUp, storageConfig, phoneAlerts)
 	dashboardServer.Handler = authService.WrapWithAdmin(dashboardServer.Handler, adminHandler)
 
-	ingestServer, enrolServer, err := buildIngestServers(cfg, database, birdcageCA, hub, selfTestIndex, selfTestScheduler, configLog, ingestLog, enrolLog)
+	ingestServer, enrolServer, err := buildIngestServers(cfg, database, birdcageCA, hub, selfTestIndex, selfTestScheduler, phoneAlerts, configLog, ingestLog, enrolLog)
 	if err != nil {
 		ingestLog.Error(err.Error())
 		refuse()
@@ -457,7 +468,9 @@ func main() {
 	// bound: only now may the setup and unlock codes reach the log.
 	authService.ReleaseCodes()
 
-	if err := serveBound(ctx, stop, lns, dashboardServer, cfg.httpSelection.Mode, unixPath, ingestServer, enrolServer, httpLog, ingestLog, enrolLog, mainLog); err != nil {
+	err = serveBound(ctx, stop, lns, dashboardServer, cfg.httpSelection.Mode, unixPath, ingestServer, enrolServer, httpLog, ingestLog, enrolLog, mainLog)
+	stopPhoneAlerts(phoneAlerts, alertLog)
+	if err != nil {
 		refuse()
 	}
 }

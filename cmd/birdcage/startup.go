@@ -25,6 +25,7 @@ import (
 	"github.com/tomlawesome/birdcage/internal/logging"
 	"github.com/tomlawesome/birdcage/internal/mail"
 	"github.com/tomlawesome/birdcage/internal/mailbox"
+	"github.com/tomlawesome/birdcage/internal/phonealert"
 	"github.com/tomlawesome/birdcage/internal/startcheck"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
@@ -262,6 +263,17 @@ func runSubcommand(args []string, stdout io.Writer) (handled bool, exitCode int)
 		return true, 0
 	}
 
+	// `birdcage alerts test` (cmd/birdcage/phone_alerts.go) sends a test
+	// phone alert (#60), for a host with no BIRDCAGE_PUBLIC_URL or no
+	// browser at hand. Exits immediately like the others.
+	if len(args) > 1 && args[1] == "alerts" {
+		if err := runAlerts(args[2:], os.Getenv, stdout, os.Stderr); err != nil {
+			logging.New("phone-alerts").Error(err.Error())
+			return true, 1
+		}
+		return true, 0
+	}
+
 	// Nothing above matched. birdcage's server takes no arguments, so
 	// any that remain are a mistake (#248): print usage for the help
 	// forms, refuse anything else, and never fall through to start-up.
@@ -295,6 +307,7 @@ Commands:
   auth reset                 recover from lost accounts
   auth reseal                rewrite sign-in data from before 0.2.1
   crowdsec add <ip>          add a CrowdSec ban
+  alerts test                send a test phone alert
   help, --help, -h           print this usage
 `
 
@@ -880,7 +893,10 @@ func parseKeepDays(name, raw string, def int) (int, error) {
 // change when the hook interface grows a method, since Scheduler already
 // implements both and this parameter's static type is the interface, not
 // the concrete package.
-func buildIngestServers(cfg startupConfig, database *db.DB, birdcageCA *ca.CA, hub *stream.Hub, idx *store.SelfTestIndex, hook ingest.SelfTestRotationHook, configLog, ingestLog, enrolLog *slog.Logger) (ingestServer, enrolServer *http.Server, err error) {
+//
+// alerts is what a reused deploy token raises a phone alert through (#60),
+// nil when no channel is set up.
+func buildIngestServers(cfg startupConfig, database *db.DB, birdcageCA *ca.CA, hub *stream.Hub, idx *store.SelfTestIndex, hook ingest.SelfTestRotationHook, alerts *phonealert.Service, configLog, ingestLog, enrolLog *slog.Logger) (ingestServer, enrolServer *http.Server, err error) {
 	if cfg.ingestAddr == "" {
 		ingestLog.Info(fmt.Sprintf("%s not set; HTTPS ingest and enrolment listeners disabled", envIngestAddr))
 		return nil, nil, nil
@@ -918,7 +934,7 @@ func buildIngestServers(cfg startupConfig, database *db.DB, birdcageCA *ca.CA, h
 	// so passing it unconditionally is safe whether or not the test
 	// knob is in use.
 	ingestOpts := []ingest.Option{ingest.WithClientCertSigner(birdcageCA), ingest.WithFindingsRetentionDays(cfg.findingsRetentionDays), ingest.WithInternalRanges(cfg.internalRanges)}
-	enrolOpts := []enrol.Option{}
+	enrolOpts := []enrol.Option{enrol.WithAlerts(alerts)}
 	if cfg.testClientCertTTL > 0 {
 		ingestOpts = append(ingestOpts, ingest.WithClientCertTTL(cfg.testClientCertTTL))
 		enrolOpts = append(enrolOpts, enrol.WithClientCertTTL(cfg.testClientCertTTL))
