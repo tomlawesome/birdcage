@@ -103,6 +103,11 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   404 for an unknown path. Sign-in routes (`/api/auth/*`, `/api/tokens`)
   keep their own problem types and `/enrol/*` keeps `{"error": ...}`. See
   `docs/api/errors.md` (#217).
+- **Breaking for scripts that call the API.** `POST
+  /api/auth/users/{id}/unlock` now needs the calling admin's own password,
+  sent as `{"password": "..."}`. It used to take no body, and a call
+  without one is now a 400. An admin with no password of their own, who
+  signs in only through SSO, is refused with a 409 (#189).
 - **Breaking for scripts that call the API.** `GET /api/scans` no longer
   returns every scan ever recorded. It returns the newest 1000, or `limit`
   of them up to 5000, and `next_cursor` says whether more remain. A script
