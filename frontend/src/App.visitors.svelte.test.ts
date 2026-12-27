@@ -503,12 +503,13 @@ describe('the list (section 4)', () => {
     expect(limits(m, from).every((l) => l === null)).toBe(true)
   })
 
-  it('1000 loaded of more: no "older ▸", header "1000 of 1200 addresses"', async () => {
+  // #357 (finding P), rewritten: the old test asserted the fault. Past 1000 the pill stays.
+  it('1000 loaded of 1200: "older ▸" is there, header "1000 of 1200 addresses"', async () => {
     const rows = Array.from({ length: 1000 }, (_, i) => mk(i, { source_ip: `198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`, last_at: '2026-09-12T10:00:00Z' }))
     stubApi(server(() => rows, { page: 1000, total: () => 1200 }))
     await openPage()
     await waitFor(() => expect(entries()).toHaveLength(1000))
-    expect(olderPill()).toBeNull()
+    expect(olderPill()).not.toBeNull()
     expect(squash(main().textContent)).toContain('1000 of 1200 addresses · newest first · pick one')
   }, 30000)
 
@@ -517,6 +518,156 @@ describe('the list (section 4)', () => {
     await openPage()
     expect(olderPill()).toBeNull()
   })
+})
+
+// #357 (finding P): past 1000 rows "older ▸" reads cursor pages and keeps them
+// beside the refreshed window. Tests are written from the ruling alone.
+describe('reach past 1000 addresses (#357)', () => {
+  const SLOW = 120000
+  const T0 = Date.parse('2026-09-12T20:00:00Z')
+  // Newest first, distinct last_at, unique addresses: the server's order.
+  const ipOf = (i: number) => `198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`
+  const big = (n = 1200): Visitor[] => Array.from({ length: n }, (_, i) => mk(i, { source_ip: ipOf(i), last_at: new Date(T0 - i * 10000).toISOString().replace('.000Z', 'Z') }))
+  /** The server: no limit and no cursor reads a window of 1000; a cursor with no limit reads the default page of 100. */
+  function tailServer(rows: () => Visitor[]) {
+    return (u: URL): VisitorsReply => {
+      const all = rows()
+      const cursor = u.searchParams.get('cursor')
+      const limit = Number(u.searchParams.get('limit')) || (cursor ? 100 : 1000)
+      const start = cursor ? Number(cursor) : 0
+      return { visitors: all.slice(start, start + limit), total: all.length, next_cursor: start + limit < all.length ? String(start + limit) : null }
+    }
+  }
+  const cursored = (m: { visitorUrls: () => URL[] }) => m.visitorUrls().filter((u) => u.searchParams.has('cursor'))
+  const listed = () => entries().map((e) => e.textContent?.match(/\d+\.\d+\.\d+\.\d+/)?.[0])
+  const header = () => squash(main().textContent)
+  /** A fetch that answers `held` requests only when told to, and `failing` ones with a 500. */
+  function gate(match: (url: string) => boolean) {
+    const base = globalThis.fetch
+    const g = { held: [] as (() => void)[], fail: false, seen: [] as string[] }
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (!match(url)) return base(url, init)
+      g.seen.push(url)
+      if (g.fail) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as Response)
+      return new Promise((resolve) => g.held.push(() => resolve(base(url, init) as unknown as Response)))
+    })
+    return g
+  }
+
+  it('reach: a click at 1000 reads the window cursor, no limit; a second click reads the next cursor; all 1200 once; a kept address opens its dossier', async () => {
+    const rows = big()
+    const m = stubApi(tailServer(() => rows))
+    await openPage()
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(1100))
+    expect(cursored(m)).toHaveLength(1)
+    expect(cursored(m)[0].searchParams.get('cursor')).toBe('1000')
+    expect(cursored(m)[0].searchParams.has('limit')).toBe(false)
+    expect(header()).toContain('1100 of 1200 addresses · newest first · pick one')
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(1200))
+    expect(cursored(m).map((u) => u.searchParams.get('cursor'))).toEqual(['1000', '1100'])
+    expect(listed()).toEqual(rows.map((v) => v.source_ip))
+    expect(header()).toContain('1200 addresses · newest first · pick one')
+    expect(header()).not.toMatch(/of 1200 addresses/)
+    expect(olderPill()).toBeNull()
+    await fireEvent.click(entries()[1150])
+    expect(pickedIp()).toBe(rows[1150].source_ip)
+    expect(screen.getByRole('heading', { name: new RegExp(rows[1150].source_ip.replace(/\./g, '\\.')) })).toBeTruthy()
+  }, SLOW)
+
+  it('refresh after a tail read: no drop at the seam, no double for a kept address, polls carry no cursor and re-read no tail page', async () => {
+    let rows = big()
+    const ev = streamEvents()
+    const m = stubApi(tailServer(() => rows))
+    await openPage()
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(1100))
+    const former1000th = rows[999].source_ip
+    // A new address arrives; the refresh follows.
+    const fresh = mk(9001, { source_ip: '198.51.100.250', last_at: '2026-09-12T22:02:00Z' })
+    rows = [fresh, ...rows]
+    const from = m.visitorUrls().length
+    ev.fire?.()
+    await waitFor(() => expect(entries()).toHaveLength(1101))
+    expect(listed()).toEqual(rows.slice(0, 1101).map((v) => v.source_ip))
+    expect(listed()).toContain(former1000th)
+    expect(new Set(listed()).size).toBe(1101)
+    // A kept address is seen again with new figures: listed once, at the top.
+    const again = { ...rows[1050], hits: 999, last_at: '2026-09-12T22:03:00Z' }
+    rows = [again, ...rows.filter((v) => v.source_ip !== again.source_ip)]
+    ev.fire?.()
+    await waitFor(() => expect(listed()[0]).toBe(again.source_ip))
+    expect(listed()).toEqual(rows.slice(0, 1101).map((v) => v.source_ip))
+    expect(new Set(listed()).size).toBe(1101)
+    expect(entries()[0].textContent).toContain('999 hits')
+    // Polls: no cursor, never a larger limit than 1000, and no tail page read again.
+    const polls = m.visitorUrls().slice(from)
+    expect(polls.length).toBeGreaterThanOrEqual(2)
+    expect(polls.some((u) => u.searchParams.has('cursor'))).toBe(false)
+    expect(polls.every((u) => [null, '1000'].includes(u.searchParams.get('limit')))).toBe(true)
+    expect(cursored(m)).toHaveLength(1)
+  }, SLOW)
+
+  it('cage and back, and a range change: the default page again; a tail reply landing after the range changed is not shown', async () => {
+    const rows = big()
+    const m = stubApi((u) => (u.searchParams.get('range') === '24h' ? { visitors: rows.slice(0, 3), total: 3, next_cursor: null } : tailServer(() => rows)(u)))
+    await openPage()
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(1100))
+    const from = m.visitorUrls().length
+    location.hash = '#/'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await screen.findByRole('main', { name: 'the cage' })
+    location.hash = '#/visitors'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await waitFor(() => expect(main()).toBeTruthy())
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    const back = m.visitorUrls().slice(from)
+    expect(back.some((u) => u.searchParams.has('limit') || u.searchParams.has('cursor'))).toBe(false)
+    // A tail read held back while the range changes.
+    const g = gate((u) => u.startsWith('/api/visitors') && u.includes('cursor='))
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(g.held).toHaveLength(1))
+    await fireEvent.click(screen.getByRole('button', { name: '24 h' }))
+    await waitFor(() => expect(entries()).toHaveLength(3))
+    const first = m.visitorUrls().find((u) => u.searchParams.get('range') === '24h')!
+    expect(first.searchParams.has('limit')).toBe(false)
+    expect(first.searchParams.has('cursor')).toBe(false)
+    g.held.forEach((release) => release())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(entries()).toHaveLength(3)
+    expect(olderPill()).toBeNull()
+  }, SLOW)
+
+  it('a failed tail read adds nothing and the pill stays; fast clicks send one request; the retry sends the same cursor', async () => {
+    const rows = big()
+    const m = stubApi(tailServer(() => rows))
+    await openPage()
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    const g = gate((u) => u.startsWith('/api/visitors') && u.includes('cursor='))
+    g.fail = true
+    const pill = screen.getByRole('button', { name: /older ▸/ })
+    await fireEvent.click(pill)
+    await fireEvent.click(pill)
+    await waitFor(() => expect(g.seen).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(g.seen).toHaveLength(1)
+    expect(entries()).toHaveLength(1000)
+    expect(olderPill()).not.toBeNull()
+    g.fail = false
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(g.held).toHaveLength(1))
+    g.held.forEach((release) => release())
+    await waitFor(() => expect(entries()).toHaveLength(1100))
+    expect(g.seen).toHaveLength(2)
+    expect(cursored(m).map((u) => u.searchParams.get('cursor'))).toEqual(['1000', '1000'])
+    expect(entries()).toHaveLength(1100)
+  }, SLOW)
 })
 
 describe('the dossier (section 5)', () => {
