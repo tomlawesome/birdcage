@@ -462,7 +462,9 @@ for name, job in doc.items():
 line("jobs", ",".join(names))
 PY
 )" || { echo "FAIL could not read trivy jobs from $ci"; exit 1; }
-tget() { printf '%s\n' "$trivy" | awk -F'\t' -v k="$1" '$1==k{sub(/^[^\t]*\t/,""); print; exit}'; }
+# A here-string, not a pipe: awk stops at the first match, and under pipefail
+# a writer still writing then dies of SIGPIPE and ends the suite with no word.
+tget() { awk -F'\t' -v k="$1" '$1==k{sub(/^[^\t]*\t/,""); print; exit}' <<< "$trivy"; }
 
 # Jobs by what they run. Several jobs may do the same kind of scan.
 cfg_jobs=""; fs_jobs=""; img_jobs=""
