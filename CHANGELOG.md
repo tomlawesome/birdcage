@@ -109,6 +109,9 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An upgrade block pasted in a directory you cannot write to no longer
+  removes a canary's lures before it fails. It now checks that it can write
+  `opencanary.conf` first, and stops with nothing removed if not (#235).
 - Release mirroring copies every image's version and attestation tags
   and checks every `latest` before it moves any public `latest`, so a
   failure part-way no longer leaves the public registry with a mix of old

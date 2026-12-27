@@ -280,6 +280,12 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 	if lureOn {
 		pulls = append(pulls, fmt.Sprintf("docker pull %s", term.Escape(in.SMBLureImage)))
 	}
+	if len(in.OpenCanaryConf) > 0 {
+		if err := writeConfCheck(w); err != nil {
+			return err
+		}
+	}
+
 	if err := step(w, "pull the current images"); err != nil {
 		return err
 	}
@@ -425,6 +431,28 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 	default:
 		return writeUnknownSMBLureBlock(w, in)
 	}
+}
+
+// writeConfCheck writes the step that proves OpenCanaryConfFile can be
+// written where the block is pasted, before anything is pulled or removed
+// (#235): WriteOpenCanaryRun writes it only once the old containers are
+// gone. It does what that step does, without changing content: open the file
+// for writing (appending nothing, since the running lure may have this very
+// file mounted), then chmod it, which only its owner can. `true` and not `:`,
+// because a failed redirection on a special built-in ends a POSIX shell.
+func writeConfCheck(w io.Writer) error {
+	if err := step(w, "check "+OpenCanaryConfFile+" can be written"); err != nil {
+		return err
+	}
+	if err := writeLines(w, []string{
+		fmt.Sprintf("if ! { true >> %[1]s && chmod 644 %[1]s; } 2>/dev/null; then", OpenCanaryConfFile),
+		fmt.Sprintf(`  echo "birdcage upgrade: cannot write %s in $PWD, so nothing has been removed. Go to a directory you can write to, such as your home directory, and paste the block again." >&2`, OpenCanaryConfFile),
+		"  exit 1",
+		"fi",
+	}); err != nil {
+		return err
+	}
+	return blank(w)
 }
 
 // writeHolderNetworkCheck writes the step that proves the recorded network

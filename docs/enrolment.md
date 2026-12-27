@@ -1099,6 +1099,11 @@ running any of it, runs every step in order, stops at the first step
 that fails and names it ("birdcage upgrade stopped at: ..."), and ends
 with "birdcage upgrade: done". It runs the same in bash or plain sh.
 
+Before it pulls anything, a honeypot's block makes sure it can write
+`opencanary.conf` in the directory it is pasted in. If it cannot, it stops
+with nothing removed and names the directory: go to one you can write to,
+such as your home directory, and paste it again.
+
 If the canary has a recorded network, the block first checks that the
 network exists on this host and that Docker accepts the canary's address
 on it. If either check fails, it stops with nothing removed and says why.
