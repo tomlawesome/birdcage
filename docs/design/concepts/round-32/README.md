@@ -1,7 +1,7 @@
 # Design round 32 — phone alerts (#60)
 
 Date: 2026-12-27. One direction, BC "a fourth section and a band", thirteen
-states. Approved by the owner on 2026-12-27; not built yet.
+states. Approved by the owner on 2026-12-27; built in #60.
 
 ## The problem
 

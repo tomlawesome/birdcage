@@ -51,8 +51,8 @@ dashboard's own headers.
 
 ## admin-writes-off
 
-403. An admin write (self-test, maintenance, deleting protected alerts) from
-a signed-in admin, on a server with no `BIRDCAGE_PUBLIC_URL`. Admin writes
+403. An admin write (self-test, maintenance, deleting protected alerts,
+sending a test phone alert) from a signed-in admin, on a server with no `BIRDCAGE_PUBLIC_URL`. Admin writes
 are refused until it is set, because there is no address to check the
 request against.
 
@@ -100,6 +100,12 @@ the admin's own account first.
 ## too-many-requests
 
 429. This sender has made too many requests. Wait, then try again.
+
+## test-alert-too-soon
+
+429. A test phone alert was sent less than 10 seconds ago, or is still being
+sent. Nothing was sent this time. The `Retry-After` header says how many
+seconds to wait.
 
 ## internal-error
 

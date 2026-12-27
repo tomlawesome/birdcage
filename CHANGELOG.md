@@ -44,6 +44,16 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   into the current one, after you type `reseal` to confirm. It is only for
   a database from before 0.2.1 that you upgraded or restored yourself
   (#313).
+- Birdcage can now alert your phone (#60). Set
+  `BIRDCAGE_ALERTS_NTFY_URL`, `BIRDCAGE_ALERTS_NTFY_TOPIC` and
+  `BIRDCAGE_ALERTS_NTFY_TOKEN_FILE` to send to an ntfy server you run;
+  `BIRDCAGE_ALERTS_APPRISE_URL` and `BIRDCAGE_ALERTS_APPRISE_KEY` add an
+  Apprise API server. The first alert is a deploy token used a second time
+  during enrolment. Nothing is sent until you set a channel up, and a
+  half-set channel stops the start. Settings has a `send a test alert`
+  action, and `birdcage alerts test` does the same from the host. While
+  sending fails, admins see a notice. See `docs/configuration.md`, "Phone
+  alerts", which also says how to lock down the ntfy server first.
 
 ### Changed
 

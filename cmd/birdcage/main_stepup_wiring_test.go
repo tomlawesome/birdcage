@@ -47,7 +47,7 @@ func TestMainWiresTheStepUpIntoTheAdminHandler(t *testing.T) {
 		switch sel.Sel.Name {
 		case "NewAdminHandler":
 			bare++
-		case "NewAdminHandlerWithStepUp", "NewAdminHandlerWithKeep":
+		case "NewAdminHandlerWithStepUp", "NewAdminHandlerWithKeep", "NewAdminHandlerWithPhoneAlerts":
 			if len(call.Args) >= 4 {
 				if arg, ok := call.Args[3].(*ast.SelectorExpr); ok && arg.Sel.Name == "StepUp" {
 					withStepUp++

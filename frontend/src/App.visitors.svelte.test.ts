@@ -425,7 +425,7 @@ describe('states (section 6)', () => {
 })
 
 describe('the page never writes (section 1)', () => {
-  it('load, pick, expand and page make only GETs to /api/visitors and the trace read', async () => {
+  it('load, pick, expand and page make only GETs, to the reads the dashboard needs', async () => {
     const m = stubApi((u) => (u.searchParams.get('cursor') ? none : { visitors: nightVisitors, next_cursor: nightVisitors[3].last_at }))
     await openPage()
     await fireEvent.click(entries()[2])
@@ -433,7 +433,7 @@ describe('the page never writes (section 1)', () => {
     await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
     await waitFor(() => expect(m.visitorUrls().some((u) => u.searchParams.has('cursor'))).toBe(true))
     expect(m.calls.filter((c) => c.method !== 'GET')).toEqual([])
-    const allowed = /^\/api\/(visitors|trace|canaries|history|mail|storage|auth\/session|canary)/
+    const allowed = /^\/api\/(visitors|trace|canaries|history|mail|storage|auth\/session|canary|settings\/phone-alerts$)/
     expect(m.calls.filter((c) => !allowed.test(c.url))).toEqual([])
   })
 })

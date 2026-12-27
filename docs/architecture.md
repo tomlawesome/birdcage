@@ -11,6 +11,8 @@ flowchart LR
     db[("SQLite or Postgres")]
     browser["Browser dashboard"]
     crowdsec["CrowdSec LAPI"]
+    ntfy["ntfy server (operator's own)"]
+    apprise["Apprise API server (operator's own, optional)"]
     routeros["RouterOS (service account)"]
     mikroview["mikroview (separate app)"]
     idp["OIDC provider (Authentik)"]
@@ -21,6 +23,8 @@ flowchart LR
     birdcage <-->|"SQL"| db
     browser <-->|"HTTPS"| birdcage
     birdcage -->|"HTTPS, machine credential, add-only (ADR-0014)"| crowdsec
+    birdcage -->|"HTTPS, access token, phone alerts (#60)"| ntfy
+    birdcage -->|"HTTPS, optional login, phone alerts (#60)"| apprise
     birdcage -->|"REST API"| routeros
     birdcage -->|"read-only API token, lookback query"| mikroview
     browser <-->|"OIDC"| idp
@@ -50,6 +54,7 @@ to 60/minute per canary (429 plus `Retry-After`), in addition to the shared
 | Dashboard | Multi-instance alert view, filtering, canary registry/heartbeats, visitors grouped by source and the trace | API landed (#3, #34, #35); UI pending |
 | Analysis | Turn raw alert volume into an actionable signal | Not yet defined -- #6 |
 | CrowdSec integration | Place a permanent ban in the CrowdSec Local API on an operator's request (`birdcage crowdsec add`), add-only, over the stdlib; no automatic trigger until #6 | Landed with #4; see [ADR-0014](adr/0014-crowdsec-permanent-ban-publisher.md) |
+| Phone alerts | Send a fixed-text alert to the operator's phone, through their own ntfy or Apprise API server, for the few events that cannot wait (`internal/phonealert`). Best effort, from a queue in memory: the audit log is the record. The first event is a reused deploy token | Landed with #60; see [docs/configuration.md](configuration.md#phone-alerts) |
 | RouterOS mitigation | Apply firewall/address-list changes via a service account | Not yet implemented -- #5 |
 | Audit log | Append-only record of every automated action taken | Write path landed (`internal/audit`); every CrowdSec outcome is a row (#4), RouterOS follows with #5 |
 | Auth | Local accounts, OIDC, sessions, API/ingest tokens -- copied model from mikroview | Landed with #8: sign-in through gauntlet (`internal/auth`); see [ADR-0016](adr/0016-sign-in-with-gauntlet.md) |
@@ -75,6 +80,10 @@ advance:
   `created_at`. One row per automated action birdcage takes. Append-only by
   convention and by a database trigger -- the application layer must never
   issue `UPDATE`/`DELETE` against it.
+- **`phone_alert_state`**: `channel`, `last_success_at`, `last_failure_at`,
+  `last_failure_reason`, `last_failure_status`, `failing_since`. One row for
+  each phone alert channel that has sent, so a failure still shows after a
+  restart (#60). The queue itself is only in memory.
 - **`agents`**: the registry of enrolled nodes (#34; renamed from
   `canaries` in #107 once ADR-0009 gave a node a kind -- a canary is one
   kind, not the category) -- `id` (the same value `alerts.instance_id`

@@ -25,6 +25,7 @@ import (
 	"github.com/tomlawesome/birdcage/internal/audit"
 	"github.com/tomlawesome/birdcage/internal/ca"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/phonealert"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
@@ -56,11 +57,28 @@ type handler struct {
 	logger    *slog.Logger
 	limiters  *sourceLimiters
 	certTTL   time.Duration
+	alerts    alertOfferer
 }
 
-// Option adjusts NewHandler's handler. The only one is
-// WithClientCertTTL.
+// alertOfferer takes an alert for the operator's phone (issue #60).
+// *phonealert.Service is one, and safe when nil. Offer never waits, so
+// the answer to a canary does not depend on the alert server.
+type alertOfferer interface {
+	Offer(a phonealert.Alert) bool
+}
+
+// Option adjusts NewHandler's handler.
 type Option func(*handler)
+
+// WithAlerts sends a phone alert when a deploy token is presented again
+// after it was burned (issue #60). nil sends none, as without the option.
+func WithAlerts(o interface{ Offer(a phonealert.Alert) bool }) Option {
+	return func(h *handler) {
+		if o != nil {
+			h.alerts = o
+		}
+	}
+}
 
 // WithClientCertTTL overrides ClientCertTTL for the certificates this
 // handler signs -- for a live-test fixture that needs a certificate to
@@ -88,7 +106,7 @@ func NewHandler(database *db.DB, birdcageCA *ca.CA, ingestURL string, now func()
 	if logger == nil {
 		logger = slog.Default()
 	}
-	h := &handler{db: database, ca: birdcageCA, ingestURL: ingestURL, now: now, logger: logger, limiters: newSourceLimiters(), certTTL: ClientCertTTL}
+	h := &handler{db: database, ca: birdcageCA, ingestURL: ingestURL, now: now, logger: logger, limiters: newSourceLimiters(), certTTL: ClientCertTTL, alerts: (*phonealert.Service)(nil)}
 	for _, opt := range opts {
 		opt(h)
 	}
@@ -185,6 +203,8 @@ func (h *handler) handleHello(w http.ResponseWriter, r *http.Request) {
 		// hostile, not as a retry: a lost race *is* the attack
 		// signature" -- an operator watching `docker logs` sees it
 		// without opening the audit trail.
+		// The phone alert (#60) is offered only once the audit row is
+		// written: the record comes first, and an alert points to it.
 		h.logger.Warn("enrol: deploy token reused after it was burned; treat as hostile", "session", session.ID, "remote", r.RemoteAddr)
 		if _, err := audit.Append(ctx, h.db, audit.Entry{
 			Action:      "enrolment.deploy_token_reuse",
@@ -194,6 +214,8 @@ func (h *handler) handleHello(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:   h.now().UTC(),
 		}); err != nil {
 			h.logger.Error("enrol: record deploy token reuse", "session", session.ID, "err", err)
+		} else {
+			h.alerts.Offer(phonealert.DeployTokenReuse(session.ID, h.now()))
 		}
 		writeRefused(w)
 	default: // store.Unknown, store.Expired

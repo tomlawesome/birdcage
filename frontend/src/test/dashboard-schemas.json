@@ -920,6 +920,114 @@
     ],
     "type": "object"
   },
+  "PhoneAlertChannel": {
+    "additionalProperties": false,
+    "properties": {
+      "configured": {
+        "description": "Whether the channel is set up on the host. When it is not, every other member is `null` or 0.",
+        "type": "boolean"
+      },
+      "dropped_24h": {
+        "description": "Alerts given up on in the last 24 hours, counted since birdcage started.",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "failing_since": {
+        "description": "The first failure since the last success. `null` while the latest send succeeded, so this is the member that says whether sending fails now.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "host": {
+        "description": "The alert server's host, with its port if one is set.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_failure_at": {
+        "description": "When an alert or a test last failed. It stays after a success.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_success_at": {
+        "description": "When the server last accepted an alert or a test. `null` when it never has.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason": {
+        "description": "Why the last failure failed. It stays after a success, like `last_failure_at`.",
+        "enum": [
+          "name-not-found",
+          "cannot-connect",
+          "timed-out",
+          "certificate-not-trusted",
+          "redirected",
+          "token-refused",
+          "not-found",
+          "rate-limited",
+          "server-error",
+          "service-failed",
+          "refused-status",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "status": {
+        "description": "The HTTP status of the last failure. `null` when no answer came.",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "topic": {
+        "description": "The ntfy topic. Always `null` for Apprise.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "configured",
+      "host",
+      "topic",
+      "last_success_at",
+      "last_failure_at",
+      "failing_since",
+      "reason",
+      "status",
+      "dropped_24h"
+    ],
+    "type": "object"
+  },
+  "PhoneAlertsStatus": {
+    "additionalProperties": false,
+    "properties": {
+      "apprise": {
+        "$ref": "#/components/schemas/PhoneAlertChannel"
+      },
+      "ntfy": {
+        "$ref": "#/components/schemas/PhoneAlertChannel"
+      }
+    },
+    "required": [
+      "ntfy",
+      "apprise"
+    ],
+    "type": "object"
+  },
   "Problem": {
     "additionalProperties": false,
     "description": "RFC 9457 Problem Details as birdcage's handlers write them. All four\nmembers are always sent. `type` is a path into docs/api/errors.md.\n",

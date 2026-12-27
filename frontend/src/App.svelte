@@ -23,7 +23,7 @@
   // the door shows and no dashboard route is requested. A 401 from any
   // read later brings the door back -- over the dimmed dashboard when the
   // session can be resumed, the full sign-in otherwise.
-  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
+  import { fetchCanaries, fetchCanary, fetchCanaryRuns, fetchHistory, fetchMail, fetchPhoneAlerts, fetchStorage, fetchTrace, fetchVisitors, fixtureRange, inFixtureMode, onSignedOut, sendJSON, ApiError } from './lib/api'
   import { onMount, tick, untrack } from 'svelte'
   import AuthApp from './account/AuthApp.svelte'
   import ChangePassword from './account/ChangePassword.svelte'
@@ -31,8 +31,9 @@
   import RecoveryCodes from './account/RecoveryCodes.svelte'
   import { doorFor, readSession, type SessionState } from './lib/auth'
   import Door from './door/Door.svelte'
-  import type { CanaryPageResponse, HistoryResponse, MailStatus, RunsResponse, StorageStatus, Visitor } from './lib/types'
+  import type { CanaryPageResponse, HistoryResponse, MailStatus, PhoneAlertsStatus, RunsResponse, StorageStatus, Visitor } from './lib/types'
   import { storageView } from './lib/storage'
+  import { phoneNotice as phoneNoticeOf } from './lib/phoneAlerts'
   import { computeFooter, computeSentence, computeStatus, formatClock, mailLine } from './lib/sentence'
   import { isSameUTCDate } from './lib/sentence/time'
   import { initialLoaderState, onFetchError, onFetchSuccess, type LoaderState } from './lib/loader'
@@ -163,6 +164,8 @@
     mail = null
     storage = null
     storageTried = false
+    phoneAlerts = null
+    phoneAlertsTried = false
     canaryPage = null
     canaryFailed = false
     canaryRuns = null
@@ -375,6 +378,28 @@
   let storage: StorageStatus | null = $state(null)
   // #49: the first read has settled, answered or not: the keep-for section waits for it, so its storage rows are never late.
   let storageTried = $state(false)
+  // #60 slice 3: the phone alerts status, an admin's alone, read on the same refresh and again after a test. A
+  // failed read leaves the last answer in place; a first read that fails draws nothing in the notice, and the
+  // settings section says it could not load.
+  let phoneAlerts: PhoneAlertsStatus | null = $state(null)
+  let phoneAlertsTried = $state(false)
+  let phoneSeq = 0
+  /** Only the newest read counts, so a slow poll never overwrites the re-read that follows a test. */
+  function readPhoneAlerts(background = false): Promise<void> {
+    if (!isAdmin) return Promise.resolve()
+    const gen = epoch
+    const mine = ++phoneSeq
+    return fetchPhoneAlerts(background)
+      .then((s) => {
+        if (gen === epoch && mine === phoneSeq) phoneAlerts = s
+      })
+      .catch(() => {
+        // Leave the last known answer in place.
+      })
+      .finally(() => {
+        if (gen === epoch && mine === phoneSeq) phoneAlertsTried = true
+      })
+  }
   // C22: the band an operator hid in this browser, keyed by its cause (the
   // `show` id, plus the episode's start for removed and keep-broken, and for
   // keep-broken also the clean-up step). A read with a different key brings
@@ -545,6 +570,7 @@
           // Leave the last known answer in place (C17).
           if (current()) storageTried = true
         })
+      const phoneLoad = readPhoneAlerts(background)
       try {
         const [c, v, t] = await Promise.all([fetchCanaries(range, background), fetchVisitors(range, background), fetchTrace(range, background)])
         if (current()) {
@@ -560,6 +586,7 @@
         await historyLoad
         await mailLoad
         await storageLoad
+        await phoneLoad
         await canaryLoad
         await runsLoad
         inFlight = false
@@ -737,6 +764,7 @@
 
   // #49 slice 3c-1: what the storage item and band draw, nothing behind the
   // door (C23). The since clock is the page's: trace.now, else the browser's.
+  let phoneBand = $derived(isAdmin && phoneAlerts ? phoneNoticeOf(phoneAlerts, trace?.now ?? new Date().toISOString()) : null)
   let stg = $derived(phase === 'in' ? storageView(storage, trace?.now ?? new Date().toISOString()) : null)
   let bandShown = $derived(stg !== null && !(stg.band.hide && bandHiddenKey === stg.key))
 
@@ -911,10 +939,21 @@
       >
     </div>
   {/snippet}
+  <!-- #60 slice 3 (round 32): the phone alerts notice, the same markup in amber, under the storage band when both
+       show, with `settings` at its right end except on the settings page, and no `hide`. A red storage band sits
+       outside the amber status region, so the notice has a status region of its own after it. -->
+  {#snippet phoneNotice(b: { bold: string; rest: string })}
+    <div class="ntc">
+      <p class="t"><b>{b.bold}</b> {b.rest}</p>
+      <span class="a">{#if route.name !== 'settings'}<a class="lk" href={settingsHref} onclick={goSettings}>settings</a>{/if}</span>
+    </div>
+  {/snippet}
   <div class="ntc-live" role="status">
     {#if stg && bandShown && !stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
+    {#if phoneBand && !(stg && bandShown && stg.band.red)}{@render phoneNotice(phoneBand)}{/if}
   </div>
   {#if stg && bandShown && stg.band.red}{@render storageBand(stg.band, stg.key)}{/if}
+  <div class="ntc-live" role="status">{#if phoneBand && stg && bandShown && stg.band.red}{@render phoneNotice(phoneBand)}{/if}</div>
 
   <main
     aria-label={route.name === 'canary' ? route.id : route.name === 'visitors' ? 'visitors' : route.name === 'settings' ? (isAdmin ? 'settings' : 'admins only') : 'the cage'}
@@ -935,7 +974,7 @@
     <svelte:boundary onerror={pageFailed}>
     {#if route.name === 'settings'}
       {#if isAdmin && session?.username}
-        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} />
+        <SettingsPage me={session.username} hasTOTP={session.hasTOTP} passkeys={session.passkeys?.count ?? 0} {storage} {storageTried} {phoneAlerts} {phoneAlertsTried} now={trace?.now ?? new Date().toISOString()} rereadPhoneAlerts={() => readPhoneAlerts()} />
       {:else if session?.role !== undefined && !isAdmin}
         <p class="state-line" role="alert">{SETTINGS_REFUSED}</p>
       {:else}
@@ -1582,6 +1621,11 @@
     width: 3px;
     background: var(--now);
   }
+  /* #60 (round 32): two bands touch, each keeping its own mark. */
+  .ntc + .ntc,
+  .ntc + .ntc-live > .ntc {
+    margin-top: 25px;
+  }
   .ntc.r {
     background: color-mix(in srgb, var(--alarm) 9%, transparent);
     border-color: color-mix(in srgb, var(--alarm) 30%, transparent);
@@ -1626,6 +1670,8 @@
   @media (min-width: 1600px) and (min-height: 1000px) {
     /* With the band, the canvas's coordinates start under it. */
     .ntc + main,
+    .ntc + .ntc-live + main,
+    .ntc-live:has(.ntc) + .ntc-live + main,
     .ntc-live:has(.ntc) + main {
       position: relative;
     }
