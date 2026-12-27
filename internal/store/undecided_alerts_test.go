@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -205,6 +206,80 @@ func TestPF1F1_BudgetKeepsThemWhileMarkingKeepsFailing(t *testing.T) {
 			if rows := keepAuditRows(t, database, AuditBudgetExceeded); len(rows) != day+1 {
 				t.Errorf("day %d: %d %s audit rows, want %d", day, len(rows), AuditBudgetExceeded, day+1)
 			}
+		}
+	})
+}
+
+// Two synthetic alerts, one undecided. A decided one that is older goes at
+// once. One of exactly the same time is not older, so it is kept until the
+// undecided one is decided, and is removable then.
+func TestPF1F1_BudgetRemovesOnlyWhatIsOlderThanTheOldestUndecided(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		older    time.Duration
+		keptOnce bool
+	}{
+		{"one second older", time.Second, false},
+		{"exact tie", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachEngine(t, func(t *testing.T, database *db.DB) {
+				now := keepClock(t)
+				at := now.Add(-72 * time.Hour)
+				seedAlert(t, database, keepAlert{label: "undecided", synthetic: true, at: ts(at)})
+				bSeed(t, database, bRow{label: "decided", synthetic: true, at: ts(at.Add(-tc.older))})
+
+				bRun(t, database, undecidedBudget, now)
+				if !alertPresent(t, database, "undecided") {
+					t.Fatal("the budget removed an undecided alert")
+				}
+				if got := bPresent(t, database, "decided"); got != tc.keptOnce {
+					t.Errorf("decided alert present = %v, want %v", got, tc.keptOnce)
+				}
+
+				runKeep(t, database, keepAllAlerts)
+				bRun(t, database, undecidedBudget, now)
+				if alertPresent(t, database, "undecided") {
+					t.Error("the alert, now decided unprotected, was not removed")
+				}
+				if bPresent(t, database, "decided") {
+					t.Error("the decided alert was not removed once nothing was undecided")
+				}
+			})
+		})
+	}
+}
+
+// The DELETE itself refuses an undecided alert, whatever the clean-up read
+// before it: here an alert is decided when read and undecided when deleted.
+func TestPF1F1_BudgetDeleteRefusesAnAlertUndecidedSinceTheRead(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		now := keepClock(t)
+		at := now.Add(-72 * time.Hour)
+		turned := bSeed(t, database, bRow{label: "turned", synthetic: true, at: ts(at)})
+		bSeed(t, database, bRow{label: "decided", synthetic: true, at: ts(at.Add(time.Second))})
+
+		named := false
+		diskBudgetBeforeDelete = func(tx db.Conn, _ int, ids []int64) {
+			if !slices.Contains(ids, turned) {
+				return
+			}
+			named = true
+			if _, err := tx.ExecContext(context.Background(), `UPDATE alerts SET protected_decided = 0 WHERE id = ?`, turned); err != nil {
+				t.Errorf("make the alert undecided: %v", err)
+			}
+		}
+		t.Cleanup(func() { diskBudgetBeforeDelete = nil })
+
+		bRun(t, database, undecidedBudget, now)
+		if !named {
+			t.Fatal("precondition: the DELETE should name the alert")
+		}
+		if !bPresent(t, database, "turned") {
+			t.Error("the DELETE removed an alert that was undecided by then")
+		}
+		if bPresent(t, database, "decided") {
+			t.Error("the decided alert in the same clean-up was not removed")
 		}
 	})
 }
