@@ -235,6 +235,11 @@ minor release. Move to the new form now.
 
 ### Security
 
+- An approval mail with a malformed header is now refused, and the reason
+  says so (#360). Mail programs write well-formed headers, so a normal
+  reply is not affected.
+- The honeypot image now carries urllib3 2.8.1, which fixes
+  CVE-2026-141412, CVE-2026-141413, CVE-2026-141414 and CVE-2026-141415.
 - The app shell now sends a Content-Security-Policy (`default-src 'self'`,
   no inline script), `Referrer-Policy: no-referrer` and `frame-ancestors
   'none'`, so the dashboard cannot be put in another site's frame. Every

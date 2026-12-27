@@ -430,3 +430,10 @@ TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
   that became eligible". The test's own 5 s wait ran out; the package took
   113 s against 28 s in pipeline 8719, which passed on the same code. Run
   again as job 104734. The wait is now 60 s.
+
+## TestMaxConnections (internal/agent/receiver) -- the surplus connection timed out while connecting
+
+- 2026-12-27 · c3c3c7b2 · pipeline 8731 (!349) / test:go, job 104857 ·
+  receiver_test.go:318: "dial surplus: dial tcp 127.0.0.1:40419: i/o
+  timeout", the test's own 1 s limit, on a busy runner. Passed 60 of 60 runs
+  locally on the same code. First sighting; not touched.
