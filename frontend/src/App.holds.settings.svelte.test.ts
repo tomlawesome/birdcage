@@ -252,13 +252,13 @@ describe('states 6 to 8: a held sign-in and the allow panel', () => {
   it('a description that says nothing known is `an unknown browser`', async () => {
     const { people } = await open([AVERY, heldRow(INES, { userAgent: '<img src=x onerror=alert(1)> zzz' }), BO])
     const r = row(people, 'ines')
-    expect(rowFacts(r).strips[0].text).toBe('A sign-in was held at 21:52. an unknown browser. Everything entered was right, then it stopped here.')
+    expect(rowFacts(r).strips[0].text).toBe('A sign-in was held at 21:52. An unknown browser. Everything entered was right, then it stopped here.')
     expect(r.querySelector('img')).toBeNull()
   })
 
   it('no description given at all is `an unknown browser` too', async () => {
     const { people } = await open([AVERY, heldRow(INES, { userAgent: undefined }), BO])
-    expect(rowFacts(row(people, 'ines')).strips[0].text).toContain('an unknown browser')
+    expect(rowFacts(row(people, 'ines')).strips[0].text).toContain('An unknown browser')
   })
 
   it('an account that signs in with SSO only: the last sentence is the SSO one', async () => {

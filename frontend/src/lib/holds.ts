@@ -29,8 +29,8 @@ function redLine(disabled: SignInHold[], now: string): HoldsLine | null {
   return { bold: `${who} is disabled.`, rest: '50 failed sign-ins in a row on each.', ...line }
 }
 
-function lockedClause(locked: SignInHold[], now: string): string {
-  if (locked.length === 1) return `${locked[0].username} is locked out${until(locked[0], now)}`
+function lockedClause(locked: SignInHold[], time: string): string {
+  if (locked.length === 1) return `${locked[0].username} is locked out${time}`
   return `${locked.length === 2 ? names(locked) : `${locked.length} accounts`} are locked out`
 }
 function heldClause(held: SignInHold[], time: string): string {
@@ -50,16 +50,17 @@ function heldRest(held: SignInHold[]): string {
 
 function amberLine(locked: SignInHold[], held: SignInHold[], now: string): HoldsLine | null {
   if (!locked.length && !held.length) return null
-  // The held sign-in's time is said only while the whole line is about one account.
+  // Times are said only while the whole line is about one account.
   const one = new Set([...locked, ...held].map((h) => h.id)).size === 1
   const heldText = heldClause(held, one && held[0]?.at ? ` at ${clock(held[0].at, now)}` : '')
+  const lockedText = lockedClause(locked, one && locked[0] ? until(locked[0], now) : '')
   if (!locked.length) {
     const bold = held.length === 1 ? `A ${heldText}.` : `${heldText[0].toUpperCase()}${heldText.slice(1)}.`
     return { bold, rest: heldRest(held), hide: true, hides: held.map((h) => ({ id: h.id, at: h.at ?? '' })) }
   }
   const line = { hide: false, hides: [] }
-  if (!held.length) return { bold: `${lockedClause(locked, now)}.`, rest: lockedRest(locked.length), ...line }
-  return { bold: `${lockedClause(locked, now)}, and ${held.length === 1 ? 'a ' : ''}${heldText}.`, rest: locked.length > 2 ? lockedRest(locked.length) : '', ...line }
+  if (!held.length) return { bold: `${lockedText}.`, rest: lockedRest(locked.length), ...line }
+  return { bold: `${lockedText}, and ${held.length === 1 ? 'a ' : ''}${heldText}.`, rest: locked.length > 2 ? lockedRest(locked.length) : '', ...line }
 }
 
 /** The lines for these holds; `hidden` held sign-ins are left out. */

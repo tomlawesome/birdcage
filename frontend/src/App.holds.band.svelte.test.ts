@@ -78,7 +78,7 @@ describe('at most one red line and one amber line', () => {
     await appears(false)
     expect(acctBands()).toHaveLength(2)
     expect(boldOf(acctBand(true))).toBe('Sign-in as bo is disabled until tomorrow 21:47.')
-    expect(boldOf(acctBand(false))).toBe('kit is locked out until 22:19, and a sign-in as ines was held.')
+    expect(boldOf(acctBand(false))).toBe('kit is locked out, and a sign-in as ines was held.')
     expect(before(acctBand(true)!, acctBand(false)!)).toBe(true)
   })
 

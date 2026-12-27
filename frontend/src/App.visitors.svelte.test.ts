@@ -433,7 +433,7 @@ describe('the page never writes (section 1)', () => {
     await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
     await waitFor(() => expect(m.visitorUrls().some((u) => u.searchParams.has('cursor'))).toBe(true))
     expect(m.calls.filter((c) => c.method !== 'GET')).toEqual([])
-    const allowed = /^\/api\/(visitors|trace|canaries|history|mail|storage|auth\/session|canary|settings\/phone-alerts$)/
+    const allowed = /^\/api\/(visitors|trace|canaries|history|mail|storage|auth\/session|canary|settings\/(phone-alerts|sign-in-holds)$)/
     expect(m.calls.filter((c) => !allowed.test(c.url))).toEqual([])
   })
 })

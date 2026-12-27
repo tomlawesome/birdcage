@@ -472,7 +472,7 @@
         'allow next sign-in',
         false,
         `A sign-in was held at ${clock(note.at, now)}.`,
-        `${browserName(note.userAgent)}${fromCountry(note.country)}. ${p.sso && p.hasLocalPassword === false ? 'The SSO sign-in went through, then stopped here.' : 'Everything entered was right, then it stopped here.'}`,
+        `${browserName(note.userAgent).replace(/^an /, 'An ')}${fromCountry(note.country)}. ${p.sso && p.hasLocalPassword === false ? 'The SSO sign-in went through, then stopped here.' : 'Everything entered was right, then it stopped here.'}`,
       )}
     {/if}
     {#if lifted?.id === p.id}
