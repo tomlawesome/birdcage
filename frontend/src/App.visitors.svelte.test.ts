@@ -6,7 +6,7 @@ import App from './App.svelte'
 import { computeEventRow } from './lib/sentence/eventRow'
 import night from './dev/fixtures/night.json'
 import type { Canary, Visitor } from './lib/types'
-import { entries, isPicked, nightVisitors, pickedIp, REPEAT, squash, stubApi, SWEEP } from './visitorsKit'
+import { entries, isPicked, nightVisitors, pickedIp, REPEAT, squash, stubApi, SWEEP, type VisitorsReply } from './visitorsKit'
 
 beforeEach(() => vi.stubGlobal('EventSource', undefined))
 afterEach(() => {
@@ -23,6 +23,29 @@ async function openPage(hash = '#/visitors') {
   return r
 }
 const none = { visitors: [], next_cursor: null }
+const olderPill = () => screen.queryByRole('button', { name: /older ▸/ })
+
+/** A small model of the server: an ordered array, served by `limit` (default
+ * page 3) and by `cursor` (an offset, opaque to the page) as the real API
+ * does, with the total of the whole array. */
+function server(rows: () => Visitor[], o: { page?: number; total?: () => number } = {}) {
+  return (u: URL): VisitorsReply => {
+    const all = rows()
+    const limit = Number(u.searchParams.get('limit')) || o.page || 3
+    const start = u.searchParams.has('cursor') ? Number(u.searchParams.get('cursor')) : 0
+    const more = start + limit < all.length
+    return { visitors: all.slice(start, start + limit), total: o.total ? o.total() : all.length, next_cursor: more ? String(start + limit) : null }
+  }
+}
+const six = () => Array.from({ length: 6 }, (_, i) => mk(10 + i, { last_at: `2026-09-12T${String(20 - i).padStart(2, '0')}:00:00Z` }))
+const ipsListed = () => entries().map((e) => e.textContent?.match(/\d+\.\d+\.\d+\.\d+/)?.[0])
+const limits = (m: { visitorUrls: () => URL[] }, from = 0) => m.visitorUrls().slice(from).map((u) => u.searchParams.get('limit'))
+function streamEvents() {
+  const h: { fire?: () => void } = {}
+  vi.stubGlobal('EventSource', class { set onmessage(f: () => void) { h.fire = f } close() {} })
+  return h
+}
+
 const mk = (i: number, over: Partial<Visitor> = {}): Visitor => ({ ...SWEEP, source_ip: `198.51.100.${i}`, still_arriving: false, kind: 'repeat', last_at: `2026-09-12T${String(21 - (i % 20)).padStart(2, '0')}:00:00Z`, ...over })
 
 describe('route and ways in (section 2)', () => {
@@ -238,38 +261,165 @@ describe('the list (section 4)', () => {
     expect(pickedIp()).toBe(SWEEP.source_ip)
   })
 
-  it('"older ▸" appears only with next_cursor, fetches cursor=<next_cursor> with the same range, appends without duplicates, then goes', async () => {
-    const page1 = Array.from({ length: 3 }, (_, i) => mk(10 + i, { last_at: `2026-09-12T1${i}:00:00Z` }))
-    const page2 = [page1[2], mk(20, { last_at: '2026-09-11T09:00:00Z' }), mk(21, { last_at: '2026-09-11T08:00:00Z' })]
-    const m = stubApi((u) => (u.searchParams.get('cursor') ? { visitors: page2, next_cursor: null } : { visitors: page1, next_cursor: page1[2].last_at }))
+  it('"older ▸" shows while fewer addresses are loaded than the total; it asks for a bigger window with the same range and no cursor, and lists every row once', async () => {
+    const rows = six()
+    const m = stubApi(server(() => rows))
     await openPage()
     expect(entries()).toHaveLength(3)
     await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
-    await waitFor(() => expect(entries()).toHaveLength(5))
-    const paged = m.visitorUrls().find((u) => u.searchParams.has('cursor'))!
-    expect(paged.searchParams.get('cursor')).toBe(page1[2].last_at)
-    expect(paged.searchParams.get('range')).toBe('14d')
-    const ips = entries().map((e) => e.textContent?.match(/\d+\.\d+\.\d+\.\d+/)?.[0])
-    expect(ips).toEqual(['198.51.100.10', '198.51.100.11', '198.51.100.12', '198.51.100.20', '198.51.100.21'])
-    expect(screen.queryByRole('button', { name: /older ▸/ })).toBeNull()
+    await waitFor(() => expect(entries()).toHaveLength(6))
+    const asked = m.visitorUrls().find((u) => u.searchParams.has('limit'))!
+    expect(asked.searchParams.get('limit')).toBe('103') // loaded 3 + 100
+    expect(asked.searchParams.get('range')).toBe('14d')
+    expect(m.visitorUrls().some((u) => u.searchParams.has('cursor') || u.searchParams.has('before'))).toBe(false)
+    expect(ipsListed()).toEqual(rows.map((v) => v.source_ip))
+    expect(olderPill()).toBeNull()
   })
 
-  it('after "older ▸" the group line, hero and footer all count every loaded address', async () => {
-    const page1 = Array.from({ length: 3 }, (_, i) => mk(10 + i, { last_at: `2026-09-12T1${i}:00:00Z` }))
-    const page2 = [mk(20, { last_at: '2026-09-11T09:00:00Z' }), mk(21, { last_at: '2026-09-11T08:00:00Z' })]
-    stubApi((u) => (u.searchParams.get('cursor') ? { visitors: page2, next_cursor: null } : { visitors: page1, next_cursor: page1[2].last_at }))
+  it('after "older ▸" the group line, hero and footer count the total; the header drops "of"', async () => {
+    const rows = six().slice(0, 5)
+    stubApi(server(() => rows))
     await openPage()
+    expect(squash(main().textContent)).toMatch(/3 of 5 addresses · newest first · pick one/)
+    expect(squash(main().textContent)).toMatch(/visitors · .* · 5 addresses/)
     await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
     await waitFor(() => expect(entries()).toHaveLength(5))
-    expect(squash(main().textContent)).toMatch(/5 addresses · newest first/)
+    expect(squash(main().textContent)).toMatch(/5 addresses · newest first · pick one/)
+    expect(squash(main().textContent)).not.toMatch(/of 5 addresses/)
     expect(squash(main().textContent)).toMatch(/Five addresses in (a fortnight|fourteen days)/i)
     expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).toMatch(/5 addresses in/)
   })
 
-  it('no "older ▸" when next_cursor is null', async () => {
+  it('no "older ▸" when the rows loaded equal the total', async () => {
     stubApi()
     await openPage()
-    expect(screen.queryByRole('button', { name: /older ▸/ })).toBeNull()
+    expect(olderPill()).toBeNull()
+  })
+
+  it('no "older ▸" at once when the first page holds every address', async () => {
+    stubApi(server(() => six().slice(0, 3)))
+    await openPage()
+    expect(entries()).toHaveLength(3)
+    expect(olderPill()).toBeNull()
+  })
+
+  it('the total comes from the reply: 3 rows of 250 read "250" in the hero, group line, footer, header and strip', async () => {
+    stubApi({ visitors: nightVisitors.slice(0, 3), total: 250, next_cursor: null })
+    await openPage()
+    const t = squash(main().textContent)
+    expect(t).toMatch(/Two hundred and fifty addresses in (a fortnight|fourteen days)/i)
+    expect(t).toMatch(/visitors · .* · 250 addresses/)
+    expect(t).toContain('3 of 250 addresses · newest first · pick one')
+    expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).toMatch(/250 addresses in/)
+    expect(screen.getByText(/250 visitors/)).toBeTruthy()
+  })
+
+  it('guard: a reply with no total counts the rows', async () => {
+    stubApi({ visitors: nightVisitors.slice(0, 3), next_cursor: null })
+    await openPage()
+    const t = squash(main().textContent)
+    expect(t).toMatch(/visitors · .* · 3 addresses · newest first/)
+    expect(t).not.toMatch(/ of 3 addresses/)
+    expect(screen.getByText(/3 visitors/)).toBeTruthy()
+  })
+
+  it('the cage page strip also reads the total', async () => {
+    stubApi({ visitors: nightVisitors.slice(0, 3), total: 250, next_cursor: null })
+    location.hash = ''
+    render(App)
+    expect(await screen.findByRole('link', { name: /250 visitors/ })).toBeTruthy()
+  })
+
+  it('seam (#235): a refresh after "older ▸" still lists the address the newcomer pushed off page one', async () => {
+    let rows = six()
+    const ev = streamEvents()
+    stubApi(server(() => rows))
+    await openPage()
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(6))
+    const third = rows[2].source_ip
+    rows = [mk(99, { last_at: '2026-09-12T22:10:00Z' }), ...rows]
+    ev.fire?.()
+    await waitFor(() => expect(entries()).toHaveLength(7))
+    expect(ipsListed()).toEqual(rows.map((v) => v.source_ip))
+    expect(ipsListed()).toContain(third)
+  })
+
+  it('every poll after "older ▸" carries the same limit, and never a cursor', async () => {
+    const rows = six()
+    const ev = streamEvents()
+    const m = stubApi(server(() => rows))
+    await openPage()
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(6))
+    const from = m.visitorUrls().length
+    ev.fire?.()
+    await waitFor(() => expect(m.visitorUrls().length).toBeGreaterThan(from))
+    ev.fire?.()
+    await waitFor(() => expect(m.visitorUrls().length).toBeGreaterThan(from + 1))
+    expect(new Set(limits(m, from))).toEqual(new Set(['103']))
+    expect(m.visitorUrls().some((u) => u.searchParams.has('cursor'))).toBe(false)
+  })
+
+  it('the first request carries no limit', async () => {
+    const m = stubApi(server(() => six()))
+    await openPage()
+    expect(limits(m)[0]).toBeNull()
+  })
+
+  it('addresses tied on last_at at the page boundary are both listed after "older ▸"', async () => {
+    const tie = '2026-09-12T17:00:00Z'
+    const rows = six().map((v, i) => (i === 2 || i === 3 ? { ...v, last_at: tie } : v))
+    stubApi(server(() => rows))
+    await openPage()
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(6))
+    expect(ipsListed()).toContain(rows[2].source_ip)
+    expect(ipsListed()).toContain(rows[3].source_ip)
+  })
+
+  it('changing the range sends the next request with no limit', async () => {
+    const m = stubApi(server(() => six()))
+    await openPage()
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(6))
+    const from = m.visitorUrls().length
+    await fireEvent.click(screen.getByRole('button', { name: '24 h' }))
+    await waitFor(() => expect(m.visitorUrls().slice(from).some((u) => u.searchParams.get('range') === '24h')).toBe(true))
+    const first = m.visitorUrls().slice(from).find((u) => u.searchParams.get('range') === '24h')!
+    expect(first.searchParams.has('limit')).toBe(false)
+    await waitFor(() => expect(entries()).toHaveLength(3))
+  })
+
+  it('going to the cage and back sends no limit, and the list starts at the default page again', async () => {
+    const m = stubApi(server(() => six()))
+    await openPage()
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(6))
+    const from = m.visitorUrls().length
+    location.hash = '#/'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await screen.findByRole('main', { name: 'the cage' })
+    location.hash = '#/visitors'
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await waitFor(() => expect(main()).toBeTruthy())
+    await waitFor(() => expect(entries()).toHaveLength(3))
+    expect(limits(m, from).every((l) => l === null)).toBe(true)
+  })
+
+  it('1000 loaded of more: no "older ▸", header "1000 of 1200 addresses"', async () => {
+    const rows = Array.from({ length: 1000 }, (_, i) => mk(i, { source_ip: `198.51.${Math.floor(i / 250)}.${(i % 250) + 1}`, last_at: '2026-09-12T10:00:00Z' }))
+    stubApi(server(() => rows, { page: 1000, total: () => 1200 }))
+    await openPage()
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    expect(olderPill()).toBeNull()
+    expect(squash(main().textContent)).toContain('1000 of 1200 addresses · newest first · pick one')
+  }, 30000)
+
+  it('no "older ▸" when next_cursor is null and total equals the rows', async () => {
+    stubApi({ visitors: nightVisitors, total: 4, next_cursor: null })
+    await openPage()
+    expect(olderPill()).toBeNull()
   })
 })
 
@@ -426,12 +576,12 @@ describe('states (section 6)', () => {
 
 describe('the page never writes (section 1)', () => {
   it('load, pick, expand and page make only GETs, to the reads the dashboard needs', async () => {
-    const m = stubApi((u) => (u.searchParams.get('cursor') ? none : { visitors: nightVisitors, next_cursor: nightVisitors[3].last_at }))
+    const m = stubApi(server(() => nightVisitors))
     await openPage()
     await fireEvent.click(entries()[2])
     await fireEvent.click(within(main()).getByRole('button', { name: /raw lines/ }))
     await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
-    await waitFor(() => expect(m.visitorUrls().some((u) => u.searchParams.has('cursor'))).toBe(true))
+    await waitFor(() => expect(m.visitorUrls().some((u) => u.searchParams.has('limit'))).toBe(true))
     expect(m.calls.filter((c) => c.method !== 'GET')).toEqual([])
     const allowed = /^\/api\/(visitors|trace|canaries|history|mail|storage|auth\/session|canary|settings\/(phone-alerts|sign-in-holds)$)/
     expect(m.calls.filter((c) => !allowed.test(c.url))).toEqual([])
