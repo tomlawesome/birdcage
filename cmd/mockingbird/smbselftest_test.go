@@ -128,18 +128,10 @@ func TestRunAgentHandledTargetReportsNothingForSMBOnFailure(t *testing.T) {
 	}
 }
 
-// TestSNMPUp (#243): the heartbeat's SNMPUp comes from the listener's own
-// state. It is empty (nil, not false) when SNMP detection is off, so a
-// canary that never had SNMP never grows an snmp self-test target.
-func TestSNMPUp(t *testing.T) {
-	if got := snmpUp(snmpInventory{SNMPActive: false}); got != nil {
-		t.Errorf("snmpUp(off) = %v, want nil", *got)
-	}
-	got := snmpUp(snmpInventory{SNMPActive: true})
-	if got == nil || !*got {
-		t.Errorf("snmpUp(active) = %v, want true", got)
-	}
-}
+// TestSNMPUp (#243) was replaced by snmpport_test.go's
+// TestSNMPUpOffIsNilBindFailureIsFalse and
+// TestSNMPUpTrueWhileRunningFalseAfterStop (#235): it read a failed bind
+// (SNMPActive false) as "off", which is the fault #235 fixes.
 
 // TestOpenCanaryProbeSMBLure (#243): the lure's heartbeat flag is empty
 // unless MOCKINGBIRD_SMB_AUDIT_PATH is set; otherwise a bare connection to

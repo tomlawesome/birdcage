@@ -33,8 +33,8 @@
 # by grype itself into GRYPE_DB_CACHE_DIR below, on the operator's own
 # device.
 FROM alpine:3.25 AS grype
-ARG GRYPE_VERSION=0.122.1
-ARG GRYPE_SHA256=f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
+ARG GRYPE_VERSION=0.124.0
+ARG GRYPE_SHA256=eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe
 WORKDIR /grype
 RUN apk add --no-cache curl \
     && curl -fsSL -o grype.tar.gz \

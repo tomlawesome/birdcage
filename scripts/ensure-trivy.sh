@@ -33,7 +33,7 @@ TRIVY_ARCHIVE_SHA256="c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb08385588
 TRIVY_BASE_URL=""
 
 fetch() {
-  curl -fsSL "$1" -o "$2"
+  curl -fsSL --connect-timeout 20 --max-time 600 --max-filesize 200000000 "$1" -o "$2"
 }
 
 sha256_of() {

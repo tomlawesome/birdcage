@@ -79,7 +79,7 @@ the mistake this paragraph exists to prevent.
 
 ## Where the unit tests run (#272)
 
-The unit tests (`test:go` and `test:frontend`, with their coverage checks)
+The unit tests (`test:go`, `test:frontend` and `test:contract`, with their coverage checks)
 run on the merge request into a batch branch (`batch-a` or `batch-b`), as
 well as on every later hop. A failing unit test refuses the batch merge.
 A catch-up merge request into a batch skips them. The end-to-end, smoke and
@@ -101,6 +101,7 @@ of it by this issue.
 | `lint:flake-check` | #196: the flake log must have an issue and a quarantine entry for any flake with three sightings, and no malformed sighting. A text check on one file, so it costs seconds. |
 | `lint:govulncheck` | #51: a known-vulnerable dependency or stdlib CVE can land on any branch and stay until someone reads an advisory by hand; catching it at the same hop as every other lint job is what makes that not happen. |
 | `lint:gitleaks` | #28: a secret can arrive in a commit any way other than this host's own pre-commit gate (a different machine, a direct push with the hook bypassed on a workstation without it). Full-history, every merge request and `dev`, same reasoning as the other lint jobs -- a gap found late is found after it shipped. |
+| `private-details` | #314: a personal detail (a real address, a home path) can reach a commit past the pre-commit check. The shared scan from ai/agent-infra reads the full history from a fixed start, on every merge request and `dev`. A release-record merge needs it green. |
 | `lint:static-scan` | #199: code scanning. actionlint and zizmor over the workflow files, ruff (security rules) over the tracked Python, shellcheck over the tracked shell scripts; gosec runs inside `lint:go`. Each tool runs first on a planted defect and must fail, then on the tree; a finding count above its ceiling in `supply-chain/scan-ceilings.yml` fails, as does a reasonless suppression. Merge requests, `dev`, `preview` and `main`, like the other static checks. Not a fast check: it does not run on the push that lands on `dev`. Reports are kept as artifacts for 30 days. |
 | `lint:squawk` | #199: a Postgres migration that takes a long lock or rewrites a table is found when it is written, not when it runs against a live database. squawk over `internal/db/migrations/postgres/*.sql` (the sqlite set is not Postgres), blocks on squawk findings in any migration not listed, with a matching sha256, in `ci/squawk/grandfathered.sha256` (the baseline of migrations that predate the gate). Installed apart from `frontend/` in `ci/squawk`, with no install scripts. The report is kept as an artifact for 30 days. |
 | `lint:semgrep` | #199: a Go or TypeScript code pattern the Semgrep CE rule sets flag (p/golang, p/typescript) can arrive on any branch. Blocking on an ERROR-severity finding (#200); the full JSON report is kept 30 days; runs from the official image pinned by digest, logged out with `--metrics=off`, rules fetched at run time. |
@@ -109,6 +110,7 @@ of it by this issue.
 | `test:frontend` | Unit tests and the pixel gates (band, below the band, canary page, sign-in door, visitors page, account sheets and settings sections, repeat line). Head of the longest chain, so it starts immediately. |
 | `test:go` | The unit suite, against SQLite and a real Postgres; a second step runs the real-disk budget tests (`TestB23`, `TestB24`, `TestRealSpace`) without `-race` (#49). |
 | `test:go:quarantine` | #196: the tests in `scripts/quarantine.txt`, kept out of `test:go` after a third flake sighting. Does not block (`allow_failure`); not an e2e job. |
+| `test:contract` | #222: `docs/api/dashboard.yaml` held against the real handlers on a seeded SQLite database (`gate/contracttest`, its own Go module, so the OpenAPI library stays out of `go.mod`): the routes and methods match the code and `SECURITY.md`, every response validates against its schema, and every dev fixture does too. It also keeps `frontend/src/test/dashboard-schemas.json` equal to the document; `types.contract.test.ts` (in `test:frontend`) holds `types.ts` to that file. Blocking; runs wherever `test:go` does, including the merge request into a batch, because a document that has drifted from the code is a unit-level failure. |
 | `test:smoke` | The real binary driven by a browser, in Firefox (#83) -- the owner's browser, so it is the bar every change has to clear. It signs in through the door's screens first (#8): first run with the logged setup code, an authenticator app, the recovery codes, enter. #81 widened its journeys past the hero sentence and four tiles: every section rendering with no console error, the range picker actually re-querying, a live event over the real ingest path reaching the page by SSE, the status strip including the mail item, and a killed birdcage read as a message rather than a blank page. |
 | `scan:trivy-images` | #199: a HIGH or CRITICAL vulnerability in the six images `build:images` pushes (birdcage, mockingbird, nightjar, smb-lure, holder, opencanary), operating-system packages only and only where a fixed version exists. Needs `build:images` and reads the pushed digests from the registry with the job token, passed through a private `DOCKER_CONFIG` scoped to `$CI_REGISTRY` (never `TRIVY_USERNAME`/`TRIVY_PASSWORD`, which reach the DB registries too). Blocking: every image is scanned, then the job fails if any had a finding. JSON reports kept 30 days. |
 | `test:image:birdcage` | Proves the shipped image starts and answers. |
@@ -124,7 +126,7 @@ of it by this issue.
 | `e2e:dashboard-own-ca` | The minted-certificate default. TLS setup is easy to break and hard to notice. |
 | `e2e:snmp` | Our own UDP parser, not a third party's. Parser changes are source changes. |
 | `e2e:portscan` | The capability and the BPF filter only prove anything against the real image -- #65's own trap was a filter that passed every unit test and matched nothing. `test:image:mockingbird` deliberately cannot cover this: it runs the agent under `--init` with `--security-opt no-new-privileges`, which together turn the feature off (docs/enrolment.md has why). |
-| `e2e:poisoner` | #86: the real Responder fixture answering a real canary's real bait lookups, proving a poisoner alert reaches birdcage and the canary never connects to the address it was offered. #124 widens the same job rather than adding a second one: it also pushes a live settings change (the segment profile, via `birdcage agent settings set`) and proves it reaches the already-running canary within one heartbeat -- no container restart, and the bait lookups actually stop -- since that push has nothing to prove without this job's already-baiting canary and fixture. |
+| `e2e:poisoner-synthetic` | #86, #187: a synthetic answerer replying to a real canary's real bait lookups, proving a poisoner alert reaches birdcage and the canary never connects to the address it was offered. #124 widens the same job rather than adding a second one: it also pushes a live settings change (the segment profile, via `birdcage agent settings set`) and proves it reaches the already-running canary within one heartbeat -- no container restart, and the bait lookups actually stop -- since that push has nothing to prove without this job's already-baiting canary. Real Responder runs the same journey outside this pipeline (docs/testing.md, "Attack-tool fixtures"). |
 | `e2e:postgres-requires-tls` | #84's refusal, watched fire against the real binary. Needs no Postgres server, so it is cheap enough for every merge request. |
 | `e2e:scanner` | Nightjar's own host-mount covering (#108) is enforced by the agent, not only by the printed command -- a regression there is a real exposure, not a cosmetic one. |
 | `e2e:crowdsec` | ADR-0014 (#4): the real `birdcage crowdsec add` against a real CrowdSec Local API (the official image, pinned by digest, over TLS), and CrowdSec itself asked what it holds afterwards. This is the one check that can disagree with our reading of the LAPI's API; the unit tests run against a fake we wrote. It also proves every refusal -- the never-block floor, CrowdSec's own allowlist, a wrong CA, an `http://` URL, a wrong password -- leaves nothing on the LAPI, which is what makes birdcage safe to hand a credential that could, on the CrowdSec side, do more than add. |
@@ -166,7 +168,7 @@ of the higher bar. `main` never builds what ships: `release:promote`
 ships the images `preview` built and validated, so a gate there would
 test source that is not released. Only these jobs run on that push:
 the fast checks `lint:agent-deps`, `lint:ci`, `lint:flake-check`,
-`lint:gitleaks` and `test:release-scripts`, then `release:promote`
+`lint:gitleaks`, `private-details` and `test:release-scripts`, then `release:promote`
 (manual), `release:mirror-release`, `release:gitlab` and
 `sync:mirror-to-github`. The fast checks must pass before the button can
 be pressed. What `main` must prove is that its tree is the tree those
@@ -188,18 +190,26 @@ name may use only letters, digits, `.`, `_` and `-`. Back-merge
 `release_readiness` (#215) runs first on every merge request into
 `preview` or `main`: the release-readiness check in
 [releasing.md](releasing.md#the-readiness-check) -- version, change log,
-review issues closed, pins, the release record and, on the `main` leg,
+review issues closed, pins, the record's `review:` line and, on the `main` leg,
 published images with evidence that still has a day left. Every other job
 of those pipelines waits on it through an optional `needs`, so nothing
 expensive starts on a promotion that cannot ship; on pipelines without the
 job the optional need is dropped and nothing waits. Only
-`policy:promotion-hop`, `policy:release-record`, `lint:gitleaks` and
-`lint:flake-check` start beside it, being seconds each.
+`policy:promotion-hop`, `release-record`, `release-record-policy`,
+`lint:gitleaks`, `private-details` and `lint:flake-check` start beside it,
+being seconds each.
 
-`policy:release-record` is the fence on the one `release/vX.Y.Z` merge
+`release-record` (#353) checks the release record itself on the same merge
+requests: its version, guide, steps and sign-off. It and
+`release-record-policy` come from ai/agent-infra, pinned by commit in
+`.gitlab-ci.yml`, which only starts them at once.
+
+`release-record-policy` is the fence on the one `release/vX.Y.Z` merge
 request per release that may go straight into `dev`: it fails unless the
 target is `dev`, the name matches `VERSION`, and only `CHANGELOG.md` and
-`docs/releases/v<VERSION>.md` change.
+`docs/releases/v<VERSION>.md` change. It also refuses a merge request that
+does not add the record, that deletes either file, or that makes either
+anything but a regular file.
 
 ## Hop 3 -- publishing, on `preview` and on a `v*` tag
 
@@ -324,7 +334,11 @@ the latest one found upstream, a status (`current`, `behind`,
 `floating`, `waiting`, `accepted` or `unverifiable`), and a note. `waiting`
 means the oldest release newer than the pin is under 3 days old on the day
 of the run (minimum release age before adoption): it does not fail the job,
-and its note gives the release date unless the row already had a note. `behind` and
+and its note gives the release date unless the row already had a note. A
+release that fixes a published security advisory the pinned version carries
+(looked up per row at api.osv.dev, package names and versions only, for Go,
+npm and PyPI rows) skips that wait: the row stays `behind`, its note names
+the advisories, and a failed lookup also leaves it `behind`. `behind` and
 `unverifiable` both fail the job -- a pin the check could not reach is
 not a pass by default, because a check that cannot check must not pass.
 
@@ -335,3 +349,89 @@ cannot reach -- is recorded in `supply-chain/staleness.yml`, under
 again) or `unchecked:` (for a pin this check has no route to at all).
 Nothing is accepted there speculatively: an entry exists only for a lag
 the report actually found and the owner actually chose to hold.
+
+## Dependency updates (#186)
+
+Renovate on GitLab proposes dependency updates; Dependabot on the GitHub
+mirror is gone. `renovate.json` at the repository root is the policy, and the
+`renovate:run` job in `.gitlab-ci.yml` runs it. Merge requests it opens go to
+`dev`, labelled `dependencies`. Ordinary updates are proposed only on
+Mondays (Europe/London), only once a release is 3 days old, minor and patch
+together per kind of dependency; nothing merges by itself. A security fix for
+a Go or npm package skips the age and the Monday window and gets its own merge
+request.
+
+**Updates without a readable date.** Renovate often finds no release date for
+an image digest, and never one for `golang.org/x` modules or GitLab's
+`release-cli` image. It would hold those back for ever, so they skip its age
+check (not the Monday window). Do the waiting by hand: do not merge one until
+3 days after the last commit on its merge request, unless it fixes a published
+vulnerability. The day it was opened does not count: Renovate can add a newer
+version to an open one. Renovate's own image is pinned to a full version, so it gets
+version updates (with the new digest) but never a digest on its own: that
+would mean a tag was pushed again.
+
+Go modules are looked up at their source, never through
+proxy.golang.org, and the owner's own modules never reach sum.golang.org
+either (see the comment on `renovate:run`). Pins held in
+`supply-chain/staleness.yml` are held in `renovate.json` too; lift both
+together.
+
+**What to do with one of its merge requests.** It targets `dev`, but do not
+merge it there. Merge its branch into whichever batch is open (`batch-a` or
+`batch-b`) through the usual merge request, then close Renovate's own one.
+Until the batch reaches `dev`, Renovate may open a grouped one again on a
+Monday; close it if the batch already has everything in it.
+
+- A tool bump leaves its checksums to be updated by hand, so that merge
+  request's pipeline fails until they are.
+
+**What it watches.** go.mod, `frontend/`, Dockerfiles, the images and
+`go install` pins in `.gitlab-ci.yml`, the tool versions in
+`scripts/ensure-*.sh` and the GitHub workflow actions.
+
+**What it does not touch:**
+
+- The hash-locked Python requirements and the `apk` package pins;
+  `audit:staleness` still reports both.
+- Images with no version in their tag.
+- The Playwright image pinned in `scripts/e2e/persona.sh`,
+  `scripts/e2e/pw-run.sh` and `scripts/e2e/live-check.sh`. An update of the
+  npm package `playwright` leaves it behind: change all three in the same
+  merge request.
+- npm packages that are only in `package-lock.json`, not in `package.json`.
+  Renovate proposes nothing for them, security fixes included.
+- Go modules marked `// indirect` in `go.mod`. Ordinary updates move them only
+  when a module that needs them moves; a security fix for one may still come
+  on its own.
+
+The job runs only when `RENOVATE` is `true` on a scheduled pipeline, and no
+other job starts in such a pipeline. What the owner sets up
+(nothing here does it):
+
+1. A project access token on this project: role Developer, scope `api`,
+   nothing else, with an expiry date (Renovate's GitLab documentation asks
+   for at least Developer and the `api` scope for real runs). Developer lets
+   it open merge requests and branches; it cannot change settings or merge
+   into a protected branch.
+2. A CI/CD variable `RENOVATE_TOKEN` holding that token: masked, protected
+   (the schedule runs on `dev`, a protected branch), environment scope
+   `renovate`. Not "all": every job on a protected branch would then hold
+   this token, the ones that run npm install scripts included. With the scope
+   only `renovate:run` gets it, because only that job names the environment
+   (`action: access`, which records no deployment). Without the variable the
+   job fails at once with one line saying so.
+3. A pipeline schedule on `dev`, daily (for example 04:17 Europe/London),
+   with the variable `RENOVATE` set to `true` and the description
+   `renovate` (other jobs start on the descriptions `staleness` and
+   `banner-currency`). Daily so that a security fix arrives within a day;
+   ordinary updates wait for Monday.
+4. A CI/CD variable `GITHUB_COM_TOKEN`, masked, protected, environment scope
+   `renovate` for the same reason: a GitHub token with no scopes (it only
+   reads public repositories). Without it the job
+   still passes, but Renovate skips the GitHub actions, every tool in
+   `scripts/ensure-*.sh`, grype and every Go module hosted on github.com,
+   with only a warning in the log.
+
+To run it at once, use the schedule's play button (a web or API run is
+deliberately not supported).

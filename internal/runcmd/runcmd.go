@@ -18,9 +18,12 @@
 package runcmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
+	"regexp"
 	"strings"
 
 	"github.com/tomlawesome/birdcage/internal/agentkind"
@@ -35,6 +38,11 @@ const (
 	OpenCanaryContainerName  = "opencanary"
 	SMBLureContainerName     = "smb-lure"
 	NightjarContainerName    = "nightjar"
+
+	// HolderPrecheckContainerName is the throwaway container the upgrade
+	// script creates, never starts, and removes, to ask Docker whether the
+	// holder's network takes its address (writeHolderNetworkCheck).
+	HolderPrecheckContainerName = "holder-precheck"
 )
 
 // The SMB lure's own fixed identity (issue #87), moved from
@@ -126,6 +134,51 @@ type HolderConfig struct {
 	// itself, which issue #132 made unconditional (see WriteHolderRun's
 	// own doc comment).
 	SMBLure bool
+	// Network (#334) is the Docker network the holder joins on the
+	// canary's host, and Address the canary's own address on it. Set, they
+	// print as one line, `--network <name> --ip <address>` (`--ip6` for an
+	// IPv6 address). With no Network, Address is ignored and the holder
+	// prints with no network at all.
+	Network string
+	Address string
+}
+
+// holderNetworkPattern is what a holder network's name may be: a subset of
+// what Docker accepts that needs no shell quoting and cannot start a flag.
+var holderNetworkPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$`)
+
+// CheckHolderNetwork reports whether network, with address on it, can go on
+// the holder's `docker run` line (#334). It is the only such check: `agent
+// enrol` and `agent upgrade-command` run it before anything is minted, and
+// WriteHolderRun and Upgrade run it on whatever they are handed, so a stored
+// value that breaks the rule is never printed. The errors never repeat the
+// name or address, for the same reason.
+func CheckHolderNetwork(network, address string) error {
+	switch network {
+	case "bridge", "host", "none", "default":
+		return errors.New("--network needs a network you created on the canary's host (with `docker network create`): Docker does not give a container a fixed address on its built-in bridge, host, none or default")
+	}
+	if !holderNetworkPattern.MatchString(network) {
+		return errors.New("--network needs a Docker network name of 1 to 63 letters, digits, '_', '.' or '-', starting with a letter or digit")
+	}
+	addr, err := netip.ParseAddr(address)
+	if err != nil {
+		return errors.New("--network needs the canary's own IP address to go with it, and the address given or recorded is not one")
+	}
+	if addr.Zone() != "" || addr.Is4In6() {
+		return errors.New("--network needs a plain IPv4 or IPv6 address to go with it: not one with a zone (such as %eth0), nor an IPv4 address written as IPv6 (::ffff:...)")
+	}
+	return nil
+}
+
+// holderNetworkLine is the holder's one line for a network and address
+// CheckHolderNetwork accepted.
+func holderNetworkLine(network, address string) string {
+	ipFlag := "--ip"
+	if addr, err := netip.ParseAddr(address); err == nil && addr.Is6() {
+		ipFlag = "--ip6"
+	}
+	return fmt.Sprintf("  --network %s %s %s \\", term.Escape(network), ipFlag, term.Escape(address))
 }
 
 // WriteHolderRun writes the commands that create the address holder
@@ -147,7 +200,15 @@ type HolderConfig struct {
 // and build/smb-lure/README.md, and TestSMBLureRunCommandMatchesTheDocs
 // (cmd/birdcage/canary_lure_test.go) is what keeps the copies from
 // drifting.
+//
+// cfg.Network adds one line after the first (#334); one CheckHolderNetwork
+// refuses is an error, with nothing written.
 func WriteHolderRun(w io.Writer, cfg HolderConfig) error {
+	if cfg.Network != "" {
+		if err := CheckHolderNetwork(cfg.Network, cfg.Address); err != nil {
+			return err
+		}
+	}
 	var lines []string
 	if cfg.SMBLure {
 		lines = append(lines,
@@ -159,6 +220,11 @@ func WriteHolderRun(w io.Writer, cfg HolderConfig) error {
 	}
 	lines = append(lines,
 		fmt.Sprintf("docker run -d --name %s --restart unless-stopped \\", HolderContainerName),
+	)
+	if cfg.Network != "" {
+		lines = append(lines, holderNetworkLine(cfg.Network, cfg.Address))
+	}
+	lines = append(lines,
 		"  --read-only \\",
 		"  --cap-drop ALL \\",
 		"  --security-opt no-new-privileges \\",

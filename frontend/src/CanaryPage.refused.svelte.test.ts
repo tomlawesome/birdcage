@@ -29,12 +29,12 @@ describe('the self-test pill after a refused request', () => {
     ['409', () => prob(409)],
     ['500', () => prob(500)],
     ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
-  ])('%s: enabled again, original wording, error shown, a second click sends a request', async (_n, reply) => {
+  ])('%s: enabled again, original wording, error shown, a second click sends a request', async (n, reply) => {
     fetchMock.mockImplementation(() => Promise.resolve().then(reply))
     const onchanged = vi.fn()
     const { container } = render(CanaryPage, { ...props(), role: 'admin', onchanged })
     await fireEvent.click(pill(container))
-    await vi.waitFor(() => expect(container.querySelector('p.act-error')?.textContent).toBe('Could not queue the self-test. Try again.'))
+    await vi.waitFor(() => expect(container.querySelector('p.act-error')?.textContent).toBe(n === '409' ? 'Could not queue the self-test.' : 'Could not queue the self-test. Try again.'))
     expect(pill(container).textContent?.trim()).toBe('run the self-test now ▸')
     expect(pill(container).disabled).toBe(false)
     expect(onchanged).not.toHaveBeenCalled()

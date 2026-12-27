@@ -81,13 +81,13 @@ func (h *handler) handleStream(w http.ResponseWriter, r *http.Request) {
 		// only fires for a hypothetical wrapper that doesn't. Fail
 		// closed rather than silently buffering a stream that will
 		// never actually flush to the client.
-		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		WriteProblem(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 
 	ch, cancel, ok := h.hub.Subscribe()
 	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "stream at capacity")
+		WriteProblem(w, http.StatusServiceUnavailable, "stream at capacity")
 		return
 	}
 	defer cancel()
@@ -101,7 +101,7 @@ func (h *handler) handleStream(w http.ResponseWriter, r *http.Request) {
 	// until their buffer fills -- see docs/configuration.md.
 	header.Set("X-Accel-Buffering", "no")
 	if err := rc.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
-		writeError(w, http.StatusInternalServerError, "streaming unsupported")
+		WriteProblem(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
 	w.WriteHeader(http.StatusOK)

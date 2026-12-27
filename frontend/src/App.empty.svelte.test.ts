@@ -14,7 +14,7 @@ const mail = { configured: false, last_sent_at: null, failing_since: null, last_
 function stub(kind: 'empty' | 'one') {
   const canaries = kind === 'empty' ? [] : quiet.canaries.canaries.slice(0, 1)
   const trace = kind === 'empty' ? { now: NOW, range: '14d', canaries: [], last_hit: null } : { ...quiet.trace, canaries: quiet.trace.canaries.slice(0, 1) }
-  const visitors = kind === 'empty' ? { visitors: [], next_before: null } : quiet.visitors
+  const visitors = kind === 'empty' ? { visitors: [], next_cursor: null } : quiet.visitors
   const history = { range: '14d', since: '2026-07-27T09:12:04Z', until: NOW, periods: [], summary: [] }
   vi.stubGlobal(
     'fetch',

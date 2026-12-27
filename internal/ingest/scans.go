@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tomlawesome/birdcage/internal/store"
 )
@@ -22,14 +23,16 @@ import (
 // set would be a false partial all-clear.
 const scanMaxBodyBytes = 4 * 1024 * 1024
 
-// Bounds on one scan's content (issue #213): positive input validation
-// with per-field length limits and a per-request item cap (OWASP ASVS
-// V5.1.3/V5.1.4, CWE-770), batch.go's maxEventsPerBatch applied to scans.
-// The body cap alone still lets a few megabytes of tiny findings or one
-// huge field through. Over-limit is a 400 naming the count or field and
-// nothing is stored; never a truncation, for the same false-all-clear
-// reason scanMaxBodyBytes gives (and a cut target or vulnerability id
-// would merge distinct findings).
+// Bounds on one scan's content (issue #213; reason and engine fields
+// added by #235): positive input validation with per-field length limits
+// and a per-request item cap (OWASP ASVS V5.1.3/V5.1.4, CWE-770),
+// batch.go's maxEventsPerBatch applied to scans. The body cap alone still
+// lets a few megabytes of tiny findings or one huge field through. This
+// covers findings, masked_paths, reason, engine.name and engine.version,
+// whatever the scan's status. Over-limit is a 400 naming the count or
+// field and nothing is stored; never a truncation, for the same
+// false-all-clear reason scanMaxBodyBytes gives (and a cut target or
+// vulnerability id would merge distinct findings). Limits are bytes.
 const (
 	// maxFindingsPerScan is about three times the realistic worst: Grype
 	// on an unpatched distro's root finds tens to about 3,000 matches. A
@@ -39,6 +42,12 @@ const (
 	// maxMaskedPaths and maxMaskedPathLen (PATH_MAX) bound masked_paths.
 	maxMaskedPaths   = 256
 	maxMaskedPathLen = 4096
+	// maxScanReasonLen is about twice the agent's own reason cap
+	// (internal/scan's maxReasonLen, about 2000 bytes); engine names and
+	// versions are short ("grype", "0.119.0"), so 64 bytes is ample.
+	maxScanReasonLen    = 4096
+	maxEngineNameLen    = 64
+	maxEngineVersionLen = 64
 )
 
 // findingFieldLimits is each finding field's byte limit, in check order,
@@ -213,6 +222,21 @@ func (h *ingestHandler) handleScan(w http.ResponseWriter, r *http.Request) {
 				h.refuseOversizeScan(w, r, tok.CanaryID, fmt.Sprintf("finding %d: %s", i, reason))
 				return
 			}
+		}
+	}
+
+	for _, b := range []struct {
+		name  string
+		value string
+		limit int
+	}{
+		{"reason", body.Reason, maxScanReasonLen},
+		{"engine.name", body.Engine.Name, maxEngineNameLen},
+		{"engine.version", body.Engine.Version, maxEngineVersionLen},
+	} {
+		if len(b.value) > b.limit {
+			h.refuseOversizeScan(w, r, tok.CanaryID, fmt.Sprintf("%s exceeds %d bytes", b.name, b.limit))
+			return
 		}
 	}
 
@@ -432,10 +456,15 @@ func checkFindingBounds(f ingestScanFinding) (reason string, ok bool) {
 	return "", true
 }
 
-// truncate cuts s to at most n bytes.
+// truncate cuts s to at most n bytes, stepping back to the start of a
+// character so the result stays valid UTF-8, as truncateRaw does
+// (batch.go): Postgres refuses a text value that is not.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return s[:n]
 }

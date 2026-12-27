@@ -6,7 +6,7 @@ One record per release, not one per promotion. Copy this file to
 a `release/vX.Y.Z` branch cut from `dev`, with
 `git commit --trailer "Signed-off-by: <your name>"` (a name only, no email;
 `git commit -s` would add one). The same branch renames the change log's
-Unreleased section; nothing else may change on it (`policy:release-record`).
+Unreleased section; nothing else may change on it (`release-record-policy`).
 See "The release record" in the guide for the route.
 
 What each line must say:

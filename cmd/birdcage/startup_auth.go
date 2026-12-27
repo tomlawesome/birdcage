@@ -33,6 +33,9 @@ const (
 	// envAuthAdminPasskey overrides the admin-passkey rule: required or
 	// optional. Optional.
 	envAuthAdminPasskey = "BIRDCAGE_AUTH_ADMIN_PASSKEY"
+	// envPasswordListUpdates is off (default) or on; on enables the daily
+	// fetch of the common-password list. Optional.
+	envPasswordListUpdates = "BIRDCAGE_PASSWORD_LIST_UPDATES"
 
 	// Country lookup: one provider, or none.
 	envGeoIPIPinfoTokenFile       = "BIRDCAGE_GEOIP_IPINFO_TOKEN_FILE"
@@ -76,7 +79,7 @@ func loadAuthConfig(getenv func(string) string, dataDir string, servesTLS bool, 
 			"Back it up apart from the database: losing it loses every account",
 			envAuthKeyFile, persist.MinKeyBytes, envAuthKeyFile)
 	}
-	key, err := readSecretFile(envAuthKeyFile, keyFile, false)
+	key, err := readSecretFile(configLog, envAuthKeyFile, keyFile, false)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return refuse("%v. Make one with `head -c 32 /dev/urandom > key`, mount it read-only, and set %s to its path. "+
@@ -147,6 +150,15 @@ func loadAuthConfig(getenv func(string) string, dataDir string, servesTLS bool, 
 		configLog.Info(fmt.Sprintf("%s=%s", envAuthAdminPasskey, cfg.AdminPasskeyOverride))
 	}
 
+	switch raw := getenv(envPasswordListUpdates); strings.ToLower(raw) {
+	case "on":
+		cfg.PasswordListUpdates = true
+	case "", "off":
+		configLog.Info(fmt.Sprintf("%s is off: the built-in common-password list is used and no updates are fetched; set %s=on to fetch updates", envPasswordListUpdates, envPasswordListUpdates))
+	default:
+		return refuse("%s=%q is not recognised; use on or off, or leave it unset", envPasswordListUpdates, raw)
+	}
+
 	// Country: IPinfo's token file, or MaxMind's account ID with its
 	// licence-key file, never both providers and never half of MaxMind.
 	ipinfoFile := getenv(envGeoIPIPinfoTokenFile)
@@ -161,7 +173,7 @@ func loadAuthConfig(getenv func(string) string, dataDir string, servesTLS bool, 
 		return refuse("both %s and %s are set: choose one country provider", envGeoIPIPinfoTokenFile, envGeoIPMaxMindAccountID)
 	}
 	if ipinfoFile != "" {
-		token, err := readSecretFile(envGeoIPIPinfoTokenFile, ipinfoFile, true)
+		token, err := readSecretFile(configLog, envGeoIPIPinfoTokenFile, ipinfoFile, true)
 		if err != nil {
 			return refuse("%v", err)
 		}
@@ -169,7 +181,7 @@ func loadAuthConfig(getenv func(string) string, dataDir string, servesTLS bool, 
 		configLog.Info(fmt.Sprintf("%s=%s (country lookup on, IPinfo)", envGeoIPIPinfoTokenFile, ipinfoFile))
 	}
 	if maxmindFile != "" {
-		licence, err := readSecretFile(envGeoIPMaxMindLicenceKeyFile, maxmindFile, true)
+		licence, err := readSecretFile(configLog, envGeoIPMaxMindLicenceKeyFile, maxmindFile, true)
 		if err != nil {
 			return refuse("%v", err)
 		}
@@ -194,7 +206,7 @@ func loadAuthConfig(getenv func(string) string, dataDir string, servesTLS bool, 
 		if cfg.PublicURL == "" {
 			return refuse("SSO is configured but %s is not set: the sign-in redirect address is built from it", envPublicURL)
 		}
-		secret, err := readSecretFile(envOIDCClientSecretFile, secretFile, true)
+		secret, err := readSecretFile(configLog, envOIDCClientSecretFile, secretFile, true)
 		if err != nil {
 			return refuse("%v", err)
 		}
@@ -208,13 +220,18 @@ func loadAuthConfig(getenv func(string) string, dataDir string, servesTLS bool, 
 // readSecretFile reads the file the setting names. trim drops surrounding
 // whitespace (a token file's trailing newline); the key file is taken
 // byte for byte. The error names the setting and the path, never the
-// content.
-func readSecretFile(setting, path string, trim bool) ([]byte, error) {
+// content. A file that group or others can read draws one warning on lg,
+// never a refusal: orchestrators mount secrets 0444 by default.
+func readSecretFile(lg *slog.Logger, setting, path string, trim bool) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s=%q cannot be read: %w", setting, path, err)
 	}
 	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err == nil && fi.Mode().Perm()&0o044 != 0 {
+		lg.Warn(fmt.Sprintf("%s=%s can be read by group or others (mode %04o); restrict it to its owner (0400 or 0600) where the platform allows",
+			setting, path, uint32(fi.Mode().Perm())))
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%s=%q cannot be read: %w", setting, path, err)

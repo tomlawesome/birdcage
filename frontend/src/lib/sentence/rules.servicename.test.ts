@@ -3,10 +3,11 @@
 import { describe, expect, it } from 'vitest'
 import { computeSentence, plainText } from './index'
 import type { Canary, Visitor } from '../types'
+import { CANARY_BASE } from '../../test/canaryBase'
 
 const canaries: Canary[] = [
-  { id: 'canary-lan', name: 'canary-lan', lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 3 },
-  { id: 'canary-srv', name: 'canary-srv', lane: 'srv', ports: 'ssh 22 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 1 },
+  { id: 'canary-lan', name: 'canary-lan', ...CANARY_BASE, lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 3 },
+  { id: 'canary-srv', name: 'canary-srv', ...CANARY_BASE, lane: 'srv', ports: 'ssh 22 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 1 },
 ]
 const NOW = '2026-09-12T22:20:00Z'
 const IP = '203.0.113.250'

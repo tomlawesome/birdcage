@@ -5,27 +5,44 @@
         "id": "canary-lan",
         "name": "canary-lan",
         "lane": "lan",
+        "kind": "honeypot",
+        "persona": "nas",
         "ports": "ssh 22 \u00b7 http 80 \u00b7 smb 445",
+        "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "ok",
         "last_heartbeat_at": "2026-09-05T22:04:22Z",
+        "birdcage_version": "0.4.1",
+        "maintenance_until": null,
         "hits": 0
       },
       {
         "id": "canary-srv",
         "name": "canary-srv",
         "lane": "srv",
+        "kind": "honeypot",
+        "persona": "server",
         "ports": "ssh 22 \u00b7 mysql 3306 \u00b7 ftp 21",
+        "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "ok",
         "last_heartbeat_at": "2026-09-05T22:03:50Z",
+        "birdcage_version": "0.4.1",
+        "maintenance_until": null,
         "hits": 0
       },
       {
         "id": "canary-iot",
         "name": "canary-iot",
         "lane": "iot",
+        "kind": "honeypot",
+        "persona": "nas",
         "ports": "telnet 23 \u00b7 ssh 22 \u00b7 smb 445",
+        "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "silent",
+        "active_states": [
+          "silent"
+        ],
         "last_heartbeat_at": "2026-09-05T21:58:19Z",
+        "birdcage_version": "0.4.1",
         "hits": 0,
         "silent_for_s": 372,
         "beats_missed": 6,
@@ -59,15 +76,21 @@
         "id": "canary-guest",
         "name": "canary-guest",
         "lane": "guest",
+        "kind": "honeypot",
+        "persona": "server",
         "ports": "telnet 23 \u00b7 ssh 22 \u00b7 http 80",
+        "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "ok",
         "last_heartbeat_at": "2026-09-05T22:04:28Z",
+        "birdcage_version": "0.4.1",
+        "maintenance_until": null,
         "hits": 0
       }
     ]
   },
   "visitors": {
     "visitors": [],
+    "next_cursor": null,
     "next_before": null
   },
   "trace": {
@@ -76,6 +99,7 @@
     "canaries": [
       {
         "id": "canary-lan",
+        "name": "canary-lan",
         "lane": "lan",
         "status": "ok",
         "last_heartbeat_at": "2026-09-05T22:04:22Z",
@@ -100,6 +124,7 @@
       },
       {
         "id": "canary-srv",
+        "name": "canary-srv",
         "lane": "srv",
         "status": "ok",
         "last_heartbeat_at": "2026-09-05T22:03:50Z",
@@ -124,6 +149,7 @@
       },
       {
         "id": "canary-iot",
+        "name": "canary-iot",
         "lane": "iot",
         "status": "silent",
         "last_heartbeat_at": "2026-09-05T21:58:19Z",
@@ -132,6 +158,7 @@
       },
       {
         "id": "canary-guest",
+        "name": "canary-guest",
         "lane": "guest",
         "status": "ok",
         "last_heartbeat_at": "2026-09-05T22:04:28Z",
@@ -222,9 +249,16 @@
         "id": "canary-iot",
         "name": "canary-iot",
         "lane": "iot",
+        "kind": "honeypot",
+        "persona": "nas",
         "ports": "telnet 23 \u00b7 ssh 22 \u00b7 smb 445",
+        "enrolled_at": "2026-08-12T09:41:00Z",
         "status": "silent",
+        "active_states": [
+          "silent"
+        ],
         "last_heartbeat_at": "2026-09-05T21:58:19Z",
+        "birdcage_version": "0.4.1",
         "hits": 0,
         "silent_for_s": 372,
         "beats_missed": 6,
@@ -252,10 +286,12 @@
             "passed": true
           }
         ],
-        "maintenance_until": "2026-09-06T22:04:31Z"
+        "maintenance_until": "2026-09-06T22:04:31Z",
+        "upgrade_available": false
       },
       "facts": {
         "kind": "honeypot",
+        "persona": "nas",
         "lane": "iot",
         "ports": "telnet 23 \u00b7 ssh 22 \u00b7 smb 445",
         "address": "198.51.100.9",

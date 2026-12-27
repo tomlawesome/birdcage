@@ -462,7 +462,9 @@ for name, job in doc.items():
 line("jobs", ",".join(names))
 PY
 )" || { echo "FAIL could not read trivy jobs from $ci"; exit 1; }
-tget() { printf '%s\n' "$trivy" | awk -F'\t' -v k="$1" '$1==k{sub(/^[^\t]*\t/,""); print; exit}'; }
+# A here-string, not a pipe: awk stops at the first match, and under pipefail
+# a writer still writing then dies of SIGPIPE and ends the suite with no word.
+tget() { awk -F'\t' -v k="$1" '$1==k{sub(/^[^\t]*\t/,""); print; exit}' <<< "$trivy"; }
 
 # Jobs by what they run. Several jobs may do the same kind of scan.
 cfg_jobs=""; fs_jobs=""; img_jobs=""
@@ -926,374 +928,81 @@ PY
 check "e2e:persona installs playwright (npm ci) or sets E2E_PLAYWRIGHT for persona.sh" \
   "$(tf bash -c 'grep -qx "npm-ci" <<< "$1" || grep -qx "var" <<< "$1"' _ "$pers")" "neither npm ci in the job nor E2E_PLAYWRIGHT; persona.sh needs frontend/node_modules/playwright"
 
-# 8. (#258 SEC-7) lint:fixture-scope never runs the checkout's own
-#    scripts/responder-scope-check.py (a change could neuter it in the same
-#    commit): it always runs the copy on a protected ref, fetched with
-#    `git fetch --depth=1 origin refs/heads/<ref>` and read with
-#    `git show FETCH_HEAD:scripts/responder-scope-check.py`. The ref is the MR
-#    target branch, else CI_COMMIT_BRANCH, and must be batch-a, batch-b, dev,
-#    preview or main; anything else, no branch at all, or a blank MR target
-#    (CI_MERGE_REQUEST_IID set) is refused. A failed fetch, a missing, empty or
-#    over-1-MiB file is refused. No URL, host or token is involved.
-#    How it is tested: the job's own lines run in a scratch git repo whose
-#    `origin` is a local bare repo (one per scenario). PATH holds only a stub
-#    python3 and pip plus symlinks to the few real tools the lines use, so no
-#    real python3 is needed there; the stub records, in $MARK_DIR/ran, the
-#    "# MARK:" line of the file it was handed and exits with its "# EXIT:" line.
-fx="$(mktemp -d)"; scratch+=("$fx")
-python3 -I - "$ci" "$fx/job.sh" <<'PY'
-import sys, yaml
-class L(yaml.SafeLoader):
-    pass
-L.add_multi_constructor("!", lambda loader, suffix, node: None)
-job = yaml.load(open(sys.argv[1]), Loader=L)["lint:fixture-scope"]
-lines = [l for k in ("before_script", "script") for l in (job.get(k) or []) if isinstance(l, str)]
-open(sys.argv[2], "w").write("\n".join(lines) + "\n")
-PY
-mkdir -p "$fx/bin" "$fx/tree/scripts"
-for tool_ in git sh mktemp wc cat grep sed head tail rm mkdir cp tr cut awk date dirname basename env ls touch test true false expr sort uniq; do
-  p_="$(command -v "$tool_" 2>/dev/null)"; case "$p_" in /*) ln -sf "$p_" "$fx/bin/$tool_" ;; esac
-done
-printf '#!/bin/sh\nexit 0\n' > "$fx/bin/pip"
-cat > "$fx/bin/python3" <<'STUB'
-#!/bin/sh
-for a in "$@"; do
-  if [ "$a" = -c ]; then echo inline > "$MARK_DIR/inline"; exit 0; fi
-done
-f=""
-for a in "$@"; do case "$a" in -*) ;; *) f="$a"; break ;; esac; done
-[ -f "$f" ] || exit 2
-m="$(sed -n 's/^# MARK: //p' "$f" | head -1)"; e="$(sed -n 's/^# EXIT: //p' "$f" | head -1)"
-printf '%s\n' "$m" > "$MARK_DIR/ran"
-exit "${e:-0}"
-STUB
-chmod +x "$fx/bin/pip" "$fx/bin/python3"
-printf '# MARK: local\n# EXIT: 0\n' > "$fx/tree/scripts/responder-scope-check.py"
-mkorigin() { # mkorigin <name> <ok|fail|missing|empty|big>: a bare repo with the five protected branches (and feature/x)
-  local name="$1" kind="$2" w="$fx/w-$1" b
-  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
-  for b in batch-a batch-b dev preview main feature/x; do
-    git -C "$w" checkout -q --orphan "$b"
-    git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
-    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-    mkdir -p "$w/scripts"
-    case "$kind" in
-      ok)      printf '# MARK: fetched:%s\n# EXIT: 0\n' "$b" > "$w/scripts/responder-scope-check.py" ;;
-      fail)    printf '# MARK: fetched:%s\n# EXIT: 1\n' "$b" > "$w/scripts/responder-scope-check.py" ;;
-      missing) printf 'nothing here\n' > "$w/scripts/other.txt" ;;
-      empty)   : > "$w/scripts/responder-scope-check.py" ;;
-      big)     { printf '# MARK: fetched:%s\n# EXIT: 0\n#' "$b"; head -c $((1024 * 1024 + 10)) /dev/zero | tr '\0' x; printf '\n'; } > "$w/scripts/responder-scope-check.py" ;;
-    esac
-    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$b" >/dev/null 2>&1
-  done
-  git clone -q --bare "$w" "$fx/origin-$name.git" 2>/dev/null
-}
-for k in ok fail missing empty big; do mkorigin "$k" "$k"; done
-runjob() { # runjob <origin-kind> [VAR=val...] -> exit code of the job's lines in a scratch git repo
-  local kind="$1"; shift
-  rm -rf "${fx:?}/run"; mkdir -p "$fx/run/mark"; cp -a "$fx/tree/." "$fx/run/"; cp "$repo_root/.gitlab-ci.yml" "$fx/run/"
-  git -C "$fx/run" init -q; git -C "$fx/run" remote add origin "$fx/origin-$kind.git"
-  ( cd "$fx/run" && timeout 60 env -i PATH="$fx/bin" HOME="$fx" MARK_DIR="$fx/run/mark" RESPONDER_SCOPE_TOKEN="$fx/none" "$@" /bin/sh -e "$fx/job.sh" ) >"$fx/job.out" 2>&1
-}
-ran() { cat "$fx/run/mark/ran" 2>/dev/null | head -1; }
-nopy() { PATH="$fx/bin" command -v python3 | grep -x "$fx/bin/python3" >/dev/null; }
-check "check 8 runs with only the stub python3 on the job's PATH" "$(tf nopy)" "a real python3 is reachable"
-
-# refusals: nothing may run, and the checkout's copy never does
-refused() { # refused <label> <kind> [VAR=val...]
-  local label="$1" kind="$2"; shift 2
-  runjob "$kind" "$@" && rc=0 || rc=$?
-  check "$label: exit 1, and no copy of the check runs" "$(tf bash -c '[ "$1" -eq 1 ] && [ ! -e "$2/ran" ]' _ $rc "$fx/run/mark")" "job exit $rc, ran: $(ran): $(tail -c 200 "$fx/job.out")"
-}
-refused "a branch pipeline on a feature branch" ok CI_COMMIT_BRANCH=feature/x
-refused "no branch variable at all" ok
-refused "a blank MR target with CI_MERGE_REQUEST_IID set (CI_COMMIT_BRANCH=main)" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME= CI_COMMIT_BRANCH=main
-refused "an MR target of my-branch" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=my-branch
-refused "an MR target of feature/x, which exists on origin" ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=feature/x
-
-# each protected ref is accepted, fetched, and its copy (not the checkout's) is what runs
-for br in batch-a batch-b dev preview main; do
-  runjob ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
-  check "MR target $br: the copy fetched from refs/heads/$br runs, not the checkout's" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:$3" ]' _ $rc "$(ran)" "$br")" "job exit $rc, ran: '$(ran)': $(tail -c 200 "$fx/job.out")"
-done
-for br in dev main; do
-  runjob ok CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
-  check "a branch pipeline on $br fetches refs/heads/$br and runs that copy" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:$3" ]' _ $rc "$(ran)" "$br")" "job exit $rc, ran: '$(ran)': $(tail -c 200 "$fx/job.out")"
-done
-runjob ok CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=batch-b CI_COMMIT_BRANCH=feature/x && rc=0 || rc=$?
-check "the MR target wins over CI_COMMIT_BRANCH" "$(tf bash -c '[ "$1" -eq 0 ] && [ "$2" = "fetched:batch-b" ]' _ $rc "$(ran)")" "job exit $rc, ran: '$(ran)'"
-
-# a failing fetched check fails the job even though the checkout's copy exits 0
-runjob fail CI_COMMIT_BRANCH=main && rc=0 || rc=$?
-check "a fetched check that fails makes the job exit 1 (the checkout's copy exits 0)" "$(tf bash -c '[ "$1" -eq 1 ] && [ "$2" = "fetched:main" ]' _ $rc "$(ran)")" "job exit $rc, ran: '$(ran)'"
-refused "a ref with no scripts/responder-scope-check.py" missing CI_COMMIT_BRANCH=main
-refused "an empty scripts/responder-scope-check.py" empty CI_COMMIT_BRANCH=main
-refused "a scripts/responder-scope-check.py over 1 MiB" big CI_COMMIT_BRANCH=main
-refused "an origin that cannot be fetched from" nonexistent CI_COMMIT_BRANCH=main
-
-# 8b. (#262) When the target has no copy of the check, the job tries the other
-#     protected refs in a fixed order (dev, preview, main, batch-b, batch-a,
-#     skipping the target) and runs the first copy found; none refuses. A failed
-#     fetch of the target, or a target copy that is empty or too large, is
-#     still a hard refusal with no fallback.
-mkorigin2() { # mkorigin2 <name> <branch:kind>...: a bare repo holding only the listed branches; kind ok|fail|missing|empty|big
-  local name="$1" spec br kind w="$fx/w-$1"; shift
-  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
-  for spec in "$@"; do
-    br="${spec%%:*}"; kind="${spec#*:}"
-    git -C "$w" checkout -q --orphan "$br"
-    git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
-    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-    mkdir -p "$w/scripts"
-    case "$kind" in
-      ok)      printf '# MARK: fetched:%s\n# EXIT: 0\n' "$br" > "$w/scripts/responder-scope-check.py" ;;
-      fail)    printf '# MARK: fetched:%s\n# EXIT: 1\n' "$br" > "$w/scripts/responder-scope-check.py" ;;
-      missing) printf 'nothing here\n' > "$w/scripts/other.txt" ;;
-      empty)   : > "$w/scripts/responder-scope-check.py" ;;
-      big)     { printf '# MARK: fetched:%s\n# EXIT: 0\n#' "$br"; head -c $((1024 * 1024 + 10)) /dev/zero | tr '\0' x; printf '\n'; } > "$w/scripts/responder-scope-check.py" ;;
-    esac
-    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$br" >/dev/null 2>&1
-  done
-  git clone -q --bare "$w" "$fx/origin-$name.git" 2>/dev/null
-}
-outhas() { grep -qF -- "$1" "$fx/job.out"; }
-# fb <label> <origin> <target> <want-exit> <want-mark|-> <fallback-tried yes|no> [msg...]
-fb() {
-  local label="$1" o="$2" t="$3" wx="$4" wm="$5" tried="$6"; shift 6
-  runjob "$o" CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$t" && rc=0 || rc=$?
-  local got; got="$(ran || true)"; [ -n "$got" ] || got=-
-  check "$label: exit $wx, ran '$wm'" "$(tf bash -c '[ "$1" -eq "$2" ] && [ "$3" = "$4" ]' _ $rc "$wx" "$got" "$wm")" "job exit $rc, ran: '$got': $(tail -c 300 "$fx/job.out")"
-  if [ "$tried" = yes ]; then
-    check "$label: says it is trying the other protected refs" "$(tf outhas 'trying the other protected refs')" "no fallback line: $(tail -c 300 "$fx/job.out")"
-  else
-    check "$label: no fallback is tried" "$(tf bash -c '! grep -qF "trying the other protected refs" "$1"' _ "$fx/job.out")" "fallback attempted: $(tail -c 300 "$fx/job.out")"
-  fi
-  local m; for m in "$@"; do
-    check "$label: output has '$m'" "$(tf outhas "$m")" "missing; output: $(tail -c 300 "$fx/job.out")"
-  done
-}
-none="no protected ref carries scripts/responder-scope-check.py; refusing"
-mkorigin2 fb-have     main:ok dev:ok batch-b:ok
-mkorigin2 fb-dev      main:missing dev:ok preview:ok batch-b:ok batch-a:ok
-mkorigin2 fb-prev     main:missing dev:missing preview:ok batch-b:ok batch-a:ok
-mkorigin2 fb-bb       main:missing dev:missing preview:missing batch-b:ok batch-a:ok
-mkorigin2 fb-ba       batch-a:missing dev:ok batch-b:ok
-mkorigin2 fb-none     main:missing dev:missing preview:missing batch-b:missing batch-a:missing
-mkorigin2 fb-nofetch  dev:ok batch-b:ok
-mkorigin2 fb-skip     main:missing batch-b:ok
-mkorigin2 fb-empty    main:missing dev:empty batch-b:ok
-mkorigin2 fb-big      main:missing dev:big batch-b:ok
-mkorigin2 fb-fail     main:missing dev:fail batch-b:ok
-mkorigin2 fb-tempty   main:empty dev:ok batch-b:ok
-mkorigin2 fb-feat     feature/x:missing dev:ok batch-b:ok
-fb "target has a copy (dev and batch-b also do)" fb-have main 0 fetched:main no "running the check from main"
-fb "target lacks, dev and batch-b both have: dev wins" fb-dev main 0 fetched:dev yes "running the check from dev"
-fb "target lacks, dev lacks, preview has: preview wins over batch-b" fb-prev main 0 fetched:preview yes "running the check from preview"
-fb "target lacks, only batch-b has" fb-bb main 0 fetched:batch-b yes "running the check from batch-b"
-fb "batch-a as target lacks, dev has: dev wins over batch-b" fb-ba batch-a 0 fetched:dev yes "running the check from dev"
-fb "no protected ref has a copy (the checkout's copy never runs)" fb-none main 1 - yes "$none"
-fb "target branch cannot be fetched (absent on origin), no fallback" fb-nofetch main 1 - no "could not fetch refs/heads/main"
-fb "missing fallback branches are skipped (dev, preview absent)" fb-skip main 0 fetched:batch-b yes "running the check from batch-b"
-fb "chosen fallback copy (dev) is empty: refused, batch-b is not tried" fb-empty main 1 - yes
-fb "chosen fallback copy (dev) is over 1 MiB: refused" fb-big main 1 - yes
-fb "a fallback copy (dev) that exits 1 fails the job" fb-fail main 1 fetched:dev yes "running the check from dev"
-fb "target's own copy is empty: refused, no fallback" fb-tempty main 1 - no
-fb "a feature-branch target is refused even though dev has a copy" fb-feat feature/x 1 - no "is not batch-a, batch-b, dev, preview or main"
-
-# 9. (#187, owner decision 103a) Real Responder is an on-demand job on the
-#    protected runner; a synthetic stand-in runs in every pipeline.
-#    e2e:poisoner: manual, allow_failure, only in pipelines that reach the
-#    protected runner (batch to dev MRs; dev, preview, main pushes), still on
-#    the responder-isolated tag and .dind_isolated.
-#    e2e:poisoner-synthetic: no responder-isolated tag, not .dind_isolated,
-#    runs the poisoner journey (scripts/e2e/poisoner.sh, through
-#    poisoner-stack.sh run) in synthetic mode (E2E_POISONER_MODE=synthetic),
-#    with no fixture pull or fixture image, on the same rules as the other
-#    e2e journeys (e2e:persona).
+# 9. (#187, #351) Real Responder runs in the owner's private project, never in
+#    this pipeline: there is no e2e:poisoner job, and the tag
+#    responder-isolated appears nowhere in the file, comments included
+#    (statement S27). e2e:poisoner-synthetic runs the poisoner journey
+#    (scripts/e2e/poisoner.sh, through poisoner-stack.sh run) in synthetic mode
+#    (E2E_POISONER_MODE=synthetic), with no fixture image, on the same rules
+#    as the other e2e journeys (e2e:persona).
 pz="$(python3 -I - "$ci" <<'PY'
 import json, sys, yaml
 class L(yaml.SafeLoader):
     pass
 L.add_multi_constructor("!", lambda loader, suffix, node: None)
 doc = yaml.load(open(sys.argv[1]), Loader=L)
-def ext(j):
-    e = j.get("extends") or []
-    return [e] if isinstance(e, str) else list(e)
 def text(j):
     return "\n".join(l for k in ("before_script", "script") for l in (j.get(k) or []) if isinstance(l, str)) + json.dumps(j.get("variables") or {})
-j = doc.get("e2e:poisoner") or {}
-rules = [r for r in (j.get("rules") or []) if isinstance(r, dict)]
-live = [r for r in rules if r.get("when") != "never"]
-print("live-rules=%s" % ("yes" if live else "no"))
-print("live-all-manual=%s" % ("yes" if live and all(r.get("when") == "manual" for r in live) else "no"))
-print("live-allow-failure=%s" % ("yes" if j.get("allow_failure") is True else "no"))
-rt = json.dumps(rules)
-print("live-protected-only=%s" % ("yes" if all(b in rt for b in ("dev", "preview", "main")) and "CI_MERGE_REQUEST_TARGET_BRANCH_NAME" in rt else "no"))
-print("live-tag=%s" % ("yes" if j.get("tags") == ["responder-isolated"] else "no"))
-print("live-isolated=%s" % ("yes" if ".dind_isolated" in ext(j) else "no"))
+print("no-live-job=%s" % ("no" if "e2e:poisoner" in doc else "yes"))
+print("no-live-tag=%s" % ("no" if "responder-isolated" in open(sys.argv[1]).read() else "yes"))
 z = doc.get("e2e:poisoner-synthetic")
 print("syn-exists=%s" % ("yes" if isinstance(z, dict) else "no"))
 z = z if isinstance(z, dict) else {}
-print("syn-no-tag=%s" % ("yes" if z and "responder-isolated" not in (z.get("tags") or []) else "no"))
-print("syn-not-isolated=%s" % ("yes" if z and ".dind_isolated" not in ext(z) else "no"))
 zt = text(z)
 print("syn-journey=%s" % ("yes" if "poisoner.sh" in zt or "poisoner-stack.sh run" in zt else "no"))
 print("syn-mode=%s" % ("yes" if "E2E_POISONER_MODE" in zt and "synthetic" in zt else "no"))
-print("syn-no-fixture=%s" % ("yes" if z and "fixture-pull" not in zt and "E2E_POISONER_FIXTURE_IMAGE" not in zt else "no"))
+print("syn-no-fixture=%s" % ("yes" if z and "E2E_POISONER_FIXTURE_IMAGE" not in zt else "no"))
 pr = (doc.get("e2e:persona") or {}).get("rules")
 print("syn-rules-as-e2e=%s" % ("yes" if z and pr is not None and z.get("rules") == pr else "no"))
 PY
 )" || pz=""
-for k in live-rules live-all-manual live-allow-failure live-protected-only live-tag live-isolated syn-exists syn-no-tag syn-not-isolated syn-journey syn-mode syn-no-fixture syn-rules-as-e2e; do
-  check "poisoner jobs (103a): $k" "$(tf grep -qx "$k=yes" <<< "$pz")" "$(grep "^$k=" <<< "$pz" || echo "no report")"
+for k in no-live-job no-live-tag syn-exists syn-journey syn-mode syn-no-fixture syn-rules-as-e2e; do
+  check "poisoner jobs (#351): $k" "$(tf grep -qx "$k=yes" <<< "$pz")" "$(grep "^$k=" <<< "$pz" || echo "no report")"
 done
 
-# 10. (#187, owner 2026-11-26) The Responder runner reaches GitLab and its
-#     registry only, so e2e:poisoner gets every image from the project
-#     registry by digest: .dind_isolated names no docker.io, CI_IMAGE_CACHE_*,
-#     --registry-mirror or --insecure-registry and takes its images from
-#     $CI_REGISTRY_IMAGE; build:isolated-images (ordinary lane, build:images'
-#     rules, a dotenv artifact) builds only the e2e helper (the job image and
-#     dind are literal pins from build:isolated-base, note 71929); e2e:poisoner needs it, has no `apk add`, takes
-#     E2E_HELPER_IMAGE_SOURCE and EGRESS_SELFTEST_IMAGE from the dotenv, and
-#     refuses E2E_BACKEND=postgres.
+# 10. (#187, #351) build:isolated-base builds the images the owner's private
+#     project pins: manual, with no dotenv report, from the digests .dind and
+#     .dind_service are pinned to.
 ei="$(python3 -I - "$ci" <<'PY'
 import json, re, sys, yaml
 class L(yaml.SafeLoader):
     pass
 L.add_multi_constructor("!", lambda loader, suffix, node: None)
 doc = yaml.load(open(sys.argv[1]), Loader=L)
-def ext(j):
-    e = j.get("extends") or []
-    return [e] if isinstance(e, str) else list(e)
-def text(j):
-    return "\n".join(l for k in ("before_script", "script", "after_script") for l in (j.get(k) or []) if isinstance(l, str))
 def yn(name, ok): print("%s=%s" % (name, "yes" if ok else "no"))
-d = json.dumps(doc.get(".dind_isolated") or {})
-yn("tpl-no-docker-io", d != "{}" and "docker.io" not in d)
-yn("tpl-no-image-cache", "CI_IMAGE_CACHE" not in d)
-yn("tpl-no-registry-mirror", "registry-mirror" not in d)
-yn("tpl-no-insecure-registry", "insecure-registry" not in d)
-yn("tpl-from-project-registry", "CI_REGISTRY_IMAGE" in d)
-b = doc.get("build:isolated-images")
-yn("build-exists", isinstance(b, dict))
-b = b if isinstance(b, dict) else {}
-yn("build-ordinary-lane", bool(b) and ".dind_isolated" not in ext(b) and "responder-isolated" not in (b.get("tags") or []))
-yn("build-rules-as-build-images", bool(b) and b.get("rules") is not None and b.get("rules") == (doc.get("build:images") or {}).get("rules"))
-yn("build-dotenv", bool(b) and "dotenv" in ((b.get("artifacts") or {}).get("reports") or {}))
-bt = text(b) + json.dumps(b.get("variables") or {})
-yn("build-helper-only", bool(b) and "helper" in bt.lower() and "ISOLATED_CLI_DIGEST" not in bt and "ISOLATED_DIND_DIGEST" not in bt and "isolated/dind" not in bt and "isolated/cli" not in bt)
-e = doc.get("e2e:poisoner") or {}
-needs = [(n.get("job") if isinstance(n, dict) else n) for n in (e.get("needs") or [])]
-yn("poisoner-needs-build", "build:isolated-images" in needs)
-yn("poisoner-no-apk-add", "apk add" not in text(e))
-# docker refuses a tag target that is a digest reference, so no pull/tag pair
-# in an isolated job may tag to one: not "$X=$X" (same on both sides), not a
-# target variable named *DIGEST or *SOURCE, not a literal docker tag ... @sha256.
-bad = []
-for jn in ("e2e:poisoner", "build:isolated-images", "build:isolated-base"):
-    jt = text(doc.get(jn) or {})
-    for m in re.finditer(r'"\$\{?([A-Z0-9_]+)\}?=\$\{?([A-Z0-9_]+)\}?"', jt):
-        if m.group(1) == m.group(2) or re.search(r"(DIGEST|SOURCE)$", m.group(1)):
-            bad.append("%s: pair %s=%s" % (jn, m.group(1), m.group(2)))
-    for m in re.finditer(r"docker tag \S+ \S*@(sha256:|\$\{?[A-Z_]*DIGEST)", jt):
-        bad.append("%s: %s" % (jn, m.group(0)))
-yn("no-digest-tag-target", not bad)
-_bt = text(doc.get("build:isolated-base") or {})
+def dig(s): return (re.findall(r"@(sha256:[0-9a-f]{64})", s) or ["none"])[0]
+b = doc.get("build:isolated-base") or {}
+bt = "\n".join(l for k in ("before_script", "script", "after_script") for l in (b.get(k) or []) if isinstance(l, str))
+yn("base-exists", b)
+live = [r for r in b.get("rules") or [] if isinstance(r, dict) and r.get("when") != "never"]
+yn("base-manual", live and all(r.get("when") == "manual" for r in live))
+yn("base-no-dotenv", b and "dotenv" not in json.dumps(b.get("artifacts") or {}))
+yn("base-cli-from-dind-pin", dig(doc[".dind"]["image"]["name"]) in bt)
+yn("base-dind-from-service-pin", dig(doc[".dind_service"]["services"][0]["name"]) in bt)
+# docker refuses a tag target that is a digest reference.
+yn("no-digest-tag-target", bt and not re.search(r"docker tag \S+ \S*@(sha256:|\$\{?[A-Z_]*DIGEST)", bt))
 # both local images come from `docker build` (a retagged multi-platform index
 # is pushed as a single-platform manifest, so publish-image.sh's round trip
 # by local Id fails, job 67995); no `docker tag` may create an isolated-*:local.
-yn("base-both-built", all(re.search(r"docker build\b[^\n]*--tag isolated-%s:local\b" % n, _bt) for n in ("cli", "dind")))
-yn("base-no-tag-local", not re.search(r"docker tag\b[^\n]*isolated-[a-z]+:local", _bt))
-_m = re.search(r'tag="[^"\s]*/isolated/\$\{?1\}?:([^"\s]+)"', _bt)
+yn("base-both-built", all(re.search(r"docker build\b[^\n]*--tag isolated-%s:local\b" % n, bt) for n in ("cli", "dind")))
+yn("base-no-tag-local", bt and not re.search(r"docker tag\b[^\n]*isolated-[a-z]+:local", bt))
+_m = re.search(r'tag="[^"\s]*/isolated/\$\{?1\}?:([^"\s]+)"', bt)
 print("BASE_TAG=%s" % (_m.group(1) if _m else ""))
-if bad: print("digest-tag-detail=" + "; ".join(bad))
-v = e.get("variables") or {}
-yn("poisoner-helper-source-from-dotenv", "$" in str(v.get("E2E_HELPER_IMAGE_SOURCE", "")))
-yn("poisoner-selftest-image-from-dotenv", "$" in str(v.get("EGRESS_SELFTEST_IMAGE", "")))
-yn("poisoner-refuses-postgres", "E2E_BACKEND" in text(e) and "postgres" in text(e))
 PY
 )" || ei=""
-for k in tpl-no-docker-io tpl-no-image-cache tpl-no-registry-mirror tpl-no-insecure-registry tpl-from-project-registry build-exists build-ordinary-lane build-rules-as-build-images build-dotenv build-helper-only poisoner-needs-build poisoner-no-apk-add no-digest-tag-target base-both-built base-no-tag-local poisoner-helper-source-from-dotenv poisoner-selftest-image-from-dotenv poisoner-refuses-postgres; do
-  check "registry-only runner (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
+for k in base-exists base-manual base-no-dotenv base-cli-from-dind-pin base-dind-from-service-pin no-digest-tag-target base-both-built base-no-tag-local; do
+  check "build:isolated-base (#187): $k" "$(tf grep -qx "$k=yes" <<< "$ei")" "$(grep "^$k=" <<< "$ei" || echo "no report")"
 done
 
 # build:isolated-base's tag must be sha-<commit sha> and pass the tag policy
 # (job 67939: base-<pipeline> was refused by scripts/image-tag-policy.sh).
 bt="$(sed -n 's/^BASE_TAG=//p' <<< "$ei")"
 bt_sub="${bt//\$\{CI_COMMIT_SHA\}/0123456789abcdef0123456789abcdef01234567}"; bt_sub="${bt_sub//\$CI_COMMIT_SHA/0123456789abcdef0123456789abcdef01234567}"
-check "registry-only runner (#187): build:isolated-base pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
-check "registry-only runner (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
-
-# 9. (#271) lint:fixture-scope warns, not blocks, on an unapproved scope into the
-#    batch branches (note 75572, owner 115a): the check's exit 3 ("no Owner
-#    approval and nothing else wrong") is allowed to fail the job
-#    (`allow_failure: exit_codes: [3]`, no blanket allow_failure), and the job's
-#    script lets exit 3 through only for an MR into / a push to batch-a or
-#    batch-b; for MRs into and pushes to dev, preview and main it becomes exit 1.
-#    Every other exit code (1, tag rule, parse refusal...) stays a hard failure.
-#    Run through check 8's harness: the stub python3 exits with a fetched copy's
-#    "# EXIT:" line, here 3, and prints the approval line like the real check.
-af="$(python3 -I - "$ci" <<'PY'
-import sys, yaml
-class L(yaml.SafeLoader):
-    pass
-L.add_multi_constructor("!", lambda loader, suffix, node: None)
-a = yaml.load(open(sys.argv[1]), Loader=L)["lint:fixture-scope"].get("allow_failure", "unset")
-print("exit_codes=" + ",".join(str(c) for c in (a.get("exit_codes") if isinstance(a, dict) and isinstance(a.get("exit_codes"), list) else [a.get("exit_codes")]))
-      if isinstance(a, dict) and "exit_codes" in a else "other=" + repr(a))
-PY
-)"
-check "lint:fixture-scope has allow_failure: exit_codes: [3] (and no blanket allow_failure)" "$(tf test "$af" = "exit_codes=3")" "allow_failure reads [$af]"
-mkorigin3() { # an origin whose check copy exits 3 and prints the approval line, on all protected branches
-  local w="$fx/w-x3" b
-  git init -q "$w"; git -C "$w" config user.email t@example.invalid; git -C "$w" config user.name t
-  for b in batch-a batch-b dev preview main; do
-    git -C "$w" checkout -q --orphan "$b"; git -C "$w" rm -rfq --cached . >/dev/null 2>&1 || true
-    find "$w" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
-    mkdir -p "$w/scripts"
-    printf '# MARK: fetched:%s\n# EXIT: 3\n# OUT: Approve responder scope %064d\n' "$b" 5 > "$w/scripts/responder-scope-check.py"
-    git -C "$w" add -A; git -C "$w" commit -q --allow-empty -m "$b" >/dev/null 2>&1
-  done
-  git clone -q --bare "$w" "$fx/origin-x3.git" 2>/dev/null
-}
-mkorigin3
-# the stub of check 8 does not print an "# OUT:" line; a printing copy goes first on PATH
-cat > "$fx/bin/python3" <<'STUB'
-#!/bin/sh
-for a in "$@"; do
-  if [ "$a" = -c ]; then echo inline > "$MARK_DIR/inline"; exit 0; fi
-done
-f=""
-for a in "$@"; do case "$a" in -*) ;; *) f="$a"; break ;; esac; done
-[ -f "$f" ] || exit 2
-m="$(sed -n 's/^# MARK: //p' "$f" | head -1)"; e="$(sed -n 's/^# EXIT: //p' "$f" | head -1)"; o="$(sed -n 's/^# OUT: //p' "$f" | head -1)"
-printf '%s\n' "$m" > "$MARK_DIR/ran"
-[ -z "$o" ] || printf '%s\n' "$o" >&2
-exit "${e:-0}"
-STUB
-chmod +x "$fx/bin/python3"
-for br in batch-a batch-b; do
-  runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
-  check "#271: an MR into $br: the check's exit 3 passes through as 3" "$(tf test "$rc" -eq 3)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
-  check "#271: an MR into $br: the approval line to post is printed" "$(tf grep -qF "Approve responder scope $(printf '%064d' 5)" "$fx/job.out")" "output: $(tail -c 300 "$fx/job.out")"
-  runjob x3 CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
-  check "#271: a push to $br: the check's exit 3 passes through as 3" "$(tf test "$rc" -eq 3)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
-done
-for br in dev preview main; do
-  runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME="$br" && rc=0 || rc=$?
-  check "#271: an MR into $br: exit 3 becomes 1, so it blocks" "$(tf test "$rc" -eq 1)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
-  check "#271: an MR into $br: the approval line to post is still printed" "$(tf grep -qF "Approve responder scope $(printf '%064d' 5)" "$fx/job.out")" "output: $(tail -c 300 "$fx/job.out")"
-  runjob x3 CI_COMMIT_BRANCH="$br" && rc=0 || rc=$?
-  check "#271: a push to $br: exit 3 becomes 1, so it blocks" "$(tf test "$rc" -eq 1)" "job exit $rc: $(tail -c 300 "$fx/job.out")"
-done
-runjob x3 CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=dev CI_COMMIT_BRANCH=batch-b && rc=0 || rc=$?
-check "#271: an MR into dev from batch-b still blocks (the target decides, not the source)" "$(tf test "$rc" -eq 1)" "job exit $rc"
-runjob fail CI_MERGE_REQUEST_IID=5 CI_MERGE_REQUEST_TARGET_BRANCH_NAME=batch-b && rc=0 || rc=$?
-check "#271: a check exit of 1 into batch-b stays 1" "$(tf test "$rc" -eq 1)" "job exit $rc"
+check "build:isolated-base (#187): it pushes tag sha-<commit sha>" "$(tf bash -c '[[ "$1" =~ ^sha-[0-9a-f]{40}$ ]] && [[ "$2" == *CI_COMMIT_SHA* ]]' _ "$bt_sub" "$bt")" "tag is [$bt]"
+check "build:isolated-base (#187): that tag passes image_tag_check" "$(tf bash -c '. "$1/scripts/image-tag-policy.sh" && image_tag_check "reg.example.test/g/p/isolated/cli" "$2"' _ "$PWD" "$bt_sub")" "refused: [$bt_sub]"
 
 # 9. (#272) Unit tests run on the merge into a batch. A merge request into
-#    batch-a or batch-b runs test:go and test:frontend, blocking (no
+#    batch-a or batch-b runs test:go, test:frontend and test:contract, blocking (no
 #    allow_failure, no manual); the e2e, smoke and image jobs stay off it and
 #    run only on the batch -> dev merge request; nothing else newly starts
 #    running there. Same limit as ci-needs-stops.test.sh: the .batch-intake and
@@ -1356,7 +1065,7 @@ def blocking(name):
     return not af
 
 jobs = [n for n, j in doc.items() if not n.startswith(".") and isinstance(j, dict) and rules_of(n) is not None]
-unit = ("test:go", "test:frontend")
+unit = ("test:go", "test:frontend", "test:contract")
 for t in ("batch-a", "batch-b"):
     for n in unit:
         print("unit-%s-%s=%s" % (n, t, outcome(n, mr(t), True, False)))
@@ -1375,7 +1084,7 @@ for t in ("batch-a", "batch-b"):
     ran = sorted(n for n in jobs if outcome(n, mr(t), True, False) != "off")
     leaked = [n for n in ran if heavy.match(n) and n not in free and n not in unit]
     print("leaked-%s=%s" % (t, ",".join(leaked) or "-"))
-    for pat in ("e2e:", "test:smoke", "build:images", "scan:trivy-images", "test:image:", "test:go:quarantine", "e2e:poisoner"):
+    for pat in ("e2e:", "test:smoke", "build:images", "scan:trivy-images", "test:image:", "test:go:quarantine"):
         hit = [n for n in ran if n.startswith(pat)]
         print("ran-%s-%s=%s" % (pat, t, ",".join(hit) or "-"))
     # the batch -> dev merge request still has the heavy jobs
@@ -1384,18 +1093,18 @@ PY
 )"
 b272v() { grep "^$1=" <<< "$b272" | head -1 | cut -d= -f2-; }
 for t in batch-a batch-b; do
-  for n in test:go test:frontend; do
+  for n in test:go test:frontend test:contract; do
     check "#272: an MR into $t runs $n" "$(tf [ "$(b272v "unit-$n-$t")" = run ])" "outcome: '$(b272v "unit-$n-$t")' (run expected)"
     check "#272: a catch-up MR into $t still skips $n" "$(tf [ "$(b272v "catchup-$n-$t")" = off ])" "outcome: '$(b272v "catchup-$n-$t")'"
   done
   check "#272: an MR into $t runs no e2e, smoke, image or scan job" \
     "$(tf [ "$(b272v "leaked-$t")" = - ])" "heavy jobs that run there: $(b272v "leaked-$t")"
   for pat in e2e: test:smoke build:images scan:trivy-images test:image: test:go:quarantine; do
-    check "#272: an MR into $t runs no $pat job (Responder scope/e2e:poisoner and the rest keep their stop)" \
+    check "#272: an MR into $t runs no $pat job (they keep their stop)" \
       "$(tf [ "$(b272v "ran-$pat-$t")" = - ])" "ran: $(b272v "ran-$pat-$t")"
   done
 done
-for n in test:go test:frontend; do
+for n in test:go test:frontend test:contract; do
   check "#272: $n is blocking (no allow_failure)" "$(tf [ "$(b272v "blocking-$n")" = True ])" "allow_failure is set"
   for lbl in mr-dev mr-preview mr-main push-preview; do
     check "#272: $n still runs on $lbl" "$(tf [ "$(b272v "keep-$n-$lbl")" = run ])" "outcome: '$(b272v "keep-$n-$lbl")'"
@@ -1404,8 +1113,9 @@ for n in test:go test:frontend; do
   check "#272: $n does not run on a push to main (#327)" "$(tf [ "$(b272v "keep-$n-push-main")" = off ])" "outcome: '$(b272v "keep-$n-push-main")'"
   check "#272: $n still does not run on a push to dev (dev-landing)" "$(tf [ "$(b272v "keep-$n-push-dev")" = off ])" "outcome: '$(b272v "keep-$n-push-dev")'"
 done
+# 17 since #351 took e2e:poisoner out of this pipeline.
 check "#272: the batch -> dev merge request still runs the e2e, smoke and image jobs" \
-  "$(tf [ "$(b272v dev-mr-heavy)" -ge 18 ])" "jobs that run: $(b272v dev-mr-heavy)"
+  "$(tf [ "$(b272v dev-mr-heavy)" -ge 17 ])" "jobs that run: $(b272v dev-mr-heavy)"
 check "#272: docs/ci-hops.md says the unit tests run on the merge into a batch" \
   "$(tf bash -c 'grep -iE "batch" "$1" | grep -qiE "unit test|test:go"' _ "$repo_root/docs/ci-hops.md")" "no line names a batch and the unit tests"
 
@@ -1551,14 +1261,14 @@ def outcome(name, v):
     return "off"
 
 v = {"CI_PIPELINE_SOURCE": "push", "CI_COMMIT_BRANCH": "main", "MIRROR_TO_GITHUB": "true"}
-for n in ("test:go", "test:frontend", "scan:trivy-images", "build:images", "e2e:poisoner", "e2e:persona",
+for n in ("test:go", "test:frontend", "test:contract", "scan:trivy-images", "build:images", "e2e:poisoner-synthetic", "e2e:persona",
           "lint:agent-deps", "lint:ci", "lint:flake-check", "lint:gitleaks", "test:release-scripts",
           "release:promote", "release:mirror-release", "release:gitlab", "sync:mirror-to-github"):
     print("push-main-%s=%s" % (n, outcome(n, v) if n in doc else "missing"))
 PY
 )"
 b327v() { grep -F "push-main-$1=" <<< "$b327" | head -1 | cut -d= -f2-; }
-for n in test:go test:frontend scan:trivy-images build:images e2e:poisoner e2e:persona; do
+for n in test:go test:frontend test:contract scan:trivy-images build:images e2e:poisoner-synthetic e2e:persona; do
   check "#327: $n does not run on a push to main" "$(tf [ "$(b327v "$n")" = off ])" "outcome: '$(b327v "$n")'"
 done
 for n in lint:agent-deps lint:ci lint:flake-check lint:gitleaks test:release-scripts release:promote release:mirror-release release:gitlab sync:mirror-to-github; do
@@ -2055,11 +1765,12 @@ done
 check "#286: scan:trivy-images does not set allow_failure: true" \
   "$(tf [ "$(pinv trivy-allow-failure)" != True ])" "allow_failure is $(pinv trivy-allow-failure)"
 
-# #304: a release must leave <mirror repo>:latest on the release tag's digest
-# for every image. release:mirror-release has to (1) call mirror-image.sh with
-# `latest` inside the loop over all the pairs and (2) fail unless the digest
-# printed for latest equals the one printed for $RELEASE_TAG.
-# mirror_analyse <ci yaml file>: prints the #304 facts about release:mirror-release.
+# #304 / #235 (P-R1, P-R2): a release must leave <mirror repo>:latest on the
+# release tag's digest for every image, moved only after every image is staged
+# and checked. That logic lives in scripts/mirror-release.sh (stage, check,
+# switch); release:mirror-release has to call it exactly once with all six
+# <release repo>|<mirror repo> pairs and must not copy `latest` itself.
+# mirror_analyse <ci yaml file>: prints facts about release:mirror-release.
 mirror_analyse() {
 python3 -I - "$1" <<'PY'
 import re, sys, yaml
@@ -2069,106 +1780,313 @@ L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
 doc = yaml.load(open(sys.argv[1]), Loader=L)
 job = doc.get("release:mirror-release")
 job = job if isinstance(job, dict) else {}
-loop = []
-for entry in job.get("script") or []:
-    if isinstance(entry, str) and re.search(r"^\s*for\s+pair\s+in\b", entry, re.M):
-        lines = [l.strip() for l in entry.splitlines()]
-        start = next(i for i, l in enumerate(lines) if re.match(r"for\s+pair\s+in\b", l))
-        end = next((i for i in range(start, len(lines)) if lines[i] == "done"), len(lines))
-        loop = [l for l in lines[start + 1:end] if l and not l.startswith("#")]
-pairs = 0
+lines = []
 for entry in job.get("script") or []:
     if isinstance(entry, str):
-        pairs += len(re.findall(r'"\$\{\w+_RELEASE_REPO\}\|\$\{\w+_MIRROR_REPO\}"', entry))
-call = re.compile(r"scripts/mirror-image\.sh\b")
-# A latest call counts only when it copies from $repo to $mirror_repo (P-F5).
-v = lambda n: r'"?\$\{?%s\}?"?' % n
-latest_re = re.compile(r"scripts/mirror-image\.sh\s+" + v("repo") + r"""\s+["']?latest["']?\s+""" + v("mirror_repo") + r"""(?=[\s)"]|$)""")
-latest = [l for l in loop if latest_re.search(l)]
-print("loop-lines=%d" % len(loop))
-print("pairs=%d" % pairs)
-print("latest-calls=%d" % len(latest))
-def assigned(l):
-    m = re.match(r"(\w+)=", l)
-    return m.group(1) if m else None
-lv = [assigned(l) for l in latest if assigned(l)]
-rv = [assigned(l) for l in loop if call.search(l) and "RELEASE_TAG" in l and assigned(l)]
-cmp_ok = False
-# Accept only a refusal that fires when the digests differ (P-F5):
-#   if [ "$a" != "$b" ]; then ... exit N ... fi
-#   [ "$a" != "$b" ] && exit N    or    [ "$a" = "$b" ] || exit N
-fail = r"\bexit\s+[1-9]"
-for i, l in enumerate(loop):
-    for a in lv:
-        for b in rv:
-            if a == b:
-                continue
-            x, y = r'"?\$\{?%s\}?"?' % a, r'"?\$\{?%s\}?"?' % b
-            pair = lambda op: r"\[\s+(?:%s\s+%s\s+%s|%s\s+%s\s+%s)\s+\]" % (x, op, y, y, op, x)
-            ne, eq = pair("!="), pair("==?")
-            m = re.search(r"^if\s+" + ne + r"\s*;\s*then\b(.*)$", l)
-            if m:
-                body = [m.group(1)]
-                for k in range(i + 1, len(loop)):
-                    if loop[k] in ("fi", "else") or loop[k].startswith(("fi ", "elif ")):
-                        break
-                    body.append(loop[k])
-                if re.search(fail, " ".join(body)):
-                    cmp_ok = True
-            if re.search(ne + r"\s*&&\s*(?:\{[^}]*)?" + fail, l) or re.search(eq + r"\s*\|\|\s*(?:\{[^}]*)?" + fail, l):
-                cmp_ok = True
-print("digest-compare=%s" % ("yes" if cmp_ok else "no"))
+        lines += [l.strip() for l in entry.splitlines() if l.strip() and not l.strip().startswith("#")]
+text = "\n".join(lines)
+pair = re.compile(r'"\$\{(\w+)_RELEASE_REPO\}\|\$\{(\w+)_MIRROR_REPO\}"')
+pairs = [m for m in pair.findall(text)]
+print("release-calls=%d" % len(re.findall(r"scripts/mirror-release\.sh\b", text)))
+print("pairs=%d" % len(pairs))
+print("pairs-matched=%s" % ("yes" if pairs and all(a == b for a, b in pairs) and len(set(a for a, _ in pairs)) == 6 else "no"))
+print("image-calls=%d" % len(re.findall(r"scripts/mirror-image\.sh\b", text)))
+print("latest-mentions=%d" % len([l for l in lines if re.search(r"\blatest\b", l)]))
+print("inline-loop=%s" % ("yes" if re.search(r"^for\s+pair\s+in\b", text, re.M) else "no"))
 PY
 }
 mirror_latest="$(mirror_analyse "$ci")"
 mlv() { grep "^$1=" <<< "$mirror_latest" | head -1 | cut -d= -f2-; }
-check "#304: release:mirror-release mirrors latest inside the per-image loop (one call, loop over all pairs)" \
-  "$(tf bash -c '[ "$1" -ge 1 ] && [ "$2" -ge 6 ]' _ "$(mlv latest-calls)" "$(mlv pairs)")" \
-  "latest calls in loop: $(mlv latest-calls), pairs: $(mlv pairs)"
-check "#304: release:mirror-release fails unless the latest digest equals the \$RELEASE_TAG digest" \
-  "$(tf [ "$(mlv digest-compare)" = yes ])" "no digest comparison that exits non-zero found (digest-compare=$(mlv digest-compare))"
+check "#304/#235: release:mirror-release runs scripts/mirror-release.sh exactly once" \
+  "$(tf [ "$(mlv release-calls)" = 1 ])" "calls to scripts/mirror-release.sh: $(mlv release-calls)"
+check "#304/#235: release:mirror-release passes all six <release repo>|<mirror repo> pairs, one per image" \
+  "$(tf bash -c '[ "$1" = 6 ] && [ "$2" = yes ]' _ "$(mlv pairs)" "$(mlv pairs-matched)")" \
+  "pairs: $(mlv pairs), each pair from one image and six distinct images: $(mlv pairs-matched)"
+check "#304/#235: release:mirror-release no longer calls scripts/mirror-image.sh itself" \
+  "$(tf [ "$(mlv image-calls)" = 0 ])" "direct calls to scripts/mirror-image.sh: $(mlv image-calls)"
+check "#304/#235: release:mirror-release no longer copies latest inline or keeps the per-image loop" \
+  "$(tf bash -c '[ "$1" = 0 ] && [ "$2" = no ]' _ "$(mlv latest-mentions)" "$(mlv inline-loop)")" \
+  "lines naming latest: $(mlv latest-mentions), inline for-loop: $(mlv inline-loop)"
 
-# #304 P-F5: self-test. The two checks above must reject a job that does not
-# really mirror latest to the right place and refuse on a differing digest.
-# mirror_accepts <ci yaml file>: 0 when the #304 checks would pass for it.
-mirror_accepts() {
-  local out; out="$(mirror_analyse "$1")"
-  [ "$(grep '^latest-calls=' <<< "$out" | cut -d= -f2-)" -ge 1 ] \
-    && [ "$(grep '^pairs=' <<< "$out" | cut -d= -f2-)" -ge 6 ] \
-    && [ "$(grep '^digest-compare=' <<< "$out" | cut -d= -f2-)" = yes ]
+
+# #314: the merge-request pipeline carries a job named exactly `private-details`
+# (the shared scan from ai/agent-infra), included at a pinned commit and
+# overridden to run wherever lint:gitleaks runs. The local parse does not
+# resolve the include, so this reads the include entry and the override as
+# written in this file.
+pd="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+text = open(sys.argv[1]).read()
+doc = yaml.load(text, Loader=L)
+COMMIT = "0f873ed021bef05bb7cdbce3e11ce90a39da27e7"
+def say(k, v):
+    print("%s=%s" % (k, "yes" if v else "no"))
+FILE = "scripts/private-details/ci-template.yml"
+inc = [e for e in (doc.get("include") or []) if isinstance(e, dict) and e.get("file") == FILE]
+say("inc-one", len(inc) == 1)
+e = inc[0] if inc else {}
+say("inc-project", e.get("project") == "ai/agent-infra")
+ref = str(e.get("ref", ""))
+say("inc-ref-hex", re.fullmatch(r"[0-9a-f]{40}", ref) is not None)
+say("inc-ref-commit", ref == COMMIT)
+inputs = e.get("inputs") if isinstance(e.get("inputs"), dict) else {}
+say("inc-sha-same", ref != "" and str(inputs.get("sha", "")) == ref)
+say("inc-since-ok", len(inc) == 1 and ("since" not in inputs or re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("since"))) is not None))
+# the entry's own text: the ref line carries the version comment
+block = re.search(r"^include:\n((?:[ \t#].*\n|\n)*)", text, re.M)
+entries = re.split(r"(?m)^  - (?=project:)", block.group(1)) if block else []
+mine = [b for b in entries if FILE in b]
+say("inc-comment", len(mine) == 1 and re.search(r"(?m)^\s+ref:\s*[0-9a-f]{40}[ \t]+# private-details/v6[ \t]*$", mine[0]) is not None)
+# the override, compared with lint:gitleaks
+j = doc.get("private-details")
+g = doc["lint:gitleaks"]
+say("job-exists", isinstance(j, dict))
+j = j if isinstance(j, dict) else {}
+def ext(x):
+    v = x.get("extends") or []
+    return [v] if isinstance(v, str) else list(v)
+say("job-stage", j.get("stage") == "lint")
+say("job-extends", bool(ext(j)) and ext(j) == ext(g))
+say("job-rules", j.get("rules") is not None and j.get("rules") == g.get("rules"))
+def raw(name):
+    m = re.search(r"(?m)^%s:\n((?:[ \t].*\n|\n)*)" % re.escape(name), text)
+    return m.group(1) if m else ""
+def anchors(name):
+    m = re.search(r"(?m)^\s+<<:\s*(.*)$", raw(name))
+    return m.group(1).strip() if m else None
+pda = anchors("private-details")
+pdt = re.findall(r"\*[A-Za-z_][A-Za-z0-9_]*", pda) if pda is not None else []
+say("job-anchors", pda is not None and "*fast_gate" in pdt and "*git_safe" not in pdt)
+say("job-tags", j.get("tags") == ["light"])
+say("job-needs", j.get("needs") == [])
+say("job-timeout", str(j.get("timeout")) == "5m")
+say("job-no-allow-failure", bool(j) and not j.get("allow_failure", False))
+say("job-no-script", bool(j) and "script" not in j and "before_script" not in j and "image" not in j)
+banned = {"GITLEAKS", "PRIVATE_DETAILS_ALLOWLIST", "PRIVATE_DETAILS_ALLOWLIST_ONLY", "PRIVATE_DETAILS_RULES",
+          "PRIVATE_DETAILS_SHA", "PRIVATE_DETAILS_REF", "PRIVATE_DETAILS_SINCE"}
+say("job-no-banned-vars", bool(j) and not (banned & set((j.get("variables") or {}).keys())) and not any(b in raw("private-details") for b in banned))
+# docs/ci-hops.md: wherever lint:gitleaks is named, private-details is too
+doc_text = open(sys.argv[1].replace(".gitlab-ci.yml", "docs/ci-hops.md")).read()
+rows = [l for l in doc_text.splitlines() if l.startswith("|") and "`lint:gitleaks`" in l]
+say("docs-row", len(rows) >= 1 and any(l.startswith("| `private-details` |") for l in doc_text.splitlines()))
+paras = [p for p in re.split(r"\n\s*\n", doc_text) if "`lint:gitleaks`" in p and not p.lstrip().startswith("|")]
+say("docs-prose", len(paras) >= 1 and all("`private-details`" in p for p in paras))
+PY
+)" || { echo "FAIL could not read $ci for #314"; exit 1; }
+pdchk() { # key, description
+  check "#314: $2" "$(tf grep -qx "$1=yes" <<< "$pd")" "not met ($1)"
 }
-not() { ! "$@"; }
-mutdir="$(mktemp -d)"
-mutate() { # name, old, new: writes $mutdir/<name>.yml from $ci with old replaced by new
-  python3 -I - "$ci" "$mutdir/$1.yml" "$2" "$3" <<'PY'
-import sys
-s = open(sys.argv[1]).read()
-if s.count(sys.argv[3]) != 1:
-    sys.exit("mutation anchor not found exactly once: %r" % sys.argv[3])
-open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4]))
+pdchk inc-one "the include list has exactly one scripts/private-details/ci-template.yml entry"
+pdchk inc-project "the private-details include comes from project ai/agent-infra"
+pdchk inc-ref-hex "the include ref is a full 40-character lowercase hex commit"
+pdchk inc-ref-commit "the include ref is the commit 0f873ed0"
+pdchk inc-sha-same "inputs.sha equals the include ref"
+pdchk inc-since-ok "inputs.since, if present, is 40 lowercase hex characters"
+pdchk inc-comment "the ref line carries the comment # private-details/v6"
+pdchk job-exists "a top-level job named private-details exists"
+pdchk job-stage "private-details is in the lint stage"
+pdchk job-extends "private-details extends what lint:gitleaks extends"
+pdchk job-rules "private-details has the same rules as lint:gitleaks"
+pdchk job-anchors "private-details merges *fast_gate and not *git_safe (which would add a before_script)"
+pdchk job-tags "private-details has tags: [light]"
+pdchk job-needs "private-details has needs: []"
+pdchk job-timeout "private-details has timeout: 5m"
+pdchk job-no-allow-failure "private-details is not allowed to fail"
+pdchk job-no-script "private-details sets no script, before_script or image"
+pdchk job-no-banned-vars "private-details sets none of the template-owned variables"
+pdchk docs-row "docs/ci-hops.md has a private-details row beside lint:gitleaks"
+pdchk docs-prose "every paragraph of docs/ci-hops.md naming lint:gitleaks also names private-details"
+
+# #351: every include is a project include of ai/agent-infra at a full commit.
+# include_refs <ci yaml file>: "count=<n>", then "bad <where> <why>" for each
+# entry that breaks the rule. Reads the top-level include, as a list or a
+# single entry, and the include of any job's trigger.
+include_refs() {
+python3 -I - "$1" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]).read(), Loader=L)
+def entries(v):
+    return v if isinstance(v, list) else [v]
+top = entries(doc["include"]) if doc.get("include") is not None else []
+found = [("include[%d]" % i, e) for i, e in enumerate(top)]
+for name, job in doc.items():
+    trig = job.get("trigger") if isinstance(job, dict) else None
+    if isinstance(trig, dict) and "include" in trig:
+        found += [("%s:trigger[%d]" % (name, i), e) for i, e in enumerate(entries(trig["include"]))]
+print("count=%d" % len(top))
+for where, e in found:
+    if not isinstance(e, dict):
+        print("bad %s not a project include" % where)
+        continue
+    kinds = sorted({"remote", "local", "template", "component", "artifact"} & set(e))
+    if kinds:
+        print("bad %s is a %s include" % (where, "/".join(kinds)))
+    elif e.get("project") != "ai/agent-infra":
+        print("bad %s project is not ai/agent-infra" % where)
+    elif "ref" not in e:
+        print("bad %s has no ref" % where)
+    elif not (isinstance(e["ref"], str) and re.fullmatch(r"[0-9a-f]{40}", e["ref"])):
+        print("bad %s ref is not a full 40-character commit" % where)
 PY
 }
-cmp_if='if [ "$latest_digest" != "$digest" ]; then
-          echo "${mirror_repo}:latest is ${latest_digest}, want ${RELEASE_TAG}'"'"'s ${digest}"; exit 1
-        fi'
-check "#304 P-F5: the real release:mirror-release job is accepted" \
-  "$(tf mirror_accepts "$ci")" "the #304 checks reject the real job"
-if mutate inverted "$cmp_if" 'if [ "$latest_digest" = "$digest" ]; then
-          echo "same digest"; exit 1
-        fi'; then
-  check "#304 P-F5: an inverted digest comparison (if = ... exit 1) is rejected" \
-    "$(tf not mirror_accepts "$mutdir/inverted.yml")" "inverted comparison was accepted"
-else check "#304 P-F5: an inverted digest comparison (if = ... exit 1) is rejected" 1 "mutation failed"; fi
-if mutate andexit "$cmp_if" '[ "$latest_digest" = "$digest" ] && exit 1'; then
-  check "#304 P-F5: an inverted '[ = ] && exit 1' comparison is rejected" \
-    "$(tf not mirror_accepts "$mutdir/andexit.yml")" "inverted && exit 1 was accepted"
-else check "#304 P-F5: an inverted '[ = ] && exit 1' comparison is rejected" 1 "mutation failed"; fi
-if mutate wrongdest 'latest "$mirror_repo")"' 'latest "$repo")"'; then
-  check "#304 P-F5: a latest call with the wrong destination repo is rejected" \
-    "$(tf not mirror_accepts "$mutdir/wrongdest.yml")" "wrong-destination latest call was accepted"
-else check "#304 P-F5: a latest call with the wrong destination repo is rejected" 1 "mutation failed"; fi
-rm -rf "$mutdir"
+includes_ok() { # <include_refs output>: at least one include and none bad
+  grep -qE '^count=[1-9]' <<< "$1" && ! grep -q '^bad ' <<< "$1"
+}
+inc_real="$(include_refs "$ci")" || inc_real="bad: could not read $ci"
+check "#351: every include is ai/agent-infra at a full 40-character commit, and there is at least one" \
+  "$(tf includes_ok "$inc_real")" "$(tr '\n' ';' <<< "$inc_real")"
 
+# Planted defects: the real file with one entry added to its list, or with its
+# whole include replaced.
+inc_add() { sed "s|^include:\$|&\\n  - $1|" "$ci"; }  # <entry, a flow mapping or string>
+inc_set() { sed -e '/^include:$/,/^[^ #]/{/^include:$/d;/^ /d;}' "$ci"; printf '%s\n' "$1"; }  # <include text>
+inc_refused() { ! includes_ok "$1" && grep -qE "$2" <<< "$1"; }  # <include_refs output>, <reason>
+inc_caught() { # <what>, <reason, a regex>, <yaml text>
+  local got; got="$(include_refs <(printf '%s\n' "$3"))" || got="did not parse"
+  check "#351 planted defect: $1 is refused" \
+    "$(tf inc_refused "$got" "$2")" "got: $(tr '\n' ';' <<< "$got")"
+}
+inc_sha="$(printf '%040d' 0 | tr 0 a)"
+inc_p="project: ai/agent-infra, file: x.yml"
+inc_caught "a branch ref" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: primary}")"
+inc_caught "a tag ref" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: private-details/v6}")"
+inc_caught "a short commit" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: ${inc_sha:0:12}}")"
+inc_caught "a commit one character too long" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: ${inc_sha}a}")"
+inc_caught "a variable as the ref" 'include\[0\] ref is not a full' "$(inc_add "{$inc_p, ref: \$SOME_REF}")"
+inc_caught "a missing ref" 'include\[0\] has no ref' "$(inc_add "{$inc_p}")"
+inc_caught "another project" 'include\[0\] project is not' "$(inc_add "{project: ai/other, file: x.yml, ref: $inc_sha}")"
+inc_caught "a remote include" 'include\[0\] is a remote include' "$(inc_add "{remote: 'https://ci.example.com/x.yml'}")"
+inc_caught "a local include" 'include\[0\] is a local include' "$(inc_add "{local: /ci/x.yml}")"
+inc_caught "a template include" 'include\[0\] is a template include' "$(inc_add "{template: Some.gitlab-ci.yml}")"
+inc_caught "a component include" 'include\[0\] is a component include' "$(inc_add "{component: ci.example.com/ai/agent-infra/x@$inc_sha}")"
+inc_caught "a local key beside a good project include" 'include\[0\] is a local include' "$(inc_add "{$inc_p, ref: $inc_sha, local: /ci/x.yml}")"
+inc_caught "a bare string include" 'include\[0\] not a project include' "$(inc_add "/ci/x.yml")"
+inc_caught "a branch ref on a later entry" 'include\[1\] ref is not a full' \
+  "$(inc_set "include: [{$inc_p, ref: $inc_sha}, {$inc_p, ref: primary}]")"
+inc_caught "a branch ref on a single mapping" 'include\[0\] ref is not a full' "$(inc_set "include: {$inc_p, ref: primary}")"
+inc_caught "a local include in a job's trigger" 'planted:trigger\[0\] is a local' \
+  "$(cat "$ci"; printf '%s\n' 'planted:' '  trigger:' '    include: [{local: /ci/x.yml}]')"
+inc_caught "a file with no include" '^count=0$' "$(inc_set "")"
+inc_caught "an empty include list" '^count=0$' "$(inc_set "include: []")"
+check "#351: a single mapping at a full commit passes" \
+  "$(tf includes_ok "$(include_refs <(inc_set "include: {$inc_p, ref: $inc_sha}"))")" "refused"
+
+# #353: the release-record check comes from ai/agent-infra, included at a
+# pinned commit; this file only sets `needs: []` on its two jobs. The local
+# parse does not resolve the include, so this reads the entry as written.
+rr="$(python3 -I - "$ci" <<'PY'
+import re, sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]).read(), Loader=L)
+P = "f1562302d231378e6d11187ae096b95a150cfda4"
+def say(k, v):
+    print("%s=%s" % (k, "yes" if v else "no"))
+FILE = "scripts/release-record/ci-template.yml"
+inc = [e for e in (doc.get("include") or []) if isinstance(e, dict) and e.get("file") == FILE]
+say("inc-one", len(inc) == 1)
+e = inc[0] if inc else {}
+say("inc-project", e.get("project") == "ai/agent-infra")
+say("inc-ref", str(e.get("ref", "")) == P)
+say("inc-inputs", e.get("inputs") == {"sha": P, "steps": "Cutting a release"})
+say("inc-same", str(e.get("ref", "")) != "" and str(e.get("ref")) == str((e.get("inputs") or {}).get("sha")))
+for name in ("release-record", "release-record-policy"):
+    j = doc.get(name)
+    say(name + "-only-needs", isinstance(j, dict) and j == {"needs": []})
+    say(name + "-no-hooks", isinstance(j, dict) and "before_script" not in j and "after_script" not in j)
+say("old-job-gone", "policy:release-record" not in doc)
+PY
+)" || { echo "FAIL could not read $ci for #353"; exit 1; }
+rrchk() { # key, description
+  check "#353: $2" "$(tf grep -qx "$1=yes" <<< "$rr")" "not met ($1)"
+}
+rrchk inc-one "exactly one scripts/release-record/ci-template.yml include"
+rrchk inc-project "the release-record include comes from project ai/agent-infra"
+rrchk inc-ref "the include ref is f1562302d231378e6d11187ae096b95a150cfda4"
+rrchk inc-inputs "the inputs are exactly sha: <that commit> and steps: Cutting a release"
+rrchk inc-same "inputs.sha equals the include ref"
+rrchk release-record-only-needs "release-record is set to needs: [] and nothing else"
+rrchk release-record-policy-only-needs "release-record-policy is set to needs: [] and nothing else"
+rrchk release-record-no-hooks "release-record has no before_script or after_script"
+rrchk release-record-policy-no-hooks "release-record-policy has no before_script or after_script"
+rrchk old-job-gone "the job policy:release-record is gone"
+
+# #353: the old job, its script and its test are gone, and no tracked file
+# still names them (records, the changelog and .agents/ keep history). The
+# names are built here so this file does not name them whole; this file is
+# also excluded from the search.
+old_job="policy:release-"; old_job="${old_job}record"
+old_scr="scripts/release-record-"; old_scr="${old_scr}policy"
+for f in "$old_scr.py" "$old_scr.test.sh"; do
+  check "#353: $f is gone" "$(tf test ! -e "$repo_root/$f")" "still exists"
+done
+if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  left="$(git -C "$repo_root" grep -nIF -e "$old_job" -e "$old_scr" -- . \
+    ':!docs/releases' ':!CHANGELOG.md' ':!.agents' ':!scripts/ci-config.test.sh' || true)"
+  check "#353: nothing tracked still names the old job, script or test" \
+    "$(tf test -z "$left")" "still named: $(head -3 <<<"$left" | tr '\n' ' ')"
+else
+  echo "skip #353: nothing tracked still names the old job (not a git work tree)"
+fi
+
+# #299: test:frontend caches npm's download cache (.npm/), not node_modules/,
+# which `npm ci` deletes before it installs. The install line points npm at
+# that cache and prefers it over the network.
+npm299="$(python3 -I - "$ci" <<'PY'
+import sys, yaml
+class L(yaml.SafeLoader):
+    pass
+L.add_multi_constructor("!", lambda loader, suffix, node: None)  # !reference
+doc = yaml.load(open(sys.argv[1]).read(), Loader=L)
+def say(k, v):
+    print("%s=%s" % (k, "yes" if v else "no"))
+def caches(job):
+    c = job.get("cache") if isinstance(job, dict) else None
+    if isinstance(c, dict):
+        return [c]
+    if isinstance(c, list):
+        return [x for x in c if isinstance(x, dict)]
+    return []
+j = doc.get("test:frontend")
+j = j if isinstance(j, dict) else {}
+cs = caches(j)
+say("paths", len(cs) == 1 and cs[0].get("paths") == [".npm/"])
+bad = False
+for name, job in doc.items():
+    for c in caches(job):
+        for p in (c.get("paths") or []):
+            if str(p) in ("frontend/node_modules", "frontend/node_modules/"):
+                bad = True
+say("no-node-modules", not bad)
+script = [str(s) for s in (j.get("script") or []) if isinstance(s, str)]
+ci_lines = [s for s in script if s.split()[:2] == ["npm", "ci"]]
+good = [s for s in ci_lines
+        if ('--cache "$CI_PROJECT_DIR/.npm"' in s or "--cache $CI_PROJECT_DIR/.npm" in s)
+        and "--prefer-offline" in s]
+bare = [s for s in ci_lines if "--cache" not in s]
+say("install", len(good) >= 1 and not bare)
+key = cs[0].get("key") if len(cs) == 1 else None
+key = key if isinstance(key, dict) else {}
+pre = str(key.get("prefix", ""))
+say("prefix", pre.startswith("npm-") and "$CI_COMMIT_REF_PROTECTED" in pre)
+say("files", key.get("files") == ["frontend/package-lock.json"])
+PY
+)" || { echo "FAIL could not read $ci for #299"; exit 1; }
+npmchk() { # key, description
+  check "#299: $2" "$(tf grep -qx "$1=yes" <<< "$npm299")" "not met ($1)"
+}
+npmchk paths "test:frontend caches exactly .npm/"
+npmchk no-node-modules "no job caches frontend/node_modules"
+npmchk install "test:frontend installs with npm ci --cache \$CI_PROJECT_DIR/.npm --prefer-offline and has no bare npm ci"
+npmchk prefix "the test:frontend cache key prefix starts with npm- and carries \$CI_COMMIT_REF_PROTECTED"
+npmchk files "the test:frontend cache key follows exactly frontend/package-lock.json"
 
 # 10. (#351, statement S42) build:isolated-base also builds the
 #     helper and pushes it as isolated/helper:sha-<commit>, printing

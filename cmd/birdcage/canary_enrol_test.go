@@ -267,7 +267,7 @@ func TestScannerEnrolRunCommandEscapesOperatorSuppliedValues(t *testing.T) {
 // registered" default that would otherwise mint a session and then fail
 // half-way through printing.
 func TestCanaryEnrolScannerKindPrintsScannerCommand(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	t.Setenv(envAdvertiseHost, "203.0.113.10")
 
 	database, err := openCanaryDB()
@@ -315,7 +315,7 @@ func TestCanaryEnrolScannerKindPrintsScannerCommand(t *testing.T) {
 // drifted into a `&&` would still refuse the "neither" case correctly
 // and only be caught by the "only one" case.
 func TestRequireEnrolAddressesRefusesUntilBothAreSet(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -358,7 +358,7 @@ func TestRequireEnrolAddressesRefusesUntilBothAreSet(t *testing.T) {
 // MintEnrolmentSession writes to enrolment_sessions.token_hash -- not a
 // guessed string.
 func TestCanaryEnrolStatusNeverPrintsATokenHash(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -412,7 +412,7 @@ func TestCanaryEnrolRefusesUnknownKind(t *testing.T) {
 // message, so a future change to it is a deliberate edit rather than an
 // accident nobody noticed.
 func TestCanaryEnrolStatusReportsNoSessions(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	out, err := captureStdout(t, func() error { return runCanaryEnrolStatus() })
 	if err != nil {
@@ -426,7 +426,7 @@ func TestCanaryEnrolStatusReportsNoSessions(t *testing.T) {
 // Issue #331 guard: values stored before release_address and
 // admin_approval_address were validated still satisfy enrolment's check.
 func TestRequireEnrolAddressesAcceptsLegacyStoredValues(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)

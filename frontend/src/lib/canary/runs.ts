@@ -39,12 +39,12 @@ function runRow(r: RunRecord, now: string, i: number): RunRow {
     key: `${r.issued_at}:${i}`,
     trigger: r.trigger === 'manual' ? 'manual' : 'proof',
     issued: whenLabel(r.issued_at, now),
-    ended: r.ended_at ? whenLabel(r.ended_at, now) : 'still open',
-    verdict: r.verdict ?? 'open',
+    ended: whenLabel(r.ended_at, now),
+    verdict: r.verdict,
     verdictCls: verdictClass(r.verdict),
     lastStage: stageLabel(r.last_stage),
-    reason: r.reason,
-    snapshotId: r.snapshot_id,
+    reason: r.reason ?? '',
+    snapshotId: r.snapshot_id === undefined ? null : String(r.snapshot_id),
   }
 }
 

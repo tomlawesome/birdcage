@@ -60,6 +60,12 @@ type SelfReport struct {
 	SMBLureUp *bool
 	SNMPUp    *bool
 
+	// SNMPPort (#235) is the UDP port the SNMP listener really bound, so
+	// birdcage's self-test and canary page stop assuming 161. nil when
+	// there is none (SNMP off, or the bind failed); the wire field is
+	// then left out, never sent as 0.
+	SNMPPort *int
+
 	// SettingsHash is issue #124's own addition: SettingsHash's own
 	// digest of this agent's currently-effective per-canary settings
 	// (cmd/mockingbird's own record of what it last validated and
@@ -99,6 +105,7 @@ type wireHeartbeat struct {
 	OpenCanaryUp      *bool  `json:"opencanary_up,omitempty"`
 	SMBLureUp         *bool  `json:"smb_lure_up,omitempty"`
 	SNMPUp            *bool  `json:"snmp_up,omitempty"`
+	SNMPPort          *int   `json:"snmp_port,omitempty"`
 }
 
 // heartbeatResponse is POST /ingest/heartbeat's response body (issue
@@ -147,6 +154,7 @@ func (c *Client) SendHeartbeat(ctx context.Context, token string, report SelfRep
 		OpenCanaryUp:      report.OpenCanaryUp,
 		SMBLureUp:         report.SMBLureUp,
 		SNMPUp:            report.SNMPUp,
+		SNMPPort:          report.SNMPPort,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("client: encode heartbeat: %w", err)

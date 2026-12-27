@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import Events from './Events.svelte'
 import { canaryHref } from './lib/route'
 import type { Canary, TraceResponse, Visitor } from './lib/types'
+import { CANARY_BASE } from './test/canaryBase'
 
 const trace: TraceResponse = { now: '2026-09-12T22:04:00Z', range: '24h', canaries: [], last_hit: null }
 
@@ -15,6 +16,7 @@ function canary(overrides: Partial<Canary> = {}): Canary {
   return {
     id: 'canary-lan',
     name: 'canary-lan',
+    ...CANARY_BASE,
     lane: 'lan',
     ports: 'ssh 22',
     status: 'ok',

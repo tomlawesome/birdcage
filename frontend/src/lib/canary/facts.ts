@@ -1,5 +1,5 @@
 // The facts column (ADR-0004 rule 5): the standing facts about one
-// canary, as label/value rows. Every value comes from GET /api/canary's
+// canary, as label/value rows. Every value comes from GET /api/canaries/{id}'s
 // `facts` block or the canary itself -- nothing is inferred, and a fact
 // birdcage does not know is left out rather than guessed at.
 import { intervalWords } from './sentence'

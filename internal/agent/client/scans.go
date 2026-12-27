@@ -113,15 +113,16 @@ type wireScan struct {
 
 // SendScan posts snapshot to POST /ingest/scans on token.
 //
-// A non-nil error is ErrUnauthorized or a *RetryableError (429, 5xx, a
-// malformed response, or any status this package does not otherwise
-// recognize -- including 413, "body too large": birdcage's own fail-
-// closed rule treats an over-cap snapshot as never stored, never a
-// truncated one, so the caller's own retry cadence is the right response
-// here too, exactly as SendHeartbeat's own doc comment reasons about
-// 404). #108's fail-closed rule -- an invalid or over-cap body is never
-// stored -- is enforced entirely on birdcage's side; this function just
-// reports whichever status came back.
+// A non-nil error is ErrUnauthorized, a *RejectedError, or a
+// *RetryableError. A *RejectedError is birdcage's permanent 400 (the body
+// is invalid or over its bounds and nothing was stored): the same body
+// would be refused again, so the caller reports it once and does not
+// re-post it. Birdcage never truncates a snapshot; this client adds no cap
+// of its own. A *RetryableError is 429, 5xx, a malformed response, or any
+// other status this package does not recognize -- including 413, "body too
+// large", which is not mapped to a rejection. #108's fail-closed rule is
+// enforced entirely on birdcage's side; this function just reports
+// whichever status came back.
 func (c *Client) SendScan(ctx context.Context, token string, snapshot Snapshot) error {
 	findings := make([]wireScanFinding, len(snapshot.Findings))
 	for i, f := range snapshot.Findings {
@@ -172,6 +173,8 @@ func (c *Client) SendScan(ctx context.Context, token string, snapshot Snapshot) 
 		return nil
 	case http.StatusUnauthorized:
 		return ErrUnauthorized
+	case http.StatusBadRequest:
+		return rejected(errorMessage(resp))
 	default:
 		return retryable(fmt.Errorf("client: scan: unexpected status %d (%s)", resp.StatusCode, errorMessage(resp)))
 	}

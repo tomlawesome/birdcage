@@ -71,8 +71,11 @@ type EnrolmentSession struct {
 	Persona string
 	// LureHostname and LureAddress (#141) are the hostname and address the
 	// lure conf was rendered with; see SetEnrolmentSessionLureIdentity.
-	LureHostname         string
-	LureAddress          string
+	LureHostname string
+	LureAddress  string
+	// LureNetwork (#334) is the Docker network the holder joins, empty when
+	// `agent enrol` was given no --network; see SetEnrolmentSessionLureNetwork.
+	LureNetwork          string
 	CreatedAt            time.Time
 	FirstContactDeadline time.Time
 	BurnedAt             *time.Time
@@ -390,7 +393,7 @@ func FirstContact(ctx context.Context, database *db.DB, tokenHash string, now ti
 // by mistake.
 func ListEnrolmentSessions(ctx context.Context, database *db.DB) ([]EnrolmentSession, error) {
 	rows, err := database.QueryContext(ctx, `
-		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address, lure_network
 		FROM enrolment_sessions
 		ORDER BY created_at`)
 	if err != nil {
@@ -416,7 +419,7 @@ func ListEnrolmentSessions(ctx context.Context, database *db.DB) ([]EnrolmentSes
 // row via conn, so FirstContact can run it inside its own transaction.
 func scanEnrolmentSessionByHash(ctx context.Context, conn db.Conn, tokenHash string) (EnrolmentSession, error) {
 	row := conn.QueryRowContext(ctx, `
-		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address, lure_network
 		FROM enrolment_sessions
 		WHERE token_hash = ?`, tokenHash)
 	return scanEnrolmentSession(row)
@@ -434,7 +437,7 @@ func scanEnrolmentSessionByHash(ctx context.Context, conn db.Conn, tokenHash str
 // case wants.
 func scanEnrolmentSessionBySecretHash(ctx context.Context, conn db.Conn, secretHash string) (EnrolmentSession, error) {
 	row := conn.QueryRowContext(ctx, `
-		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address
+		SELECT id, agent_name, lane, kind, persona, created_at, first_contact_deadline, burned_at, window_deadline, state, agent_id, bait_names, segment_profile, smb_lure, smb_workgroup, smb_shares, lure_hostname, lure_address, lure_network
 		FROM enrolment_sessions
 		WHERE enrolment_secret_hash = ? AND state = ?`, secretHash, string(EnrolmentStateContacted))
 	return scanEnrolmentSession(row)
@@ -460,8 +463,9 @@ func scanEnrolmentSession(row rowScanner) (EnrolmentSession, error) {
 		smbShares             *string
 		lureHostname          *string
 		lureAddress           *string
+		lureNetwork           *string
 	)
-	if err := row.Scan(&s.ID, &s.Name, &s.Lane, &kind, &s.Persona, &createdAt, &firstContactDeadline, &burnedAt, &windowDeadl, &state, &canaryID, &baitNames, &segmentProfile, &smbLure, &smbWorkgroup, &smbShares, &lureHostname, &lureAddress); err != nil {
+	if err := row.Scan(&s.ID, &s.Name, &s.Lane, &kind, &s.Persona, &createdAt, &firstContactDeadline, &burnedAt, &windowDeadl, &state, &canaryID, &baitNames, &segmentProfile, &smbLure, &smbWorkgroup, &smbShares, &lureHostname, &lureAddress, &lureNetwork); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return EnrolmentSession{}, ErrEnrolmentSessionNotFound
 		}
@@ -496,6 +500,9 @@ func scanEnrolmentSession(row rowScanner) (EnrolmentSession, error) {
 	}
 	if lureAddress != nil {
 		s.LureAddress = *lureAddress
+	}
+	if lureNetwork != nil {
+		s.LureNetwork = *lureNetwork
 	}
 
 	var err error
@@ -533,6 +540,21 @@ func SetEnrolmentSessionLureIdentity(ctx context.Context, conn db.Conn, sessionI
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return fmt.Errorf("record lure identity: session %s not found", sessionID)
+	}
+	return nil
+}
+
+// SetEnrolmentSessionLureNetwork records the Docker network the session's
+// address holder joins (#334), on the same connection or transaction that
+// minted it. Provision copies it onto the canary. The caller has checked the
+// name (runcmd.CheckHolderNetwork).
+func SetEnrolmentSessionLureNetwork(ctx context.Context, conn db.Conn, sessionID, network string) error {
+	res, err := conn.ExecContext(ctx, `UPDATE enrolment_sessions SET lure_network = ? WHERE id = ?`, nullIfEmpty(network), sessionID)
+	if err != nil {
+		return fmt.Errorf("record lure network: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("record lure network: session %s not found", sessionID)
 	}
 	return nil
 }

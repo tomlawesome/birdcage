@@ -28,7 +28,7 @@ describe('S-F1: the cage page with a service named "("', () => {
       latest_client: '',
       still_arriving: false,
     } as Visitor
-    stubApi({ visitors: [touch], next_before: null })
+    stubApi({ visitors: [touch], next_cursor: null })
     location.hash = '#/'
     render(App)
     const main = await screen.findByRole('main', { name: 'the cage' })

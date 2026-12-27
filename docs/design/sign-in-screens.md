@@ -34,7 +34,7 @@ mock-up. These are the only intended differences.
 | no passkey refusal shown | `The passkey was not accepted. Try again.` | `register/finish` answers `400` for a refused credential or name |
 | no enrolment-on-hold state shown | `Another key is waiting for its codes to be saved. Try again in ten minutes.` | `register/begin` and `totp/enrol` answer `409` while a first factor is on hold (gauntlet holds it ten minutes) |
 | no expired-enrolment state shown | `Set-up timed out: the entry you scanned no longer works. Scan this new code.` | `totp/confirm` answers `401 step-expired` once the pending secret runs out; a new one is shown |
-| `Passkeys need an https web address.` for every disabled passkey | one line per `passkeys.status` (below) | the server says why: `unset`, `ip` or `insecure` |
+| `Passkeys need an https web address.` for every disabled passkey | one line per `passkeys.status` (below) | the server says why: `unset`, `ip`, `insecure` or `host-refused` |
 | no way out of the second step or the new password | `Sign in as someone else` (owner 31b, 2026-11-15, on #210) | the wrong account, or an account whose only key cannot be made here, would be stuck |
 
 ## Seams
@@ -60,7 +60,7 @@ All under `frontend/src/`.
   `hasLocalPassword`, `ssoConnected`, `mustChangePassword`,
   `mustEnrolSecondFactor`, `mustEnrolPasskey`, `hasTOTP`; when signed in
   `username`, `role`; optional `passkeys {count, status, origin, signIn}`
-  (`status` is `ready`, `unset`, `ip` or `insecure`) and `resumable`.
+  (`status` is `ready`, `unset`, `ip`, `insecure` or `host-refused`) and `resumable`.
 - Login and factor replies: an account `{username, role}`; or
   `{secondFactor: ['passkey'?, 'totp'?]}`; or `{confirm: true}`; or
   `{prove: 'passkey'}`.
@@ -263,8 +263,9 @@ the key for ten minutes, and `I have saved these` is one press away.
   one line in place of its description, by status: `unset` → `No public
   address is set. Passkeys need one.`; `ip` → `The public address is an
   IP. Passkeys need a domain name.`; `insecure` → `The public address is
-  http. Passkeys need https.`; any other value → `Passkeys need an https
-  web address.` When `mustEnrolPasskey`, only the passkey key is offered;
+  http. Passkeys need https.`; `host-refused` → `Passkeys cannot use this
+  host name. They need a full domain name.`; any other value → `Passkeys
+  need an https web address.` When `mustEnrolPasskey`, only the passkey key is offered;
   if it is disabled, nothing on the screen works, so a message shows
   (`role="alert"`): `This account needs a passkey, and none can be made
   at this address.` The key's line says what to fix; `Sign in as someone

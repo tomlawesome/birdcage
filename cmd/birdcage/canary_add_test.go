@@ -25,7 +25,7 @@ func TestCanaryAddUsage(t *testing.T) {
 }
 
 func TestCanaryAddRejectsNonPositiveInterval(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	for _, interval := range []string{"0", "-5", "not-a-number"} {
 		args := []string{"canary-x", "name", "lane", "22,80", interval}
 		if err := runCanaryAdd(args); err == nil {
@@ -39,7 +39,7 @@ func TestCanaryAddRejectsNonPositiveInterval(t *testing.T) {
 // and proves the printed id is escaped the same way runCanaryList's own
 // output is (canary_test.go's TestCanaryOutputLeavesOrdinaryAndNonASCIINamesUnchanged).
 func TestCanaryAddInsertsAndPrintsEscapedID(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	out, err := captureStdout(t, func() error {
 		return runCanaryAdd([]string{"canary-add-1", "front desk", "office", "22,80"})
@@ -85,7 +85,7 @@ func TestCanaryAddInsertsAndPrintsEscapedID(t *testing.T) {
 // a second `canary add` with the same id must fail rather than silently
 // overwrite the first registration's ports, lane or interval.
 func TestCanaryAddRefusesDuplicateID(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	if _, err := captureStdout(t, func() error {
 		return runCanaryAdd([]string{"dup-canary", "name", "lane", "22"})

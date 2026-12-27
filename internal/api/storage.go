@@ -39,13 +39,13 @@ func (h *handler) handleStorage(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		log.Printf("api: get alert storage status: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	keep, err := store.ResolveKeep(r.Context(), h.db, h.storage.Retention)
 	if err != nil {
 		log.Printf("api: read the keep periods in force: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	state := store.DeriveStorageState(st)

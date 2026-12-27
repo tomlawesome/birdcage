@@ -15,10 +15,12 @@ function stubFetch(canaryStatus = 200) {
     vi.fn((url: string) => {
       // Signed in (issue #8): the session is read before the dashboard.
       if (url === '/api/auth/session') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(signedIn) })
-      const body = url.startsWith('/api/canaries')
-        ? fixture.canaries
-        : url.startsWith('/api/canary')
-          ? fixture.canary['canary-iot']
+      // #221: the canary page reads /api/canaries/<id>.
+      const canaryPage = /^\/api\/canaries\/[^/?]+(\?|$)/.test(url)
+      const body = canaryPage
+        ? fixture.canary['canary-iot']
+        : url.startsWith('/api/canaries')
+          ? fixture.canaries
           : url.startsWith('/api/visitors')
             ? fixture.visitors
             : url.startsWith('/api/trace')
@@ -26,7 +28,7 @@ function stubFetch(canaryStatus = 200) {
               : url.startsWith('/api/history')
                 ? fixture.history
                 : fixture.mail
-      const ok = url.startsWith('/api/canary?') ? canaryStatus === 200 : true
+      const ok = canaryPage ? canaryStatus === 200 : true
       return Promise.resolve({ ok, status: ok ? 200 : canaryStatus, json: () => Promise.resolve(body) })
     }),
   )
