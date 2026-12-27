@@ -665,6 +665,65 @@ describe('reach past 1000 addresses (#357)', () => {
     expect(cursored(m).map((u) => u.searchParams.get('cursor'))).toEqual(['1000'])
   }, SLOW)
 
+  // R1 of "After the fix review": a click before the new range's list has landed sends no cursor.
+  it('R1: after a range change with its reply held, "older ▸" sends no cursor; when the reply lands the list is exactly its rows', async () => {
+    const rows = big()
+    const m = stubApi((u) => (u.searchParams.get('range') === '24h' ? { visitors: rows.slice(0, 3), total: 3, next_cursor: null } : tailServer(() => rows)(u)))
+    await openPage()
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    const g = gate((u) => u.startsWith('/api/visitors') && u.includes('range=24h'))
+    await fireEvent.click(screen.getByRole('button', { name: '24 h' }))
+    await waitFor(() => expect(g.held).toHaveLength(1))
+    const pill = screen.queryByRole('button', { name: /older ▸/ })
+    if (pill) await fireEvent.click(pill)
+    await new Promise((r) => setTimeout(r, 50))
+    // The gate answers these requests before the recorder sees them: look at what it saw.
+    expect(g.seen.filter((u) => u.includes('cursor='))).toEqual([])
+    expect(cursored(m)).toHaveLength(0)
+    g.held.forEach((release) => release())
+    await waitFor(() => expect(entries()).toHaveLength(3))
+    expect(listed()).toEqual(rows.slice(0, 3).map((v) => v.source_ip))
+    expect(cursored(m)).toHaveLength(0)
+  }, SLOW)
+
+  // R2: the hero judges "still arriving" on the window, not on kept rows.
+  it('R2: a kept row marked still arriving does not make the hero say an address is walking the cage', async () => {
+    const rows = big().map((v, i) => (i === 1050 ? { ...v, still_arriving: true } : v))
+    stubApi(tailServer(() => rows))
+    await openPage()
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(1100))
+    expect(listed()).toContain(rows[1050].source_ip)
+    expect(squash(document.querySelector('.hero')?.textContent)).not.toContain('walking the cage')
+    expect(squash(screen.getByRole('contentinfo', { name: 'Summary' }).textContent)).not.toContain('still arriving')
+  }, SLOW)
+
+  // R3: a refresh whose window is entirely newer than everything held drops the kept rows.
+  it('R3: a refresh whose 1000 rows are all newer than every row held restarts the list from that window', async () => {
+    const old = big()
+    const fresh = Array.from({ length: 1200 }, (_, i) => mk(i, { source_ip: ipOf(5000 + i), last_at: new Date(Date.parse('2026-09-12T22:00:00Z') - i * 1000).toISOString().replace('.000Z', 'Z') }))
+    let rows = old
+    const ev = streamEvents()
+    const m = stubApi(tailServer(() => rows))
+    await openPage()
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(1100))
+    rows = [...fresh, ...old]
+    ev.fire?.()
+    await waitFor(() => expect(listed()[0]).toBe(fresh[0].source_ip))
+    await waitFor(() => expect(entries()).toHaveLength(1000))
+    expect(listed()).toEqual(fresh.slice(0, 1000).map((v) => v.source_ip))
+    expect(olderPill()).not.toBeNull()
+    await fireEvent.click(screen.getByRole('button', { name: /older ▸/ }))
+    await waitFor(() => expect(entries()).toHaveLength(1100))
+    expect(cursored(m).at(-1)!.searchParams.get('cursor')).toBe('1000')
+    expect(cursored(m).at(-1)!.searchParams.has('limit')).toBe(false)
+    expect(listed()).toEqual(rows.slice(0, 1100).map((v) => v.source_ip))
+    expect(new Set(listed()).size).toBe(1100)
+  }, SLOW)
+
   it('two clicks while one tail read is under way send one request', async () => {
     const rows = big()
     const m = stubApi(tailServer(() => rows))

@@ -124,4 +124,11 @@ describe('joinKept (#357)', () => {
     ]
     expect(ips(joinKept([], kept, now, '14d'))).toEqual(['198.51.100.9', '198.51.100.5', '198.51.100.1', '198.51.100.3'])
   })
+
+  // R2 of "After the fix review": a kept row is still arriving only within five minutes of trace.now.
+  it('a kept row marked arriving stays marked 4 minutes after its last_at, and is not marked at 6', () => {
+    const arriving = (at: string): Visitor => ({ ...v('198.51.100.7', at), still_arriving: true })
+    expect(joinKept([], [arriving('2026-09-12T21:56:00Z')], now, '14d')[0].still_arriving).toBe(true)
+    expect(joinKept([], [arriving('2026-09-12T21:54:00Z')], now, '14d')[0].still_arriving).toBe(false)
+  })
 })
