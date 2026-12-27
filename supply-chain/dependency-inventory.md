@@ -103,19 +103,38 @@ CI-only tools, never linked or shipped:
   job. A CI fixture only: never linked, never shipped. It runs on the job's
   own Docker network, which has no way out (`E2E_NET_INTERNAL`), with no
   `upstream-base-url`, so it calls nothing and nothing is sent to ntfy.sh;
-  its tokens are made in the job and never leave it. Not done: no
-  vulnerability scan and no look inside the image for bundled licences. The
-  scanner this repo's CI uses (Trivy, pinned in `scripts/ensure-trivy.sh`)
-  is not installed on the build host, and installing it was out of scope.
+  its tokens are made in the job and never leave it. Scanned 2026-12-27
+  with the repo's pinned Trivy v0.77.0 (`scripts/ensure-trivy.sh`, signature
+  and checksum verified; vulnerabilities and licences, image saved to a
+  file): 0 Critical, 9 High, all with a fix released. They are Alpine
+  3.25.0 `busybox` (CVE-2026-124747, also in `busybox-binsh` and
+  `ssl_client`) and the Go standard library and `golang.org/x/net` inside
+  the `ntfy` binary (CVE-2026-97044, -97048, -97049, -97050, -97053). In our
+  use the ntfy server answers only our own containers on a network with no
+  way out, so no outside party can send it a request; the server is still
+  the code path the Go findings sit on, so they stay listed rather than
+  dismissed. Licences: the image carries ntfy (Apache-2.0 or GPL-2.0) on
+  Alpine, whose userland is GPL-2.0 (`busybox`, `apk-tools` and friends); it
+  is run, never linked into or shipped with anything.
 - `caronc/apprise` container image (the Apprise API server, Chris Caron,
   MIT; the Apprise library inside it is BSD-2-Clause) -- the real Apprise
   API server `e2e:alerts` sends to, 2.4.0, pinned by digest in
   `scripts/e2e/alerts-stack.sh`; owner approval on #60 for this one closed
   job. A CI fixture only: never linked, never shipped. Same closed network;
   its one saved service points at a listener inside the stack, so it calls
-  nothing outside it. Not done: no vulnerability scan (Trivy, the CI's
-  scanner, is not installed on the build host) and no look inside the image
-  for bundled files under other licences.
+  nothing outside it. Scanned 2026-12-27 with the repo's pinned Trivy
+  v0.77.0 (`scripts/ensure-trivy.sh`; vulnerabilities and licences): 0
+  Critical, 74 High, of which 5 have a fix released (glibc `libc6` and
+  `libc-bin` CVE-2026-136270, `passwd` and `login.defs` CVE-2026-150246,
+  and Python `setuptools` 70.3.0 CVE-2025-47273); the rest are in the
+  Debian 13.8 base image's packages (`util-linux` family, `libsqlite3-0`,
+  Kerberos libraries, `curl`) with no fix yet. In our use only the
+  Apprise API server's own HTTP port is open, to our own containers on a
+  network with no way out; `setuptools` is build tooling the server does not
+  call. Licences: Trivy lists many GPL and LGPL packages (GPL-2.0, GPL-3.0,
+  LGPL-2.1 and so on, the Debian userland; 1 `Sleepycat`), none
+  Critical-rated and none linked into anything of ours; the image is run
+  only, never shipped or redistributed.
 
 Frontend (`frontend/package.json`), dev-only, never shipped:
 

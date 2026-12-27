@@ -32,12 +32,23 @@
 #     image here is given an upstream, a relay or an address to call
 #     outside it. Nothing is ever sent to ntfy.sh.
 #
+# The third-party containers (ntfy, Apprise, the listener) do not sit on
+# stack.sh's network. They sit on a network of their own, made here with
+# --internal and bridge gateway mode "isolated": the bridge has no address
+# on the Docker host, so a container on it cannot reach a service the host
+# (in CI, the job's Docker daemon on tcp 2375, without TLS) listens on, and
+# has no route out. Birdcage is joined to it as well; the journey proves
+# both claims from a container on it.
+#
 # Every token and password is made inside a container at run time and
-# lives in a volume: the sender's and the reader's ntfy tokens and
-# Apprise's locked login for birdcage in CLIENT_VOL (mounted read-only
-# into birdcage, the one thing it is given), the Apprise administrator's
-# password in OPS_VOL (which birdcage never sees). None is printed, put
-# on a command line, or committed. Two more, a made-up ntfy token and a
+# lives in a volume: the sender's and the reader's ntfy tokens, Apprise's
+# locked login and, for the journey's try-out cases that use the
+# administrator's login, a copy of the Apprise administrator's password,
+# all in CLIENT_VOL, which is mounted read-only into birdcage for the whole
+# run. So birdcage can read the administrator's password here; the operator
+# guide says never to give it that, and only the try-out cases ask birdcage
+# to use it. The original is in OPS_VOL, which birdcage never sees. None is
+# printed, put on a command line, or committed. Two more, a made-up ntfy token and a
 # wrong password, are made for the journey's negative checks, as
 # crowdsec-stack.sh does.
 #
@@ -75,6 +86,9 @@ LISTEN_VOL="${E2E_PREFIX}-alerts-received"
 # stack.sh builds this (build_helper_image): alpine with curl, openssl,
 # jq and busybox. Its name is derivable from the prefix.
 HELPER_IMAGE="${E2E_PREFIX}-helper"
+# The third-party containers' own network (see the header): internal, with
+# an isolated bridge gateway.
+ALERTS_NET="${E2E_PREFIX}-alerts-net"
 BIRDCAGE_CONTAINER="${E2E_BIRDCAGE:-${E2E_PREFIX}-birdcage}"
 
 TOPIC=birdcage-alerts
@@ -145,7 +159,7 @@ chmod 400 /client/apprise-password /client/apprise-admin-password /client/appris
 # journey can point an http:// address at the HTTPS port), every topic
 # closed by default, no upstream.
 run_ntfy() {
-  docker run --detach --name "$NTFY" --network "$E2E_NET" \
+  docker run --detach --name "$NTFY" --network "$ALERTS_NET" \
     --pids-limit 128 --memory 256m \
     --volume "$NTFY_TLS_VOL:/tls:ro" \
     --volume "$NTFY_DATA_VOL:/var/lib/ntfy" \
@@ -160,8 +174,15 @@ run_ntfy() {
     "$NTFY_IMAGE" serve >/dev/null || die "starting $NTFY failed"
 }
 
-tools() { # run a command in a helper-image container on the stack network
-  docker run --rm --network "$E2E_NET" \
+create_network() {
+  docker network create --internal \
+    --opt com.docker.network.bridge.gateway_mode_ipv4=isolated "$ALERTS_NET" >/dev/null \
+    || die "creating network $ALERTS_NET failed (needs a Docker that supports bridge gateway mode isolated)"
+  [ "$(docker network inspect --format '{{.Internal}}' "$ALERTS_NET")" = true ] || die "network $ALERTS_NET is not internal"
+}
+
+tools() { # run a command in a helper-image container on the alerts network
+  docker run --rm --network "$ALERTS_NET" \
     --volume "$NTFY_TLS_VOL:/tls:ro" --volume "$CLIENT_VOL:/client:ro" \
     --volume "$OPS_VOL:/ops:ro" --volume "$LISTEN_VOL:/received:ro" \
     "$HELPER_IMAGE" sh -c "$*"
@@ -216,7 +237,7 @@ setup_ntfy() {
 # server whose handler answers 200 and stores each POST body under
 # /received (the helper image has no httpd applet).
 run_listener() {
-  docker run --detach --name "$LISTENER" --network "$E2E_NET" \
+  docker run --detach --name "$LISTENER" --network "$ALERTS_NET" \
     --pids-limit 64 --memory 32m \
     --volume "$LISTEN_VOL:/received" \
     "$HELPER_IMAGE" sh -c "
@@ -244,7 +265,7 @@ exec nc -lk -p $LISTENER_PORT -e /handler.sh
 # password is read from a mounted file by a wrapper, never passed as an
 # environment value or an argument.
 run_apprise() {
-  docker run --detach --name "$APPRISE" --network "$E2E_NET" \
+  docker run --detach --name "$APPRISE" --network "$ALERTS_NET" \
     --pids-limit 256 --memory 768m \
     --volume "$APPRISE_DATA_VOL:/config" \
     --volume "$OPS_VOL:/ops:ro" \
@@ -324,6 +345,7 @@ up() {
 
   docker pull --quiet "$NTFY_IMAGE" >/dev/null || die "pulling $NTFY_IMAGE failed"
   docker pull --quiet "$APPRISE_IMAGE" >/dev/null || die "pulling $APPRISE_IMAGE failed"
+  create_network
   create_volumes
   generate_material
   run_ntfy
@@ -337,8 +359,10 @@ up() {
   run_apprise yes
   apprise_ready
   restart_birdcage_with_alerts
+  docker network connect "$ALERTS_NET" "$BIRDCAGE_CONTAINER" || die "joining birdcage to $ALERTS_NET failed"
 
   cat <<EOF
+export ALERTS_NET=$ALERTS_NET
 export ALERTS_NTFY=$NTFY
 export ALERTS_APPRISE=$APPRISE
 export ALERTS_LISTENER=$LISTENER
@@ -358,6 +382,8 @@ down_alerts() {
   for vol in "${VOLUMES[@]}"; do
     docker volume rm --force "$vol" >/dev/null 2>&1 || true
   done
+  docker network disconnect --force "$ALERTS_NET" "$BIRDCAGE_CONTAINER" >/dev/null 2>&1 || true
+  docker network rm "$ALERTS_NET" >/dev/null 2>&1 || true
   # The images are shared, digest-pinned pulls, not something this file
   # built, so they are left for the next run.
 }

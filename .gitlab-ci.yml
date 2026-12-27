@@ -3020,8 +3020,8 @@ e2e:crowdsec:
 # shipped. The network has no way out (E2E_NET_INTERNAL): Apprise forwards
 # to a listener inside the stack, and nothing is ever sent to ntfy.sh.
 # The journey (scripts/e2e/alerts.sh) asks each server what it holds, and
-# tries every refusal the operator guide can run into against the real
-# servers, so a fake we wrote cannot be the only thing agreeing with us.
+# tries the cases of its try-out table (nine calls, 18 cases) against the
+# real servers, so a fake we wrote cannot be the only thing agreeing with us.
 e2e:alerts:
   stage: e2e
   extends: .dind
