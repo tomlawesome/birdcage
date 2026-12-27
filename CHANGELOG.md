@@ -109,6 +109,14 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Small screen faults (#235): the new recovery codes sheet cannot be closed
+  while the codes are being made; a visitor's span reads "1 day" and whole
+  days rounded down; an empty visitors list no longer mentions 90 days;
+  changing a password after an administrator reset it shows the server's
+  reason instead of the identity-provider sentence; a keep-periods form
+  whose first read failed asks again at the next refresh; a scanner no
+  longer shows a persona; and an address's open raw lines stay open when a
+  refresh brings a later hit.
 - The visitors page now says how many addresses touched a canary in the
   range, not just how many it has loaded, and "older" keeps the whole list
   you opened up to date on every refresh instead of dropping an address

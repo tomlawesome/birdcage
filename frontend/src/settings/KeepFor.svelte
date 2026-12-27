@@ -93,6 +93,8 @@
       if (s !== seen) {
         seen = s
         saved = null
+        // A first read that failed asks again now; never while a period is shown.
+        if (keep === null && loadRefusal) void load()
       }
     })
   })
@@ -166,6 +168,7 @@
       const answer = await sendJSON<unknown>('PUT', keepPutPath(kind), body)
       if (!alive) return
       // The answer is the section as the cage now holds it (K13); the row closes with it.
+      loadSeq++ // this answer is newer than any re-read started before it
       if (isKeepStatus(answer)) keep = answer
       else await load()
       saved = { kind, lowered: proving, days }

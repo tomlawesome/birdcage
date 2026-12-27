@@ -98,7 +98,10 @@ export function hitSpan(v: Visitor): string {
   if (s < 60) span = v.hits <= 1 ? 'once' : `${s} s`
   else if (s < 3600) span = `${Math.floor(s / 60)} min`
   else if (s < D) span = `${Math.floor(s / 3600)} h`
-  else return `${Math.round(s / D)} days`
+  else {
+    const d = Math.floor(s / D)
+    return d === 1 ? '1 day' : `${d} days`
+  }
   const days = calendarDaysBetween(v.first_at, v.last_at) + 1
   return days > 1 ? `${span} · ${days} distinct days` : span
 }
