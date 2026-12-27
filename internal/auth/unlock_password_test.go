@@ -51,6 +51,7 @@ type unlockFx struct {
 	key        []byte
 	secret     string
 	admin      *http.Client
+	second     *http.Client // another session of the same admin
 	plain      *http.Client // signed in as an ordinary (role user) account
 	lockedID   string
 	disabledID string
@@ -118,6 +119,8 @@ func newUnlockFx(t *testing.T) *unlockFx {
 	}
 	clk.Advance(2 * time.Minute) // the address's own short window
 	f.admin = sys.signIn(t, f.secret)
+	clk.Advance(31 * time.Second) // a code is single-use: the next step's
+	f.second = sys.signIn(t, f.secret)
 	f.plain = f.signInPlain(t)
 	f.wrongLogins(t, unlockLockedName, 5)
 
