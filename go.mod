@@ -6,7 +6,7 @@ require (
 	github.com/emersion/go-imap/v2 v2.0.0-beta.9
 	github.com/emersion/go-msgauth v0.7.2
 	github.com/jackc/pgx/v5 v5.14.1
-	github.com/tomlawesome/gauntlet v0.4.12
+	github.com/tomlawesome/gauntlet v0.4.13
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0

@@ -6,6 +6,20 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Anyone part-way through signing in when you upgrade has to start again,
+  once (#361).
+
+### Security
+
+- The sign-in library, gauntlet, is now 0.4.13 (#361). Resetting an
+  account, setting its password or signing out everywhere now also ends
+  sign-ins that are under way and requests still being answered, and
+  removes a second step that was not finished being set up.
+
+## [0.3.0] - 2026-12-28
+
 ### Added
 
 - `BIRDCAGE_PASSWORD_LIST_UPDATES=on` turns on a daily fetch of updates
@@ -446,7 +460,8 @@ minor release. Move to the new form now.
   nightjar, smb-lure and holder -- published by digest, each with a
   key-based validation attestation, and mirrored to GHCR.
 
-[Unreleased]: https://github.com/tomlawesome/birdcage/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/tomlawesome/birdcage/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/tomlawesome/birdcage/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/tomlawesome/birdcage/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/tomlawesome/birdcage/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/tomlawesome/birdcage/releases/tag/v0.1.0
