@@ -242,6 +242,9 @@ minor release. Move to the new form now.
   reply is not affected.
 - The honeypot image now carries urllib3 2.8.1, which fixes
   CVE-2026-141412, CVE-2026-141413, CVE-2026-141414 and CVE-2026-141415.
+- The Postgres driver is now pgx v5.14.1, which fixes four advisories
+  (GHSA-w722-7wvf-5whx, GHSA-xj8m-whmx-jxhc, GHSA-6h54-xp68-7vc5 and
+  GHSA-m6r9-8553-h4xj). None affects birdcage set up as documented.
 - The app shell now sends a Content-Security-Policy (`default-src 'self'`,
   no inline script), `Referrer-Policy: no-referrer` and `frame-ancestors
   'none'`, so the dashboard cannot be put in another site's frame. Every
