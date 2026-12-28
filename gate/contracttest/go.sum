@@ -67,8 +67,8 @@ github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWD
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tinylib/msgp v1.6.5 h1:iAH6XTP7BpzErjBZlujJQXxA+GmRi2YWs6M4KdLtNbE=
 github.com/tinylib/msgp v1.6.5/go.mod h1:RSp0LW9oSxFut3KzESt5Voq4GVWyS+PSulT77roAqEA=
-github.com/tomlawesome/gauntlet v0.4.12 h1:lL/+xcrM8o+rNkxfXaukEmTk6YIRa0xWToYpt8I79YY=
-github.com/tomlawesome/gauntlet v0.4.12/go.mod h1:B2rFopj6lW7GvTB2jignSyivU1Bh8GM/sl2TRYzhRuM=
+github.com/tomlawesome/gauntlet v0.4.13 h1:h7ttvnFKzr19heTSc4Qbgzcue80ACxF5S1E1nHLFJyk=
+github.com/tomlawesome/gauntlet v0.4.13/go.mod h1:B2rFopj6lW7GvTB2jignSyivU1Bh8GM/sl2TRYzhRuM=
 github.com/x448/float16 v0.8.4 h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=
 github.com/x448/float16 v0.8.4/go.mod h1:14CWIYCyZA/cWjXOioeEpHeN/83MdbZDRQHoFcYsOfg=
 go.uber.org/mock v0.6.0 h1:hyF9dfmbgIX5EfOdasqLsWD6xqpNZlXblLB/Dbnwv3Y=

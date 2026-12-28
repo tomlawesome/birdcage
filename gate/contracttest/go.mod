@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/getkin/kin-openapi v0.154.0
 	github.com/tomlawesome/birdcage v0.0.0
-	github.com/tomlawesome/gauntlet v0.4.12
+	github.com/tomlawesome/gauntlet v0.4.13
 )
 
 require (
