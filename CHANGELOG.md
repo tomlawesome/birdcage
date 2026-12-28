@@ -6,18 +6,6 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
-
-- Anyone part-way through signing in when you upgrade has to start again,
-  once (#361).
-
-### Security
-
-- The sign-in library, gauntlet, is now 0.4.13 (#361). Resetting an
-  account, setting its password or signing out everywhere now also ends
-  sign-ins that are under way and requests still being answered, and
-  removes a second step that was not finished being set up.
-
 ## [0.3.0] - 2026-12-28
 
 ### Added
@@ -141,6 +129,8 @@ and the version numbers follow [Semantic Versioning](https://semver.org/).
   private data. The app's own files under `/assets/` are cached for a year
   (`immutable`), and the page itself is always rechecked (`no-cache`)
   (#218).
+- Anyone part-way through signing in when you upgrade has to start again,
+  once (#361).
 
 ### Fixed
 
@@ -249,6 +239,10 @@ minor release. Move to the new form now.
 
 ### Security
 
+- The sign-in library, gauntlet, is now 0.4.13 (#361). Resetting an
+  account, setting its password or signing out everywhere now also ends
+  sign-ins that are under way and requests still being answered, and
+  removes a second step that was not finished being set up.
 - An approval mail with a malformed header is now refused, and the reason
   says so (#360). Mail programs write well-formed headers, so a normal
   reply is not affected.
