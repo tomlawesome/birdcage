@@ -113,5 +113,84 @@ cp "$work/ceilings.real" "$copy/supply-chain/scan-ceilings.yml"
 expect nonzero "dupl, gate mode, self-test does not fail: fails"               clean   "$ceiling" 0
 expect zero    "dupl, gate mode, good self-test, count at ceiling: passes"     caught  "$ceiling" 0
 
+# --- the ceiling check compares with the merge base (D-R2, #235) -----------------
+# compare_ceilings is cut out of static-scan.sh and run in a throwaway repository
+# with a local remote called origin, never the real repository. Branch "feat" is
+# cut from main; main then lowers a ceiling.
+cut_fn="$work/compare_ceilings.sh"
+awk '/^compare_ceilings\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "$here/static-scan.sh" > "$cut_fn"
+if [ ! -s "$cut_fn" ]; then
+  echo "FAIL compare_ceilings not found in static-scan.sh"; fail=$((fail + 1))
+fi
+
+tg() { /usr/bin/git -C "$tr" "$@"; }
+write_ceilings() { # write_ceilings <gosec-high> <go-dupl>
+  mkdir -p "$tr/supply-chain"
+  printf 'ceilings:\n  gosec-high: %s\n  go-dupl: %s\n' "$1" "$2" > "$tr/supply-chain/scan-ceilings.yml"
+}
+new_repo() {
+  tr="$work/tr$1"
+  /usr/bin/git init -q --bare -b main "$work/remote$1.git"
+  /usr/bin/git init -q -b main "$tr"
+  tg config user.name "Test Person"
+  tg config user.email "test@example.invalid"
+  tg config commit.gpgsign false
+  tg remote add origin "file://$work/remote$1.git"
+  mkdir -p "$tr/scripts"
+  cp "$here/scan-ceiling.py" "$tr/scripts/"
+  write_ceilings 10 5
+  tg add -A; tg commit -q -m base; tg push -q origin main
+  tg checkout -q -b feat
+  echo x > "$tr/other.txt"; tg add -A; tg commit -q -m "unrelated change"
+  tg checkout -q main
+}
+lower_on_main() {
+  write_ceilings 8 5
+  tg add -A; tg commit -q -m "lower gosec-high"; tg push -q origin main
+  tg checkout -q feat
+  # the working tree on feat has the base's ceilings again
+}
+# run_cmp <want-zero|nonzero> <name> -- compare_ceilings in $tr on the current branch
+run_cmp() {
+  local want="$1" name="$2" got=0 out
+  out="$(cd "$tr" && CI_MERGE_REQUEST_TARGET_BRANCH_NAME=main bash -c '
+    ceilings="supply-chain/scan-ceilings.yml"; status=0
+    ceiling() { python3 -I scripts/scan-ceiling.py "$@"; }
+    fail() { echo "static-scan: FAIL $*" >&2; status=1; }
+    . "$1"
+    compare_ceilings
+    exit "$status"' _ "$cut_fn" 2>&1)" || got=$?
+  if { [ "$want" = zero ] && [ "$got" = 0 ]; } || { [ "$want" = nonzero ] && [ "$got" != 0 ]; }; then
+    echo "ok   $name"; pass=$((pass + 1))
+  else
+    echo "FAIL $name: exit $got, want $want"; printf "%s\n" "$out" | while IFS= read -r l; do echo "       $l"; done
+    fail=$((fail + 1))
+  fi
+}
+
+# A: the branch touched no ceiling, main lowered one since: passes.
+new_repo A; lower_on_main
+run_cmp zero "merge base: branch that left the ceilings alone passes after main lowered one"
+
+# B: the branch raises a ceiling above the merge base's value (main also lowered another): fails.
+new_repo B; lower_on_main
+write_ceilings 10 7
+tg add -A; tg commit -q -m "raise go-dupl"
+run_cmp nonzero "merge base: branch that raises a ceiling above the merge base fails"
+
+# C: the branch lowers a ceiling below the merge base's value: passes.
+new_repo C; lower_on_main
+write_ceilings 9 5
+tg add -A; tg commit -q -m "lower gosec-high further"
+run_cmp zero "merge base: branch that lowers a ceiling passes"
+
+# D: no merge base (unrelated history): compared with the target tip as before,
+# so a ceiling above the tip's value still fails.
+new_repo D; lower_on_main
+tg checkout -q --orphan unrelated
+write_ceilings 12 5
+tg add -A; tg commit -q -m "unrelated history"
+run_cmp nonzero "no merge base: falls back to the target tip, a raised ceiling fails"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

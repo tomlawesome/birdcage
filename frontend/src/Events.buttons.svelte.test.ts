@@ -24,9 +24,9 @@ const trace: TraceResponse = {
       last_heartbeat_at: '2026-09-12T22:00:00Z',
       beats: [],
       hits: [
-        { at: '2026-09-12T21:58:31Z', visitor: '203.0.113.9', kind: 'sweep', service: 'ssh', tried: 'root / hunter2', client: '' },
-        { at: '2026-09-12T21:56:12Z', visitor: '203.0.113.9', kind: 'sweep', service: 'mysql', tried: 'admin / letmein', client: '' },
-        { at: '2026-09-12T21:50:00Z', visitor: '198.51.100.77', kind: 'touch', service: 'ftp', tried: 'anonymous / x@y', client: '' },
+        { at: '2026-09-12T21:58:31Z', visitor: '203.0.113.9', kind: 'sweep', service: 'ssh', tried: 'root / hunter2', client: '', repeats: 1 },
+        { at: '2026-09-12T21:56:12Z', visitor: '203.0.113.9', kind: 'sweep', service: 'mysql', tried: 'admin / letmein', client: '', repeats: 1 },
+        { at: '2026-09-12T21:50:00Z', visitor: '198.51.100.77', kind: 'touch', service: 'ftp', tried: 'anonymous / x@y', client: '', repeats: 1 },
       ],
     },
   ],

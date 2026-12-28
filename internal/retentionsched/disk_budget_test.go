@@ -19,8 +19,8 @@ import (
 
 func seedBudgetRow(t *testing.T, database *db.DB, label string, synthetic int, at time.Time) {
 	t.Helper()
-	if _, err := database.Exec(`INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, event_id)
-		VALUES ('node-1', '203.0.113.9', 22, 'ssh', 'hit', ?, ?, ?)`, at.UTC().Format(time.RFC3339Nano), synthetic, label); err != nil {
+	if _, err := database.Exec(`INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, event_id, protected_decided)
+		VALUES ('node-1', '203.0.113.9', 22, 'ssh', 'hit', ?, ?, ?, 1)`, at.UTC().Format(time.RFC3339Nano), synthetic, label); err != nil {
 		t.Fatalf("seed %s: %v", label, err)
 	}
 }

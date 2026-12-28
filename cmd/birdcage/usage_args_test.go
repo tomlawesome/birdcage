@@ -26,6 +26,15 @@ var (
 	usageBinErr  error
 )
 
+// removeUsageBinary deletes the folder usageBinary built into, if it built
+// one. TestMain calls it once every test has finished: the binary is about
+// 33 MB and nothing else removes it.
+func removeUsageBinary() {
+	if usageBinPath != "" {
+		_ = os.RemoveAll(filepath.Dir(usageBinPath))
+	}
+}
+
 // usageBinary builds cmd/birdcage once per test run.
 func usageBinary(t *testing.T) string {
 	t.Helper()
@@ -78,6 +87,7 @@ type runResult struct {
 	stdout, stderr string
 	exitCode       int
 	listened       bool // something accepted on a configured address while running
+	dbCreated      bool // the database file exists afterwards
 	timedOut       bool
 }
 
@@ -143,6 +153,8 @@ loop:
 	}
 	res.timedOut = ctx.Err() == context.DeadlineExceeded
 	res.stdout, res.stderr = stdout.String(), stderr.String()
+	_, statErr := os.Stat(filepath.Join(tmp, "birdcage.db"))
+	res.dbCreated = statErr == nil
 	var ee *exec.ExitError
 	switch {
 	case waitErr == nil:

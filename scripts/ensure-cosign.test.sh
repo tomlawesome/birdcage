@@ -124,5 +124,24 @@ else
   fail_ "the pinned checksum cannot be overridden from the environment"
 fi
 
+# --- every curl that downloads has a connect timeout, a total time limit and a
+# size limit, each a positive whole number (PR2-R1, #235). Text check: this file
+# never fakes curl.
+dl_lines="$(grep -nE '(^|[^[:alnum:]_.-])curl[[:space:]]' "$script" | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
+dl_n=0; dl_bad=0
+while IFS= read -r dl_l; do
+  [ -n "$dl_l" ] || continue
+  dl_n=$((dl_n + 1))
+  for dl_o in connect-timeout max-time max-filesize; do
+    grep -qE -- "--${dl_o}[ =][1-9][0-9]*([[:space:]]|\$)" <<< "$dl_l" || dl_bad=1
+  done
+done <<<"$dl_lines"
+if [ "$dl_n" -ge 1 ] && [ "$dl_bad" = 0 ]; then
+  ok "every curl download has --connect-timeout, --max-time and --max-filesize with positive numbers"
+else
+  echo "       curl lines found: $dl_n" >"$work/stderr"; : >"$work/stdout"
+  fail_ "every curl download has --connect-timeout, --max-time and --max-filesize with positive numbers"
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

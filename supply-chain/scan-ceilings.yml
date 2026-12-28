@@ -17,10 +17,10 @@
 #     gosec findings are printed, not blocking.
 #   - comment style: the count, the date measured, the issue.
 ceilings:
-  gosec-high: 67       # 67 measured 2026-11-18 (#199), golangci-lint 2.14.0 locally (CI pins 2.15.0)
+  gosec-high: 67       # 67 measured 2026-11-18 (#199), golangci-lint 2.14.0 locally (CI pins 2.16.0)
   gosec-medium: 91     # 91 measured 2026-11-18 (#199), visibility only, not checked (5 low not counted)
   actionlint: 0        # 0 measured 2026-11-18 (#199)
   zizmor-high: 0       # 0 measured 2026-11-18 (#199), two findings fixed in the workflows
   ruff-S: 23           # 23 measured 2026-11-18 (#199)
   shellcheck: 27       # 27 measured 2026-11-18 (#199), errors and warnings
-  go-dupl: 0           # 0 measured 2026-11-19 (#200), golangci-lint 2.14.0 locally (CI pins 2.15.0), threshold 150, test files excluded
+  go-dupl: 0           # 0 measured 2026-11-19 (#200), golangci-lint 2.14.0 locally (CI pins 2.16.0), threshold 150, test files excluded

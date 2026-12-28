@@ -31,3 +31,26 @@ func TestImageGettersAtVersion(t *testing.T) {
 		})
 	}
 }
+
+// Issue #338: a release build's real stamp is `0.2.1+<8 hex>`
+// (scripts/release-version.sh --stamp); it names the published image at v0.2.1.
+func TestImageGettersAtStampedVersion(t *testing.T) {
+	const stamped = "0.2.1+1a2b3c4d"
+	getters := []struct {
+		name string
+		env  string
+		get  func(string) string
+	}{
+		{"holder", EnvHolderImage, HolderImageAt},
+		{"opencanary", EnvOpenCanaryImage, OpenCanaryImageAt},
+		{"smb-lure", EnvSMBLureImage, SMBLureImageAt},
+	}
+	for _, g := range getters {
+		t.Run(g.name, func(t *testing.T) {
+			t.Setenv(g.env, "")
+			if got, want := g.get(stamped), "ghcr.io/tomlawesome/"+g.name+":v0.2.1"; got != want {
+				t.Errorf("stamped release %q: got %q, want %q", stamped, got, want)
+			}
+		})
+	}
+}

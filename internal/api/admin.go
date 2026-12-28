@@ -4,15 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/audit"
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/phonealert"
+	"github.com/tomlawesome/birdcage/internal/problem"
 	"github.com/tomlawesome/birdcage/internal/store"
 )
 
@@ -60,7 +62,7 @@ func actorFrom(ctx context.Context) string {
 	return a
 }
 
-// adminRouteSpecs is the entire admin write API: five unsafe routes, in
+// adminRouteSpecs is the entire admin write API: six unsafe routes, in
 // their own table so the dashboard table and its read-only test stay as
 // they are.
 func adminRouteSpecs(h *handler) []dashboardRouteSpec {
@@ -70,6 +72,7 @@ func adminRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodDelete, "/api/admin/canaries/{id}/maintenance", h.handleAdminMaintenanceClear},
 		{http.MethodDelete, "/api/admin/alerts/protected", h.handleAdminProtectedDelete},
 		{http.MethodPut, "/api/admin/settings/keep/{kind}", h.handleAdminSettingsKeep},
+		{http.MethodPost, "/api/admin/phone-alerts/test", h.handleAdminPhoneAlertTest},
 	}
 }
 
@@ -92,7 +95,14 @@ func NewAdminHandlerWithStepUp(database *db.DB, now func() time.Time, runner Sel
 // start-up read them, and the alert budget its answer reports. Without it
 // that route treats every period as unset on the host with a zero default.
 func NewAdminHandlerWithKeep(database *db.DB, now func() time.Time, runner SelfTestRunner, stepUp StepUpFunc, storage StorageConfig) http.Handler {
-	return newAdminHandler(&handler{db: database, now: now, runner: runner, stepUp: stepUp, storage: storage})
+	return NewAdminHandlerWithPhoneAlerts(database, now, runner, stepUp, storage, nil)
+}
+
+// NewAdminHandlerWithPhoneAlerts is NewAdminHandlerWithKeep with the service
+// POST /api/admin/phone-alerts/test sends through (issue #60), nil when no
+// channel is set up; cmd/birdcage uses it.
+func NewAdminHandlerWithPhoneAlerts(database *db.DB, now func() time.Time, runner SelfTestRunner, stepUp StepUpFunc, storage StorageConfig, alerts *phonealert.Service) http.Handler {
+	return newAdminHandler(&handler{db: database, now: now, runner: runner, stepUp: stepUp, storage: storage, alerts: alerts})
 }
 
 func newAdminHandler(h *handler) http.Handler {
@@ -100,41 +110,31 @@ func newAdminHandler(h *handler) http.Handler {
 		h.now = time.Now
 	}
 	mux := http.NewServeMux()
-	allowed := map[string][]string{}
+	routes := make([]problem.Route, 0, len(adminRouteSpecs(h)))
 	for _, spec := range adminRouteSpecs(h) {
 		mux.HandleFunc(spec.method+" "+spec.path, spec.handler)
-		allowed[spec.path] = append(allowed[spec.path], spec.method)
+		routes = append(routes, problem.Route{Method: spec.method, Path: spec.path})
 	}
-	for path, methods := range allowed {
-		sort.Strings(methods)
-		allow := strings.Join(methods, ", ")
-		// Method-less, so less specific than the entries above: it
-		// answers only the methods the table does not list.
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Allow", allow)
-			WriteProblem(w, http.StatusMethodNotAllowed, "")
-		})
-	}
+	problem.RegisterMethodNotAllowed(mux, routes, WriteProblem)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, http.StatusNotFound, "")
 	})
 	return mux
 }
 
-// WriteProblem writes an RFC 9457 problem+json response (#217): type
-// about:blank, the status text as title, and detail when given. detail is
-// shown to the client, so it never carries internal error text.
+// WriteProblem is every failure this package writes (#217): an RFC 9457
+// problem+json body built by internal/problem, whose doc comment names the
+// type URI form. detail reaches the client, so it never carries internal
+// error text: a handler that hits an unexpected failure logs it and passes
+// "internal error" or "". An empty detail gets the status's plain default.
 func WriteProblem(w http.ResponseWriter, status int, detail string) {
-	body := map[string]any{"type": "about:blank", "title": http.StatusText(status), "status": status}
-	if detail != "" {
-		body["detail"] = detail
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(body); err != nil {
-		log.Printf("api: write problem: %v", err)
-	}
+	problem.Write(w, status, detail, nil)
+}
+
+// WriteProblemKind is WriteProblem for a named kind of the status (an
+// anchor in docs/api/errors.md), with extension members in extra.
+func WriteProblemKind(w http.ResponseWriter, status int, kind, detail string, extra map[string]any) {
+	problem.WriteKind(w, status, kind, detail, extra)
 }
 
 // requireActor is the signed-in username for the audit row. A request that
@@ -153,9 +153,9 @@ func (h *handler) adminFailed(w http.ResponseWriter, what string, err error) {
 	case errors.Is(err, store.ErrCanaryNotFound):
 		WriteProblem(w, http.StatusNotFound, "unknown canary")
 	case errors.Is(err, store.ErrSelfTestNotReady):
-		WriteProblem(w, http.StatusConflict, "this canary has not been heard from yet, so there is nothing to self-test")
+		WriteProblemKind(w, http.StatusConflict, "selftest-not-ready", "this canary has not been heard from yet, so there is nothing to self-test", nil)
 	case errors.Is(err, store.ErrSelfTestNoPorts):
-		WriteProblem(w, http.StatusConflict, "this canary has no ports to probe, so there is nothing to self-test")
+		WriteProblemKind(w, http.StatusConflict, "selftest-no-ports", "this canary has no ports to probe, so there is nothing to self-test", nil)
 	default:
 		log.Printf("api: %s: %v", what, err)
 		WriteProblem(w, http.StatusInternalServerError, "")
@@ -193,7 +193,7 @@ func (h *handler) handleAdminSelfTest(w http.ResponseWriter, r *http.Request) {
 	if _, err := audit.Append(r.Context(), h.db, audit.Entry{
 		Action: AuditSelfTestRequested, Target: id, Reason: reason, TriggeredBy: actor, CreatedAt: h.now(),
 	}); err != nil {
-		h.adminFailed(w, "audit self-test request", err)
+		h.adminFailed(w, fmt.Sprintf("audit self-test request (command %s, canary %s)", commandID, id), err)
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"command_id": commandID})

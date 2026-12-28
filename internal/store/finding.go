@@ -374,14 +374,22 @@ func AcceptFinding(ctx context.Context, conn db.Conn, agentID, target, vulnerabi
 // agent, matching ListScanSnapshots' own "no filter" shape. Empty States
 // means every state. Limit cuts the newest-last-seen-first result to at
 // most that many rows; 0 means all (issue #213).
+//
+// BeforeSeen and BeforeID are a keyset cursor (issue #220): with
+// BeforeID set, only findings after (BeforeSeen, BeforeID) in the
+// newest-last-seen, then id-descending order are returned, so findings
+// sharing a last_seen (every finding of one snapshot does) page without
+// a gap or a repeat.
 type FindingFilter struct {
-	AgentID string
-	States  []FindingState
-	Limit   int
+	AgentID    string
+	States     []FindingState
+	Limit      int
+	BeforeSeen time.Time
+	BeforeID   int64
 }
 
 // ListFindings returns findings matching filter, newest-last-seen
-// first. Used by GET /api/findings (read-only, same posture as GET
+// first, id descending among equal last_seen. Used by GET /api/findings (read-only, same posture as GET
 // /api/scans) and `birdcage findings list`.
 func ListFindings(ctx context.Context, database *db.DB, filter FindingFilter) ([]Finding, error) {
 	query := `SELECT ` + findingColumns + ` FROM findings`
@@ -422,7 +430,21 @@ func ListFindings(ctx context.Context, database *db.DB, filter FindingFilter) ([
 	if err != nil {
 		return nil, err
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].LastSeen.After(out[j].LastSeen) })
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].LastSeen.Equal(out[j].LastSeen) {
+			return out[i].LastSeen.After(out[j].LastSeen)
+		}
+		return out[i].ID > out[j].ID
+	})
+	if filter.BeforeID > 0 {
+		kept := out[:0]
+		for _, f := range out {
+			if f.LastSeen.Before(filter.BeforeSeen) || (f.LastSeen.Equal(filter.BeforeSeen) && f.ID < filter.BeforeID) {
+				kept = append(kept, f)
+			}
+		}
+		out = kept
+	}
 	if filter.Limit > 0 && len(out) > filter.Limit {
 		out = out[:filter.Limit]
 	}
@@ -460,7 +482,7 @@ type AgentScanStatus struct {
 // the same trap 0010_canary_state_periods.sql's own comment and
 // RevokeCanaryTokensSupersededBy warn about.
 func FindingsStaleness(ctx context.Context, database *db.DB, agentID string) (map[string]AgentScanStatus, error) {
-	snapshots, err := ListScanSnapshots(ctx, database)
+	snapshots, err := ListScanSnapshots(ctx, database, 0)
 	if err != nil {
 		return nil, fmt.Errorf("findings staleness: %w", err)
 	}

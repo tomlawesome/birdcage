@@ -57,12 +57,12 @@ export function removeOnExit(dir, proc = process) {
   return remove
 }
 
-/** birdcage's log with the one-time setup and unlock codes blanked: the
+/** birdcage's log with the one-time setup, unlock and escape codes blanked: the
  * setup code makes whoever reads it the first admin, and the unlock code
  * (logged after repeated failed admin sign-ins) lifts that admin's
- * disable. Same pattern as scripts/e2e/stack.sh's birdcage_log. */
+ * disable. An escape code lets a held sign-in through (#189). */
 export function redactCodes(log) {
-  return log.replace(/with (setup|unlock) code [A-Za-z0-9-]+/g, 'with $1 code <redacted>')
+  return log.replace(/with (setup|unlock|escape) code [A-Za-z0-9-]+/g, 'with $1 code <redacted>')
 }
 
 /** The setup code from birdcage's log line ("... with setup code
@@ -70,6 +70,14 @@ export function redactCodes(log) {
  * yet. */
 export function setupCodeFrom(log) {
   return /with setup code ([A-Za-z0-9-]+)/.exec(log)?.[1] ?? null
+}
+
+/** The escape code from the last "with escape code XXXX-XXXX (valid ..." line
+ * of birdcage's log (#189), or null when there is none. The newest line is
+ * the one for the sign-in just held. */
+export function escapeCodeFrom(log) {
+  const all = [...log.matchAll(/with escape code ([A-Za-z0-9-]+)/g)]
+  return all.length ? all[all.length - 1][1] : null
 }
 
 /** Decodes RFC 4648 base32 (either case; padding and spaces ignored). */

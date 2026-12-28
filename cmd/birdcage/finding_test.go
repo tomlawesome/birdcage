@@ -10,7 +10,7 @@ import (
 )
 
 func TestFindingsListNoneYet(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -33,7 +33,7 @@ func TestFindingsListNoneYet(t *testing.T) {
 // store.AcceptFinding), and list reads it back with the right state and
 // who/when.
 func TestFindingsAcceptThenListRoundTrips(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -71,7 +71,7 @@ func TestFindingsAcceptThenListRoundTrips(t *testing.T) {
 // vulnerability pair the agent has never reported (or no longer
 // reports) is refused rather than silently creating a row.
 func TestFindingsAcceptUnknownReturnsError(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)

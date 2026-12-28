@@ -32,6 +32,11 @@ type CanaryUpgradeFacts struct {
 	LureHostname string
 	LureAddress  string
 
+	// LureNetwork (#334) is the Docker network the address holder joins,
+	// empty when none was recorded. As stored: runcmd checks it before
+	// anything prints it.
+	LureNetwork string
+
 	// SMBLure is nil when this canary's SMB lure identity is unknown --
 	// either it predates issue #54 (enrolled_at earlier than the
 	// migration that added smb_lure, so nothing was ever recorded) or its
@@ -59,9 +64,10 @@ func GetCanaryUpgradeFacts(ctx context.Context, database *db.DB, canaryID string
 		persona      string
 		lureHostname *string
 		lureAddress  *string
+		lureNetwork  *string
 	)
-	row := database.QueryRowContext(ctx, `SELECT kind, smb_lure, smb_workgroup, smb_shares, persona, lure_hostname, lure_address FROM agents WHERE id = ?`, canaryID)
-	if err := row.Scan(&kind, &smbLure, &smbWorkgroup, &smbShares, &persona, &lureHostname, &lureAddress); err != nil {
+	row := database.QueryRowContext(ctx, `SELECT kind, smb_lure, smb_workgroup, smb_shares, persona, lure_hostname, lure_address, lure_network FROM agents WHERE id = ?`, canaryID)
+	if err := row.Scan(&kind, &smbLure, &smbWorkgroup, &smbShares, &persona, &lureHostname, &lureAddress, &lureNetwork); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return CanaryUpgradeFacts{}, ErrCanaryNotFound
 		}
@@ -73,6 +79,9 @@ func GetCanaryUpgradeFacts(ctx context.Context, database *db.DB, canaryID string
 	}
 	if lureAddress != nil {
 		facts.LureAddress = *lureAddress
+	}
+	if lureNetwork != nil {
+		facts.LureNetwork = *lureNetwork
 	}
 	if smbLure != nil {
 		enabled := *smbLure != 0
@@ -102,6 +111,22 @@ func SetCanaryLureIdentity(ctx context.Context, database db.Conn, canaryID, host
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrLureIdentityRecorded
+	}
+	return nil
+}
+
+// SetCanaryLureNetwork records the Docker network a canary's address holder
+// joins (#334), replacing any recorded before: unlike the lure identity, it
+// is a fact about the canary's host that changes when the canary moves. Call
+// it in the transaction that mints the upgrade token, with a name
+// runcmd.CheckHolderNetwork accepted.
+func SetCanaryLureNetwork(ctx context.Context, database db.Conn, canaryID, network string) error {
+	res, err := database.ExecContext(ctx, `UPDATE agents SET lure_network = ? WHERE id = ?`, network, canaryID)
+	if err != nil {
+		return fmt.Errorf("record lure network: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return ErrCanaryNotFound
 	}
 	return nil
 }

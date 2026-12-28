@@ -1,7 +1,7 @@
 # ADR-0016: Sign-in through gauntlet v0.4.2, stored as sealed documents in birdcage's own database
 
 **Status:** Accepted (owner rulings 2026-10-10 on #8)
-**Date:** 2026-10-10
+**Date:** 2026-10-10; amended 2026-12-27 (#189: decisions 9 and 11)
 **Relates to:** #8 (this change), #164 (first admin by setup code), #180
 (admin passkey rule), #189 (screens waiting on mikroview), ADR-0005 (auth
 comes from the shared module gauntlet), ai/mikroview#1202 (mikroview's own
@@ -134,6 +134,20 @@ on their own listeners and never pass through the dashboard's sign-in.
 - Losing the key file loses every account: the install docs say to back
   it up separately from the database.
 - A restart signs everyone out (gauntlet keeps sessions in memory).
+
+## Amendment (2026-12-27, #189)
+
+Decision 9 is now held: birdcage sets gauntlet's unusual-sign-in policy
+to `prove` for every signal. A sign-in from a browser or country the
+account has not been seen from gets through with a passkey. With no
+usable passkey it is refused, and an admin allows the next one, or a lone
+admin uses the escape code from the log or `birdcage auth forget-browsers
+<account>` on the host. Decision 11's missing screens now exist: the
+held and escape-code screens on the sign-in page, and `unlock` and
+`allow next sign-in` on the settings page, which ask for the admin's own
+password. Screens and wording: `docs/design/concepts/round-33/README.md`.
+Operators: "A sign-in from a new browser or country is held" in
+`docs/configuration.md`.
 
 ## Superseded
 

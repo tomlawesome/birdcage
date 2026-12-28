@@ -5,56 +5,6 @@ testing-and-ci procedure). One heading per flake, one line per sighting. The
 third sighting gets an issue, linked from the heading; until then this file is
 the whole account.
 
-## TestSourceLimitersAllowBoundary (internal/enrol) -- #170
-
-- 2026-09-23 · ed9668f · local `go test ./... -race` in a `golang:1.27`
-  container reproducing the `test:go` conditions (real Postgres, non-root
-  uid 1001) · "allow() call 3001 = true, want false (burst exhausted)".
-  Passed on an immediate rerun of the identical command against the same
-  code and the same containers. The assertion is on the exact boundary of a
-  rate limiter's burst, so it looks timing-sensitive under `-race`'s added
-  scheduling overhead -- but that is a guess from one sighting, not a
-  diagnosis. First sighting; nothing changed on the strength of it.
-- 2026-09-27 · 072b072 (unrelated change: #138, internal/store test speed)
-  · local `go test -race ./...` in a `golang:1.27` container reproducing
-  `test:go` (real Postgres, non-root uid 1001, several other containers
-  sharing the host) · same symptom, "allow() call 3001 = true, want false
-  (burst exhausted)". Second sighting; still not diagnosed, still not
-  touched.
-- 2026-10-03 · 4e0c378 · `test:go` on `main` pipeline 2006 (job 30280),
-  just after the v0.1.0 promotion; the same code passed `test:go` in
-  pipelines 1994 and 1995 · same symptom. Third sighting: #170 filed. Likely
-  cause there: the limiter refills 50 tokens a second from the real clock,
-  so a loop slower than about 20 ms gets one token back.
-
-## e2e:agent-credentials:postgres -- step 3 (certificate_expired)
-
-- 2026-09-27 · 7773730 (!84, frontend-only: trace label placement) ·
-  pipeline 1733 job 25050 · "not_delivering with certificate_expired never
-  became true ... within 300s (E2E_CLIENT_CERT_TTL=4m)". Passed on retry
-  (job 25216) against the same commit. The runner was carrying three
-  pipelines at once; not diagnosed. First sighting.
-
-## e2e:enrol-and-hit:postgres -- lifecycle.sh step 6 (rotation)
-
-- 2026-09-27 · 7773730 (!84, frontend-only: trace label placement) ·
-  pipeline 1733 job 25048 · "the old-token request could not be sent".
-  Passed on retry (job 25217) against the same commit, under the same
-  three-pipeline load. Not diagnosed. First sighting. Distinct from #146,
-  which fails lifecycle.sh step 1.
-
-## Dependency proxy answers 502 on an image pull (build:images)
-
-- 2026-09-30 · 0c3e368 · pipeline 1845 / build:images · the job's own image
-  pull from GitLab's dependency proxy failed "502 Bad Gateway" after 5s,
-  before any script ran; the job does not touch the code this batch changed.
-
-## gitleaks release download answers 504 (lint:gitleaks)
-
-- 2026-10-01 · 0b5eb09 · pipeline 1916 (!95) / lint:gitleaks, job 28440 ·
-  `scripts/ensure-gitleaks.sh` got "curl: (22) The requested URL returned
-  error: 504" from github.com before any scan ran. Retried as job 28489.
-
 ## golangci-lint build: module downloads cut off (lint:go)
 
 - 2026-11-21 · e1f21a7 · pipeline 5166 (!187) / lint:go, job 61870 ·
@@ -105,16 +55,6 @@ the whole account.
   2026-11-23. Passed on retry (job 87487) on the same sha. Cause unknown;
   not touched.
 
-## staleness-check.test.sh --deadline case ran slow (lint:scripts)
-
-- 2026-11-23 · 9cda877 (batch-a) · pipeline 5268 (!186) / lint:scripts,
-  job 63167 · "--deadline: exit 1 after 7s (want 1, under 6s)": the right
-  exit code, a second over the bound, on a runner also carrying the e2e
-  journeys. The script is unchanged in batch-a's recent fixes.
-- 2026-12-01 · c8bc5d5 (!245) · pipeline 6142 / lint:scripts · "retries
-  never sleep past --deadline": the probe timed out; the script is untouched
-  by !245.
-
 ## App.chrome: clicking "the cage" from a canary page returns to the cage (local) (host) -- ai/agent-infra#170
 
 - 2026-11-27 · fe64f21 (feat/257-visitors) · local full `npx vitest run`
@@ -163,12 +103,6 @@ the whole account.
 - 2026-11-29 · bbaff78 (!232, #275 fix into batch-a) · pipeline 5901 job 71769 ·
   "not in squawk-report/*.json"; the other 35 checks in the suite passed.
   Passed on retry (job 71856) against the same commit.
-
-## test:release-scripts -- ci-ensure-image.test.sh, "a missing local tag with a recorded digest is pulled, retagged, and logged"
-
-- 2026-11-29 · 7d703d9 (!234, docs only) · pipeline 5916 job 71990 · the
-  stubbed `docker login` failed: "could not log in to registry.example"; the
-  other 8 checks passed. Passed 3 of 3 locally on the same commit.
 
 ## CanaryPage.admin: "mark as maintenance · 24 h failing with 500 says the generic text" (test:frontend)
 
@@ -343,16 +277,6 @@ the whole account.
   ledger after the kill = map[], want step 1 = 500". The same empty-ledger
   symptom as TestB30's second sighting above; the two may share a cause.
 
-## TestB24_FloodPassesOneAndTwoKeepEachDaysFirstRow/sqlite (internal/store) -- rows left when the 45-second budget runs out
-
-- 2026-12-09 · 1b82fab (catch-up only, !280) · `test:go` on pipeline
-  6978 (job 82881) · "disk_budget_addendum_test.go:554: 13530 rows left,
-  want only the 31 day firsts", after 50.8s against the test's 45s
-  deadline. Passed on retry (job 82996) on the same commit.
-- 2026-12-10 · 06d5ef7 (catch-up merge, !285) · `test:go` on pipeline
-  7016 (job 83404) · "54524 rows left, want only the 31 day firsts".
-  Passed on retry (job 83545) on the same commit.
-
 ## TestDownstreamTooSlow (internal/agent/receiver) -- the test's own POST gets EOF
 
 - 2026-12-10 · 400fd16 (pin bump only, !283) · `test:go` on pipeline
@@ -360,6 +284,8 @@ the whole account.
   on retry (job 83190) on the same commit.
 
 ## TestB23 and TestB24, the disk-budget flood tests (internal/store, sqlite) (host) -- #312
+
+TestB23 is now called TestB23_FloodIngestIsNotBlockedAndOneRunFinishes.
 
 - 2026-12-13 · ca71d66 (!307, preview to main) · pipeline 7406 / test:go,
   job 88111 · TestB23_FloodIngestIsNotBlockedAndOneRunFinishesInTime/sqlite:
@@ -372,7 +298,7 @@ the whole account.
   runner focus on. Cause: timing bounds under load; tracked in #312, not
   touched.
 
-## Go test packages time out at 20 minutes on a crowded host (test:go) (host)
+## Go test packages time out at 20 minutes on a crowded host (test:go) (host) -- ai/agent-infra#170
 
 - 2026-12-13 · 48a8371 (!308, back-merge of main into dev, no file changes)
   · pipeline 7414 / test:go, job 88257 · four packages hit "panic: test
@@ -382,6 +308,20 @@ the whole account.
   TestUnlockCodeIsPrintedWhateverTheLogLevel, TestUpgradeTokenRefusals).
   Retry job 88404 failed on the #291 idle tests instead; the second retry,
   job 88443, passed.
+- 2026-12-14 · d9f5c25 (!319, dev to preview) · pipeline 7536 / test:go,
+  job 89983 · internal/auth, while running
+  TestClientIPHeaderNamesTheHeaderRead, 7 s in. Passed on retry (job 90254)
+  on the same sha.
+- 2026-12-22 · 8607873 (!329, the Samba pins) · pipeline 8106 / test:go, job
+  96541 · internal/auth, while running
+  TestUnixSocketPeerIsOneClientWithoutTrustUnixSocket, 29 s in. Not retried:
+  the next pipeline of the same merge request (8111), with the same Go code,
+  passed.
+- 2026-12-22 · 87cb367b (!332, dev to preview) · pipeline 8115 / test:go,
+  job 96837 · internal/auth, while running
+  TestUnixSocketPeerIsOneClientWithoutTrustUnixSocket, 2 s in. Retried as
+  job 97421. Birdcage's own share of the cause, tests hashing passwords at
+  the production cost, is #345.
 
 ## lint:go cannot download its linter's modules (network) (host)
 
@@ -404,3 +344,103 @@ the whole account.
   The job also logged a "possibly zombie container" warning for its
   postgres service. Passed on retry (job 89600) on the same sha. First
   sighting; not diagnosed, not touched.
+
+## App.storage TF1, "a full item (removed, keep-broken) draws the gauge full" (test:frontend)
+
+- 2026-12-14 · d9f5c25 (!319, dev to preview) · pipeline 7536 /
+  test:frontend, job 89982 · "expected 0 to be greater than 0" at
+  src/App.storage.kit.ts:105, a `vi.waitFor` with its default 1 s limit.
+  Passed on retry (job 90255) on the same sha. First sighting; not touched.
+
+## enrol-and-hit step 11, "GET /api/alerts?service=base did not run" (e2e:enrol-and-hit)
+
+- 2026-12-19 · 9ac3236 (!324, the busybox pins) · pipeline 7818 /
+  e2e:enrol-and-hit, job 93258 · the request failed 25 s after the step
+  started. Passed on retry (job 93305) on the same sha. First sighting; cause
+  unknown, not touched.
+
+## check:reflow (frontend/scripts/reflow-check.mjs, test:frontend)
+
+- 2026-12-11 · 41154b1 (changelog and audit record only) · pipeline 7134,
+  job 84615 · "page.waitForSelector: Timeout 8000ms exceeded. waiting for
+  locator('.tiles .tile') to be visible" at reflow-check.mjs:446. Passed on
+  a retry of the same job (84729). The same code passed in !290's pipeline.
+  First sighting.
+- 2026-12-11 · 9d55825 (git pin bump only) · pipeline 7161, job 84969 ·
+  the same timeout at reflow-check.mjs:446 waiting for '.tiles .tile'.
+  Not retried: the branch was pushed again for another failure, and the
+  new pipeline ran test:frontend afresh. Second sighting.
+
+## persona.sh step 3, "the agent never logged that every enabled module answered" (e2e:persona) (host)
+
+- 2026-12-23 · 3af643e (the push to preview for v0.2.1) · pipeline 8227 /
+  e2e:persona, job 98409 ·
+  OpenCanary took 10 s to start on a busy runner. The agent's 10-second
+  readiness window ended at 08:02:58, the second in which FTP, HTTP and SSH
+  started listening, so it logged one warning for `ssh` and never the line the
+  step waits for. The self-test a minute later reached all three. The same
+  code passed the job in pipelines 8174 and 8187.
+
+## TestRunHeartbeatLoopSendsImmediatelyThenOnEachTick (cmd/nightjar)
+
+- 2026-12-24 · d10eb8bf · local run of the Go tests with `-race` on a busy host ·
+  "expected at least three heartbeats within 5s, got 0" at
+  heartbeat_test.go:155. Passed five times in a row on the same code
+  afterwards. First sighting; the test's fixed 5-second wait is the likely
+  cause.
+
+## TestRenewRejectsTrailingData (internal/ingest, sqlite) (host)
+
+- 2026-12-24 · f703beaf (!339, scripts only since the last passing run) ·
+  pipeline 8442 / test:go, job 101292 · "context deadline exceeded
+  (Client.Timeout exceeded while awaiting headers)" at coverage_test.go:106.
+  The runner's load average was 27 to 30. The same Go code passed in jobs
+  101088 and, for this package, 101279. First sighting; not touched.
+
+## lint:scripts -- ci-ensure-image.test.sh, "a failing registry pull is a loud failure naming the digest"
+
+- 2026-12-14 · 307e151 (!318) · lint:scripts, job 89764 · the check stopped at
+  "could not log in to registry.example". Passed on retry (job 89806) on the
+  same sha. First sighting; not touched.
+
+## lint:scripts -- staleness-check.test.sh, "--deadline: the lookup after the deadline is unverifiable"
+
+- 2026-12-19 · 0258af7 (!320) · lint:scripts, job 93319 · the 2-second deadline was
+  reached on the first fixture lookup on a loaded runner. Passed on retry
+  (job 93402) on the same commit. First sighting; not touched.
+
+## TestSessionIdleLimitIsTheConfiguredOne (internal/auth) -- the sign-in helper's second step answers 401
+
+- 2026-12-24 · cd2090a0 · local run, not CI · `helpers_test.go`, signIn:
+  "second-factor step: status 401 ... invalid code", before the idle check
+  began. Passed in 3 later runs on the same code. Cause not established.
+  First sighting; not touched.
+
+## TestFoldA_F1_ResendPublishesNoNudge (internal/ingest, sqlite) -- the nudge for a new event did not arrive in time
+
+- 2026-12-26 · 268da5ae · local run, not CI · fold_resend_test.go:148: "no
+  nudge for the genuinely new event 21 (hub subscriber lost?)", 15.5 s in,
+  during a full local Go run on a busy host. The package passed when run
+  alone on the same code. Cause not established. First sighting; not touched.
+
+## TestAcceptance13_RunPrunesRowsThatBecomeEligibleLaterWithNoIngest (internal/retentionsched)
+
+- 2026-12-27 · 82126dc · pipeline 8723 (!347) / test:go, job 104660 ·
+  postgres subtest: "timed out waiting for a later tick to remove the alert
+  that became eligible". The test's own 5 s wait ran out; the package took
+  113 s against 28 s in pipeline 8719, which passed on the same code. Run
+  again as job 104734. The wait is now 60 s.
+
+## TestMaxConnections (internal/agent/receiver) -- the surplus connection timed out while connecting
+
+- 2026-12-27 · c3c3c7b2 · pipeline 8731 (!349) / test:go, job 104857 ·
+  receiver_test.go:318: "dial surplus: dial tcp 127.0.0.1:40419: i/o
+  timeout", the test's own 1 s limit, on a busy runner. Passed 60 of 60 runs
+  locally on the same code. First sighting; not touched.
+
+## App.holds.expiry (frontend) -- "a held sign-in carries no end" ran past 30 s
+
+- 2026-12-27 · 86ac658a · pipeline 8738 (!351) / test:frontend, job 104954 ·
+  App.holds.expiry.svelte.test.ts:77, "Test timed out in 30000ms", on a busy
+  runner. It passed on the same tree in pipeline 8737. Run again as job
+  104981. It stepped through five hours of polls; now two.

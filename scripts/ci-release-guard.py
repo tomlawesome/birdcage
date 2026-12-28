@@ -645,7 +645,7 @@ def check_main_push(path):
               "tests nothing that is released (#327). Put the rule "
               "`if: $CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH == "
               "\"main\"` / `when: never` before the job's first rule that "
-              "selects `main` (`.not_on_main_push`).", file=sys.stderr)
+              "selects `main`.", file=sys.stderr)
         return 1
     running = [n for n, (can_run, _, _) in verdicts.items() if can_run]
     print(f"ci-release-guard: {len(running)} job(s) can run on a push to "

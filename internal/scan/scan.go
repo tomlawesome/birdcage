@@ -26,6 +26,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // EngineName is the fixed identity of the engine this package wraps.
@@ -210,8 +211,19 @@ func failureReason(stderr []byte, exitCode int) string {
 	if msg == "" {
 		return fmt.Sprintf("grype exited with status %d and no error output", exitCode)
 	}
+	return CutReason(msg)
+}
+
+// CutReason bounds a reason to the limit Result.Reason uses. The cut
+// steps back to the start of a character, so the reason stays valid
+// UTF-8 and its last character is not sent as a replacement mark.
+func CutReason(msg string) string {
 	if len(msg) > maxReasonLen {
-		msg = msg[:maxReasonLen] + "…"
+		cut := maxReasonLen
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut] + "…"
 	}
 	return msg
 }

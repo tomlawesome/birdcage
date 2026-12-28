@@ -1,5 +1,5 @@
 // The facts column (ADR-0004 rule 5): the standing facts about one
-// canary, as label/value rows. Every value comes from GET /api/canary's
+// canary, as label/value rows. Every value comes from GET /api/canaries/{id}'s
 // `facts` block or the canary itself -- nothing is inferred, and a fact
 // birdcage does not know is left out rather than guessed at.
 import { intervalWords } from './sentence'
@@ -53,7 +53,7 @@ export function factRows(input: CanaryPageInput): FactRow[] {
   const facts = input.page.facts
   const now = Date.parse(input.trace.now)
   const rows: FactRow[] = [{ label: 'kind', value: facts.kind }]
-  if (facts.persona) rows.push({ label: 'persona', value: facts.persona })
+  if (facts.persona && facts.kind === 'honeypot') rows.push({ label: 'persona', value: facts.persona })
 
   rows.push({ label: 'lane', value: canary.lane, accent: true })
   if (facts.address) rows.push({ label: 'address', value: facts.address })

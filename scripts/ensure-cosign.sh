@@ -23,13 +23,13 @@ set -euo pipefail
 # A flag has to be written at the call site, and every call site lives in
 # .gitlab-ci.yml, which is on supply-chain/policy-files.txt -- so weakening
 # the pin moves the policy version and cannot pass unnoticed.
-COSIGN_VERSION="v3.1.6"
+COSIGN_VERSION="v3.1.7"
 # SHA-256 of cosign-linux-amd64 (the linux-amd64 release binary), copied
 # from the release's own checksums file:
-#   https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign_checksums.txt
-# fetched 2026-11-30. Cross-checked the same day by separately downloading
+#   https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign_checksums.txt
+# fetched 2026-12-24. Cross-checked the same day by separately downloading
 # cosign-linux-amd64 itself and hashing it locally -- the two matched.
-COSIGN_LINUX_AMD64_SHA256="318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6"
+COSIGN_LINUX_AMD64_SHA256="51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe"
 
 # What this pin is, and is not: it is trust-on-first-use. We looked at what
 # GitHub served for this URL once, on the date above, and wrote the hash
@@ -57,7 +57,7 @@ sha256_of() {
 # file:// override is not enough for some future test.
 fetch() {
   local url="$1" dest="$2"
-  curl -fsSL "$url" -o "$dest"
+  curl -fsSL --connect-timeout 20 --max-time 600 --max-filesize 300000000 "$url" -o "$dest"
 }
 
 # install_dir='' | resolved from $1, else $COSIGN_INSTALL_DIR, else

@@ -233,5 +233,60 @@ done
 refuse_tag "a ci- transport tag is refused as a GHCR mirror destination" ci-x
 refuse_tag "a ci- pipeline tag is refused as a GHCR mirror destination" ci-1234
 
+# --- --resolve-only (#235 P-R1): a read-only form for the release job ------
+# Prints the digest the source tag resolves to and nothing else; no call that
+# writes to any registry; the tag policy still applies to the source.
+reset_stubs
+result "$(run_stdout_only --resolve-only "$source_repo" latest)"
+if [ "$result_got" = 0 ] && [ "$result_out" = "$digest" ]; then
+  ok "--resolve-only prints exactly the source digest on stdout, exit 0"
+else
+  bad "--resolve-only prints exactly the source digest on stdout, exit 0" "exit $result_got: $result_out"
+fi
+
+reset_stubs
+result "$(run --resolve-only "$source_repo" latest)"
+if [ "$result_got" = 0 ] && [ "$result_out" = "$digest" ] \
+   && [ ! -f "$work/run_mirror.called" ] && [ ! -f "$work/resolve_dest_digest.called" ]; then
+  ok "--resolve-only prints nothing but the digest (stderr too) and copies and resolves nothing at the destination"
+else
+  bad "--resolve-only prints nothing but the digest (stderr too) and copies and resolves nothing at the destination" "exit $result_got: $result_out"
+fi
+
+# Against the real functions and a docker that only records its arguments:
+# no `imagetools create` (the copy) may be seen.
+# shellcheck disable=SC2317  # called by the re-sourced functions below
+docker() { printf '%s\n' "$*" >> "$work/docker.calls"; printf '"%s"\n' "$digest"; }
+(
+  # shellcheck source=/dev/null
+  source "$script"
+  main --resolve-only "$source_repo" latest > "$work/ro.out" 2> "$work/ro.err"
+) && ro_rc=0 || ro_rc=$?
+if [ "$ro_rc" = 0 ] && [ "$(cat "$work/ro.out")" = "$digest" ] \
+   && [ -f "$work/docker.calls" ] && ! grep -q 'imagetools create' "$work/docker.calls"; then
+  ok "--resolve-only never calls docker buildx imagetools create"
+else
+  bad "--resolve-only never calls docker buildx imagetools create" "exit $ro_rc; out: $(cat "$work/ro.out" 2>/dev/null); docker saw: $(cat "$work/docker.calls" 2>/dev/null)"
+fi
+unset -f docker
+rm -f "$work/docker.calls" "$work/ro.out" "$work/ro.err"
+
+reset_stubs
+result "$(run --resolve-only "$source_repo" v0.1.0-beta)"
+if [ "$result_got" = 1 ] && [ ! -f "$work/resolve_source_digest.called" ] && [ ! -f "$work/run_mirror.called" ]; then
+  ok "--resolve-only refuses a tag outside the policy with exit 1, touching nothing"
+else
+  bad "--resolve-only refuses a tag outside the policy with exit 1, touching nothing" "exit $result_got: $result_out"
+fi
+
+reset_stubs
+STUB_SOURCE_RC=1
+result "$(run --resolve-only "$source_repo" latest)"
+if [ "$result_got" = 2 ] && [ ! -f "$work/run_mirror.called" ]; then
+  ok "--resolve-only on a tag that does not resolve exits 2"
+else
+  bad "--resolve-only on a tag that does not resolve exits 2" "exit $result_got: $result_out"
+fi
+
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

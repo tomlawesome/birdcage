@@ -130,18 +130,63 @@ func RecordScanSnapshot(ctx context.Context, database db.Conn, s ScanSnapshot) e
 	return nil
 }
 
-// ListScanSnapshots returns every recorded scan receipt, newest first --
-// the minimal read-back GET /api/scans serves for slice 1. Filtering and
-// paging are left to #109, once there is a findings table worth either
-// over. A row whose received_at does not parse is left out and logged.
-func ListScanSnapshots(ctx context.Context, database *db.DB) ([]ScanSnapshot, error) {
-	rows, err := database.QueryContext(ctx, `SELECT `+scanSnapshotColumns+` FROM scan_snapshots ORDER BY id DESC`)
+// ListScanSnapshots returns recorded scan receipts, newest first -- the
+// read-back GET /api/scans serves. limit caps the rows (issue #219); 0
+// means all. A row whose received_at does not parse is left out and logged.
+func ListScanSnapshots(ctx context.Context, database *db.DB, limit int) ([]ScanSnapshot, error) {
+	return ListScanSnapshotsBefore(ctx, database, 0, limit)
+}
+
+// ListScanSnapshotsBefore is ListScanSnapshots from a paging cursor
+// (issue #220): only snapshots with id < beforeID, or all when beforeID
+// is 0. id order is receipt order, as for alerts (ListAlerts).
+//
+// A skipped (unreadable) row does not count against limit: the read goes
+// on past it, so a pager asking for limit+1 rows still learns whether a
+// readable older row exists and every readable row stays reachable.
+func ListScanSnapshotsBefore(ctx context.Context, database *db.DB, beforeID int64, limit int) ([]ScanSnapshot, error) {
+	if limit <= 0 {
+		snapshots, _, _, err := scanSnapshotsBatch(ctx, database, beforeID, 0)
+		return snapshots, err
+	}
+	snapshots := []ScanSnapshot{}
+	for len(snapshots) < limit {
+		want := limit - len(snapshots)
+		batch, read, lastID, err := scanSnapshotsBatch(ctx, database, beforeID, want)
+		if err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, batch...)
+		if read < want {
+			break // the table has no older rows
+		}
+		beforeID = lastID
+	}
+	return snapshots, nil
+}
+
+// scanSnapshotsBatch reads up to limit rows (all when limit is 0) older
+// than beforeID (any when 0), newest first. read is how many rows SQL
+// returned, readable or not, and lastID the id of the last of them.
+func scanSnapshotsBatch(ctx context.Context, database *db.DB, beforeID int64, limit int) (snapshots []ScanSnapshot, read int, lastID int64, err error) {
+	q := `SELECT ` + scanSnapshotColumns + ` FROM scan_snapshots`
+	args := []any{}
+	if beforeID > 0 {
+		q += ` WHERE id < ?`
+		args = append(args, beforeID)
+	}
+	q += ` ORDER BY id DESC`
+	if limit > 0 {
+		q += ` LIMIT ?`
+		args = append(args, limit)
+	}
+	rows, err := database.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query scan snapshots: %w", err)
+		return nil, 0, 0, fmt.Errorf("query scan snapshots: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	snapshots := []ScanSnapshot{}
+	snapshots = []ScanSnapshot{}
 	for rows.Next() {
 		var (
 			s                   ScanSnapshot
@@ -155,10 +200,12 @@ func ListScanSnapshots(ctx context.Context, database *db.DB) ([]ScanSnapshot, er
 		if err := rows.Scan(&s.ID, &s.CanaryID, &takenAt, &receivedAt, &s.EngineName, &s.EngineVersion,
 			&dbBuiltAt, &s.Status, &s.Reason, &s.FindingCount, &maskedPaths,
 			&dbRefreshedAt, &dbRefreshError, &selfTestRunID); err != nil {
-			return nil, fmt.Errorf("scan scan snapshot: %w", err)
+			return nil, 0, 0, fmt.Errorf("scan scan snapshot: %w", err)
 		}
+		read++
+		lastID = s.ID
 		if s.TakenAt, err = time.Parse(receivedAtLayout, takenAt); err != nil {
-			return nil, fmt.Errorf("parse scan snapshot taken_at %q: %w", takenAt, err)
+			return nil, 0, 0, fmt.Errorf("parse scan snapshot taken_at %q: %w", takenAt, err)
 		}
 		// An unreadable received_at skips the row (logged) rather than
 		// failing the whole list: one bad row must not take /api/scans or
@@ -170,13 +217,13 @@ func ListScanSnapshots(ctx context.Context, database *db.DB) ([]ScanSnapshot, er
 			continue
 		}
 		if s.DBBuiltAt, err = parseNullableTime(dbBuiltAt, "db_built_at"); err != nil {
-			return nil, err
+			return nil, 0, 0, err
 		}
 		if s.MaskedPaths, err = unmarshalMaskedPaths(maskedPaths); err != nil {
-			return nil, fmt.Errorf("parse scan snapshot masked_paths %q: %w", maskedPaths, err)
+			return nil, 0, 0, fmt.Errorf("parse scan snapshot masked_paths %q: %w", maskedPaths, err)
 		}
 		if s.DBRefreshedAt, err = parseNullableTime(dbRefreshedAt, "db_refreshed_at"); err != nil {
-			return nil, err
+			return nil, 0, 0, err
 		}
 		if dbRefreshError != nil {
 			s.DBRefreshError = *dbRefreshError
@@ -187,9 +234,9 @@ func ListScanSnapshots(ctx context.Context, database *db.DB) ([]ScanSnapshot, er
 		snapshots = append(snapshots, s)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate scan snapshots: %w", err)
+		return nil, 0, 0, fmt.Errorf("iterate scan snapshots: %w", err)
 	}
-	return snapshots, nil
+	return snapshots, read, lastID, nil
 }
 
 // emptyToNull binds an empty string as SQL NULL, so "not reported" is one

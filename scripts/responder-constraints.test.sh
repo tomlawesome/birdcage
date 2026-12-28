@@ -8,11 +8,14 @@
 #  2 the only reference is the digest-pinned private fixtures image
 #  3 started only on an internal network: no host network, no published
 #    ports, no extra capabilities; the script refuses to start otherwise
-#  4 only e2e:poisoner references it
+#  4 no CI job here references it; only the journey's scripts do
 #  5 container and network are removed on exit and on failure (a trap)
 #  6 the inventory row and docs/testing.md state the approval
 #  7 smallest scope: servers on, RespondTo, interface, and the exact command
 #    line and config, pinned in scripts/testdata/responder-pin.txt
+# 10 (#351) e2e:poisoner-synthetic sets the synthetic mode and no other, calls
+#    only poisoner-stack.sh's run and down, and no other CI job names that
+#    job, the mode or poisoner-stack.sh
 #
 # The behavioural checks run scripts/e2e/poisoner-stack.sh with a stub
 # `docker` first on PATH; nothing here starts Responder or any container.
@@ -41,15 +44,10 @@ root = sys.argv[1]
 files = [f for f in subprocess.check_output(["git", "-C", root, "ls-files"], text=True).split("\n") if f]
 SELF = "scripts/responder-constraints.test.sh"
 GOLD = "scripts/testdata/responder-pin.txt"
-# spec 98 item 6: the scope check, its test and the CI job that runs it name Responder by necessity
-SCOPE_CHECK = re.compile(r"^(scripts/responder-scope-check(\.test)?\.(py|sh)|scripts/runner/responder-isolated-pre-build(\.test)?\.sh)$")
-SCOPE_JOB = "lint:fixture-scope"
 # round 2: the offline test of the pin apply holds sample Responder.conf lines by necessity; this one file only
 APPLY = "scripts/responder-apply-pin.test.sh"
-# round 4: the digest-pin test names the fixture and holds sample pin lines by necessity; this one file only
+# round 4: the digest-pin test names the fixture by necessity; this one file only
 DIGEST_TEST = "scripts/responder-digest-pin.test.sh"
-# round 5 (owner 99b): the isolated-runner test names the tag and the fetch tools it stubs; this one file only
-RUNNER_TEST = "scripts/isolated-runner.test.sh"
 STACK = "scripts/e2e/poisoner-stack.sh"
 def read(f):
     try:
@@ -71,9 +69,9 @@ who = re.compile(r"responder|lgandx", re.I)
 url = re.compile(r"(github|gitlab)\.com/lgandx|lgandx/responder", re.I)
 conf = re.compile(r"^\s*\[Responder Core\]|^\s*(RespondTo|RespondToName|DontRespondTo|DontRespondToName)\s*=|Responder\.(py|conf|db)\b", re.I)
 for f in files:
-    if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST):
+    if f in (SELF, GOLD, APPLY, DIGEST_TEST):
         continue
-    if re.search(r"responder", f, re.I) and not SCOPE_CHECK.match(f):
+    if re.search(r"responder", f, re.I):
         flag("C1", f, 0, "path names Responder")
     for n, line in code_lines(f) if not f.endswith(".md") else ((i, l) for i, l in enumerate(read(f).split("\n"), 1)):
         if who.search(line) and fetch.search(line):
@@ -84,9 +82,8 @@ for f in files:
             flag("C1", f, n, "configures it")
 
 # 2. the only reference is the digest-pinned private image.
-# round 4: the digest lives in the pin's [image] section and nowhere else; CI holds
-# the image alias only, and the stack builds the pull reference from the pin.
-alias = re.compile(r"^\s*E2E_POISONER_FIXTURE_IMAGE:\s*poisoner-fixture:[\w.-]+\s*$")
+# round 4: the digest lives in the pin's [image] section and nowhere else; the
+# stack builds the pull reference from the pin, and CI names no fixture (#351).
 pinref = re.compile(r"printf '%s/ai/birdcage-fixtures/poisoner-fixture@%s\\n'")
 policy = re.compile(r"^scripts/(staleness-check|action-pins-check)")
 for f in files:
@@ -97,12 +94,10 @@ for f in files:
             if re.search(r"birdcage-fixtures/[\w./-]+:[\w.-]+", line):
                 flag("C2", f, n, "tag reference in docs")
             continue
-        if "FIXTURE_DIGEST" in line and not f.endswith(".test.sh") and f != "scripts/responder-scope-check.py":
+        if "FIXTURE_DIGEST" in line and not f.endswith(".test.sh"):
             flag("C2", f, n, "reference other than the digest pin (a digest variable)")
         elif "birdcage-fixtures" in line or re.search(r"[\w.-]+/[\w./-]*poisoner-fixture|poisoner-fixture:[\w.-]+", line):
-            if f == ".gitlab-ci.yml" and alias.match(line):
-                pass
-            elif f == STACK and pinref.search(line):
+            if f == STACK and pinref.search(line):
                 pass
             else:
                 flag("C2", f, n, "reference other than the digest pin")
@@ -115,26 +110,28 @@ if len(digs) != 1 or not img:
 class L(yaml.SafeLoader):
     pass
 L.add_multi_constructor("!", lambda loader, suffix, node: None)
+# kept, not dropped, so that a !reference to a job counts as naming it (10)
+L.add_constructor("!reference", lambda loader, node: {"!reference": loader.construct_sequence(node, deep=True)})
 doc = yaml.load(read(".gitlab-ci.yml"), Loader=L) or {}
-job = doc.get("e2e:poisoner")
+# The journey's one CI job here, on the synthetic answerer (4b holds it to that).
+SYN_JOB = "e2e:poisoner-synthetic"
+job = doc.get(SYN_JOB)
 if not isinstance(job, dict):
-    flag("C4", ".gitlab-ci.yml", 0, "no e2e:poisoner job")
+    flag("C4", ".gitlab-ci.yml", 0, "no %s job" % SYN_JOB)
 else:
     lines = [l for l in job.get("script") or [] if isinstance(l, str)]
-    if not any("fixture-pull.sh" in l and "E2E_POISONER_FIXTURE_IMAGE" in l and "pinned-ref" in l for l in lines):
-        flag("C2", ".gitlab-ci.yml", 0, "e2e:poisoner does not pull the fixture with fixture-pull.sh and the pin's reference (poisoner-stack.sh pinned-ref)")
     # item 6: the job calls `poisoner-stack.sh run` (up, journey, down under one
     # EXIT trap); after_script still calls `down` as a backstop.
     if not any(re.search(r"poisoner-stack\.sh\s+run\b", l) for l in lines):
-        flag("C5", ".gitlab-ci.yml", 0, "e2e:poisoner does not call poisoner-stack.sh run")
+        flag("C5", ".gitlab-ci.yml", 0, "%s does not call poisoner-stack.sh run" % SYN_JOB)
     if any(re.search(r"poisoner-stack\.sh\s+up\b|e2e/poisoner\.sh|agent-settings\.sh", l) for l in lines):
-        flag("C5", ".gitlab-ci.yml", 0, "e2e:poisoner runs the journey outside poisoner-stack.sh run")
+        flag("C5", ".gitlab-ci.yml", 0, "%s runs the journey outside poisoner-stack.sh run" % SYN_JOB)
     after = [l for l in job.get("after_script") or [] if isinstance(l, str)]
     if not any(re.search(r"poisoner-stack\.sh\s+down\b", l) for l in after):
-        flag("C5", ".gitlab-ci.yml", 0, "e2e:poisoner's after_script no longer calls poisoner-stack.sh down")
+        flag("C5", ".gitlab-ci.yml", 0, "%s's after_script no longer calls poisoner-stack.sh down" % SYN_JOB)
     blob = json.dumps(job)
     if re.search(r"--network[= ]host|--net[= ]host|--privileged|--publish|network_mode|\s-p\s+\d", blob):
-        flag("C3", ".gitlab-ci.yml", 0, "e2e:poisoner asks for host network, privilege or published ports")
+        flag("C3", ".gitlab-ci.yml", 0, "%s asks for host network, privilege or published ports" % SYN_JOB)
 
 # 3 (static). the journey scripts never ask for host network, privilege, ports.
 bad3 = re.compile(r"--network[= ]host|--net[= ]host|--privileged|--publish|\s-p\s+\d|--pid[= ]host|--ipc[= ]host|--cap-add[= ](ALL|SYS_ADMIN|NET_ADMIN)\b")
@@ -174,56 +171,68 @@ if not any("docker inspect" in l and "IPAddress" in l for _, l in code_lines(AS)
     flag("C9", AS, 0, "never reads the holder's address")
 
 # 8 (round 1, item 3). no user id is kept in the repository.
-for f in (".gitlab-ci.yml", "scripts/responder-scope-check.py"):
-    for n, line in enumerate(read(f).split("\n"), 1):
-        if re.search(r"owner[-_]id", line, re.I):
-            flag("C8", f, n, "a hard-coded owner id")
+for n, line in enumerate(read(".gitlab-ci.yml").split("\n"), 1):
+    if re.search(r"owner[-_]id", line, re.I):
+        flag("C8", ".gitlab-ci.yml", n, "a hard-coded owner id")
 
-# 4c. (#187, registry-only runner) the isolated template reaches nothing but
-# the project registry: no mirror, no insecure-registry flag, no docker.io.
-tpl_text = json.dumps(doc.get(".dind_isolated") or {}, default=str)
-if not (doc.get(".dind_isolated") or {}):
-    flag("C4", ".gitlab-ci.yml", 0, "no .dind_isolated template")
-for bad in ("registry-mirror", "insecure-registry", "docker.io", "CI_IMAGE_CACHE"):
-    if bad in tpl_text:
-        flag("C4", ".gitlab-ci.yml", 0, ".dind_isolated names %s" % bad)
-if "CI_REGISTRY_IMAGE" not in tpl_text:
-    flag("C4", ".gitlab-ci.yml", 0, ".dind_isolated does not take its images from $CI_REGISTRY_IMAGE")
-_tpl = doc.get(".dind_isolated") or {}
-_im = _tpl.get("image"); _im = _im.get("name") if isinstance(_im, dict) else _im
-_sv = _tpl.get("services") or [{}]; _sv = (_sv[0] or {}).get("name") if isinstance(_sv, list) else ""
-for _what, _n in ((".dind_isolated image", _im), (".dind_isolated service", _sv)):
-    if not re.search(r"@sha256:[0-9a-f]{64}$", _n or ""):
-        flag("C4", ".gitlab-ci.yml", 0, "%s name does not end in a literal @sha256: digest (no variable)" % _what)
 # 4b. (#187, 103a) the synthetic journey runs in every pipeline and must carry
 # no Responder code and no fixture reference: it may call poisoner-stack.sh
 # (which switches on E2E_POISONER_MODE=synthetic) but never names the fixture
-# image, its registry project, the pull script or Responder itself.
-SYN_JOB = "e2e:poisoner-synthetic"
+# image, its registry project, a pull script or Responder itself.
 syn = doc.get(SYN_JOB)
-if not isinstance(syn, dict):
-    flag("C4", ".gitlab-ci.yml", 0, "no %s job" % SYN_JOB)
-else:
+if isinstance(syn, dict):
     syn_text = json.dumps(syn, default=str)
     if re.search(r"poisoner-fixture|FIXTURE_IMAGE|fixture-pull|birdcage-fixtures|responder|lgandx|DEPLOY_TOKEN", syn_text, re.I):
         flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture or Responder" % SYN_JOB)
-    if "responder-isolated" in syn_text or ".dind_isolated" in syn_text:
-        flag("C4", ".gitlab-ci.yml", 0, "%s uses the isolated runner" % SYN_JOB)
-# 4. only e2e:poisoner references it.
+    # 10. the synthetic mode only, set in the job's own variables; anywhere
+    # else in the job it may only be set to synthetic again.
+    MODE = "E2E_POISONER_MODE"
+    if (syn.get("variables") or {}).get(MODE) != "synthetic":
+        flag("C10", ".gitlab-ci.yml", 0, "%s's variables do not set the synthetic mode" % SYN_JOB)
+    def walk(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k == MODE:
+                    if v != "synthetic":
+                        flag("C10", ".gitlab-ci.yml", 0, "%s sets a mode other than synthetic" % SYN_JOB)
+                else:
+                    yield str(k)
+                    yield from walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from walk(v)
+        elif isinstance(node, str):
+            yield from node.split("\n")
+    call = re.compile(r"(E2E_POISONER_MODE=synthetic )?(bash )?scripts/e2e/poisoner-stack\.sh (run|down)")
+    for line in walk(syn):
+        if re.search(MODE + r"(?!=synthetic(\s|;|$))", line):
+            flag("C10", ".gitlab-ci.yml", 0, "%s's commands touch the mode other than to set synthetic" % SYN_JOB)
+        if "pinned-ref" in line:
+            flag("C10", ".gitlab-ci.yml", 0, "%s uses pinned-ref" % SYN_JOB)
+        if "poisoner-stack" in line and not call.fullmatch(line.strip()):
+            flag("C10", ".gitlab-ci.yml", 0, "%s calls poisoner-stack.sh other than as run or down" % SYN_JOB)
+# 4. no CI job references it (#351): a job, template or default that names the
+# fixture, Responder or a tag holding its name, or starts the journey, is refused.
 ref4 = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|agent-settings\.sh|birdcage-fixtures|responder", re.I)
 for name, j in doc.items():
-    if name in ("e2e:poisoner", SCOPE_JOB, SYN_JOB):
+    if name == SYN_JOB:
         continue
     if ref4.search(json.dumps(j, default=str)):
         flag("C4", ".gitlab-ci.yml", 0, "%s references the fixture" % name)
-allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/ci-config\.test\.sh|scripts/responder-scope-check(\.test)?\.(py|sh)|\.gitlab-ci\.yml|.*\.md)$")
+    # 10. nor does any extend, reference or need the synthetic job, set its
+    # mode, or run the stack script.
+    for what, rx in (("the synthetic job", re.escape(SYN_JOB)), ("the poisoner mode", "E2E_POISONER_MODE"),
+                     ("poisoner-stack.sh", "poisoner-stack")):
+        if re.search(rx, json.dumps(j, default=str)):
+            flag("C10", ".gitlab-ci.yml", 0, "%s names %s" % (name, what))
+allow4 = re.compile(r"^(scripts/e2e/(poisoner-stack\.sh|poisoner\.sh|poisoner-stack\.test\.sh|printed-run\.test\.sh|agent-settings\.sh)|scripts/(staleness-check|action-pins-check)[\w.-]*|scripts/ci-config\.test\.sh|\.gitlab-ci\.yml|.*\.md)$")
 ref4s = re.compile(r"poisoner-fixture|E2E_POISONER_FIXTURE|poisoner-stack\.sh|birdcage-fixtures")
 for f in files:
-    if f in (SELF, GOLD, APPLY, DIGEST_TEST, RUNNER_TEST) or allow4.match(f) or SCOPE_CHECK.match(f):
+    if f in (SELF, GOLD, APPLY, DIGEST_TEST) or allow4.match(f):
         continue
     for n, line in code_lines(f):
         if ref4s.search(line):
-            flag("C4", f, n, "references the fixture outside e2e:poisoner's scripts")
+            flag("C4", f, n, "references the fixture outside the journey's scripts")
 
 # 4b (spec 98 item 5). the live check runs, pulls and names no Responder fixture.
 for n, line in enumerate(read("scripts/e2e/live-check.sh").split("\n"), 1):
@@ -252,7 +261,7 @@ t = read("docs/testing.md")
 m = re.search(r"^## Attack-tool fixtures\n(.*?)(?=^## |\Z)", t, re.S | re.M)
 sec = m.group(1) if m else ""
 for what, rx in [("defensive testing only", r"defensive testing"), ("the owner's approval date 2026-11-25", r"2026-11-25"),
-                 ("version v3.2.2.0", r"v3\.2\.2\.0"), ("the one job e2e:poisoner", r"e2e:poisoner"),
+                 ("version v3.2.2.0", r"v3\.2\.2\.0"), ("the owner's private project as the one place", r"owner's\s+private\s+project"),
                  ("an internal network", r"internal[^.]{0,60}network|network[^.]{0,60}internal"),
                  ("no published ports", r"published port"), ("removal on exit", r"removed"),
                  ("RespondTo", r"RespondTo"), ("a digest move is a reviewed change", r"reviewed change")]:
@@ -264,7 +273,7 @@ denied = re.compile(r"not\s+Responder|instead\s+of\s+Responder|never\s+Responder
 if said.search(sec) and not denied.search(sec):
     flag("C6", "docs/testing.md", 0, "the Attack-tool fixtures section still says a live check uses Responder")
 ci_lines = read(".gitlab-ci.yml").split("\n")
-at = next((i for i, l in enumerate(ci_lines) if l.startswith("e2e:poisoner:")), None)
+at = next((i for i, l in enumerate(ci_lines) if l.startswith(SYN_JOB + ":")), None)
 if at is not None:
     top = at
     while top > 0 and ci_lines[top - 1].startswith("#"):
@@ -274,7 +283,7 @@ if at is not None:
         end += 1
     cmt = "\n".join(l for l in ci_lines[top:end] if l.lstrip().startswith("#"))
     if said.search(cmt) and not denied.search(cmt):
-        flag("C6", ".gitlab-ci.yml", at + 1, "the e2e:poisoner comment still says a live check uses Responder")
+        flag("C6", ".gitlab-ci.yml", at + 1, "the e2e:poisoner-synthetic comment still says a live check uses Responder")
 inv = read("supply-chain/dependency-inventory.md")
 row = next((l for l in inv.split("\n") if l.startswith("| 220 |")), "")
 for what, rx in [("defensive testing only", r"defensive testing"), ("the approval date 2026-11-25", r"2026-11-25")]:
@@ -649,7 +658,9 @@ check "6 a run that dies midway removes the fixture and the network" \
 check "3 the script refuses to start the fixture on a network that is not internal" \
   "$(clean "$N" 'STARTED')" "started on a non-internal network: [$(tr '\n' ' ' <<< "$N")]"
 check "3 the script refuses to start the fixture on the host network" "$(clean "$H" 'STARTED')" "started with E2E_NET=host"
-check "4 only e2e:poisoner references the fixture" "$(clean "$S" '^C4:')" "$(grep '^C4:' <<< "$S" | head -5 | tr '\n' ';')"
+check "4 no CI job and no script outside the journey references the fixture" "$(clean "$S" '^C4:')" "$(grep '^C4:' <<< "$S" | head -5 | tr '\n' ';')"
+check "10 the synthetic job runs only the synthetic mode, and no other job names it, its mode or its script (#351)" \
+  "$(clean "$S" '^C10:')" "$(grep '^C10:' <<< "$S" | head -5 | tr '\n' ';')"
 check "5 the starting script traps EXIT and removes container and network" "$(clean "$S" '^C5:')" "$(grep '^C5:' <<< "$S" | head -5 | tr '\n' ';')"
 check "5 a failed start leaves no container or network behind" \
   "$(if has "$F" 'NOT_REMOVED'; then echo 1; else echo 0; fi)" "left behind: [$(tr '\n' ' ' <<< "$F")]"
@@ -665,34 +676,13 @@ check "7 the exact command line and config match scripts/testdata/responder-pin.
 ref="$work/ref"
 mkdir -p "$ref/scripts/e2e" "$ref/scripts/testdata" "$ref/docs" "$ref/supply-chain"
 cp "$repo_root/.gitlab-ci.yml" "$ref/"
-# The reference CI is the repo's with round-1 items 3 and 6 applied (no owner id,
-# one `poisoner-stack.sh run` line), so each self-test plants exactly one violation
-# whatever state the real file is in. A no-op once the repo's file already has them.
-python3 -I - "$ref/.gitlab-ci.yml" <<'PY2'
-import re, sys
-p = sys.argv[1]
-t = open(p).read().replace("\r", "")
-t = re.sub(r" --owner-id \S+", "", t)
-if "--members-url" not in t:
-    t = t.replace("--api-url ", "--members-url \"$CI_API_V4_URL/projects/$CI_PROJECT_ID/members/all\" --api-url ", 1)
-ls = t.split("\n"); out = []; inside = False; done = False
-for l in ls:
-    if l.startswith("e2e:poisoner:"): inside = True
-    elif inside and l and l[0] not in " #": inside = False
-    if inside and re.match(r"^    - (eval \"\$\(scripts/e2e/poisoner-stack\.sh up\)\"|scripts/e2e/poisoner\.sh|scripts/e2e/agent-settings\.sh)$", l):
-        if not done:
-            out.append("    - scripts/e2e/poisoner-stack.sh run"); done = True
-        continue
-    out.append(l)
-open(p, "w").write("\n".join(out))
-PY2
 cp "$repo_root/scripts/e2e/poisoner.sh" "$repo_root/scripts/e2e/agent-settings.sh" "$ref/scripts/e2e/"
 cp "$repo_root/scripts/testdata/responder-pin.txt" "$ref/scripts/testdata/"
 cat > "$ref/docs/testing.md" <<'EOF'
 ## Attack-tool fixtures
 
 Responder v3.2.2.0 is approved (owner, 2026-11-25) for defensive testing only,
-in e2e:poisoner and nowhere else. It joins only an internal network the journey
+in the owner's private project and nowhere else. It joins only an internal network the journey
 creates, with no published ports and no added capabilities, answers only the
 canary (RespondTo), and is removed on exit and on failure. Moving the digest or
 changing its scope is a reviewed change.
@@ -786,8 +776,8 @@ check "self-test 1: a Responder config file is caught" "$(caught "$(static_tags 
 # 2
 plant c2a scripts/testdata/responder-pin.txt 's|^digest = sha256:[0-9a-f]*|digest = latest|'
 check "self-test 2: a pin digest that is not a sha256 is caught" "$(caught "$(static_tags "$work/p-c2a")" '^C2:')" "not caught"
-plant c2b .gitlab-ci.yml 's|^e2e:poisoner:|e2e:poisoner:\n  image: other.example.com/ai/birdcage-fixtures/poisoner-fixture@sha256:0000000000000000000000000000000000000000000000000000000000000000|'
-plant c2d .gitlab-ci.yml 's|^    E2E_POISONER_FIXTURE_IMAGE: .*|&\n    E2E_POISONER_FIXTURE_DIGEST: x|'
+plant c2b .gitlab-ci.yml 's|^e2e:poisoner-synthetic:|&\n  image: other.example.com/ai/birdcage-fixtures/poisoner-fixture@sha256:0000000000000000000000000000000000000000000000000000000000000000|'
+plant c2d .gitlab-ci.yml 's|^    E2E_POISONER_MODE: .*|&\n    E2E_POISONER_FIXTURE_DIGEST: x|'
 check "self-test 2: a digest variable back in CI is caught" "$(caught "$(static_tags "$work/p-c2d")" '^C2:')" "not caught"
 check "self-test 2: a second reference to the fixtures registry is caught" "$(caught "$(static_tags "$work/p-c2b")" '^C2:')" "not caught"
 plant c2c "$S_" 's|^  \*) docker image inspect.*|  *) docker pull -q "$IMG" >/dev/null ;;|'
@@ -806,7 +796,7 @@ plant c3c "$S_" 's|--init|--init -p 445:445|'
 check "self-test 3: a published port is caught" "$(caught "$(good_tags "$work/p-c3c")" 'PUBLISHED')" "not caught"
 plant c3d "$S_" 's|--init|--init --cap-add SYS_ADMIN|'
 check "self-test 3: an added capability beyond the allowed two is caught" "$(caught "$(good_tags "$work/p-c3d")" 'CAPS')" "not caught"
-plant c3e .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|^  script:$|  script:\n    - docker run --privileged --network host x|'
+plant c3e .gitlab-ci.yml '/^e2e:poisoner-synthetic:/,/^[^ #]/ s|^  script:$|  script:\n    - docker run --privileged --network host x|'
 check "self-test 3: a privileged host-network line in the job is caught" "$(caught "$(static_tags "$work/p-c3e")" '^C3:')" "not caught"
 # 4
 rm -rf "$work/p-c4a"; cp -a "$ref" "$work/p-c4a"
@@ -815,6 +805,12 @@ check "self-test 4: another job running the poisoner stack is caught" "$(caught 
 rm -rf "$work/p-c4b"; cp -a "$ref" "$work/p-c4b"
 printf '\nother:\n  variables:\n    E2E_POISONER_FIXTURE_IMAGE: x\n  script:\n    - echo\n' >> "$work/p-c4b/.gitlab-ci.yml"; git -C "$work/p-c4b" add -A
 check "self-test 4: another job setting the fixture variable is caught" "$(caught "$(static_tags "$work/p-c4b")" '^C4:')" "not caught"
+rm -rf "$work/p-c4j"; cp -a "$ref" "$work/p-c4j"
+printf '\n.tpl:\n  tags: [responder-isolated]\n' >> "$work/p-c4j/.gitlab-ci.yml"; git -C "$work/p-c4j" add -A
+check "self-test 4: a template with a Responder runner tag is caught (#351)" "$(caught "$(static_tags "$work/p-c4j")" '^C4:.*\.tpl')" "not caught"
+rm -rf "$work/p-c4k"; cp -a "$ref" "$work/p-c4k"
+printf '\ne2e:poisoner:\n  script:\n    - scripts/e2e/poisoner-stack.sh run\n' >> "$work/p-c4k/.gitlab-ci.yml"; git -C "$work/p-c4k" add -A
+check "self-test 4: an e2e:poisoner job back in CI is caught (#351)" "$(caught "$(static_tags "$work/p-c4k")" '^C4:.*e2e:poisoner references')" "not caught"
 addfile c4c scripts/run-all.sh 'scripts/e2e/poisoner-stack.sh up'
 check "self-test 4: a script outside the journey calling the stack is caught" "$(caught "$(static_tags "$work/p-c4c")" '^C4:')" "not caught"
 addfile c4d scripts/e2e/live-check.sh 'FIXTURE_DIGEST="$(sed -n x .gitlab-ci.yml)"'
@@ -823,15 +819,10 @@ addfile c4e scripts/e2e/live-check.sh 'docker run -d --name "$X" "$IMG" python3 
 check "self-test 4: live-check.sh running Responder is caught" "$(caught "$(static_tags "$work/p-c4e")" '^C4:.*live-check.sh')" "not caught"
 addfile c4f scripts/e2e/live-check.sh '# the answerer is a stand-in for the tool, not the tool'
 check "self-test 4: a live-check.sh that names no fixture passes" "$(clean "$(static_tags "$work/p-c4f")" '^C[14]:.*live-check.sh')" "flagged"
-# spec 98 item 6: the scope check's own files and its CI job may name Responder
-check "self-test 4: the reference tree's lint:fixture-scope job is allowed to name it" "$(clean "$(static_tags "$ref")" 'lint:fixture-scope')" "flagged"
-addfile c4g scripts/responder-scope-check.py 'FIXTURE = "poisoner-fixture"  # the scope it fingerprints'
-printf 'x\n' > "$work/p-c4g/scripts/responder-scope-check.test.sh"; git -C "$work/p-c4g" add -A
-check "self-test 4: the scope check and its test may name Responder" "$(clean "$(static_tags "$work/p-c4g")" '^C[14]:')" "$(static_tags "$work/p-c4g")"
 addfile c4i scripts/responder-apply-pin2.test.sh 'FIXTURE = "poisoner-fixture"; RespondTo = x'
 check "self-test 4: a look-alike of the pin-apply test file is not exempt" "$(caught "$(static_tags "$work/p-c4i")" '^C[14]:')" "not caught"
-addfile c4h scripts/responder-scope-checker.py 'FIXTURE = "poisoner-fixture"'
-check "self-test 4: a look-alike file name is not allowed" "$(caught "$(static_tags "$work/p-c4h")" '^C[14]:')" "not caught"
+addfile c4h scripts/other-check.py 'FIXTURE = "poisoner-fixture"'
+check "self-test 4: another script that names the fixture is not allowed" "$(caught "$(static_tags "$work/p-c4h")" '^C[14]:')" "not caught"
 # 5
 plant c5 "$S_" '/^trap cleanup EXIT/d'
 check "self-test 5: a missing EXIT trap is caught (static)" "$(caught "$(static_tags "$work/p-c5")" '^C5:')" "not caught"
@@ -902,10 +893,8 @@ check "self-test 2: never reading the holder's address is caught" "$(caught "$(g
 plant r2e "$S_" 's|docker run --detach --name "\$HOLDER" --network "\$NET"|docker run --detach --name "$HOLDER" --network bridge|'
 check "self-test 2: a holder that is not on the sealed network is caught" "$(caught "$(good_tags "$work/p-r2e")" 'HOLDER_NOT_ON_NET')" "not caught"
 # 3: no hard-coded owner id
-plant r3a .gitlab-ci.yml 's|--members-url|--owner-id 2 --members-url|'
+plant r3a .gitlab-ci.yml 's|^variables:|&\n  OWNER_ID: "2"|'
 check "self-test 3: an owner id in the CI job is caught" "$(caught "$(static_tags "$work/p-r3a")" '^C8:')" "not caught"
-addfile r3b scripts/responder-scope-check.py 'OWNER_ID = 4242'
-check "self-test 3: an owner id in the scope check is caught" "$(caught "$(static_tags "$work/p-r3b")" '^C8:')" "not caught"
 # 5: every start of the fixture image names the internal network
 plant r5a "$S_" '/^docker start/i docker run -d "$IMG" sleep 1'
 check "self-test 5: a second docker run of the fixture with no --network is caught (static)" "$(caught "$(static_tags "$work/p-r5a")" '^C3:.*does not name the internal network')" "not caught"
@@ -921,9 +910,9 @@ check "self-test 6: the reference tree's run removes the fixture and network aft
 check "self-test 6: a run with no EXIT trap leaves things behind and is caught" "$(caught "$(run_tags "$work/p-c5")" 'NOT_REMOVED')" "not caught"
 plant r6a .gitlab-ci.yml 's|poisoner-stack.sh run|poisoner-stack.sh up|'
 check "self-test 6: CI calling up instead of run is caught" "$(caught "$(static_tags "$work/p-r6a")" '^C5:.*run')" "not caught"
-plant r6b .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|^        bash scripts/e2e/poisoner-stack.sh run$|&\n    - scripts/e2e/poisoner.sh|'
+plant r6b .gitlab-ci.yml '/^e2e:poisoner-synthetic:/,/^[^ #]/ s|^    - bash scripts/e2e/poisoner-stack.sh run$|&\n    - scripts/e2e/poisoner.sh|'
 check "self-test 6: CI also running the journey outside run is caught" "$(caught "$(static_tags "$work/p-r6b")" '^C5:.*outside')" "not caught"
-plant r6c .gitlab-ci.yml '/^e2e:poisoner:/,/^[^ #]/ s|poisoner-stack.sh down|echo down|'
+plant r6c .gitlab-ci.yml '/^e2e:poisoner-synthetic:/,/^[^ #]/ s|poisoner-stack.sh down|echo down|'
 check "self-test 6: an after_script that no longer calls down is caught" "$(caught "$(static_tags "$work/p-r6c")" '^C5:.*after_script')" "not caught"
 plant r6d "$S_" '/^  run) ;;$/d'
 check "self-test 6: a stack script with no run mode is caught" "$(caught "$(static_tags "$work/p-r6d")" '^C5:.*run')" "not caught"
@@ -938,8 +927,42 @@ plant r7a docs/testing.md 's/^changing its scope is a reviewed change\./&\nThe l
 check "self-test 7: docs saying a live check uses Responder is caught" "$(caught "$(static_tags "$work/p-r7a")" '^C6:.*live check')" "not caught"
 plant r7b docs/testing.md 's/^changing its scope is a reviewed change\./&\nThe live check uses a synthetic answerer, not Responder./'
 check "self-test 7: docs saying the live check does NOT use Responder pass" "$(clean "$(static_tags "$work/p-r7b")" '^C6:.*live check')" "flagged"
-plant r7c .gitlab-ci.yml 's|^e2e:poisoner:|# The live check runs Responder too.\ne2e:poisoner:|'
-check "self-test 7: an e2e:poisoner comment saying a live check uses Responder is caught" "$(caught "$(static_tags "$work/p-r7c")" '^C6:.*comment')" "not caught"
+plant r7c .gitlab-ci.yml -e '/^e2e:poisoner-synthetic:/i # The live check runs Responder too.' -e 's/^# same journey in the owner.s private project .*/# same journey elsewhere./'
+check "self-test 7: an e2e:poisoner-synthetic comment saying a live check uses Responder is caught" "$(caught "$(static_tags "$work/p-r7c")" '^C6:.*comment')" "not caught"
+
+# 10 (#351): the synthetic job keeps to the synthetic mode, and stands alone
+ci10() { # ci10 <name> <what> <reason, a regex> <sed-args...>: edits the reference CI file
+  local name="$1" what="$2" why="$3" got; shift 3
+  plant "$name" .gitlab-ci.yml "$@"
+  got="$(static_tags "$work/p-$name")"
+  check "self-test 10: $what is refused" "$(caught "$got" "^C10:.*$why")" "got [$(tr '\n' ';' <<< "$got")]"
+}
+in_syn='/^e2e:poisoner-synthetic:/,/^[^ #]/'
+run_='^    - bash scripts/e2e/poisoner-stack.sh run$'
+ci10 m1 "another mode in variables" 'sets a mode other' 's|^    E2E_POISONER_MODE: synthetic|    E2E_POISONER_MODE: live|'
+ci10 m2 "an unset mode" 'do not set the synthetic mode' '/^    E2E_POISONER_MODE: synthetic/d'
+ci10 m3 "an empty mode" 'sets a mode other' 's|^    E2E_POISONER_MODE: synthetic|    E2E_POISONER_MODE: ""|'
+ci10 m4 "another mode in a rule's variables" 'sets a mode other' "$in_syn s|^  variables:\$|  rules: [{variables: {E2E_POISONER_MODE: live}}]\n&|"
+ci10 m5 "another mode exported in the script" 'commands touch the mode' "s|$run_|    - export E2E_POISONER_MODE=live\n&|"
+ci10 m6 "another mode inline before the command" 'commands touch the mode' "s|$run_|    - E2E_POISONER_MODE=live bash scripts/e2e/poisoner-stack.sh run|"
+ci10 m7 "another mode in before_script" 'commands touch the mode' "$in_syn s|^  before_script:\$|&\n    - export E2E_POISONER_MODE=live|"
+ci10 m8 "the mode unset in the script" 'commands touch the mode' "s|$run_|    - unset E2E_POISONER_MODE\n&|"
+ci10 m9 "a mode that only starts with synthetic" 'commands touch the mode' "s|$run_|    - export E2E_POISONER_MODE=synthetic-x\n&|"
+ci10 m10 "a run with a cleared environment" 'other than as run or down' "s|$run_|    - env -i bash scripts/e2e/poisoner-stack.sh run\n&|"
+ci10 m11 "pinned-ref" 'uses pinned-ref' "s|$run_|    - scripts/e2e/poisoner-stack.sh pinned-ref registry.example.com\n&|"
+ci10 m12 "pinned-ref through a variable" 'uses pinned-ref' "s|$run_|    - bash \"\$STACK\" pinned-ref registry.example.com\n&|"
+ci10 m13 "any other poisoner-stack.sh command" 'other than as run or down' "s|$run_|    - scripts/e2e/poisoner-stack.sh verify-digest x\n&|"
+ci10 j1 "a job that extends the synthetic job" 'planted names the synthetic job' '$a planted:\n  extends: e2e:poisoner-synthetic'
+ci10 j2 "a job that extends it in a list" 'planted names the synthetic job' '$a planted:\n  extends: [.dind, "e2e:poisoner-synthetic"]'
+ci10 j3 "a job that takes its script by !reference" 'planted names the synthetic job' '$a planted:\n  script:\n    - !reference ["e2e:poisoner-synthetic", script]'
+ci10 j4 "a job that needs it" 'planted names the synthetic job' '$a planted:\n  needs: ["e2e:poisoner-synthetic"]\n  script: ["true"]'
+ci10 j5 "a job that merges it by anchor" 'planted names poisoner-stack.sh' -e 's|^e2e:poisoner-synthetic:|& \&syn|' -e '$a planted:\n  <<: *syn'
+ci10 j6 "another job that runs poisoner-stack.sh" 'planted names poisoner-stack.sh' '$a planted:\n  script: [bash scripts/e2e/poisoner-stack.sh down]'
+ci10 j7 "another job that runs it in after_script" 'planted names poisoner-stack.sh' '$a planted:\n  script: ["true"]\n  after_script: [cd scripts/e2e \&\& ./poisoner-stack.sh run]'
+ci10 j8 "the mode set for the whole pipeline" 'variables names the poisoner mode' 's|^variables:$|&\n  E2E_POISONER_MODE: synthetic|'
+ci10 j9 "the mode set in a template" 'planted names the poisoner mode' '$a .planted:\n  variables: {E2E_POISONER_MODE: live}'
+plant m14 .gitlab-ci.yml "s|$run_|    - E2E_POISONER_MODE=synthetic bash scripts/e2e/poisoner-stack.sh run|"
+check "self-test 10: the synthetic mode set inline passes" "$(clean "$(static_tags "$work/p-m14")" '^C')" "flagged"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

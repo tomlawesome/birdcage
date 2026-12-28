@@ -4,12 +4,12 @@
   // ar(), list_item() and dossier()). Two columns: every address in the
   // range, newest last-seen first, and the picked address's dossier. It
   // reports and acts on nothing (ADR-0020 decision 5): its only reads are
-  // the older pages of the same /api/visitors list.
+  // the same /api/visitors list, asked for in a bigger window.
   //
   // Page one of the list, the canaries and the trace come from App's one
   // loader, so the poll and the event stream refresh this page in place;
   // the pick is kept by address across a refresh.
-  import { onDestroy, tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { fetchVisitors } from './lib/api'
   import type { Canary, Range, TraceResponse, Visitor } from './lib/types'
   import { computeEventRow } from './lib/sentence'
@@ -20,6 +20,7 @@
     groupLine,
     heroLine,
     hitSpan,
+    joinKept,
     KIND_CLS,
     KIND_COLOUR,
     KIND_WORD,
@@ -32,58 +33,84 @@
 
   let {
     visitors,
-    nextBefore,
+    total,
+    nextCursor,
     canaries,
     trace,
     range,
     rangeLabel,
-    onlist,
+    onolder,
   }: {
     visitors: Visitor[]
-    nextBefore: string | null
+    /** Addresses in the range, whatever is loaded. */
+    total: number
+    /** The window reply's next_cursor: where the pages past the window start. */
+    nextCursor: string | null
     canaries: Canary[]
     trace: TraceResponse
     range: Range
     rangeLabel: string
-    /** Every address loaded so far (page one and each "older" page), so
-     *  App's footer counts what the hero and group line count. */
-    onlist?: (list: Visitor[] | null) => void
+    /** "older ▸": ask App for a bigger window (#235). */
+    onolder: () => void
   } = $props()
 
-  // The pages after the first, appended by "older ▸". A new range starts
-  // the list again.
-  let older: Visitor[] = $state([])
-  let olderNext: string | null | undefined = $state(undefined)
-  let olderRange: Range | null = null
-  let fetchingOlder = $state(false)
-  $effect(() => {
-    if (range !== olderRange) {
-      olderRange = range
-      older = []
-      olderNext = undefined
-    }
-  })
-  let list = $derived.by(() => {
-    const seen = new Set(visitors.map((v) => v.source_ip))
-    return [...visitors, ...older.filter((v) => !seen.has(v.source_ip) && (seen.add(v.source_ip), true))]
-  })
-  $effect(() => onlist?.(list))
-  onDestroy(() => onlist?.(null))
-  let cursor = $derived(olderNext === undefined ? nextBefore : olderNext)
+  // The window (up to 1000 rows) is App's, refetched whole on every
+  // refresh. Past it, "older" appends cursor pages to `kept` (#357); once
+  // that starts, a row a refresh pushes off the window moves into `kept`,
+  // so nothing once shown drops out while the two windows meet, and the
+  // window's copy of an address wins.
+  let kept: Visitor[] = $state([])
+  let keptNext: string | null | undefined = $state(undefined)
+  let tail = $state(false)
+  let fetching = false
+  let epoch = 0
+  let prevWindow: Visitor[] = visitors
+  let list = $derived(tail ? [...visitors, ...joinKept(visitors, kept, trace.now, range)] : visitors)
 
-  async function loadOlder() {
-    if (!cursor || fetchingOlder) return
-    const asked = range
-    fetchingOlder = true
+  $effect.pre(() => {
+    void range
+    untrack(() => {
+      kept = []
+      keptNext = undefined
+      tail = false
+      fetching = false
+      epoch++
+    })
+  })
+  $effect.pre(() => {
+    const win = visitors
+    untrack(() => {
+      if (tail && win !== prevWindow) {
+        const gap = win.length > 0 && prevWindow.length > 0 && Date.parse(win[win.length - 1].last_at) > Date.parse(prevWindow[0].last_at)
+        if (gap) {
+          // Rows between the two windows may exist and nothing here reaches them: start over from the new window.
+          kept = []
+          keptNext = undefined
+          tail = false
+          epoch++
+          fetching = false
+        } else kept = joinKept(win, [...kept, ...prevWindow], trace.now, range)
+      }
+      prevWindow = win
+    })
+  })
+
+  async function older() {
+    if (visitors.length < 1000) return onolder()
+    const cursor = keptNext === undefined ? nextCursor : keptNext
+    if (fetching || !cursor) return
+    tail = true
+    fetching = true
+    const mine = epoch
     try {
-      const page = await fetchVisitors(asked, false, cursor)
-      if (asked !== range) return
-      older = [...older, ...page.visitors]
-      olderNext = page.next_before
+      const r = await fetchVisitors(range, false, cursor)
+      if (mine !== epoch) return
+      kept = [...kept, ...r.visitors]
+      keptNext = r.next_cursor
     } catch {
-      // The pill stays; the next click asks again.
+      // Nothing added; the pill stays and the next click asks again.
     } finally {
-      fetchingOlder = false
+      if (mine === epoch) fetching = false
     }
   }
 
@@ -107,8 +134,8 @@
   let rawOpenFor: string | null = $state(null)
   let rawOpen = $derived(picked !== null && rawOpenFor === picked.source_ip)
 
-  let grp = $derived(groupLine(trace.now, rangeLabel, list.length))
-  let hero = $derived(heroLine(list, range))
+  let grp = $derived(groupLine(trace.now, rangeLabel, total))
+  let hero = $derived(heroLine(visitors, range, total))
   let row = $derived(picked ? computeEventRow(picked, canaries, trace.now) : null)
   let pic = $derived(picked ? picture(picked, canaries, trace, range, rangeLabel) : null)
 </script>
@@ -125,11 +152,11 @@
   </div>
 
   {#if list.length === 0}
-    <div class="quiet-line">The list is empty because the range is; change it above. Older than 90 days is kept, not shown.</div>
+    <div class="quiet-line">The list is empty because the range is; change it above.</div>
   {:else}
     <div class="two">
       <div class="list">
-        <div class="lh">{listHeader(list.length)}</div>
+        <div class="lh">{listHeader(list.length, total)}</div>
         <div class="items" role="group" aria-label="addresses">
           {#each list as v, i (v.source_ip)}
             <button
@@ -151,8 +178,8 @@
             </button>
           {/each}
         </div>
-        {#if cursor}
-          <button type="button" class="opill" disabled={fetchingOlder} onclick={loadOlder}>older ▸</button>
+        {#if list.length < total}
+          <button type="button" class="opill" onclick={older}>older ▸</button>
         {/if}
       </div>
 

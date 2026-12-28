@@ -22,6 +22,12 @@
 #
 # Usage:
 #   scripts/mirror-image.sh <source-repository> <tag> <dest-repository>
+#   scripts/mirror-image.sh --resolve-only <source-repository> <tag>
+#
+#   --resolve-only  read-only (#235 P-R1): prints the digest the source tag
+#                   resolves to on stdout, nothing else, and copies nothing.
+#                   The tag must still be in the allow-list for the source.
+#                   Exit 1 for usage/policy, 2 if the tag does not resolve.
 #
 #   <source-repository>  no tag, no digest, e.g.
 #                        ${CI_REGISTRY_IMAGE}/birdcage --
@@ -105,7 +111,28 @@ resolve_dest_digest() {
   docker buildx imagetools inspect "${repo}:${tag}" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"'
 }
 
+# resolve_only <source-repository> <tag> -- the read-only form.
+resolve_only() {
+  local source_repo="$1" tag="$2"
+  validate_repo "source repository" "$source_repo"
+  validate_tag "$tag"
+  image_tag_check "$source_repo" "$tag" --cosign-attestation ||
+    fail "refusing to resolve ${source_repo}:${tag}: the tag is not in scripts/image-tag-policy.sh's allow-list"
+  local resolved
+  resolved="$(resolve_source_digest "$source_repo" "$tag")" || resolved=""
+  [ -n "$resolved" ] ||
+    refuse "${source_repo}:${tag} does not resolve"
+  [[ "$resolved" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+    refuse "the source digest is malformed: ${resolved}"
+  printf '%s\n' "$resolved"
+}
+
 main() {
+  if [ "${1:-}" = --resolve-only ]; then
+    [ $# -eq 3 ] || fail "usage: mirror-image.sh --resolve-only <source-repository> <tag>"
+    resolve_only "$2" "$3"
+    return
+  fi
   [ $# -eq 3 ] || fail "usage: mirror-image.sh <source-repository> <tag> <dest-repository>"
   local source_repo="$1" tag="$2" dest_repo="$3"
   validate_repo "source repository" "$source_repo"

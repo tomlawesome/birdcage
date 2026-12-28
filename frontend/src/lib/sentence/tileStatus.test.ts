@@ -137,20 +137,13 @@ describe('computeTileStatus: issue #45 states', () => {
 
   // ADR-0012 Part B: renewal_stalled is rotation_stalled's certificate
   // twin, same 'wn' colour and escalated/not-escalated shape.
-  it('renewal_stalled: not yet escalated reads differently from escalated', () => {
+  it('renewal_stalled: names the certificate past its renewal point', () => {
     const fresh = computeTileStatus(
-      { ...base, status: 'renewal_stalled', renewal_stalled_for_s: 900, renewal_stalled_escalated: false },
+      { ...base, status: 'renewal_stalled', renewal_stalled_for_s: 900 },
       '2026-01-01T00:15:00Z',
-    )
-    const stale = computeTileStatus(
-      { ...base, status: 'renewal_stalled', renewal_stalled_for_s: 90000, renewal_stalled_escalated: true },
-      '2026-01-02T01:00:00Z',
     )
     expect(plainText(fresh.lines[0]).split('· ')[1]).toBe(
       'past its renewal point, not yet renewed — check the agent can reach ingest',
-    )
-    expect(plainText(stale.lines[0]).split('· ')[1]).toBe(
-      'no renewal completed in over a day — check the agent can reach ingest',
     )
     expect(fresh.lines[0][0].cls).toBe('wn')
   })

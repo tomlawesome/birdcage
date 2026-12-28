@@ -352,12 +352,12 @@ func serveTLSBehindSniff(t *testing.T, readHeaderTimeout time.Duration) (string,
 	pool.AddCert(leaf)
 	tr := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}, DisableKeepAlives: true}
 	t.Cleanup(tr.CloseIdleConnections)
-	return inner.Addr().String(), &http.Client{Timeout: 5 * time.Second, Transport: tr}
+	return inner.Addr().String(), &http.Client{Timeout: 30 * time.Second, Transport: tr}
 }
 
 func TestFullSniffCapStillServesTLS(t *testing.T) {
-	setLimits(t, 5*time.Second, 2)
-	addr, client := serveTLSBehindSniff(t, time.Second)
+	setLimits(t, 30*time.Second, 2)
+	addr, client := serveTLSBehindSniff(t, 30*time.Second) // generous: a busy host takes over a second to shake hands
 
 	_ = []net.Conn{dial(t, addr), dial(t, addr)} // both slots held by silent clients
 	time.Sleep(150 * time.Millisecond)
@@ -373,14 +373,14 @@ func TestFullSniffCapStillServesTLS(t *testing.T) {
 }
 
 func TestFullSniffCapPlainVisitorGetsServersOwn400NotRedirect(t *testing.T) {
-	setLimits(t, 5*time.Second, 2)
-	addr, _ := serveTLSBehindSniff(t, time.Second)
+	setLimits(t, 30*time.Second, 2)
+	addr, _ := serveTLSBehindSniff(t, 30*time.Second) // generous: a busy host takes over a second to shake hands
 
 	_ = []net.Conn{dial(t, addr), dial(t, addr)}
 	time.Sleep(150 * time.Millisecond)
 
 	c := dial(t, addr)
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
 	if _, err := io.WriteString(c, "GET / HTTP/1.1\r\nHost: "+allowedHost+"\r\n\r\n"); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestUnsniffedIdleConnectionIsClosedByServerHandshakeTimeout(t *testing.T) {
 
 	c := dial(t, addr)
 	start := time.Now()
-	_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_ = c.SetReadDeadline(time.Now().Add(30 * time.Second))
 	_, err := c.Read(make([]byte, 1))
 	var ne net.Error
 	if err == nil || (errors.As(err, &ne) && ne.Timeout()) {

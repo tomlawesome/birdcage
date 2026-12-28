@@ -1,0 +1,392 @@
+{
+  "phone-off": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": false,
+        "host": null,
+        "topic": null,
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      },
+      "apprise": {
+        "configured": false,
+        "host": null,
+        "topic": null,
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": null,
+      "storage": "room",
+      "protected": "ok",
+      "used_bytes": 1288490189,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-new": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      },
+      "apprise": {
+        "configured": false,
+        "host": null,
+        "topic": null,
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": null,
+      "storage": "room",
+      "protected": "ok",
+      "used_bytes": 1288490189,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-ok": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": "2026-09-12T21:40:00Z",
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      },
+      "apprise": {
+        "configured": false,
+        "host": null,
+        "topic": null,
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": null,
+      "storage": "room",
+      "protected": "ok",
+      "used_bytes": 1288490189,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-failing": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": "2026-09-10T20:15:00Z",
+        "last_failure_at": "2026-09-12T14:02:11Z",
+        "failing_since": "2026-09-12T14:02:11Z",
+        "reason": "token-refused",
+        "status": 403,
+        "dropped_24h": 2
+      },
+      "apprise": {
+        "configured": false,
+        "host": null,
+        "topic": null,
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": null,
+      "storage": "room",
+      "protected": "ok",
+      "used_bytes": 1288490189,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-one-of-two": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": "2026-09-10T20:15:00Z",
+        "last_failure_at": "2026-09-12T14:02:11Z",
+        "failing_since": "2026-09-12T14:02:11Z",
+        "reason": "token-refused",
+        "status": 403,
+        "dropped_24h": 2
+      },
+      "apprise": {
+        "configured": true,
+        "host": "apprise.example.com",
+        "topic": null,
+        "last_success_at": "2026-09-12T21:40:00Z",
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": null,
+      "storage": "room",
+      "protected": "ok",
+      "used_bytes": 1288490189,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-both": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": "2026-09-10T20:15:00Z",
+        "last_failure_at": "2026-09-12T14:02:11Z",
+        "failing_since": "2026-09-12T14:02:11Z",
+        "reason": "token-refused",
+        "status": 403,
+        "dropped_24h": 2
+      },
+      "apprise": {
+        "configured": true,
+        "host": "apprise.example.com",
+        "topic": null,
+        "last_success_at": "2026-09-08T11:00:00Z",
+        "last_failure_at": "2026-09-10T09:30:00Z",
+        "failing_since": "2026-09-10T09:30:00Z",
+        "reason": "timed-out",
+        "status": null,
+        "dropped_24h": 3
+      }
+    },
+    "storage": {
+      "show": null,
+      "storage": "room",
+      "protected": "ok",
+      "used_bytes": 1288490189,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-with-storage": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": "2026-09-10T20:15:00Z",
+        "last_failure_at": "2026-09-12T14:02:11Z",
+        "failing_since": "2026-09-12T14:02:11Z",
+        "reason": "token-refused",
+        "status": 403,
+        "dropped_24h": 2
+      },
+      "apprise": {
+        "configured": false,
+        "host": null,
+        "topic": null,
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": "close",
+      "storage": "close",
+      "protected": "ok",
+      "used_bytes": 18468359373,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-with-storage-over": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": "2026-09-10T20:15:00Z",
+        "last_failure_at": "2026-09-12T14:02:11Z",
+        "failing_since": "2026-09-12T14:02:11Z",
+        "reason": "token-refused",
+        "status": 403,
+        "dropped_24h": 2
+      },
+      "apprise": {
+        "configured": false,
+        "host": null,
+        "topic": null,
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": "over",
+      "storage": "over",
+      "protected": "ok",
+      "used_bytes": 22978075034,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-test-moved": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": "2026-09-12T22:04:00Z",
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      },
+      "apprise": {
+        "configured": false,
+        "host": null,
+        "topic": null,
+        "last_success_at": null,
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": null,
+      "storage": "room",
+      "protected": "ok",
+      "used_bytes": 1288490189,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  },
+  "phone-test-failed": {
+    "phoneAlerts": {
+      "ntfy": {
+        "configured": true,
+        "host": "ntfy.example.com",
+        "topic": "birdcage-alerts",
+        "last_success_at": "2026-09-12T22:04:00Z",
+        "last_failure_at": null,
+        "failing_since": null,
+        "reason": null,
+        "status": null,
+        "dropped_24h": 0
+      },
+      "apprise": {
+        "configured": true,
+        "host": "apprise.example.com",
+        "topic": null,
+        "last_success_at": "2026-09-12T21:40:00Z",
+        "last_failure_at": "2026-09-12T22:04:00Z",
+        "failing_since": "2026-09-12T22:04:00Z",
+        "reason": "token-refused",
+        "status": 401,
+        "dropped_24h": 0
+      }
+    },
+    "storage": {
+      "show": null,
+      "storage": "room",
+      "protected": "ok",
+      "used_bytes": 1288490189,
+      "limit_bytes": 21474836480,
+      "protected_used_bytes": 1288490189,
+      "protected_limit_bytes": 2147483648,
+      "keep_days": 180,
+      "removed": null,
+      "removed_since": null,
+      "removed_step": null
+    }
+  }
+}

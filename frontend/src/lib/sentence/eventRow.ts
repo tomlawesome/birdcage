@@ -11,7 +11,7 @@ import { durationExact } from './duration'
 import { canariesPhrase, minutesPhrase, rangeLong, servicesNarrative, triedNarrative } from './narrative'
 import { portForService } from './ports'
 import { wordOrNumber } from './words'
-import { groupThousands } from './numbers'
+import { groupThousands, visitorCount } from './numbers'
 import type { Segment } from './types'
 import { MIKROVIEW_LINKS_LIVE } from '../writeActions'
 import { canaryHref } from '../route'
@@ -123,6 +123,24 @@ function appendClientClause(segments: Segment[], v: Visitor): Segment[] {
   return segments
 }
 
+/** Where and what a visitor touched, for the rows that name a port (#245).
+ * One service on one canary is "plain": the row names "canary :port". Anything
+ * else is "mixed" and never shows a port, because the tried values are not
+ * tied to a service. `names` is only set with two or more services. */
+function touched(v: Visitor, canaries: Canary[]) {
+  const mixed = v.services.length !== 1 || v.canaries.length !== 1
+  const first = v.canaries[0]
+  const where =
+    v.canaries.length === 1
+      ? (canaries.find((c) => c.id === first.id)?.name ?? first.id)
+      : canariesPhrase(v.canaries.length, canaries.length)
+  const what = v.services.length === 1 ? v.services[0] : `${wordOrNumber(v.services.length)} services`
+  const left = v.services.length - 2
+  const names =
+    v.services.length >= 2 ? servicesNarrative(v.services) + (left > 0 ? `, and ${wordOrNumber(left)} more` : '') : ''
+  return { mixed, where, what, names }
+}
+
 function whoSentence(v: Visitor, canaries: Canary[]): Segment[] {
   if (v.poisoner) return poisonerSentence(v)
   const total = canaries.length
@@ -156,6 +174,7 @@ function whoSentence(v: Visitor, canaries: Canary[]): Segment[] {
       v,
     )
   }
+  const t = touched(v, canaries)
   if (v.kind === 'repeat') {
     const spanMinutes = Math.max(1, Math.round((Date.parse(v.last_at) - Date.parse(v.first_at)) / 60_000))
     const interval = Math.max(1, Math.round(spanMinutes / Math.max(1, v.hits - 1)))
@@ -163,13 +182,23 @@ function whoSentence(v: Visitor, canaries: Canary[]): Segment[] {
     return appendClientClause(
       [
         { text: v.source_ip, cls: 'ip' },
-        { text: ` knocks on ${canaryPort} every ~${interval} minutes through the night, ${wordOrNumber(nights)} nights running.` },
+        { text: ` knocks on ${t.mixed ? `${t.what} on ${t.where}` : canaryPort} every ~${interval} minutes through the night, ${wordOrNumber(nights)} nights running.` },
       ],
       v,
     )
   }
   if (v.kind === 'inside') {
     const last = v.tried[v.tried.length - 1] ?? ''
+    if (t.mixed) {
+      return appendClientClause(
+        [
+          { text: v.source_ip, cls: 'ip' },
+          { text: ` tried ${t.what} on ${t.where}${t.names ? ` — ${t.names}` : ''}.` },
+          ...(last ? [{ text: ' Last tried ' }, { text: last, bold: true }, { text: '.' }] : []),
+        ],
+        v,
+      )
+    }
     return appendClientClause(
       [
         { text: v.source_ip, cls: 'ip' },
@@ -181,6 +210,17 @@ function whoSentence(v: Visitor, canaries: Canary[]): Segment[] {
     )
   }
   const cred = (v.tried[0] ?? '').split(' / ')[0]
+  if (t.mixed) {
+    const as = cred ? ` as ${cred}` : ''
+    const dash = t.names ? ` — ${t.names} —` : ''
+    return appendClientClause(
+      [
+        { text: v.source_ip, cls: 'ip' },
+        { text: ` tried ${t.what} on ${t.where}${dash}${as}, and left.`.replace(' —, and left', ' — and left') },
+      ],
+      v,
+    )
+  }
   return appendClientClause(
     [
       { text: v.source_ip, cls: 'ip' },
@@ -266,7 +306,7 @@ export interface EventsHeading {
   showQuietLine: boolean
 }
 
-export function computeEventsHeading(canaries: Canary[], visitors: Visitor[], range: Range): EventsHeading {
+export function computeEventsHeading(canaries: Canary[], visitors: Visitor[], range: Range, visitorTotal?: number): EventsHeading {
   const silentCount = canaries.filter(isSilent).length
   const prefix = `events · ${rangeLong(range)} · `
   if (visitors.length === 0 && silentCount === 0) {
@@ -278,8 +318,10 @@ export function computeEventsHeading(canaries: Canary[], visitors: Visitor[], ra
       showQuietLine: false,
     }
   }
+  const n = visitorCount(visitors.length, visitorTotal)
+  const count = n > visitors.length ? `${visitors.length} of ${n}` : `${visitors.length}`
   return {
-    segments: [{ text: prefix }, { text: `${visitors.length} visitors`, bold: true }, { text: ' · newest first' }],
+    segments: [{ text: prefix }, { text: `${count} visitors`, bold: true }, { text: ' · newest first' }],
     showQuietLine: false,
   }
 }

@@ -76,6 +76,12 @@ type UpgradeInput struct {
 	SMBLure      *bool
 	SMBWorkgroup string
 	SMBShares    []string
+
+	// HolderNetwork and HolderAddress (#334) are the Docker network and
+	// address on the holder's line (HolderConfig.Network/Address) --
+	// honeypot only. An empty HolderNetwork prints the holder with neither.
+	HolderNetwork string
+	HolderAddress string
 }
 
 // Placeholders for a legacy canary's never-recorded SMB workgroup and
@@ -124,6 +130,13 @@ func Upgrade(w io.Writer, in UpgradeInput) error {
 	}
 	if !validUpgradeToken(in.UpgradeToken) {
 		return fmt.Errorf("runcmd: Upgrade: upgrade token must be %d lowercase hex characters", upgradeTokenLen)
+	}
+	// Checked before the first line is written, so a stored network that
+	// cannot be used never leaves half a script behind.
+	if in.Kind == agentkind.Honeypot && in.HolderNetwork != "" {
+		if err := CheckHolderNetwork(in.HolderNetwork, in.HolderAddress); err != nil {
+			return fmt.Errorf("runcmd: Upgrade: %w", err)
+		}
 	}
 	if err := writeLines(w, []string{
 		"( set -e",
@@ -267,6 +280,12 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 	if lureOn {
 		pulls = append(pulls, fmt.Sprintf("docker pull %s", term.Escape(in.SMBLureImage)))
 	}
+	if len(in.OpenCanaryConf) > 0 {
+		if err := writeConfCheck(w); err != nil {
+			return err
+		}
+	}
+
 	if err := step(w, "pull the current images"); err != nil {
 		return err
 	}
@@ -299,6 +318,12 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 			return err
 		}
 		if err := blank(w); err != nil {
+			return err
+		}
+	}
+
+	if in.HolderNetwork != "" {
+		if err := writeHolderNetworkCheck(w, in); err != nil {
 			return err
 		}
 	}
@@ -344,7 +369,7 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 	if err := step(w, "start the address holder"); err != nil {
 		return err
 	}
-	if err := WriteHolderRun(w, HolderConfig{Image: in.HolderImage, SMBLure: lureOn}); err != nil {
+	if err := WriteHolderRun(w, HolderConfig{Image: in.HolderImage, SMBLure: lureOn, Network: in.HolderNetwork, Address: in.HolderAddress}); err != nil {
 		return err
 	}
 	if err := blank(w); err != nil {
@@ -406,6 +431,63 @@ func upgradeHoneypot(w io.Writer, in UpgradeInput) error {
 	default:
 		return writeUnknownSMBLureBlock(w, in)
 	}
+}
+
+// writeConfCheck writes the step that proves OpenCanaryConfFile can be
+// written where the block is pasted, before anything is pulled or removed
+// (#235): WriteOpenCanaryRun writes it only once the old containers are
+// gone. It does what that step does, without changing content: open the file
+// for writing (appending nothing, since the running lure may have this very
+// file mounted), then chmod it, which only its owner can. `true` and not `:`,
+// because a failed redirection on a special built-in ends a POSIX shell.
+// `set +C` because a shell with noclobber on would pass this check and then
+// refuse to write the existing file later; the block is a subshell, so the
+// operator's own setting is untouched.
+func writeConfCheck(w io.Writer) error {
+	if err := step(w, "check "+OpenCanaryConfFile+" can be written"); err != nil {
+		return err
+	}
+	if err := writeLines(w, []string{
+		"set +C",
+		fmt.Sprintf("if ! { true >> %[1]s && chmod 644 %[1]s; } 2>/dev/null; then", OpenCanaryConfFile),
+		fmt.Sprintf(`  echo "birdcage upgrade: cannot write %s in $PWD, so nothing has been removed. Go to a directory you can write to, such as your home directory, and paste the block again." >&2`, OpenCanaryConfFile),
+		"  exit 1",
+		"fi",
+	}); err != nil {
+		return err
+	}
+	return blank(w)
+}
+
+// writeHolderNetworkCheck writes the step that proves the recorded network
+// can carry the holder before anything is removed (#334): a preflight using
+// Docker's own validation. `docker create` refuses an address outside the
+// network's subnets but accepts a network that does not exist, hence the
+// separate inspect. The probe is never started: the old holder still holds
+// the address, and only a started container claims one. Upgrade has already
+// passed both values through CheckHolderNetwork, so they need no quoting.
+func writeHolderNetworkCheck(w io.Writer, in UpgradeInput) error {
+	if err := step(w, "check the holder network"); err != nil {
+		return err
+	}
+	if err := writeLines(w, []string{
+		fmt.Sprintf("if ! docker network inspect %s >/dev/null; then", in.HolderNetwork),
+		fmt.Sprintf(`  echo "birdcage upgrade: this host has no Docker network named %s, so nothing has been removed. Create it here, or give the right name with 'agent upgrade-command <agent-id> --network <name>' on the birdcage host and paste the new block." >&2`, in.HolderNetwork),
+		"  exit 1",
+		"fi",
+		// Clears a probe left by a paste interrupted between create and rm.
+		fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true", HolderPrecheckContainerName),
+		fmt.Sprintf("if ! docker create --name %s \\", HolderPrecheckContainerName),
+		holderNetworkLine(in.HolderNetwork, in.HolderAddress),
+		fmt.Sprintf("  %s >/dev/null; then", term.Escape(in.HolderImage)),
+		fmt.Sprintf(`  echo "birdcage upgrade: Docker will not put a container at %s on the network %s (its reason is on the line above), so nothing has been removed. If the canary has moved to a different subnet, revoke it and enrol it again with its new address: see 'Enrolling again on the same host' in docs/enrolment.md." >&2`, in.HolderAddress, in.HolderNetwork),
+		"  exit 1",
+		"fi",
+		fmt.Sprintf("docker rm %s >/dev/null", HolderPrecheckContainerName),
+	}); err != nil {
+		return err
+	}
+	return blank(w)
 }
 
 // writeUnknownSMBLureBlock is upgradeHoneypot's SMBLure == nil case: a

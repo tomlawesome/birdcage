@@ -91,7 +91,7 @@ var unsignedReply = "From: Birdcage Admin <admin@example.net>\r\n" +
 // against, and the command says which command to run rather than
 // failing obscurely.
 func TestApprovalCheckNeedsAPinnedAddress(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	path := writeEML(t, unsignedReply)
 
 	_, err := captureStdout(t, func() error { return runApprovalCheck([]string{path}) })
@@ -106,7 +106,7 @@ func TestApprovalCheckNeedsAPinnedAddress(t *testing.T) {
 // A message with no reference token is not an approval of anything, and
 // the command says so before it goes anywhere near DNS.
 func TestApprovalCheckReportsAMissingReference(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	pinAdminAddress(t)
 
 	path := writeEML(t, strings.Replace(unsignedReply,
@@ -126,7 +126,7 @@ func TestApprovalCheckReportsAMissingReference(t *testing.T) {
 // words -- this one is unsigned, which is decided without any DNS
 // lookup at all.
 func TestApprovalCheckExplainsWhyAMessageFails(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	pinAdminAddress(t)
 
 	path := writeEML(t, unsignedReply)
@@ -146,7 +146,7 @@ func TestApprovalCheckExplainsWhyAMessageFails(t *testing.T) {
 // approvalHandler does: both the printed line and the rejection reason
 // name the pinned domain, not the admin address's own.
 func TestApprovalCheckReportsThePinnedSigningDomain(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	pinAdminAddress(t) // admin@example.net
 	setAdminApprovalSigningDomain(t, "mail.example.net")
 
@@ -163,7 +163,7 @@ func TestApprovalCheckReportsThePinnedSigningDomain(t *testing.T) {
 }
 
 func TestApprovalCheckRefusesAnOversizedFile(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	pinAdminAddress(t)
 
 	path := writeEML(t, unsignedReply+strings.Repeat("x", 1<<20))
@@ -256,7 +256,7 @@ func withFakeSignature(raw []byte, domain string) []byte {
 // DKIM lookup (internal/agent/approval.Verify checks From right after
 // parsing), so this needs no signature and no network access to prove.
 func TestApprovalHandlerRejectsWrongAddress(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -293,7 +293,7 @@ func TestApprovalHandlerRejectsWrongAddress(t *testing.T) {
 // carries no DKIM signature at all, so it is rejected for that reason
 // instead -- and still ends up as a row, not silently dropped.
 func TestApprovalHandlerRejectsAndRecordsAnUnsignedMessageFromTheRightAddress(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -336,7 +336,7 @@ func TestApprovalHandlerRejectsAndRecordsAnUnsignedMessageFromTheRightAddress(t 
 // signature against the pinned admin address's own domain -- today's
 // behaviour, per Rules.PinnedSigningDomain's own doc comment.
 func TestApprovalHandlerUsesDefaultSigningDomainWhenUnset(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -370,7 +370,7 @@ func TestApprovalHandlerUsesDefaultSigningDomainWhenUnset(t *testing.T) {
 // otherwise this would report "no DKIM signature was made by
 // mail.example.net" instead.
 func TestApprovalHandlerUsesThePinnedSigningDomainSetting(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -404,7 +404,7 @@ func TestApprovalHandlerUsesThePinnedSigningDomainSetting(t *testing.T) {
 // dropped rather than stored under an empty key that a second, unrelated
 // message with no Message-ID of its own would collide with.
 func TestApprovalHandlerIgnoresMessageWithNoMessageID(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -435,7 +435,7 @@ func TestApprovalHandlerIgnoresMessageWithNoMessageID(t *testing.T) {
 // poll leaves it unread and owes it again next time -- rather than
 // silently treating a storage failure as "nothing to do".
 func TestApprovalHandlerReturnsAnErrorWhenRecordingFails(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)

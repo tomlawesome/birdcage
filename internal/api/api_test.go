@@ -110,13 +110,13 @@ func TestHandleAlertsBadQueryParams(t *testing.T) {
 			t.Errorf("%s: status = %d, want 400; body=%s", target, rec.Code, rec.Body.String())
 			continue
 		}
-		var body map[string]string
+		var body map[string]any
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Errorf("%s: decode body: %v", target, err)
 			continue
 		}
-		if body["error"] == "" {
-			t.Errorf("%s: body = %v, want a non-empty \"error\"", target, body)
+		if d, _ := body["detail"].(string); d == "" {
+			t.Errorf("%s: body = %v, want a non-empty problem \"detail\" (#217)", target, body)
 		}
 	}
 }
@@ -166,17 +166,34 @@ func TestHandleStatsUsesInjectedNow(t *testing.T) {
 	}
 }
 
+// TestReadOnlyRoutesRejectMutatingMethods walks dashboardRouteSpecs (not a
+// literal list, so a new route is covered at once) and requires every
+// mutating method to be refused as a 405 problem (#217) with the Allow
+// header the dashboard routes advertise (GET, HEAD) (#225).
 func TestReadOnlyRoutesRejectMutatingMethods(t *testing.T) {
 	database := openTempDB(t)
 	h := newHandler(database, time.Now, nil)
 
-	for _, path := range []string{"/api/alerts", "/api/instances", "/api/stats", "/api/canaries", "/api/visitors", "/api/trace"} {
-		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+	for _, spec := range dashboardRouteSpecs(&handler{}) {
+		path := concretePath(spec.path)
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+			label := method + " " + spec.path
 			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(method, path, nil)
-			h.ServeHTTP(rec, req)
+			h.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 			if rec.Code != http.StatusMethodNotAllowed {
-				t.Errorf("%s %s: status = %d, want 405", method, path, rec.Code)
+				t.Errorf("%s: status = %d, want 405", label, rec.Code)
+			}
+			if got := rec.Header().Get("Allow"); got != "GET, HEAD" {
+				t.Errorf("%s: Allow = %q, want %q", label, got, "GET, HEAD")
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+				t.Errorf("%s: Content-Type = %q, want application/problem+json", label, ct)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Errorf("%s: decode body: %v; body=%s", label, err, rec.Body.String())
+			} else if body["status"] != float64(http.StatusMethodNotAllowed) {
+				t.Errorf("%s: problem status = %v, want 405", label, body["status"])
 			}
 		}
 	}
@@ -193,15 +210,15 @@ func TestUnknownAPIPathReturnsJSON404(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404; body=%s", rec.Code, rec.Body.String())
 	}
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
-		t.Errorf("Content-Type = %q, want application/json", ct)
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Errorf("Content-Type = %q, want application/problem+json (#217)", ct)
 	}
-	var body map[string]string
+	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode body: %v; body=%s", err, rec.Body.String())
 	}
-	if body["error"] != "not found" {
-		t.Errorf(`body = %v, want {"error":"not found"}`, body)
+	if body["type"] != "/docs/api/errors.md#not-found" {
+		t.Errorf(`body = %v, want the not-found problem`, body)
 	}
 }
 

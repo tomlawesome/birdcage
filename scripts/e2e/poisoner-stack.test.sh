@@ -29,8 +29,8 @@ check() { # check <actual> <expected> <label>
 # E2E_POISONER_MODE chooses the answerer: `live` (the default, real Responder
 # from the pinned fixture image, unchanged) or `synthetic` (the helper image's
 # `attack.py answer`, as live-check.sh runs it). Synthetic pulls no fixture,
-# needs no E2E_POISONER_FIXTURE_IMAGE or deploy token, and never calls
-# fixture-pull.sh; any other value is refused (exit 2) before docker is touched.
+# needs no E2E_POISONER_FIXTURE_IMAGE or deploy token; any other value is
+# refused (exit 2) before docker is touched.
 # These cases run a docker stub that records its argv, so they pass on a host
 # with no daemon.
 tmpm="$(mktemp -d)"; mkdir -p "$tmpm/bin"

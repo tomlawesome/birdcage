@@ -25,6 +25,7 @@ import (
 	"github.com/tomlawesome/birdcage/internal/logging"
 	"github.com/tomlawesome/birdcage/internal/mail"
 	"github.com/tomlawesome/birdcage/internal/mailbox"
+	"github.com/tomlawesome/birdcage/internal/phonealert"
 	"github.com/tomlawesome/birdcage/internal/startcheck"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
@@ -234,11 +235,13 @@ func runSubcommand(args []string, stdout io.Writer) (handled bool, exitCode int)
 
 	// `birdcage auth reset` (cmd/birdcage/auth_reset.go) is #164's
 	// deliberate way past checkStartupAuthContinuity when the accounts are
-	// lost for good on a database in use. Exits immediately like the others.
+	// lost for good on a database in use. `birdcage auth reseal`
+	// (cmd/birdcage/auth_reseal.go) is #313's way to accept sign-in data
+	// from before 0.2.1. Both exit immediately like the others.
 	if len(args) > 1 && args[1] == "auth" {
 		authLog := logging.New("auth")
 		if err := runAuth(args[2:], os.Stdin, stdout, os.Stderr); err != nil {
-			if !errors.Is(err, errAuthResetDeclined) {
+			if !errors.Is(err, errAuthResetDeclined) && !errors.Is(err, errAuthResealDeclined) {
 				authLog.Error(err.Error())
 			}
 			return true, 1
@@ -255,6 +258,17 @@ func runSubcommand(args []string, stdout io.Writer) (handled bool, exitCode int)
 		crowdsecLog := logging.New("crowdsec")
 		if err := runCrowdsec(args[2:], os.Getenv, stdout, os.Stderr); err != nil {
 			crowdsecLog.Error(err.Error())
+			return true, 1
+		}
+		return true, 0
+	}
+
+	// `birdcage alerts test` (cmd/birdcage/phone_alerts.go) sends a test
+	// phone alert (#60), for a host with no BIRDCAGE_PUBLIC_URL or no
+	// browser at hand. Exits immediately like the others.
+	if len(args) > 1 && args[1] == "alerts" {
+		if err := runAlerts(args[2:], os.Getenv, stdout, os.Stderr); err != nil {
+			logging.New("phone-alerts").Error(err.Error())
 			return true, 1
 		}
 		return true, 0
@@ -291,7 +305,11 @@ Commands:
   approval check <file.eml>  try a DKIM-signed approval by hand
   ca reset                   start a new CA after a lost one
   auth reset                 recover from lost accounts
+  auth reseal                rewrite sign-in data from before 0.2.1
+  auth forget-browsers <account>
+                             let an account's next sign-in set a new baseline
   crowdsec add <ip>          add a CrowdSec ban
+  alerts test                send a test phone alert
   help, --help, -h           print this usage
 `
 
@@ -877,7 +895,10 @@ func parseKeepDays(name, raw string, def int) (int, error) {
 // change when the hook interface grows a method, since Scheduler already
 // implements both and this parameter's static type is the interface, not
 // the concrete package.
-func buildIngestServers(cfg startupConfig, database *db.DB, birdcageCA *ca.CA, hub *stream.Hub, idx *store.SelfTestIndex, hook ingest.SelfTestRotationHook, configLog, ingestLog, enrolLog *slog.Logger) (ingestServer, enrolServer *http.Server, err error) {
+//
+// alerts is what a reused deploy token raises a phone alert through (#60),
+// nil when no channel is set up.
+func buildIngestServers(cfg startupConfig, database *db.DB, birdcageCA *ca.CA, hub *stream.Hub, idx *store.SelfTestIndex, hook ingest.SelfTestRotationHook, alerts *phonealert.Service, configLog, ingestLog, enrolLog *slog.Logger) (ingestServer, enrolServer *http.Server, err error) {
 	if cfg.ingestAddr == "" {
 		ingestLog.Info(fmt.Sprintf("%s not set; HTTPS ingest and enrolment listeners disabled", envIngestAddr))
 		return nil, nil, nil
@@ -915,7 +936,7 @@ func buildIngestServers(cfg startupConfig, database *db.DB, birdcageCA *ca.CA, h
 	// so passing it unconditionally is safe whether or not the test
 	// knob is in use.
 	ingestOpts := []ingest.Option{ingest.WithClientCertSigner(birdcageCA), ingest.WithFindingsRetentionDays(cfg.findingsRetentionDays), ingest.WithInternalRanges(cfg.internalRanges)}
-	enrolOpts := []enrol.Option{}
+	enrolOpts := []enrol.Option{enrol.WithAlerts(alerts)}
 	if cfg.testClientCertTTL > 0 {
 		ingestOpts = append(ingestOpts, ingest.WithClientCertTTL(cfg.testClientCertTTL))
 		enrolOpts = append(enrolOpts, enrol.WithClientCertTTL(cfg.testClientCertTTL))
@@ -972,13 +993,99 @@ func certHostAllower(getCert func(*tls.ClientHelloInfo) (*tls.Certificate, error
 	}
 }
 
-// serveAll runs the dashboard, ingest and enrolment listeners
-// concurrently and watches them to completion. It returns errServeFailed
+// boundListeners holds the sockets listenAll opened, one per service
+// (ingest and enrol are nil when that service is not configured).
+type boundListeners struct {
+	dashboard, ingest, enrol net.Listener
+}
+
+func (b *boundListeners) close() {
+	for _, ln := range []net.Listener{b.dashboard, b.ingest, b.enrol} {
+		if ln != nil {
+			_ = ln.Close() // a unix listener also unlinks its socket file
+		}
+	}
+}
+
+// listenAll binds every listener birdcage serves -- dashboard (TLS, plain
+// TCP or unix socket), ingest and enrolment -- without serving any of
+// them: bind everything, then announce, then serve. A bind failure is
+// logged on mainLog as "<service>: <err>", every listener already bound is
+// closed, and errServeFailed is returned.
+func listenAll(dashboard *http.Server, mode tlsconfig.Mode, unixPath string, ingestServer, enrolServer *http.Server, httpLog, mainLog *slog.Logger) (*boundListeners, error) {
+	lns := &boundListeners{}
+	fail := func(name string, err error) (*boundListeners, error) {
+		mainLog.Error(fmt.Sprintf("%s: %v", name, err))
+		lns.close()
+		return nil, errServeFailed
+	}
+	var err error
+	switch mode {
+	case tlsconfig.ModeCert, tlsconfig.ModeMintedCert:
+		addr := dashboard.Addr
+		if addr == "" {
+			addr = ":https" // ListenAndServeTLS's own default
+		}
+		var ln net.Listener
+		if ln, err = net.Listen("tcp", addr); err != nil {
+			return fail("http server", err)
+		}
+		// The listener is wrapped so a plain http:// visit to this port is
+		// redirected to https (#212) rather than failing the handshake.
+		lns.dashboard = tlssniff.Listener(ln, httpLog, certHostAllower(dashboard.TLSConfig.GetCertificate))
+	case tlsconfig.ModePlainUnixSocket:
+		if lns.dashboard, err = tlsconfig.UnixListener(unixPath); err != nil {
+			return fail("http server", err)
+		}
+	default: // ModePlainLoopbackTCP
+		addr := dashboard.Addr
+		if addr == "" {
+			addr = ":http" // ListenAndServe's own default
+		}
+		if lns.dashboard, err = net.Listen("tcp", addr); err != nil {
+			return fail("http server", err)
+		}
+	}
+	if ingestServer != nil {
+		addr := ingestServer.Addr
+		if addr == "" {
+			addr = ":https"
+		}
+		if lns.ingest, err = net.Listen("tcp", addr); err != nil {
+			return fail("ingest server", err)
+		}
+	}
+	if enrolServer != nil {
+		addr := enrolServer.Addr
+		if addr == "" {
+			addr = ":https"
+		}
+		if lns.enrol, err = net.Listen("tcp", addr); err != nil {
+			return fail("enrol server", err)
+		}
+	}
+	return lns, nil
+}
+
+// serveAll binds every listener, then serves them (see listenAll and
+// serveBound). main calls the two halves itself so it can release the
+// setup code between them.
+func serveAll(ctx context.Context, stop context.CancelFunc, dashboard *http.Server, mode tlsconfig.Mode, unixPath string, ingestServer, enrolServer *http.Server, httpLog, ingestLog, enrolLog, mainLog *slog.Logger) error {
+	lns, err := listenAll(dashboard, mode, unixPath, ingestServer, enrolServer, httpLog, mainLog)
+	if err != nil {
+		return err
+	}
+	return serveBound(ctx, stop, lns, dashboard, mode, unixPath, ingestServer, enrolServer, httpLog, ingestLog, enrolLog, mainLog)
+}
+
+// serveBound runs the dashboard, ingest and enrolment services on the
+// listeners listenAll bound, concurrently, and watches them to completion.
+// It returns errServeFailed
 // the moment any service has failed -- each one's own Error line is
 // already logged, on mainLog, by the point this returns, so main() logs
 // nothing further -- and nil once every service has shut down cleanly,
 // having logged "shutdown complete" itself.
-func serveAll(ctx context.Context, stop context.CancelFunc, dashboard *http.Server, mode tlsconfig.Mode, unixPath string, ingestServer, enrolServer *http.Server, httpLog, ingestLog, enrolLog, mainLog *slog.Logger) error {
+func serveBound(ctx context.Context, stop context.CancelFunc, lns *boundListeners, dashboard *http.Server, mode tlsconfig.Mode, unixPath string, ingestServer, enrolServer *http.Server, httpLog, ingestLog, enrolLog, mainLog *slog.Logger) error {
 	// Every service below runs concurrently, and all are watched to
 	// completion below -- a plain channel rather than a library
 	// dependency, since a handful of goroutines are ever in flight and
@@ -1002,32 +1109,16 @@ func serveAll(ctx context.Context, stop context.CancelFunc, dashboard *http.Serv
 		case tlsconfig.ModeCert, tlsconfig.ModeMintedCert:
 			httpLog.Info(fmt.Sprintf("serving dashboard HTTPS on %s", dashboard.Addr))
 			// The certificate source is already loaded into
-			// httpServer.TLSConfig above (tlsconfig.NewCertReloader for
-			// ModeCert, birdcageCA.ServerCertificateSource for
-			// ModeMintedCert), so both arguments here are empty, matching
-			// ingest.NewTLSServer's callers. The listener is wrapped so a
-			// plain http:// visit to this port is redirected to https
-			// (#212) rather than failing the handshake.
-			var ln net.Listener
-			addr := dashboard.Addr
-			if addr == "" {
-				addr = ":https" // ListenAndServeTLS's own default
-			}
-			ln, err = net.Listen("tcp", addr)
-			if err == nil {
-				ln = tlssniff.Listener(ln, httpLog, certHostAllower(dashboard.TLSConfig.GetCertificate))
-				err = dashboard.ServeTLS(ln, "", "")
-			}
+			// httpServer.TLSConfig (tlsconfig.NewCertReloader for ModeCert,
+			// birdcageCA.ServerCertificateSource for ModeMintedCert), so
+			// both arguments here are empty.
+			err = dashboard.ServeTLS(lns.dashboard, "", "")
 		case tlsconfig.ModePlainUnixSocket:
 			httpLog.Info(fmt.Sprintf("serving dashboard HTTP on unix socket %s", unixPath))
-			var ln net.Listener
-			ln, err = tlsconfig.UnixListener(unixPath)
-			if err == nil {
-				err = dashboard.Serve(ln)
-			}
+			err = dashboard.Serve(lns.dashboard)
 		default: // ModePlainLoopbackTCP
 			httpLog.Info(fmt.Sprintf("serving dashboard HTTP on %s", dashboard.Addr))
-			err = dashboard.ListenAndServe()
+			err = dashboard.Serve(lns.dashboard)
 		}
 		if errors.Is(err, http.ErrServerClosed) {
 			// The expected return from Shutdown below, not a failure.
@@ -1060,7 +1151,7 @@ func serveAll(ctx context.Context, stop context.CancelFunc, dashboard *http.Serv
 			ingestLog.Info(fmt.Sprintf("serving HTTPS ingest listener on %s", ingestServer.Addr))
 			// Cert/key are already loaded into ingestServer.TLSConfig by
 			// ingest.NewTLSServer, so both arguments here are empty.
-			err := ingestServer.ListenAndServeTLS("", "")
+			err := ingestServer.ServeTLS(lns.ingest, "", "")
 			if errors.Is(err, http.ErrServerClosed) {
 				err = nil
 			}
@@ -1077,12 +1168,15 @@ func serveAll(ctx context.Context, stop context.CancelFunc, dashboard *http.Serv
 		}()
 	}
 
-	if enrolServer != nil {
+	enrolDone := make(chan struct{})
+	if enrolServer == nil {
+		close(enrolDone)
+	} else {
 		go func() {
 			enrolLog.Info(fmt.Sprintf("serving HTTPS enrolment listener on %s", enrolServer.Addr))
 			// Cert/key are already loaded into enrolServer.TLSConfig by
 			// ingest.NewTLSServer, so both arguments here are empty.
-			err := enrolServer.ListenAndServeTLS("", "")
+			err := enrolServer.ServeTLS(lns.enrol, "", "")
 			if errors.Is(err, http.ErrServerClosed) {
 				err = nil
 			}
@@ -1090,6 +1184,7 @@ func serveAll(ctx context.Context, stop context.CancelFunc, dashboard *http.Serv
 		}()
 
 		go func() {
+			defer close(enrolDone)
 			<-ctx.Done()
 			shutdownCtx, cancel := context.WithTimeout(context.Background(), httpShutdownTimeout)
 			defer cancel()
@@ -1115,6 +1210,12 @@ func serveAll(ctx context.Context, stop context.CancelFunc, dashboard *http.Serv
 			stop() // idempotent; ensures every other service is asked to stop too
 		}
 	}
+
+	// Serve returns when Shutdown begins, not when the open requests end. An
+	// enrolment request may still raise a phone alert, which main stops next,
+	// so wait for those (at most httpShutdownTimeout). Not for the dashboard:
+	// an open /api/stream would hold every stop for the full time.
+	<-enrolDone
 
 	if failed {
 		return errServeFailed

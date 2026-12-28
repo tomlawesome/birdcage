@@ -1,0 +1,1961 @@
+{
+  "AgentKind": {
+    "enum": [
+      "honeypot",
+      "scanner"
+    ],
+    "type": "string"
+  },
+  "AgentScanStatus": {
+    "additionalProperties": false,
+    "properties": {
+      "last_ok_scan": {
+        "description": "Omitted when the agent has never completed an ok scan.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "stale": {
+        "description": "True when the agent's latest scan failed, so what is on record is unconfirmed.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "stale"
+    ],
+    "type": "object"
+  },
+  "Alert": {
+    "additionalProperties": false,
+    "properties": {
+      "dest_port": {
+        "type": "integer"
+      },
+      "id": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "instance_id": {
+        "description": "The canary id.",
+        "type": "string"
+      },
+      "last_received_at": {
+        "description": "When the newest folded event arrived. Omitted until one is folded in.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "raw": {
+        "description": "The OpenCanary event as a JSON string, unparsed. Attacker-influenced text.",
+        "type": "string"
+      },
+      "received_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "repeats": {
+        "description": "How many events the row stands for. 1 unless later repeats were folded into it.",
+        "type": "integer"
+      },
+      "service": {
+        "type": "string"
+      },
+      "source_ip": {
+        "examples": [
+          "192.0.2.7"
+        ],
+        "type": "string"
+      },
+      "synthetic": {
+        "description": "True for one of birdcage's own self-test probes.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "id",
+      "instance_id",
+      "source_ip",
+      "dest_port",
+      "service",
+      "raw",
+      "received_at",
+      "synthetic",
+      "repeats"
+    ],
+    "type": "object"
+  },
+  "AlertsResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "alerts": {
+        "items": {
+          "$ref": "#/components/schemas/Alert"
+        },
+        "type": "array"
+      },
+      "next_before": {
+        "deprecated": true,
+        "description": "Old cursor, the id of the last alert on the page, for `before`. `null` on the last page.",
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "next_cursor": {
+        "description": "Pass it back as `cursor`. `null` on the last page.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "alerts",
+      "next_cursor",
+      "next_before"
+    ],
+    "type": "object"
+  },
+  "CanariesResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "canaries": {
+        "items": {
+          "allOf": [
+            {
+              "$ref": "#/components/schemas/Canary"
+            },
+            {
+              "not": {
+                "required": [
+                  "upgrade_available"
+                ]
+              }
+            }
+          ]
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "canaries"
+    ],
+    "type": "object"
+  },
+  "Canary": {
+    "additionalProperties": false,
+    "description": "One canary as the fleet list sends it. Fields marked \"only when\"\nare omitted otherwise, never `null`; a boolean so marked is never\nsent as `false`.\n",
+    "properties": {
+      "active_states": {
+        "description": "Every active state, worst first. Omitted when `status` is `ok`.",
+        "items": {
+          "$ref": "#/components/schemas/HealthState"
+        },
+        "type": "array"
+      },
+      "agent_version": {
+        "description": "Omitted until a heartbeat has carried one.",
+        "type": "string"
+      },
+      "beats_missed": {
+        "description": "Only when `status` is `silent`.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "birdcage_version": {
+        "description": "The running server's own stamped version. Always sent, on every canary.",
+        "type": "string"
+      },
+      "certificate_expired": {
+        "const": true,
+        "description": "Only when true.",
+        "type": "boolean"
+      },
+      "credential_conflict": {
+        "$ref": "#/components/schemas/CredentialConflict"
+      },
+      "db_refresh": {
+        "$ref": "#/components/schemas/DBRefreshFailure"
+      },
+      "enrolled_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "event_id_collisions": {
+        "description": "Omitted when the agent's last heartbeat did not carry it.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "hits": {
+        "description": "Events inside the range.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "#/components/schemas/AgentKind"
+      },
+      "lane": {
+        "description": "The network lane the operator chose at enrolment. Not a closed set.",
+        "type": "string"
+      },
+      "last_heartbeat_at": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_run": {
+        "$ref": "#/components/schemas/ScanRunLast"
+      },
+      "last_self_test_at": {
+        "description": "Omitted until a self-test run has completed.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "last_self_test_passed": {
+        "description": "Omitted until a self-test run has completed. Unlike the other booleans here, `false` is sent.",
+        "type": "boolean"
+      },
+      "maintenance_until": {
+        "description": "End of the maintenance window, `null` when the canary is not in one.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "type": "string"
+      },
+      "not_delivering": {
+        "const": true,
+        "description": "Only when true.",
+        "type": "boolean"
+      },
+      "persona": {
+        "description": "The lure persona chosen at enrolment.",
+        "type": "string"
+      },
+      "poisoner_names": {
+        "description": "Comma-separated bait names. Omitted for a canary that reports none.",
+        "type": "string"
+      },
+      "ports": {
+        "description": "Display form, for example `ssh 22 · http 80`.",
+        "type": "string"
+      },
+      "renewal_stalled": {
+        "const": true,
+        "description": "Only when true.",
+        "type": "boolean"
+      },
+      "renewal_stalled_for_s": {
+        "description": "Only while renewal is stalled.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "rotation_stalled": {
+        "const": true,
+        "description": "Only when true.",
+        "type": "boolean"
+      },
+      "rotation_stalled_escalated": {
+        "const": true,
+        "description": "Only when true.",
+        "type": "boolean"
+      },
+      "rotation_stalled_for_s": {
+        "description": "Only while rotation is stalled.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "run": {
+        "$ref": "#/components/schemas/ScanRunOpen"
+      },
+      "self_test": {
+        "description": "Per-service result of the latest completed self-test run. Omitted when none has completed.",
+        "items": {
+          "$ref": "#/components/schemas/SelfTestServiceResult"
+        },
+        "type": "array"
+      },
+      "self_test_failed_services": {
+        "description": "\"service dest_port\" strings. Omitted when empty.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "silent_for_s": {
+        "description": "Only when `status` is `silent`.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "status": {
+        "$ref": "#/components/schemas/HealthState"
+      },
+      "throttled_for_s": {
+        "description": "Only while throttled.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "token_conflict_for_s": {
+        "description": "Only while a token conflict holds.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "upgrade_available": {
+        "description": "Sent on `GET /api/canaries/{id}` and its old alias only, always there. Absent from the fleet list.",
+        "type": "boolean"
+      },
+      "upgrade_window_until": {
+        "description": "Only while `upgrade_in_progress` holds.",
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "lane",
+      "kind",
+      "persona",
+      "ports",
+      "enrolled_at",
+      "last_heartbeat_at",
+      "birdcage_version",
+      "status",
+      "maintenance_until",
+      "hits"
+    ],
+    "type": "object"
+  },
+  "CanaryFacts": {
+    "additionalProperties": false,
+    "properties": {
+      "address": {
+        "description": "The peer address of the latest accepted heartbeat. Omitted until one has arrived.",
+        "type": "string"
+      },
+      "agent_version": {
+        "description": "Omitted until a heartbeat has carried one.",
+        "type": "string"
+      },
+      "enrolled_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "heartbeat_interval_s": {
+        "type": "integer"
+      },
+      "kind": {
+        "$ref": "#/components/schemas/AgentKind"
+      },
+      "lane": {
+        "type": "string"
+      },
+      "persona": {
+        "type": "string"
+      },
+      "poisoner_names": {
+        "description": "Omitted for a canary that reports none.",
+        "type": "string"
+      },
+      "ports": {
+        "description": "Display form. The SNMP and SMB listeners are added only while the agent reports them answering.",
+        "type": "string"
+      },
+      "registered_at": {
+        "description": "Omitted while the canary is pending.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "self_test_enabled": {
+        "type": "boolean"
+      },
+      "self_test_schedule": {
+        "description": "24-hour UTC `HH:MM` the scheduled self-test runs at.",
+        "type": "string"
+      },
+      "settings": {
+        "description": "Omitted for a canary nothing has been pushed to.",
+        "items": {
+          "$ref": "#/components/schemas/CanarySettingFact"
+        },
+        "type": "array"
+      },
+      "token_rotated_at": {
+        "description": "When the newest live token was minted. Omitted when there is none.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "token_rotates_at": {
+        "description": "The next occurrence of the rotation schedule. Omitted when the schedule does not parse.",
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "persona",
+      "lane",
+      "ports",
+      "heartbeat_interval_s",
+      "self_test_enabled",
+      "self_test_schedule",
+      "enrolled_at"
+    ],
+    "type": "object"
+  },
+  "CanaryPageResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "canary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Canary"
+          },
+          {
+            "required": [
+              "upgrade_available"
+            ]
+          }
+        ]
+      },
+      "facts": {
+        "$ref": "#/components/schemas/CanaryFacts"
+      },
+      "self_test_runs": {
+        "description": "Runs in the window plus any run still open, newest first.",
+        "items": {
+          "$ref": "#/components/schemas/SelfTestRunSummary"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "canary",
+      "facts",
+      "self_test_runs"
+    ],
+    "type": "object"
+  },
+  "CanaryRunsResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "next_cursor": {
+        "description": "Pass it back as `cursor`. `null` on the last page.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "runs": {
+        "items": {
+          "$ref": "#/components/schemas/ScanRunSummary"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "runs",
+      "next_cursor"
+    ],
+    "type": "object"
+  },
+  "CanarySettingFact": {
+    "additionalProperties": false,
+    "properties": {
+      "confirmed": {
+        "description": "Whole-canary, not per key: true when the agent's last reported settings hash matches every row.",
+        "type": "boolean"
+      },
+      "key": {
+        "enum": [
+          "segment_profile",
+          "bait_names",
+          "pace_floor",
+          "pace_ceiling",
+          "working_hours"
+        ],
+        "type": "string"
+      },
+      "updated_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "value": {
+        "type": "string"
+      },
+      "version": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "key",
+      "value",
+      "version",
+      "updated_at",
+      "confirmed"
+    ],
+    "type": "object"
+  },
+  "CredentialConflict": {
+    "additionalProperties": false,
+    "description": "Each list holds exactly two values, or is omitted.",
+    "properties": {
+      "addresses": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "versions": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "type": "object"
+  },
+  "DBRefreshFailure": {
+    "additionalProperties": false,
+    "description": "Only while the vulnerability database refresh is failing.",
+    "properties": {
+      "failing_since": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "last_error": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "failing_since",
+      "last_error"
+    ],
+    "type": "object"
+  },
+  "Finding": {
+    "additionalProperties": false,
+    "properties": {
+      "accepted_at": {
+        "description": "Omitted unless accepted.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "accepted_by": {
+        "description": "Omitted when empty.",
+        "type": "string"
+      },
+      "agent_id": {
+        "type": "string"
+      },
+      "first_seen": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "fixing_version": {
+        "description": "Empty when no fix is known.",
+        "type": "string"
+      },
+      "id": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "installed_version": {
+        "type": "string"
+      },
+      "last_seen": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "severity": {
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "open",
+          "accepted",
+          "fixed"
+        ],
+        "type": "string"
+      },
+      "target": {
+        "description": "Composite `\u003ctype\u003e:\u003cpackage\u003e`.",
+        "type": "string"
+      },
+      "vulnerability_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "agent_id",
+      "target",
+      "vulnerability_id",
+      "severity",
+      "installed_version",
+      "fixing_version",
+      "first_seen",
+      "last_seen",
+      "state"
+    ],
+    "type": "object"
+  },
+  "FindingsResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "agents": {
+        "additionalProperties": {
+          "$ref": "#/components/schemas/AgentScanStatus"
+        },
+        "description": "Keyed by agent (canary) id. Always an object, `{}` when no agent has posted a scan.",
+        "type": "object"
+      },
+      "findings": {
+        "items": {
+          "$ref": "#/components/schemas/Finding"
+        },
+        "type": "array"
+      },
+      "next_cursor": {
+        "description": "Pass it back as `cursor`. `null` on the last page.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "truncated": {
+        "deprecated": true,
+        "description": "Old flag, true exactly when `next_cursor` is not `null`.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "findings",
+      "agents",
+      "next_cursor",
+      "truncated"
+    ],
+    "type": "object"
+  },
+  "GateProblem": {
+    "additionalProperties": false,
+    "description": "RFC 9457 Problem Details as gauntlet's gate writes them. `type` is\ngauntlet's link (its docs/api/errors.md), which is not birdcage's;\na client branches on it, never on `detail`. `detail` is absent when\nthere is nothing to add to `title`.\n",
+    "properties": {
+      "detail": {
+        "type": "string"
+      },
+      "status": {
+        "type": "integer"
+      },
+      "title": {
+        "type": "string"
+      },
+      "type": {
+        "format": "uri-reference",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type",
+      "title",
+      "status"
+    ],
+    "type": "object"
+  },
+  "HealthState": {
+    "description": "A canary's health state, worst first as listed.",
+    "enum": [
+      "token_conflict",
+      "credential_conflict",
+      "silent",
+      "not_delivering",
+      "opencanary_down",
+      "hits_merged",
+      "self_test_failed",
+      "db_stale",
+      "throttled",
+      "rotation_stalled",
+      "renewal_stalled",
+      "upgrade_in_progress",
+      "agent_out_of_date",
+      "pending",
+      "ok"
+    ],
+    "type": "string"
+  },
+  "HistoryResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "periods": {
+        "items": {
+          "$ref": "#/components/schemas/StatePeriod"
+        },
+        "type": "array"
+      },
+      "range": {
+        "$ref": "#/components/schemas/Range"
+      },
+      "since": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "summary": {
+        "items": {
+          "$ref": "#/components/schemas/StateSummary"
+        },
+        "type": "array"
+      },
+      "until": {
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": [
+      "range",
+      "since",
+      "until",
+      "periods",
+      "summary"
+    ],
+    "type": "object"
+  },
+  "HistoryState": {
+    "description": "A health state other than `ok` (a period is recorded for each active state), or `unobserved` for time birdcage was not running.",
+    "enum": [
+      "token_conflict",
+      "credential_conflict",
+      "silent",
+      "not_delivering",
+      "opencanary_down",
+      "hits_merged",
+      "self_test_failed",
+      "db_stale",
+      "throttled",
+      "rotation_stalled",
+      "renewal_stalled",
+      "upgrade_in_progress",
+      "agent_out_of_date",
+      "pending",
+      "unobserved"
+    ],
+    "type": "string"
+  },
+  "Instance": {
+    "additionalProperties": false,
+    "properties": {
+      "count": {
+        "description": "Events, folded repeats included.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "instance_id": {
+        "type": "string"
+      },
+      "last_seen": {
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": [
+      "instance_id",
+      "count",
+      "last_seen"
+    ],
+    "type": "object"
+  },
+  "InstancesResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "instances": {
+        "items": {
+          "$ref": "#/components/schemas/Instance"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "instances"
+    ],
+    "type": "object"
+  },
+  "KeepPeriod": {
+    "additionalProperties": false,
+    "properties": {
+      "days": {
+        "description": "Whole days, 0 for good.",
+        "type": "integer"
+      },
+      "source": {
+        "description": "Where the period in force came from.",
+        "enum": [
+          "host",
+          "saved",
+          "default"
+        ],
+        "type": "string"
+      },
+      "variable": {
+        "description": "The host environment variable that sets this period.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "days",
+      "source",
+      "variable"
+    ],
+    "type": "object"
+  },
+  "KeepSettings": {
+    "additionalProperties": false,
+    "properties": {
+      "alerts": {
+        "$ref": "#/components/schemas/KeepPeriod"
+      },
+      "history": {
+        "$ref": "#/components/schemas/KeepPeriod"
+      },
+      "limit_bytes": {
+        "description": "The alert disk limit in force, 0 for no limit.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "mail": {
+        "$ref": "#/components/schemas/KeepPeriod"
+      }
+    },
+    "required": [
+      "alerts",
+      "mail",
+      "history",
+      "limit_bytes"
+    ],
+    "type": "object"
+  },
+  "LastHit": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "canary": {
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "#/components/schemas/VisitorKind"
+      },
+      "port": {
+        "type": "integer"
+      },
+      "service": {
+        "type": "string"
+      },
+      "visitor": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "at",
+      "visitor",
+      "canary",
+      "port",
+      "service",
+      "kind"
+    ],
+    "type": "object"
+  },
+  "MailStatus": {
+    "additionalProperties": false,
+    "properties": {
+      "configured": {
+        "description": "Whether this server found a complete outbound mail configuration at start-up.",
+        "type": "boolean"
+      },
+      "failing_since": {
+        "description": "When the oldest unsent message that has a failed attempt was queued.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_error": {
+        "description": "The error of that same message.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_sent_at": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "pending": {
+        "type": "integer"
+      },
+      "suppressed": {
+        "description": "Alerts the server's own rate limits deliberately did not send.",
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "configured",
+      "last_sent_at",
+      "failing_since",
+      "last_error",
+      "pending",
+      "suppressed"
+    ],
+    "type": "object"
+  },
+  "PhoneAlertChannel": {
+    "additionalProperties": false,
+    "properties": {
+      "configured": {
+        "description": "Whether the channel is set up on the host. When it is not, every other member is `null` or 0.",
+        "type": "boolean"
+      },
+      "dropped_24h": {
+        "description": "Alerts given up on in the last 24 hours, counted since birdcage started.",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "failing_since": {
+        "description": "The first failure since the last success. `null` while the latest send succeeded, so this is the member that says whether sending fails now.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "host": {
+        "description": "The alert server's host, with its port if one is set.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_failure_at": {
+        "description": "When an alert or a test last failed. It stays after a success.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_success_at": {
+        "description": "When the server last accepted an alert or a test. `null` when it never has.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason": {
+        "description": "Why the last failure failed. It stays after a success, like `last_failure_at`.",
+        "enum": [
+          "name-not-found",
+          "cannot-connect",
+          "timed-out",
+          "certificate-not-trusted",
+          "redirected",
+          "token-refused",
+          "not-found",
+          "rate-limited",
+          "server-error",
+          "service-failed",
+          "refused-status",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "status": {
+        "description": "The HTTP status of the last failure. `null` when no answer came.",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "topic": {
+        "description": "The ntfy topic. Always `null` for Apprise.",
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "configured",
+      "host",
+      "topic",
+      "last_success_at",
+      "last_failure_at",
+      "failing_since",
+      "reason",
+      "status",
+      "dropped_24h"
+    ],
+    "type": "object"
+  },
+  "PhoneAlertsStatus": {
+    "additionalProperties": false,
+    "properties": {
+      "apprise": {
+        "$ref": "#/components/schemas/PhoneAlertChannel"
+      },
+      "ntfy": {
+        "$ref": "#/components/schemas/PhoneAlertChannel"
+      }
+    },
+    "required": [
+      "ntfy",
+      "apprise"
+    ],
+    "type": "object"
+  },
+  "Problem": {
+    "additionalProperties": false,
+    "description": "RFC 9457 Problem Details as birdcage's handlers write them. All four\nmembers are always sent. `type` is a path into docs/api/errors.md.\n",
+    "properties": {
+      "detail": {
+        "description": "Free text. Never parsed.",
+        "type": "string"
+      },
+      "status": {
+        "type": "integer"
+      },
+      "title": {
+        "description": "The status text.",
+        "type": "string"
+      },
+      "type": {
+        "format": "uri-reference",
+        "pattern": "^/docs/api/errors\\.md#[a-z-]+$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type",
+      "title",
+      "status",
+      "detail"
+    ],
+    "type": "object"
+  },
+  "Range": {
+    "default": "14d",
+    "enum": [
+      "15m",
+      "1h",
+      "24h",
+      "14d",
+      "90d"
+    ],
+    "type": "string"
+  },
+  "ScanRunLast": {
+    "additionalProperties": false,
+    "description": "A scanner's most recently completed run.",
+    "properties": {
+      "ended_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "last_stage": {
+        "$ref": "#/components/schemas/ScanStage"
+      },
+      "reason": {
+        "description": "Omitted when empty.",
+        "type": "string"
+      },
+      "verdict": {
+        "$ref": "#/components/schemas/ScanVerdict"
+      }
+    },
+    "required": [
+      "verdict",
+      "last_stage",
+      "ended_at"
+    ],
+    "type": "object"
+  },
+  "ScanRunOpen": {
+    "additionalProperties": false,
+    "description": "A scanner's open scan run. Only while a run is open.",
+    "properties": {
+      "issued_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "stage": {
+        "$ref": "#/components/schemas/ScanStage"
+      },
+      "stage_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "trigger": {
+        "$ref": "#/components/schemas/ScanRunTrigger"
+      }
+    },
+    "required": [
+      "trigger",
+      "stage",
+      "stage_at",
+      "issued_at"
+    ],
+    "type": "object"
+  },
+  "ScanRunSummary": {
+    "additionalProperties": false,
+    "properties": {
+      "ended_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "issued_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "last_stage": {
+        "$ref": "#/components/schemas/ScanStage"
+      },
+      "reason": {
+        "description": "Omitted when empty.",
+        "type": "string"
+      },
+      "snapshot_id": {
+        "description": "The snapshot that settled the run. Omitted when no snapshot is linked to the run.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "trigger": {
+        "$ref": "#/components/schemas/ScanRunTrigger"
+      },
+      "verdict": {
+        "$ref": "#/components/schemas/ScanVerdict"
+      }
+    },
+    "required": [
+      "trigger",
+      "issued_at",
+      "ended_at",
+      "verdict",
+      "last_stage"
+    ],
+    "type": "object"
+  },
+  "ScanRunTrigger": {
+    "enum": [
+      "proof",
+      "manual"
+    ],
+    "type": "string"
+  },
+  "ScanSnapshot": {
+    "additionalProperties": false,
+    "properties": {
+      "canary_id": {
+        "type": "string"
+      },
+      "db_built_at": {
+        "description": "Omitted when the agent never loaded a vulnerability database.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "db_refresh_error": {
+        "description": "Omitted when empty.",
+        "type": "string"
+      },
+      "db_refreshed_at": {
+        "description": "Omitted for an agent that predates the field.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "engine_name": {
+        "description": "Empty when unknown.",
+        "type": "string"
+      },
+      "engine_version": {
+        "description": "Empty when unknown.",
+        "type": "string"
+      },
+      "finding_count": {
+        "type": "integer"
+      },
+      "id": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "masked_paths": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "reason": {
+        "description": "Omitted when empty.",
+        "type": "string"
+      },
+      "received_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "status": {
+        "enum": [
+          "ok",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "taken_at": {
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "canary_id",
+      "taken_at",
+      "received_at",
+      "engine_name",
+      "engine_version",
+      "status",
+      "finding_count",
+      "masked_paths"
+    ],
+    "type": "object"
+  },
+  "ScanStage": {
+    "enum": [
+      "ordered",
+      "collected",
+      "mounts_checked",
+      "db_refreshed",
+      "scanning",
+      "answered"
+    ],
+    "type": "string"
+  },
+  "ScanVerdict": {
+    "enum": [
+      "pass",
+      "fail",
+      "expired"
+    ],
+    "type": "string"
+  },
+  "ScansResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "next_cursor": {
+        "description": "Pass it back as `cursor`. `null` on the last page.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "scans": {
+        "items": {
+          "$ref": "#/components/schemas/ScanSnapshot"
+        },
+        "type": "array"
+      },
+      "truncated": {
+        "deprecated": true,
+        "description": "Old flag, true exactly when `next_cursor` is not `null`.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "scans",
+      "next_cursor",
+      "truncated"
+    ],
+    "type": "object"
+  },
+  "SelfTestRunSummary": {
+    "additionalProperties": false,
+    "properties": {
+      "completed_at": {
+        "description": "Omitted while the run is open.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "failed_services": {
+        "description": "\"service dest_port\" strings. Omitted when empty.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "issued_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "passed": {
+        "description": "Omitted while the run is open.",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "issued_at"
+    ],
+    "type": "object"
+  },
+  "SelfTestServiceResult": {
+    "additionalProperties": false,
+    "properties": {
+      "grade": {
+        "enum": [
+          "marked",
+          "challenge_marked",
+          "attributed"
+        ],
+        "type": "string"
+      },
+      "passed": {
+        "type": "boolean"
+      },
+      "service": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "service",
+      "grade",
+      "passed"
+    ],
+    "type": "object"
+  },
+  "SignInHold": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "description": "When the held sign-in was stopped. Absent on the other kinds.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "country": {
+        "description": "On a held sign-in, true when a country was looked up for it. Which country is not said here. Absent otherwise.",
+        "type": "boolean"
+      },
+      "id": {
+        "description": "The account's id.",
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "locked",
+          "disabled",
+          "held"
+        ],
+        "type": "string"
+      },
+      "sso": {
+        "description": "On a held sign-in, true when it came through single sign-on. Absent otherwise.",
+        "type": "boolean"
+      },
+      "until": {
+        "description": "When a locked or disabled account's hold lifts itself. Absent on a held sign-in.",
+        "format": "date-time",
+        "type": "string"
+      },
+      "username": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "username",
+      "kind"
+    ],
+    "type": "object"
+  },
+  "SignInHoldsResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "holds": {
+        "description": "Disabled accounts first, then held sign-ins, then locked accounts, each by name.",
+        "items": {
+          "$ref": "#/components/schemas/SignInHold"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "holds"
+    ],
+    "type": "object"
+  },
+  "StatePeriod": {
+    "additionalProperties": false,
+    "properties": {
+      "canary_id": {
+        "type": "string"
+      },
+      "canary_name": {
+        "description": "Empty when the canary has since been deleted.",
+        "type": "string"
+      },
+      "end_reason": {
+        "description": "`null` exactly when `ended_at` is.",
+        "enum": [
+          "cleared",
+          "quiet_period",
+          "unobserved",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "ended_at": {
+        "description": "`null` while the period is still open.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "flap_count": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "started_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "state": {
+        "$ref": "#/components/schemas/HistoryState"
+      }
+    },
+    "required": [
+      "canary_id",
+      "canary_name",
+      "state",
+      "started_at",
+      "ended_at",
+      "flap_count",
+      "end_reason"
+    ],
+    "type": "object"
+  },
+  "StateSummary": {
+    "additionalProperties": false,
+    "properties": {
+      "canary_id": {
+        "type": "string"
+      },
+      "canary_name": {
+        "type": "string"
+      },
+      "count": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "longest_s": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "state": {
+        "$ref": "#/components/schemas/HistoryState"
+      },
+      "total_s": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "canary_id",
+      "canary_name",
+      "state",
+      "count",
+      "longest_s",
+      "total_s"
+    ],
+    "type": "object"
+  },
+  "Stats": {
+    "additionalProperties": false,
+    "properties": {
+      "distinct_sources": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "instances": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "last_24h": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "total": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "total",
+      "last_24h",
+      "distinct_sources",
+      "instances"
+    ],
+    "type": "object"
+  },
+  "StorageStatus": {
+    "additionalProperties": false,
+    "properties": {
+      "keep_days": {
+        "description": "The alert keep period in force, 0 for good.",
+        "type": "integer"
+      },
+      "limit_bytes": {
+        "description": "0 means no limit.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "protected": {
+        "enum": [
+          "ok",
+          "protected",
+          "protected-full"
+        ],
+        "type": "string"
+      },
+      "protected_limit_bytes": {
+        "description": "0 means warnings are off.",
+        "format": "int64",
+        "type": "integer"
+      },
+      "protected_used_bytes": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "removed": {
+        "description": "Alerts removed in the open clean-up episode. `null` when no episode is open.",
+        "format": "int64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "removed_since": {
+        "description": "When the open episode began. `null` when none is open.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "removed_step": {
+        "description": "The highest clean-up step reached in the open episode. `null` when none is open.",
+        "maximum": 6,
+        "minimum": 1,
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "show": {
+        "description": "The one state to draw. `null` draws nothing.",
+        "enum": [
+          "close",
+          "removed",
+          "keep-broken",
+          "over",
+          "protected",
+          "protected-full",
+          null
+        ],
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "storage": {
+        "enum": [
+          "room",
+          "close",
+          "removed",
+          "keep-broken",
+          "over",
+          "no-limit"
+        ],
+        "type": "string"
+      },
+      "used_bytes": {
+        "format": "int64",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "show",
+      "storage",
+      "protected",
+      "used_bytes",
+      "limit_bytes",
+      "protected_used_bytes",
+      "protected_limit_bytes",
+      "keep_days",
+      "removed",
+      "removed_since",
+      "removed_step"
+    ],
+    "type": "object"
+  },
+  "StreamEvent": {
+    "additionalProperties": false,
+    "description": "The JSON on each event's `data:` line.",
+    "properties": {
+      "type": {
+        "const": "alert",
+        "type": "string"
+      }
+    },
+    "required": [
+      "type"
+    ],
+    "type": "object"
+  },
+  "Trace": {
+    "additionalProperties": false,
+    "properties": {
+      "canaries": {
+        "items": {
+          "$ref": "#/components/schemas/TraceCanary"
+        },
+        "type": "array"
+      },
+      "last_hit": {
+        "description": "The newest alert ever recorded. `null` when there is none.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/LastHit"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "now": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "range": {
+        "$ref": "#/components/schemas/Range"
+      }
+    },
+    "required": [
+      "now",
+      "range",
+      "canaries",
+      "last_hit"
+    ],
+    "type": "object"
+  },
+  "TraceCanary": {
+    "additionalProperties": false,
+    "properties": {
+      "beats": {
+        "description": "Heartbeats of the last 15 minutes.",
+        "items": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "hits": {
+        "items": {
+          "$ref": "#/components/schemas/TraceHit"
+        },
+        "type": "array"
+      },
+      "id": {
+        "type": "string"
+      },
+      "lane": {
+        "type": "string"
+      },
+      "last_heartbeat_at": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "name": {
+        "type": "string"
+      },
+      "status": {
+        "$ref": "#/components/schemas/HealthState"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "lane",
+      "status",
+      "last_heartbeat_at",
+      "beats",
+      "hits"
+    ],
+    "type": "object"
+  },
+  "TraceHit": {
+    "additionalProperties": false,
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "client": {
+        "description": "Empty when the service has no client field.",
+        "type": "string"
+      },
+      "kind": {
+        "$ref": "#/components/schemas/VisitorKind"
+      },
+      "last_received_at": {
+        "description": "Only for a folded row (`repeats` above 1).",
+        "format": "date-time",
+        "type": "string"
+      },
+      "repeats": {
+        "description": "How many events the row stands for, at least 1.",
+        "type": "integer"
+      },
+      "service": {
+        "type": "string"
+      },
+      "tried": {
+        "type": "string"
+      },
+      "visitor": {
+        "description": "The source address.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "at",
+      "visitor",
+      "kind",
+      "service",
+      "tried",
+      "client",
+      "repeats"
+    ],
+    "type": "object"
+  },
+  "Visitor": {
+    "additionalProperties": false,
+    "properties": {
+      "burst": {
+        "$ref": "#/components/schemas/VisitorBurst"
+      },
+      "canaries": {
+        "items": {
+          "$ref": "#/components/schemas/VisitorCanaryHits"
+        },
+        "type": "array"
+      },
+      "clients": {
+        "description": "At most four, deduplicated, empties skipped, in time order.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "first_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "hits": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "kind": {
+        "$ref": "#/components/schemas/VisitorKind"
+      },
+      "last_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "latest_client": {
+        "description": "The client of the newest hit that has one, empty if none has.",
+        "type": "string"
+      },
+      "poisoner": {
+        "$ref": "#/components/schemas/VisitorPoisoner"
+      },
+      "services": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "source_ip": {
+        "examples": [
+          "192.0.2.7"
+        ],
+        "type": "string"
+      },
+      "still_arriving": {
+        "description": "A hit in the last five minutes.",
+        "type": "boolean"
+      },
+      "tried": {
+        "description": "At most four, deduplicated, in the order tried.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "source_ip",
+      "kind",
+      "first_at",
+      "last_at",
+      "hits",
+      "canaries",
+      "services",
+      "tried",
+      "clients",
+      "latest_client",
+      "still_arriving"
+    ],
+    "type": "object"
+  },
+  "VisitorBurst": {
+    "additionalProperties": false,
+    "description": "The visitor's largest folded burst in range. Omitted when there is none.",
+    "properties": {
+      "canary": {
+        "type": "string"
+      },
+      "hits": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "service": {
+        "type": "string"
+      },
+      "until": {
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": [
+      "hits",
+      "canary",
+      "service",
+      "until"
+    ],
+    "type": "object"
+  },
+  "VisitorCanaryHits": {
+    "additionalProperties": false,
+    "properties": {
+      "hits": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "hits"
+    ],
+    "type": "object"
+  },
+  "VisitorKind": {
+    "enum": [
+      "inside",
+      "sweep",
+      "repeat",
+      "touch"
+    ],
+    "type": "string"
+  },
+  "VisitorPoisoner": {
+    "additionalProperties": false,
+    "description": "Omitted unless the visitor has a poisoner hit.",
+    "properties": {
+      "mac": {
+        "description": "Empty when the canary's neighbour table had no entry.",
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "protocol": {
+        "description": "`llmnr`, `nbt-ns` or `mdns`.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "name",
+      "protocol",
+      "mac"
+    ],
+    "type": "object"
+  },
+  "VisitorsResponse": {
+    "additionalProperties": false,
+    "properties": {
+      "next_before": {
+        "deprecated": true,
+        "description": "Old cursor, the last visitor's `last_at`, for `before`. It cannot split visitors last seen at the same instant. `null` on the last page.",
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "next_cursor": {
+        "description": "Pass it back as `cursor`. `null` on the last page.",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "total": {
+        "description": "The number of addresses in the range, whatever `cursor` and `limit` are.",
+        "type": "integer"
+      },
+      "visitors": {
+        "items": {
+          "$ref": "#/components/schemas/Visitor"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "visitors",
+      "total",
+      "next_cursor",
+      "next_before"
+    ],
+    "type": "object"
+  }
+}

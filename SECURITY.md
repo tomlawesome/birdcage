@@ -135,6 +135,23 @@ This section is rewritten route-by-route when #8 lands.
   rather than worked around deliberately: a self-monitoring heartbeat
   inside the same process would be a feature that appears to cover the
   gap and does not.
+- **The ntfy token and the Apprise password (issue #60) are secrets**, read
+  only from mounted files (`BIRDCAGE_ALERTS_NTFY_TOKEN_FILE`,
+  `BIRDCAGE_ALERTS_APPRISE_PASSWORD_FILE`; there is no plain-variable form).
+  They never reach a log line, an API answer, a printed line or an
+  `audit_log` row, and neither does `BIRDCAGE_ALERTS_APPRISE_KEY`, which is
+  part of the request's address. They are sent over TLS with the certificate
+  verified, or over plain `http://` only when the operator sets
+  `BIRDCAGE_ALERTS_ALLOW_HTTP=true`, with a warning at each start. No
+  redirect is followed, so the token cannot reach a second host.
+- **A phone alert leaves birdcage's trust boundary**, so it is a fixed title
+  and a fixed text with only times and counts filled in. It never holds an
+  IP address, a name, a token or any text from outside. Its link is the
+  dashboard's address from `BIRDCAGE_PUBLIC_URL`, never from a request. The
+  operator's ntfy server keeps the text on disk, 12 hours by default, and
+  Apprise passes it to every service the operator chose. An alert is never
+  the record: the audit row is written first, and enrolment answers the same
+  way, in the same time, whether the alert server is up, down or not set up.
 - **The approval mailbox credential reads one mailbox, and birdcage is
   only the courier.** `BIRDCAGE_APPROVAL_IMAP_*` (see
   [docs/configuration.md](docs/configuration.md#approval-mailbox)) gives
@@ -251,7 +268,9 @@ only at the point that text is displayed, per surface:
   kind and the certificate's OU must agree with the route's allowed set,
   checked independently, so a compromised registry row and a stolen
   certificate each have to defeat a different check. A kind refusal is
-  `403 {"error":"forbidden"}`, deliberately not the uniform 401 above --
+  a `403` problem document (`type`, `title`, `status`, and `forbidden` as
+  both `detail` and `error`, which ingest answers still carry),
+  deliberately not the uniform 401 above --
   the credential is fine, it is simply not this route's -- audited as
   `ingest.kind_refused` (the route disallows this canary's registered
   kind) or `ingest.kind_mismatch` (the certificate's OU is absent,
@@ -352,6 +371,8 @@ only at the point that text is displayed, per surface:
   routes (`/api/auth/*`, `/api/tokens`) sit beside the ones below. A read
   API token reaches only the read-only routes below, never an account or
   token route. See [docs/configuration.md](docs/configuration.md#sign-in).
+  What a read-token client can rely on staying stable is in
+  [API compatibility](docs/architecture.md#api-compatibility).
 
   | Route                      | Method | Auth                          |
   | -------------------------- | ------ | ----------------------------- |
@@ -360,6 +381,7 @@ only at the point that text is displayed, per surface:
   | `/api/instances`           | GET    | session or read API token     |
   | `/api/stats`               | GET    | session or read API token     |
   | `/api/canaries`            | GET    | session or read API token     |
+  | `/api/canaries/{id}`       | GET    | session or read API token     |
   | `/api/canary`              | GET    | session or read API token     |
   | `/api/canaries/{id}/runs`  | GET    | session or read API token     |
   | `/api/scans`               | GET    | session or read API token     |
@@ -371,6 +393,8 @@ only at the point that text is displayed, per surface:
   | `/api/mail`                | GET    | session or read API token     |
   | `/api/storage`             | GET    | session or read API token     |
   | `/api/settings/keep`       | GET    | admin session only            |
+  | `/api/settings/phone-alerts` | GET  | admin session only            |
+  | `/api/settings/sign-in-holds` | GET | admin session only            |
 
   `/api/findings` is the one to weigh first when deciding who may be
   given an account or a token: it returns every agent's standing findings store (issue
@@ -378,14 +402,21 @@ only at the point that text is displayed, per surface:
   operator-accepted, fixed) and the version that fixes them -- which is
   a map of the fleet's weak points to anyone who can fetch it. By default
   it lists open and accepted findings only (`?state=fixed` or `?state=all`
-  for the rest), at most 1,000 of them (`?limit=` up to 5,000), with
-  `truncated` set when the list was cut (issue #213). `/api/scans`
+  for the rest), at most 1,000 per page (`?limit=` up to 5,000), with
+  `next_cursor` set when more remain (issues #213, #220). `/api/scans`
   is the lesser version of the same exposure: receipts and counts, not
   finding bodies, for every scan birdcage has recorded.
-  `/api/settings/keep` (issue #49) is the one dashboard read refused to a
-  read API token (404) and to any account below admin (403), both RFC 9457
-  problem+json: it names the keep periods in force and where each was set.
-  A failed read is a 500 `{"error": "internal error"}`.
+  `/api/settings/keep` (issue #49), `/api/settings/phone-alerts` (issue
+  #60) and `/api/settings/sign-in-holds` (issue #189) are the three dashboard
+  reads refused to a read API token (404) and to
+  any account below admin (403), both RFC 9457 problem+json. The first names
+  the keep periods in force and where each was set. The second names the
+  alert server's host, the ntfy topic and how sending is going; it never
+  holds the token, the password or the Apprise key. The third names the
+  accounts that are locked out or disabled now, or have a held sign-in, and
+  when; it never holds the browser's text or the country.
+  A failed read is a 500 RFC 9457 problem document
+  (`application/problem+json`: `type`, `title`, `status`, `detail`).
   `internal/api/api.go`'s `dashboardRouteSpecs` is the list this table
   mirrors, and `TestSecurityDocListsEveryDashboardRoute` fails when a
   route is registered there without a row here.
@@ -411,6 +442,7 @@ only at the point that text is displayed, per surface:
   | `/api/admin/canaries/{id}/maintenance`        | DELETE | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`   |
   | `/api/admin/alerts/protected`                 | DELETE | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`, plus the admin's password and a second step in the body |
   | `/api/admin/settings/keep/{kind}`             | PUT    | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`, plus the admin's password and a second step in the body when the save lowers the period |
+  | `/api/admin/phone-alerts/test`                | POST   | admin session, `X-Requested-With`, `Origin` or `Sec-Fetch-Site`   |
 
   `PUT` takes an optional `{"until": <RFC 3339>}`, at most 7 days ahead
   (default 24 hours), and quiets the canary's health warnings (silent,
@@ -445,9 +477,25 @@ only at the point that text is displayed, per surface:
   method (405), no signed-in account (401) and no step-up on this server
   (503) are RFC 9457 problem+json, as on the other admin routes; a refused
   step-up is the sign-in library's own refusal; and the route's own errors
-  are `{"error": ...}` JSON: 400 `invalid days` (a bad `days` or `from`, or
+  are problem documents too, the text in `detail`: 400 `invalid days` (a bad `days` or `from`, or
   any other field), 409 `set on the host`, 409 `changed` (`from` is no
   longer in force; nothing stored), 500 `internal error`.
+
+  `POST /api/admin/phone-alerts/test` (issue #60) sends a test alert on each
+  phone alert channel that is set up and answers 200 with what each server
+  said: `{"ntfy": {"result", "reason", "status"}, "apprise": {...}}`, where
+  `result` is `accepted`, `failed` or `not-set-up` and `reason` is a fixed
+  code. It reads no request body, and nothing the alert server wrote is in
+  the answer. The addresses come from the host's settings only, so no
+  request can choose where birdcage connects. One test every 10 seconds is
+  allowed, shared with `birdcage alerts test`; a second one is 429
+  `test-alert-too-soon` with `Retry-After`, sends nothing and writes no row.
+  The command run while a test is still waiting for its server can send one
+  more: the limit counts from the row, which is written when a test ends.
+  Each test writes one `phone_alerts.test` row naming the admin and the two
+  results. If that row cannot be written the answer is 500, although the
+  alert has gone out. With no channel set up nothing is sent, no row is
+  written, and both channels answer `not-set-up`.
 
   `/api/stream` (issue #44) is a server-sent-events connection birdcage
   holds open rather than answering once, so it caps

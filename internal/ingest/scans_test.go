@@ -30,7 +30,7 @@ const validScanOKBody = `{
 
 func listScans(t *testing.T, database *db.DB) []store.ScanSnapshot {
 	t.Helper()
-	snapshots, err := store.ListScanSnapshots(context.Background(), database)
+	snapshots, err := store.ListScanSnapshots(context.Background(), database, 0)
 	if err != nil {
 		t.Fatalf("ListScanSnapshots: %v", err)
 	}

@@ -326,7 +326,7 @@ func runCanaryEnrol(args []string) error {
 	}
 
 	const usage = "usage: birdcage agent enrol --name <name> --lane <lane> " +
-		"[--kind <kind>] [--persona <nas|server>] [--hostname <hostname>] [--address <address>] [--lure smb=off] [--smb-workgroup <name>] [--smb-shares <a,b,c>] " +
+		"[--kind <kind>] [--persona <nas|server>] [--hostname <hostname>] [--address <address>] [--network <name>] [--lure smb=off] [--smb-workgroup <name>] [--smb-shares <a,b,c>] " +
 		"[--bait-names <a,b>] [--segment-profile <windows|linux|off>] (or --status)"
 	fs := flag.NewFlagSet("agent enrol", flag.ContinueOnError)
 	name := fs.String("name", "", "agent name (required)")
@@ -337,6 +337,9 @@ func runCanaryEnrol(args []string) error {
 	personaFlag := fs.String("persona", store.DefaultPersona, "lure persona: "+strings.Join(personaNames(), ", "))
 	hostnameFlag := fs.String("hostname", "", "hostname the lure's banners show (default: --name)")
 	addressFlag := fs.String("address", "", "address the lure's banners show (required for a honeypot)")
+	// #334: with it the holder's line prints ready to run, and is stored so
+	// an upgrade prints it again.
+	networkFlag := fs.String("network", "", "Docker network on the canary's host that gives it --address, such as a macvlan network you created")
 	// The lure flags (issue #87 slice C). They change what this command
 	// prints -- see canary_lure.go, lureState, for what that does and does
 	// not deliver.
@@ -368,16 +371,21 @@ func runCanaryEnrol(args []string) error {
 	}
 	// A persona, hostname and address shape the OpenCanary conf, which only
 	// a honeypot has. Refusing rather than ignoring, as for the lure flags.
-	personaSet := false
+	personaSet, networkSet := false, false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "persona", "hostname", "address":
 			personaSet = true
+		case "network":
+			networkSet = true
 		}
 	})
 	if kind != agentkind.Honeypot && personaSet {
 		return fmt.Errorf("%s: --persona, --hostname and --address apply to --kind %s only, not %q",
 			usage, agentkind.Honeypot, kind)
+	}
+	if kind != agentkind.Honeypot && networkSet {
+		return fmt.Errorf("%s: --network applies to --kind %s only, not %q", usage, agentkind.Honeypot, kind)
 	}
 	var openCanaryConf []byte
 	lureHostname := *hostnameFlag
@@ -390,6 +398,13 @@ func runCanaryEnrol(args []string) error {
 		openCanaryConf, rerr = renderPersonaConf(*personaFlag, hostname, *addressFlag)
 		if rerr != nil {
 			return fmt.Errorf("%s: %w", usage, rerr)
+		}
+		// networkSet, not an empty value: `--network ""` is a mistake (an
+		// unset shell variable, say), not a request for no network.
+		if networkSet {
+			if err := runcmd.CheckHolderNetwork(*networkFlag, *addressFlag); err != nil {
+				return fmt.Errorf("%s: %w", usage, err)
+			}
 		}
 	}
 	// Only the honeypot has lures. Refusing rather than ignoring: an
@@ -503,11 +518,18 @@ func runCanaryEnrol(args []string) error {
 			return err
 		}
 	}
+	reason := "minted via CLI"
+	if networkSet {
+		if err := store.SetEnrolmentSessionLureNetwork(ctx, tx, session.ID, *networkFlag); err != nil {
+			return err
+		}
+		reason += fmt.Sprintf("; holder network %q (--network)", *networkFlag)
+	}
 
 	if _, err := audit.Append(ctx, tx, audit.Entry{
 		Action:      "enrolment.session_minted",
 		Target:      session.ID,
-		Reason:      "minted via CLI",
+		Reason:      reason,
 		TriggeredBy: "cli",
 		CreatedAt:   now,
 	}); err != nil {
@@ -543,7 +565,9 @@ func runCanaryEnrol(args []string) error {
 		// -- unlike before #132, when a lure-less canary had nothing
 		// else ever joining its own namespace and printed no holder at
 		// all.
-		if err := printHolderRunCommand(os.Stdout, holderImage(), lures.smb); err != nil {
+		if err := runcmd.WriteHolderRun(os.Stdout, runcmd.HolderConfig{
+			Image: holderImage(), SMBLure: lures.smb, Network: *networkFlag, Address: *addressFlag,
+		}); err != nil {
 			return fmt.Errorf("print holder run command: %w", err)
 		}
 		if _, err := fmt.Println(); err != nil {

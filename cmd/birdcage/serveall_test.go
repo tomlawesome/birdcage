@@ -81,7 +81,7 @@ func TestServeAllWithIngestAndEnrolServers(t *testing.T) {
 		enrolAddr:  freeLoopbackAddr(t),
 	}
 	idx := store.NewSelfTestIndex()
-	ingestServer, enrolServer, err := buildIngestServers(cfg, database, birdcageCA, nil, idx, nil, discardLog(), discardLog(), discardLog())
+	ingestServer, enrolServer, err := buildIngestServers(cfg, database, birdcageCA, nil, idx, nil, nil, discardLog(), discardLog(), discardLog())
 	if err != nil {
 		t.Fatalf("buildIngestServers: %v", err)
 	}
