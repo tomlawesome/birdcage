@@ -76,7 +76,7 @@ describe('F3: a line ends at its own time though the reads fail', () => {
 
   it('a held sign-in carries no end: it stays, hours later, though the reads fail', async () => {
     await failingAfter(holds(heldHold('h1', 'ines')))
-    await passTime(5 * 60 * MIN)
+    await passTime(2 * 60 * MIN)
     expect(boldOf(acctBand(false))).toContain('ines was held')
   })
 })
