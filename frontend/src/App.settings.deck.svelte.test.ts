@@ -81,6 +81,8 @@ describe('the server refuses the list', () => {
     boot({}, { 'GET /api/auth/users': problem('forbidden', 403, 'admin only') })
     const main = await screen.findByRole('main', { name: 'settings' })
     expect(squash((await within(main).findByRole('alert')).textContent)).toMatch(/admin only/i)
-    expect(within(main).queryAllByRole('listitem')).toHaveLength(0)
+    // Only the people section: phone alerts has rows of its own (#60).
+    const people = within(main).getByRole('region', { name: 'people' })
+    expect(within(people).queryAllByRole('listitem')).toHaveLength(0)
   })
 })

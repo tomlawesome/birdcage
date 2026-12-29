@@ -6,7 +6,7 @@
 # the `ruff-S` ceiling in supply-chain/scan-ceilings.yml.
 #
 # Python of the CI image ($PYTHON_ALPINE_IMAGE in .gitlab-ci.yml).
-target-version = "py314"
+target-version = "py315"
 
 # The planted defects for the scanner self-tests live here and must never
 # count against the real scan.

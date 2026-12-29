@@ -93,8 +93,8 @@ func bSeed(t *testing.T, database *db.DB, r bRow) int64 {
 		prot = 1
 	}
 	var id int64
-	err := database.QueryRow(`INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, protected, repeats, last_received_at, event_id)
-		VALUES (?, ?, 22, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+	err := database.QueryRow(`INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, protected, repeats, last_received_at, event_id, protected_decided)
+		VALUES (?, ?, 22, ?, ?, ?, ?, ?, ?, ?, ?, 1) RETURNING id`,
 		r.canary, r.src, r.service, r.raw, r.at, syn, prot, r.repeats, last, r.label).Scan(&id)
 	if err != nil {
 		t.Fatalf("seed %s: %v", r.label, err)
@@ -123,8 +123,8 @@ func bSeedMany(t *testing.T, database *db.DB, n int, prefix string, at time.Time
 		syn = 1
 	}
 	for i := 0; i < n; i++ {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, event_id)
-			VALUES ('node-1', ?, 22, 'ssh', ?, ?, ?, ?)`, "203.0.113.200", rawCreds, ts(at.Add(time.Duration(i)*time.Millisecond)), syn, fmt.Sprintf("%s-%d", prefix, i)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO alerts (instance_id, source_ip, dest_port, service, raw, received_at, synthetic, event_id, protected_decided)
+			VALUES ('node-1', ?, 22, 'ssh', ?, ?, ?, ?, 1)`, "203.0.113.200", rawCreds, ts(at.Add(time.Duration(i)*time.Millisecond)), syn, fmt.Sprintf("%s-%d", prefix, i)); err != nil {
 			_ = tx.Rollback()
 			t.Fatalf("seed many: %v", err)
 		}
@@ -1344,6 +1344,7 @@ func TestB19_OneCallReturnsTheStateTheTotalsAndBothSettings(t *testing.T) {
 
 func TestB20_AFailureInTheSecondBatchLeavesNoHalfBatchAndTheNextRunResumes(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
+		unhurriedBudget(t)
 		bSeedMany(t, database, 1200, "syn", keepAgo(t, 10, 0), true)
 		rec := recordBudget(t)
 		var remove func()

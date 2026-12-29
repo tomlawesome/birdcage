@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/tomlawesome/birdcage/internal/db"
+	"github.com/tomlawesome/birdcage/internal/phonealert"
+	"github.com/tomlawesome/birdcage/internal/problem"
 	"github.com/tomlawesome/birdcage/internal/store"
 	"github.com/tomlawesome/birdcage/internal/stream"
 )
@@ -62,6 +64,9 @@ type handler struct {
 	// in force (issue #49 slice 3c, C14), for GET /api/storage: like
 	// mailConfigured, facts the database does not hold.
 	storage StorageConfig
+	// alerts is the phone alert service (issue #60), nil when no channel
+	// is set up; every method of it is safe on nil.
+	alerts *phonealert.Service
 }
 
 // StorageConfig is what GET /api/storage and the keep-for routes need from
@@ -104,9 +109,16 @@ func NewHandlerWithHub(database *db.DB, internalRanges []*net.IPNet, hub *stream
 }
 
 // NewHandlerWithStorage is NewHandlerWithHub with the settings GET
-// /api/storage reports (issue #49 slice 3c, C14); cmd/birdcage uses it.
+// /api/storage reports (issue #49 slice 3c, C14).
 func NewHandlerWithStorage(database *db.DB, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig, storage StorageConfig) http.Handler {
-	return newHandlerWithHub(database, time.Now, internalRanges, hub, mailConfigured, birdcageVersion, upgrade, storage)
+	return NewHandlerWithPhoneAlerts(database, internalRanges, hub, mailConfigured, birdcageVersion, upgrade, storage, nil)
+}
+
+// NewHandlerWithPhoneAlerts is NewHandlerWithStorage with the service GET
+// /api/settings/phone-alerts reports (issue #60), nil when no channel is set
+// up; cmd/birdcage uses it.
+func NewHandlerWithPhoneAlerts(database *db.DB, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig, storage StorageConfig, alerts *phonealert.Service) http.Handler {
+	return serveDashboard(&handler{db: database, now: time.Now, internalRanges: internalRanges, hub: hub, mailConfigured: mailConfigured, birdcageVersion: birdcageVersion, upgrade: upgrade, storage: storage, alerts: alerts})
 }
 
 // newHandler is newHandlerWithHub with a hub of its own, mail off and no
@@ -144,22 +156,25 @@ func newHandlerWithUpgrade(database *db.DB, now func() time.Time, birdcageVersio
 }
 
 func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*net.IPNet, hub *stream.Hub, mailConfigured bool, birdcageVersion string, upgrade UpgradeConfig, storage StorageConfig) http.Handler {
-	h := &handler{db: database, now: now, internalRanges: internalRanges, hub: hub, mailConfigured: mailConfigured, birdcageVersion: birdcageVersion, upgrade: upgrade, storage: storage}
+	return serveDashboard(&handler{db: database, now: now, internalRanges: internalRanges, hub: hub, mailConfigured: mailConfigured, birdcageVersion: birdcageVersion, upgrade: upgrade, storage: storage})
+}
+
+func serveDashboard(h *handler) http.Handler {
 	protected := dashboardRoutes(h)
 
 	// Each known route is registered individually (rather than mounting
 	// dashboardRoutes at the "/api/" prefix) so anything dashboardRoutes
 	// does *not* register -- any other path under /api/ -- falls through
 	// to notFoundJSON below instead of dashboardRoutes' own mux producing
-	// a plain-text 404. A wrong method on a known path is still handled
-	// correctly: the request reaches dashboardRoutes' mux either way, and
-	// that mux's own method-specific patterns (net/http's Go 1.22+ "GET
-	// /path" syntax) are what produce the 405, not this outer dispatch.
+	// a plain-text 404. A wrong method on a known path reaches
+	// dashboardRoutes' mux too, where its explicit 405 handler answers it
+	// as a problem with an Allow header (#217).
 	mux := http.NewServeMux()
 	mux.Handle("/api/alerts", protected)
 	mux.Handle("/api/instances", protected)
 	mux.Handle("/api/stats", protected)
 	mux.Handle("/api/canaries", protected)
+	mux.Handle("/api/canaries/{id}", protected)
 	mux.Handle("/api/canaries/{id}/runs", protected)
 	mux.Handle("/api/canary", protected)
 	mux.Handle("/api/scans", protected)
@@ -171,6 +186,8 @@ func newHandlerWithHub(database *db.DB, now func() time.Time, internalRanges []*
 	mux.Handle("/api/mail", protected)
 	mux.Handle("/api/storage", protected)
 	mux.Handle(SettingsKeepPath, protected)
+	mux.Handle(SettingsPhoneAlertsPath, protected)
+	mux.Handle(SettingsSignInHoldsPath, protected)
 	mux.HandleFunc("/", notFoundJSON)
 	return mux
 }
@@ -187,13 +204,15 @@ type dashboardRouteSpec struct {
 	handler http.HandlerFunc
 }
 
-// dashboardRouteSpecs is birdcage's entire dashboard API -- fifteen GET
+// dashboardRouteSpecs is birdcage's entire dashboard API -- eighteen GET
 // routes (including /api/stream, issue #44, /api/history, issue #56,
-// /api/mail, issue #55, /api/scans, issue #108 slice 1, /api/canary,
+// /api/mail, issue #55, /api/scans, issue #108 slice 1,
+// /api/canaries/{id}, issue #221, and its old alias /api/canary,
 // issue #118, /api/canaries/{id}/runs, issue #116, /api/findings,
-// issue #109, /api/storage, issue #49 slice 3c, and /api/settings/keep,
-// issue #49, which internal/auth lets only an admin session read; see
-// AdminOnlyRead) -- and nothing else.
+// issue #109, /api/storage, issue #49 slice 3c, and the three internal/auth
+// lets only an admin session read, see AdminOnlyRead: /api/settings/keep,
+// issue #49, /api/settings/phone-alerts, issue #60, and
+// /api/settings/sign-in-holds, issue #189) -- and nothing else.
 //
 // Owner, 2026-09-26: the dashboard API stays read-only. Login exists now
 // (#8), but a read API token is answered by this very handler (see
@@ -214,6 +233,7 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodGet, "/api/stats", h.handleStats},
 		{http.MethodGet, "/api/canaries", h.handleCanaries},
 		{http.MethodGet, "/api/canary", h.handleCanary},
+		{http.MethodGet, "/api/canaries/{id}", h.handleCanaryPage},
 		{http.MethodGet, "/api/canaries/{id}/runs", h.handleCanaryRuns},
 		{http.MethodGet, "/api/scans", h.handleScans},
 		{http.MethodGet, "/api/findings", h.handleFindings},
@@ -224,7 +244,34 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 		{http.MethodGet, "/api/mail", h.handleMail},
 		{http.MethodGet, "/api/storage", h.handleStorage},
 		{http.MethodGet, SettingsKeepPath, h.handleSettingsKeep},
+		{http.MethodGet, SettingsPhoneAlertsPath, h.handleSettingsPhoneAlerts},
+		{http.MethodGet, SettingsSignInHoldsPath, h.handleSettingsSignInHolds},
 	}
+}
+
+// DashboardRoutePaths returns the path of every dashboard route, in the
+// order they are registered. The sign-in tests in internal/auth check
+// their own list of routes against it, so a new route cannot be added
+// here and left out there (#210).
+func DashboardRoutePaths() []string {
+	specs := dashboardRouteSpecs(&handler{})
+	paths := make([]string, len(specs))
+	for i, s := range specs {
+		paths[i] = s.path
+	}
+	return paths
+}
+
+// DashboardRoutes returns every dashboard route as "METHOD /path", in the
+// order they are registered. The contract test (gate/contracttest, #222)
+// holds docs/api/dashboard.yaml to it.
+func DashboardRoutes() []string {
+	specs := dashboardRouteSpecs(&handler{})
+	routes := make([]string, len(specs))
+	for i, s := range specs {
+		routes[i] = s.method + " " + s.path
+	}
+	return routes
 }
 
 // dashboardRoutes registers dashboardRouteSpecs on a fresh mux. Mirrors
@@ -233,16 +280,24 @@ func dashboardRouteSpecs(h *handler) []dashboardRouteSpec {
 // these routes, because nothing else is ever registered on it. That
 // property is what the sign-in gate (issue #8, ADR-0016) relies on: a
 // read API token is routed to this handler and nowhere else.
+//
+// A method the table does not list on one of its paths is a 405 problem
+// with an Allow header (#217), not ServeMux's plain-text 405.
 func dashboardRoutes(h *handler) *http.ServeMux {
 	mux := http.NewServeMux()
-	for _, spec := range dashboardRouteSpecs(h) {
+	specs := dashboardRouteSpecs(h)
+	routes := make([]problem.Route, 0, len(specs))
+	for _, spec := range specs {
 		mux.HandleFunc(spec.method+" "+spec.path, spec.handler)
+		routes = append(routes, problem.Route{Method: spec.method, Path: spec.path})
 	}
+	problem.RegisterMethodNotAllowed(mux, routes, WriteProblem)
 	return mux
 }
 
+// notFoundJSON answers any /api/ path no route claims: a 404 problem.
 func notFoundJSON(w http.ResponseWriter, r *http.Request) {
-	writeError(w, http.StatusNotFound, "not found")
+	WriteProblem(w, http.StatusNotFound, "")
 }
 
 // writeJSON is the only place a response body is written in this
@@ -253,17 +308,10 @@ func notFoundJSON(w http.ResponseWriter, r *http.Request) {
 // never reaches the client) rather than silently dropped.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(v); err != nil {
 		log.Printf("api: write response: %v", err)
 	}
-}
-
-// writeError is every error response in this package: a JSON body of
-// the shape {"error": "..."}. msg is shown to the client, so it must
-// never carry a raw SQL error or other internal detail -- callers that
-// hit an unexpected failure log it themselves and pass a generic
-// message here (see handleAlerts et al.).
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
 }

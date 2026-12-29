@@ -33,7 +33,7 @@ ok() { echo "  ok   $*"; }
 # as stack.sh's birdcage_log does: either one hands whoever reads the
 # output an admin account. Both the message (which can quote the
 # output) and the output itself go through it.
-redact() { sed -E 's/with (setup|unlock) code [A-Za-z0-9-]+/with \1 code <redacted>/g'; }
+redact() { sed -E 's/with (setup|unlock|escape) code [A-Za-z0-9-]+/with \1 code <redacted>/g'; }
 fail() {
   local message="$1" name="$2" log="$3"
   printf 'step %s (%s) FAILED: %s\n' "$STEP_NUMBER" "$STEP_NAME" "$message" | redact >&2

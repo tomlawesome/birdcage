@@ -10,8 +10,11 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,18 +27,14 @@ import (
 	"github.com/tomlawesome/birdcage/internal/db"
 )
 
-// Issue #313 step 1: at start-up birdcage calls Reseal on every
-// gauntlet-sealed store (accounts, tokens, signins), so each stored document
-// is rewritten as a version 2 envelope. These tests drive auth.Open, the
-// start-up path that opens the stores, and read the auth_documents rows
-// directly. Version 1 documents are made by hand, as gauntlet's own tests
-// do (handSealV1 in persist/seal_v2_test.go); gauntlet v0.4.10 only ever
-// writes version 2.
-//
-// The seam these tests assume: auth.Open does the re-seal, logs one line
-// per rewritten store through the logger it is given (the line contains
-// "re-seal" or "resealed", case-insensitive, and the store's name), and
-// returns an error, with no setup code released, when a re-seal fails.
+// Issue #313 step 2: birdcage refuses a gauntlet-sealed store (accounts,
+// tokens, signins) whose document is a version 1 envelope, and writes
+// nothing when it does. Only auth.ResealOld, which `birdcage auth reseal`
+// runs, rewrites one. These tests drive auth.Open, the start-up path that
+// opens the stores, auth.AccountCount, auth.CheckSeals and auth.ResealOld,
+// and read the auth_documents rows directly. Version 1 documents are made
+// by hand, as gauntlet's own tests do (handSealV1 in
+// persist/seal_v2_test.go); gauntlet only ever writes version 2.
 
 var allStores = []string{"accounts", "tokens", "signins"}
 
@@ -146,24 +145,12 @@ func plainOf(t *testing.T, database *db.DB, key []byte, name string) []byte {
 	return snap.Payload
 }
 
-// seedStores writes real accounts, tokens and signins documents (version 2,
-// as gauntlet writes them) with invented data, then rewrites every row as a
-// version 1 envelope under key. only limits which stores are seeded; empty
-// means all three.
-func seedV1Stores(t *testing.T, database *db.DB, key []byte, only ...string) {
+// seedV2Stores writes real accounts, tokens and signins documents with
+// invented data, as version 2 envelopes under key, the way gauntlet writes
+// them. only limits which stores are seeded; empty means all three.
+func seedV2Stores(t *testing.T, database *db.DB, key []byte, only ...string) {
 	t.Helper()
-	ctx := context.Background()
-	want := func(s string) bool {
-		if len(only) == 0 {
-			return true
-		}
-		for _, o := range only {
-			if o == s {
-				return true
-			}
-		}
-		return false
-	}
+	want := func(s string) bool { return len(only) == 0 || slices.Contains(only, s) }
 	now := time.Now().UTC()
 	quiet := slog.New(slog.DiscardHandler)
 
@@ -203,17 +190,33 @@ func seedV1Stores(t *testing.T, database *db.DB, key []byte, only ...string) {
 			t.Fatalf("close sign-in history: %v", err)
 		}
 	}
+}
 
+// putBackV1 rewrites the named store's row as a version 1 envelope under
+// key, holding the data the row holds now (which must open under key).
+func putBackV1(t *testing.T, database *db.DB, key []byte, name string) {
+	t.Helper()
+	setRow(t, database, name, handSealV1(t, key, name, plainOf(t, database, key, name)))
+	if v := storedVersion(t, database, name); v != 1 {
+		t.Fatalf("seeded %s is envelope version %d, want 1", name, v)
+	}
+}
+
+func setRow(t *testing.T, database *db.DB, name string, payload []byte) {
+	t.Helper()
+	if _, err := database.ExecContext(context.Background(), `UPDATE auth_documents SET payload = ? WHERE name = ?`, payload, name); err != nil {
+		t.Fatalf("write the %s row: %v", name, err)
+	}
+}
+
+// seedV1Stores is seedV2Stores with every seeded row then rewritten as a
+// version 1 envelope under key.
+func seedV1Stores(t *testing.T, database *db.DB, key []byte, only ...string) {
+	t.Helper()
+	seedV2Stores(t, database, key, only...)
 	for _, name := range allStores {
-		if !want(name) {
-			continue
-		}
-		plain := plainOf(t, database, key, name)
-		if _, err := database.ExecContext(ctx, `UPDATE auth_documents SET payload = ? WHERE name = ?`, handSealV1(t, key, name, plain), name); err != nil {
-			t.Fatalf("write v1 %s: %v", name, err)
-		}
-		if v := storedVersion(t, database, name); v != 1 {
-			t.Fatalf("seeded %s is envelope version %d, want 1", name, v)
+		if len(only) == 0 || slices.Contains(only, name) {
+			putBackV1(t, database, key, name)
 		}
 	}
 }
@@ -232,153 +235,392 @@ func openAndClose(t *testing.T, database *db.DB, key []byte) (*logCapture, error
 	return capture, nil
 }
 
-// Done when (#313): a start from version 1 stores finds every one in
-// version 2, still holding the same data.
-func TestStartUpResealsVersion1StoresToVersion2(t *testing.T) {
+// The two texts of the old-format refusal, word for word from the #313
+// ruling, section 2.4. stores is the old store names joined by ", ".
+func oldSealText(stores string) string {
+	return "the stored sign-in data (" + stores + ") is in the old sealed format, which this release refuses; nothing was changed. " +
+		"If you have just upgraded from a release before 0.2.1, or you put back a backup made by one, " +
+		"stop birdcage and run `birdcage auth reseal` once, then start again. " +
+		"If you did neither, someone else has put an old copy back: do not run it, " +
+		"restore the whole database from your newest backup, and check who can write to the database. " +
+		"See \"Sign-in data in the old format\" in docs/configuration.md"
+}
+
+func oldSealMixedText(stores string) string {
+	return "the stored sign-in data (" + stores + ") is in the old sealed format, which this release refuses; nothing was changed. " +
+		"The rest is already in the current format, so release 0.2.1 or later has rewritten this database before: " +
+		"either a rewrite was interrupted, or an old copy has been put back since. " +
+		"Run `birdcage auth reseal` only if you put that copy back yourself or a rewrite was interrupted. " +
+		"Otherwise do not run it: restore the whole database from your newest backup, " +
+		"and check who can write to the database. " +
+		"See \"Sign-in data in the old format\" in docs/configuration.md"
+}
+
+// wantOldSeal checks an error against the exact old-format text and the
+// gauntlet error it must still match.
+func wantOldSeal(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("error = nil, want the old-format refusal")
+	}
+	if !errors.Is(err, persist.ErrSealTooOld) {
+		t.Errorf("error does not match persist.ErrSealTooOld: %v", err)
+	}
+	if err.Error() != want {
+		t.Errorf("error text:\n got %q\nwant %q", err.Error(), want)
+	}
+}
+
+// dbState is everything a refusal must leave alone: every auth_documents
+// payload, and the number of settings and audit rows.
+type dbState struct {
+	docs             map[string][]byte
+	settings, audits int
+}
+
+func stateOf(t *testing.T, database *db.DB) dbState {
+	t.Helper()
+	s := dbState{docs: docRows(t, database)}
+	if err := database.QueryRow(`SELECT COUNT(*) FROM settings`).Scan(&s.settings); err != nil {
+		t.Fatalf("count settings: %v", err)
+	}
+	if err := database.QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&s.audits); err != nil {
+		t.Fatalf("count audit rows: %v", err)
+	}
+	return s
+}
+
+func wantUntouched(t *testing.T, what string, before dbState, database *db.DB) {
+	t.Helper()
+	after := stateOf(t, database)
+	sameRows(t, what, before.docs, after.docs)
+	if after.settings != before.settings {
+		t.Errorf("%s: settings rows = %d, was %d", what, after.settings, before.settings)
+	}
+	if after.audits != before.audits {
+		t.Errorf("%s: audit rows = %d, was %d", what, after.audits, before.audits)
+	}
+}
+
+// wantQuietRefusal checks a refused start's log: no setup code, and no
+// store reported as re-sealed.
+func wantQuietRefusal(t *testing.T, capture *logCapture) {
+	t.Helper()
+	if codes := capture.setupCodes(); len(codes) != 0 {
+		t.Errorf("setup codes logged by a refused start = %v, want none", codes)
+	}
+	if got := resealedStores(capture); len(got) != 0 {
+		t.Errorf("a refused start reported re-sealing %v, want none; log:\n%s", got, strings.Join(capture.all(), "\n"))
+	}
+}
+
+// T1: a start over version 1 stores is refused, names all three, and
+// writes nothing.
+func TestStartUpRefusesVersion1Stores(t *testing.T) {
 	database := openDatabase(t)
 	key := testKey('v')
 	seedV1Stores(t, database, key)
-	before := map[string][]byte{}
-	for _, s := range allStores {
-		before[s] = plainOf(t, database, key, s)
-	}
+	before := stateOf(t, database)
 
-	if _, err := openAndClose(t, database, key); err != nil {
-		t.Fatalf("auth.Open over version 1 stores: %v", err)
-	}
-
-	for _, s := range allStores {
-		if v := storedVersion(t, database, s); v != 2 {
-			t.Errorf("store %s is envelope version %d after start-up, want 2", s, v)
+	capture, err := openAndClose(t, database, key)
+	wantUntouched(t, "refused start", before, database)
+	wantQuietRefusal(t, capture)
+	wantOldSeal(t, err, "auth: "+oldSealText("accounts, tokens, signins"))
+	for _, banned := range []string{"Reseal", "floor", "already in the current format"} {
+		if strings.Contains(err.Error(), banned) {
+			t.Errorf("error contains %q: %q", banned, err)
 		}
-	}
-	after := map[string][]byte{}
-	for _, s := range allStores {
-		after[s] = plainOf(t, database, key, s)
-	}
-	if !bytes.Contains(after["accounts"], []byte(testAdminName)) {
-		t.Errorf("accounts document lost the admin %q after the re-seal", testAdminName)
-	}
-	if !bytes.Contains(after["tokens"], []byte(resealTokenName)) {
-		t.Errorf("tokens document lost %q after the re-seal", resealTokenName)
-	}
-	if !bytes.Contains(after["signins"], []byte(resealSignInUA)) {
-		t.Errorf("signins document lost the recorded sign-in after the re-seal")
-	}
-	if n, err := auth.AccountCount(context.Background(), database, key); err != nil || n != 1 {
-		t.Errorf("AccountCount after the re-seal = %d, %v; want 1, nil", n, err)
 	}
 }
 
-// The log says which stores were rewritten, and a second start-up, with
-// every store already in version 2, rewrites and reports nothing.
-func TestStartUpLogsResealedStoresAndSecondStartRewritesNothing(t *testing.T) {
-	database := openDatabase(t)
+// T2: one old copy put back over a database already in version 2 is
+// refused, and the error names only that store and says the rest is
+// current.
+func TestStartUpRefusesOneOldCopyPutBack(t *testing.T) {
+	for _, old := range allStores {
+		t.Run(old, func(t *testing.T) {
+			key := testKey('v')
+			database := sealedUnder(t, key)
+			if _, err := openAndClose(t, database, key); err != nil {
+				t.Fatalf("normal start: %v", err)
+			}
+			putBackV1(t, database, key, old)
+			before := stateOf(t, database)
+
+			capture, err := openAndClose(t, database, key)
+			wantUntouched(t, "refused start", before, database)
+			wantQuietRefusal(t, capture)
+			wantOldSeal(t, err, "auth: "+oldSealMixedText(old))
+		})
+	}
+}
+
+// T5: a start over stores already in version 2 rewrites and reports
+// nothing, the first time or the second.
+func TestStartUpTwiceOverCurrentStoresRewritesNothing(t *testing.T) {
 	key := testKey('w')
-	seedV1Stores(t, database, key)
-
-	first, err := openAndClose(t, database, key)
-	if err != nil {
-		t.Fatalf("first start: %v", err)
-	}
-	got := resealedStores(first)
-	for _, s := range allStores {
-		if !got[s] {
-			t.Errorf("first start: no re-seal log line names store %q; log:\n%s", s, strings.Join(first.all(), "\n"))
+	database := sealedUnder(t, key)
+	for _, start := range []string{"first start", "second start"} {
+		before := docRows(t, database)
+		capture, err := openAndClose(t, database, key)
+		if err != nil {
+			t.Fatalf("%s: %v", start, err)
 		}
-	}
-
-	var rowsBefore = map[string][]byte{}
-	for _, s := range allStores {
-		var p []byte
-		if err := database.QueryRowContext(context.Background(), `SELECT payload FROM auth_documents WHERE name = ?`, s).Scan(&p); err != nil {
-			t.Fatalf("read %s: %v", s, err)
+		if got := resealedStores(capture); len(got) != 0 {
+			t.Errorf("%s reported re-sealing %v, want none; log:\n%s", start, got, strings.Join(capture.all(), "\n"))
 		}
-		rowsBefore[s] = p
-	}
-	second, err := openAndClose(t, database, key)
-	if err != nil {
-		t.Fatalf("second start: %v", err)
-	}
-	if got := resealedStores(second); len(got) != 0 {
-		t.Errorf("second start reported re-sealing %v, want none; log:\n%s", got, strings.Join(second.all(), "\n"))
-	}
-	for _, s := range allStores {
-		var p []byte
-		if err := database.QueryRowContext(context.Background(), `SELECT payload FROM auth_documents WHERE name = ?`, s).Scan(&p); err != nil {
-			t.Fatalf("read %s: %v", s, err)
-		}
-		if !bytes.Equal(p, rowsBefore[s]) {
-			t.Errorf("second start rewrote the %s document, want it left as it was", s)
-		}
+		sameRows(t, start, before, docRows(t, database))
 	}
 }
 
-// A store never written is not reported as rewritten, and only the stores
-// that were in version 1 are named.
-func TestStartUpDoesNotReportStoresNeverWritten(t *testing.T) {
+// T3: a store never written is neither old nor current, so with only
+// accounts stored the error names accounts alone and is not the mixed one.
+func TestStartUpDoesNotNameStoresNeverWritten(t *testing.T) {
 	database := openDatabase(t)
 	key := testKey('x')
 	seedV1Stores(t, database, key, "accounts")
+	before := stateOf(t, database)
 
 	capture, err := openAndClose(t, database, key)
+	wantUntouched(t, "refused start", before, database)
+	wantQuietRefusal(t, capture)
+	wantOldSeal(t, err, "auth: "+oldSealText("accounts"))
+}
+
+// T4: an empty database starts as before: the setup code is held until
+// ReleaseCodes, and nothing is reported as re-sealed.
+func TestStartUpOverAnEmptyDatabaseHoldsTheSetupCode(t *testing.T) {
+	database := openDatabase(t)
+	logger, capture := newLogCapture()
+	svc, err := auth.Open(context.Background(), database, auth.Config{Key: testKey('x')}, logger)
 	if err != nil {
-		t.Fatalf("start: %v", err)
+		t.Fatalf("auth.Open over an empty database: %v", err)
 	}
-	got := resealedStores(capture)
-	if !got["accounts"] {
-		t.Errorf("accounts was in version 1 but no re-seal line names it; log:\n%s", strings.Join(capture.all(), "\n"))
+	defer svc.Close()
+	if codes := capture.setupCodes(); len(codes) != 0 {
+		t.Errorf("setup codes before ReleaseCodes = %v, want none", codes)
 	}
-	if got["tokens"] || got["signins"] {
-		t.Errorf("re-seal reported for a store never written: %v", got)
+	svc.ReleaseCodes()
+	if codes := capture.setupCodes(); len(codes) != 1 {
+		t.Errorf("setup codes after ReleaseCodes = %v, want exactly one", codes)
 	}
-	if v := storedVersion(t, database, "accounts"); v != 2 {
-		t.Errorf("accounts is envelope version %d after start-up, want 2", v)
+	if got := resealedStores(capture); len(got) != 0 {
+		t.Errorf("start over an empty database reported re-sealing %v", got)
 	}
 }
 
-// A document sealed under another key makes start-up fail and release no
-// setup code. (The accounts store opening already refuses a wrong key, so
-// this may hold before the change; it pins the behaviour for the re-seal
-// path.) A version 1 document under another key in the signins store must
-// fail too, and must not be left half-converted.
-func TestStartUpFailsWhenAStoreIsSealedUnderAnotherKey(t *testing.T) {
+// A version 1 document under another key is refused for its format, before
+// the key is tried, so a start reports it like any other old store.
+func TestStartUpRefusesAVersion1StoreUnderAnotherKeyAsOld(t *testing.T) {
 	for _, bad := range allStores {
 		t.Run(bad, func(t *testing.T) {
 			database := openDatabase(t)
 			key, other := testKey('y'), testKey('z')
 			seedV1Stores(t, database, key)
-			// Put the one store under a different key, in version 1.
-			plain := plainOf(t, database, key, bad)
-			if _, err := database.ExecContext(context.Background(), `UPDATE auth_documents SET payload = ? WHERE name = ?`, handSealV1(t, other, bad, plain), bad); err != nil {
-				t.Fatalf("write %s under another key: %v", bad, err)
-			}
+			setRow(t, database, bad, handSealV1(t, other, bad, plainOf(t, database, key, bad)))
+			before := stateOf(t, database)
 
 			capture, err := openAndClose(t, database, key)
-			if err == nil {
-				t.Fatalf("auth.Open with the %s store sealed under another key: error = nil, want a refusal", bad)
-			}
-			if codes := capture.setupCodes(); len(codes) != 0 {
-				t.Errorf("setup codes logged by a refused start = %v, want none", codes)
-			}
-			if v := storedVersion(t, database, bad); v != 1 {
-				t.Errorf("the %s document is envelope version %d after the refused start, want it left at 1", bad, v)
-			}
+			wantUntouched(t, "refused start", before, database)
+			wantQuietRefusal(t, capture)
+			wantOldSeal(t, err, "auth: "+oldSealText("accounts, tokens, signins"))
 		})
 	}
 }
 
-// restore.go opens accounts a second time (AccountCount); it only reads,
-// so a version 1 document is counted and left in version 1.
-func TestAccountCountReadsVersion1AccountsWithoutResealing(t *testing.T) {
-	database := openDatabase(t)
+// T6: AccountCount opens accounts a second time (restore.go). It refuses a
+// version 1 document too, under the right key or another, names only
+// accounts, and writes nothing.
+func TestAccountCountRefusesVersion1Accounts(t *testing.T) {
 	key := testKey('q')
-	seedV1Stores(t, database, key, "accounts")
-
-	if n, err := auth.AccountCount(context.Background(), database, key); err != nil || n != 1 {
-		t.Fatalf("AccountCount over a version 1 accounts document = %d, %v; want 1, nil", n, err)
+	for name, seed := range map[string]func(*testing.T, *db.DB){
+		"only accounts written": func(t *testing.T, d *db.DB) { seedV1Stores(t, d, key, "accounts") },
+		"other stores current": func(t *testing.T, d *db.DB) {
+			seedV2Stores(t, d, key)
+			putBackV1(t, d, key, "accounts")
+		},
+		"sealed under another key": func(t *testing.T, d *db.DB) {
+			seedV2Stores(t, d, key, "accounts")
+			setRow(t, d, "accounts", handSealV1(t, testKey('b'), "accounts", plainOf(t, d, key, "accounts")))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			database := openDatabase(t)
+			seed(t, database)
+			before := stateOf(t, database)
+			_, err := auth.AccountCount(context.Background(), database, key)
+			wantUntouched(t, "AccountCount", before, database)
+			wantOldSeal(t, err, "auth: open accounts: "+oldSealText("accounts"))
+		})
 	}
-	if v := storedVersion(t, database, "accounts"); v != 1 {
-		t.Errorf("accounts is envelope version %d after AccountCount, want it left at 1 (read only)", v)
+}
+
+// wantReport compares a SealReport's lists, in order; nil and empty are the
+// same.
+func wantReport(t *testing.T, got auth.SealReport, old, current []string) {
+	t.Helper()
+	if !slices.Equal(got.Old, old) {
+		t.Errorf("CheckSeals Old = %q, want %q", got.Old, old)
+	}
+	if !slices.Equal(got.Current, current) {
+		t.Errorf("CheckSeals Current = %q, want %q", got.Current, current)
+	}
+}
+
+// T7: CheckSeals lists old and current stores in order and writes nothing;
+// a store never written is in neither list.
+func TestCheckSealsListsOldAndCurrentStores(t *testing.T) {
+	key := testKey('c')
+	for _, tc := range []struct {
+		name         string
+		seed         func(*testing.T, *db.DB)
+		old, current []string
+	}{
+		{"all old", func(t *testing.T, d *db.DB) { seedV1Stores(t, d, key) }, allStores, nil},
+		{"all current", func(t *testing.T, d *db.DB) { seedV2Stores(t, d, key) }, nil, allStores},
+		{"tokens put back", func(t *testing.T, d *db.DB) {
+			seedV2Stores(t, d, key)
+			putBackV1(t, d, key, "tokens")
+		}, []string{"tokens"}, []string{"accounts", "signins"}},
+		{"only accounts written", func(t *testing.T, d *db.DB) { seedV1Stores(t, d, key, "accounts") }, []string{"accounts"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := openDatabase(t)
+			tc.seed(t, database)
+			before := stateOf(t, database)
+			got, err := auth.CheckSeals(context.Background(), database, key)
+			if err != nil {
+				t.Fatalf("CheckSeals: %v", err)
+			}
+			wantReport(t, got, tc.old, tc.current)
+			wantUntouched(t, "CheckSeals", before, database)
+		})
+	}
+}
+
+// T8: ResealOld rewrites every old store in version 2 with the same data,
+// after which birdcage starts and counts the account; a second run rewrites
+// nothing.
+func TestResealOldRewritesVersion1StoresOnce(t *testing.T) {
+	ctx := context.Background()
+	database := openDatabase(t)
+	key := testKey('v')
+	seedV1Stores(t, database, key)
+	plain := map[string][]byte{}
+	for _, s := range allStores {
+		plain[s] = plainOf(t, database, key, s)
+	}
+
+	names, err := auth.ResealOld(ctx, database, key)
+	if err != nil {
+		t.Fatalf("ResealOld: %v", err)
+	}
+	if !slices.Equal(names, allStores) {
+		t.Errorf("ResealOld = %q, want %q", names, allStores)
+	}
+	for _, s := range allStores {
+		if v := storedVersion(t, database, s); v != 2 {
+			t.Errorf("store %s is envelope version %d after ResealOld, want 2", s, v)
+		}
+		if !bytes.Equal(plainOf(t, database, key, s), plain[s]) {
+			t.Errorf("the %s document's data changed in the re-seal", s)
+		}
+	}
+
+	if _, err := openAndClose(t, database, key); err != nil {
+		t.Errorf("auth.Open after ResealOld: %v", err)
+	}
+	if n, err := auth.AccountCount(ctx, database, key); err != nil || n != 1 {
+		t.Errorf("AccountCount after ResealOld = %d, %v; want 1, nil", n, err)
+	}
+
+	before := stateOf(t, database)
+	names, err = auth.ResealOld(ctx, database, key)
+	if err != nil || len(names) != 0 {
+		t.Errorf("second ResealOld = %q, %v; want none, nil", names, err)
+	}
+	wantUntouched(t, "second ResealOld", before, database)
+}
+
+// checkAndReseal runs both new functions as the same kind of call.
+var checkAndReseal = map[string]func(context.Context, *db.DB, []byte) error{
+	"CheckSeals": func(ctx context.Context, d *db.DB, key []byte) error {
+		_, err := auth.CheckSeals(ctx, d, key)
+		return err
+	},
+	"ResealOld": func(ctx context.Context, d *db.DB, key []byte) error {
+		_, err := auth.ResealOld(ctx, d, key)
+		return err
+	},
+}
+
+// T9: one old store under another key stops both functions, and none of the
+// three rows is rewritten.
+func TestCheckSealsAndResealOldRefuseAnOldStoreUnderAnotherKey(t *testing.T) {
+	key, other := testKey('y'), testKey('z')
+	for call, run := range checkAndReseal {
+		for _, bad := range allStores {
+			t.Run(call+" "+bad, func(t *testing.T) {
+				database := openDatabase(t)
+				seedV1Stores(t, database, key)
+				setRow(t, database, bad, handSealV1(t, other, bad, plainOf(t, database, key, bad)))
+				before := stateOf(t, database)
+				err := run(context.Background(), database, key)
+				if err == nil {
+					t.Errorf("%s with the %s store under another key = nil error, want a refusal", call, bad)
+				} else if !strings.Contains(err.Error(), "did not decrypt") {
+					t.Errorf("%s error does not say the store \"did not decrypt\": %q", call, err)
+				}
+				wantUntouched(t, call, before, database)
+			})
+		}
+	}
+}
+
+// A current store under another key gives both functions the wrong-key
+// wording Open gives, and the old stores beside it stay as they were.
+func TestCheckSealsAndResealOldExplainACurrentStoreUnderAnotherKey(t *testing.T) {
+	key, other := testKey('y'), testKey('z')
+	for call, run := range checkAndReseal {
+		t.Run(call, func(t *testing.T) {
+			database := openDatabase(t)
+			seedV1Stores(t, database, key)
+			otherKeyStore(t, database, other, "signins")
+			before := stateOf(t, database)
+			err := run(context.Background(), database, key)
+			wantUntouched(t, call, before, database)
+			if !errors.Is(err, persist.ErrUnknownKey) {
+				t.Errorf("%s error = %v, want persist.ErrUnknownKey", call, err)
+			}
+			wantWrongKeyMessage(t, err, key, other)
+		})
+	}
+}
+
+// T11: a key under the minimum length is refused with AccountCount's text.
+// The closed database shows nothing is read first: a read there would give
+// a database error instead.
+func TestCheckSealsAndResealOldRefuseAShortKey(t *testing.T) {
+	key := testKey('s')
+	short := key[:persist.MinKeyBytes-1]
+	want := fmt.Sprintf("auth: the sign-in key is %d bytes; it must be at least %d (BIRDCAGE_AUTH_KEY_FILE)", len(short), persist.MinKeyBytes)
+	for call, run := range checkAndReseal {
+		t.Run(call, func(t *testing.T) {
+			database := openDatabase(t)
+			seedV1Stores(t, database, key)
+			before := stateOf(t, database)
+			if err := run(context.Background(), database, short); err == nil || err.Error() != want {
+				t.Errorf("%s with a short key = %v, want %q", call, err, want)
+			}
+			wantUntouched(t, call, before, database)
+
+			closed := openDatabase(t)
+			if err := closed.Close(); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+			if err := run(context.Background(), closed, short); err == nil || err.Error() != want {
+				t.Errorf("%s with a short key over a closed database = %v, want %q", call, err, want)
+			}
+		})
 	}
 }

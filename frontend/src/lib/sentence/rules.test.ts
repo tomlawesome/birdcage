@@ -4,6 +4,7 @@ import silentFixture from '../../dev/fixtures/silent.json'
 import nightFixture from '../../dev/fixtures/night.json'
 import { computeSentence, plainText } from './index'
 import type { Canary, LastHit, Visitor } from '../types'
+import { CANARY_BASE } from '../../test/canaryBase'
 
 const quiet = quietFixture as {
   canaries: { canaries: Canary[] }
@@ -66,8 +67,8 @@ describe('rule 2 -- any silent canary (silent fixture)', () => {
 
 describe('rule 3 -- visitors in range, none tonight (hand-built)', () => {
   const canaries: Canary[] = [
-    { id: 'canary-lan', name: 'canary-lan', lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 3 },
-    { id: 'canary-srv', name: 'canary-srv', lane: 'srv', ports: 'ssh 22 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 1 },
+    { id: 'canary-lan', name: 'canary-lan', ...CANARY_BASE, lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 3 },
+    { id: 'canary-srv', name: 'canary-srv', ...CANARY_BASE, lane: 'srv', ports: 'ssh 22 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 1 },
   ]
   const visitors: Visitor[] = [
     {
@@ -163,6 +164,7 @@ describe('rule 2 -- issue #45 health states (hand-built)', () => {
     return {
       id,
       name: id,
+      ...CANARY_BASE,
       lane: 'lan',
       ports: 'ssh 22',
       status,
@@ -400,7 +402,7 @@ describe('rule 2 -- issue #45 health states (hand-built)', () => {
 
   // ADR-0012 Part B: renewal_stalled is rotation_stalled's certificate
   // twin, same shape, same degraded severity.
-  it('renewal stalled, not escalated: names the certificate past its renewal point', () => {
+  it('renewal stalled: names the certificate past its renewal point', () => {
     const bad = canary('canary-iot', 'renewal_stalled', { renewal_stalled: true, renewal_stalled_for_s: 1200 })
     const s = computeSentence(fleet(bad), [], '14d', now, lastHit)
     expect(s.rule).toBe(2)
@@ -410,19 +412,6 @@ describe('rule 2 -- issue #45 health states (hand-built)', () => {
         'home every minute on the old certificate — nothing is being missed yet, but it will stop working once ' +
         "the certificate expires. Check the agent can reach birdcage's ingest listener. The other three are fine.",
     )
-  })
-
-  it('renewal stalled, escalated: claims only what both triggers make true', () => {
-    const bad = canary('canary-iot', 'renewal_stalled', {
-      renewal_stalled: true,
-      renewal_stalled_for_s: 93600,
-      renewal_stalled_escalated: true,
-    })
-    const s = computeSentence(fleet(bad), [], '14d', now, lastHit)
-    const text = plainText(s.sub)
-    expect(text).toContain("It hasn't renewed its certificate in over a day past its renewal point.")
-    expect(text).not.toContain('passed its renewal point')
-    expect(text).toContain('nothing is being missed')
   })
 
   it('renewal stalled is ranked with rotation stalled, both outrank pending', () => {
@@ -746,6 +735,83 @@ describe('rule 2 -- issue #45 health states (hand-built)', () => {
         lastHit,
       )
       expect(s.rule).not.toBe(4)
+    })
+  })
+})
+
+// #357: every "in the {range}" figure is the range's total, not the rows held.
+// The ruling's sections 3 and 4: computeSentence takes a new last argument,
+// visitorTotal; missing, equal or below the rows it counts the rows.
+describe('visitor total (#357)', () => {
+  const lanCanaries: Canary[] = [
+    { id: 'canary-lan', name: 'canary-lan', ...CANARY_BASE, lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 3 },
+    { id: 'canary-srv', name: 'canary-srv', ...CANARY_BASE, lane: 'srv', ports: 'ssh 22 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 1 },
+  ]
+  const touch = (ip: string, day: number): Visitor => ({
+    source_ip: ip,
+    kind: 'touch',
+    first_at: `2026-09-${day}T03:00:00Z`,
+    last_at: `2026-09-${day}T03:00:00Z`,
+    hits: 1,
+    canaries: [{ id: 'canary-srv', hits: 1 }],
+    services: ['ftp'],
+    tried: ['anonymous / (empty)'],
+    clients: [],
+    latest_client: '',
+    still_arriving: false,
+  })
+  const rows = (n: number) => Array.from({ length: n }, (_, i) => touch(`198.51.100.${i + 1}`, 10 + i))
+  const now = '2026-09-14T00:00:00Z'
+  const hero = (r: Visitor[], total?: number) => plainText(computeSentence(lanCanaries, r, '14d', now, null, total).hero)
+  const sub = (r: Visitor[], total?: number) => plainText(computeSentence(lanCanaries, r, '14d', now, null, total).sub)
+
+  describe('rule 3', () => {
+    it('3 rows, total 250: the hero says 250', () => {
+      expect(hero(rows(3), 250)).toBe('250 visitors in the fortnight, none tonight.')
+    })
+
+    it('3 rows, total 250: the sub is the one with no total', () => {
+      expect(sub(rows(3), 250)).toBe(sub(rows(3)))
+    })
+
+    it('3 rows, total 250: still rule 3', () => {
+      expect(computeSentence(lanCanaries, rows(3), '14d', now, null, 250).rule).toBe(3)
+    })
+
+    it.each([
+      ['undefined', undefined],
+      ['equal (3)', 3],
+      ['smaller (2)', 2],
+    ])('3 rows, total %s: Three visitors, as today', (_name, total) => {
+      expect(hero(rows(3), total)).toBe('Three visitors in the fortnight, none tonight.')
+    })
+
+    it('1 row, no total: One visitor in the fortnight', () => {
+      expect(hero(rows(1))).toMatch(/^One visitor in the fortnight, none tonight\./)
+    })
+  })
+
+  describe('rule 1', () => {
+    const arriving = () => night.visitors.visitors
+    const more = (r: Visitor[], total?: number) =>
+      plainText(computeSentence(night.canaries.canaries, r, '14d', night.trace.now, null, total).sub)
+
+    it('4 rows, total 250: 249 more visitors', () => {
+      expect(arriving()).toHaveLength(4)
+      const s = computeSentence(night.canaries.canaries, arriving(), '14d', night.trace.now, null, 250)
+      expect(s.rule).toBe(1)
+      expect(plainText(s.sub)).toContain('and is still arriving. 249 more visitors in the fortnight. ')
+    })
+
+    it.each([
+      ['4', 4],
+      ['undefined', undefined],
+    ])('4 rows, total %s: Three more visitors, as today', (_name, total) => {
+      expect(more(arriving(), total)).toContain('Three more visitors in the fortnight. ')
+    })
+
+    it('2 rows (the sweep arriving), no total: One more visitor', () => {
+      expect(more(arriving().slice(0, 2))).toContain('One more visitor in the fortnight. ')
     })
   })
 })

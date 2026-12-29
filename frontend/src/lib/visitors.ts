@@ -9,6 +9,29 @@ const D = 86_400
 
 const RANGE_SECONDS: Record<Range, number> = { '15m': 900, '1h': 3600, '24h': D, '14d': 14 * D, '90d': 90 * D }
 
+/** The server's still-arriving window (stillArrivingWindow in internal/store/visitor.go). */
+const STILL_ARRIVING_MS = 5 * 60_000
+
+/** The kept rows (cursor pages read past the window) to show under the
+ * refreshed window (#357): none the window holds, none that has left the
+ * range, one row per address (the newer read wins), in the server's order:
+ * last_at newest first, then the address as plain text, descending. A kept
+ * row is still arriving only while its last_at is inside the server's window. */
+export function joinKept(window: Visitor[], kept: Visitor[], now: string, range: Range): Visitor[] {
+  const held = new Set(window.map((v) => v.source_ip))
+  const at = Date.parse(now)
+  const start = at - RANGE_SECONDS[range] * 1000
+  const byIp = new Map<string, Visitor>()
+  for (const v of kept) {
+    if (held.has(v.source_ip) || Date.parse(v.last_at) < start) continue
+    const old = byIp.get(v.source_ip)
+    if (!old || Date.parse(v.last_at) > Date.parse(old.last_at)) byIp.set(v.source_ip, v)
+  }
+  return [...byIp.values()]
+    .map((v) => (v.still_arriving && Date.parse(v.last_at) < at - STILL_ARRIVING_MS ? { ...v, still_arriving: false } : v))
+    .sort((a, b) => Date.parse(b.last_at) - Date.parse(a.last_at) || (a.source_ip < b.source_ip ? 1 : a.source_ip > b.source_ip ? -1 : 0))
+}
+
 /** The range in the hero's and the footer's words: "fourteen days". */
 const RANGE_WORDS: Record<Range, string> = {
   '15m': 'fifteen minutes',
@@ -34,20 +57,26 @@ export const KIND_COLOUR: Record<VisitorKind, string> = {
 const LANES: Lane[] = ['lan', 'srv', 'iot', 'guest']
 
 const addresses = (n: number) => `${n} ${n === 1 ? 'address' : 'addresses'}`
+// Spelled out to 999 ("two hundred and fifty"); digits from 1000.
+const spell = (n: number): string => {
+  if (n < 100 || n >= 1000) return numberToWords(n)
+  const rest = n % 100
+  return `${numberToWords(Math.floor(n / 100))} hundred${rest ? ` and ${numberToWords(rest)}` : ''}`
+}
 const countWords = (n: number) => {
-  const w = numberToWords(n)
+  const w = spell(n)
   return w.charAt(0).toUpperCase() + w.slice(1)
 }
 
 /** "visitors · sat 12 sep · 14 d · 4 addresses · newest first"; the
  * address count is the bold part. */
-export function groupLine(now: string, rangeLabel: string, n: number): { lead: string; count: string; tail: string } {
-  return { lead: `visitors · ${stamp(now, false)} · ${rangeLabel} · `, count: addresses(n), tail: n > 0 ? ' · newest first' : '' }
+export function groupLine(now: string, rangeLabel: string, total: number): { lead: string; count: string; tail: string } {
+  return { lead: `visitors · ${stamp(now, false)} · ${rangeLabel} · `, count: addresses(total), tail: total > 0 ? ' · newest first' : '' }
 }
 
 /** The hero: how many, over what, and whether one is still arriving. */
-export function heroLine(visitors: Visitor[], range: Range): Segment[] {
-  const n = visitors.length
+export function heroLine(visitors: Visitor[], range: Range, total: number): Segment[] {
+  const n = total
   if (n === 0) return [{ text: `No address has touched a canary in ${RANGE_WORDS[range]}.`, bold: true, cls: 'ok' }]
   const lead = `${countWords(n)} ${n === 1 ? 'address' : 'addresses'} in ${RANGE_WORDS[range]}`
   if (visitors.some((v) => v.still_arriving)) return [{ text: `${lead} — ` }, { text: 'one is walking the cage right now.', bold: true, cls: 'r' }]
@@ -55,16 +84,18 @@ export function heroLine(visitors: Visitor[], range: Range): Segment[] {
 }
 
 /** The footer sentence slot on the visitors page. */
-export function visitorsFooter(visitors: Visitor[], range: Range): Segment[] {
-  const n = visitors.length
+export function visitorsFooter(visitors: Visitor[], range: Range, total: number): Segment[] {
+  const n = total
   if (n === 0) return [{ text: 'nothing to list · ' }, { text: 'quiet is the cage working', cls: 'ok' }]
   const out: Segment[] = [{ text: `${addresses(n)} in ${RANGE_WORDS[range]}` }]
   if (visitors.some((v) => v.still_arriving)) out.push({ text: ' · ' }, { text: 'one still arriving', cls: 'r' })
   return out
 }
 
-/** The list header: "4 addresses · newest first · pick one". */
-export const listHeader = (n: number) => `${addresses(n)} · newest first · pick one`
+/** The list header: "4 addresses · newest first · pick one", or "3 of 250
+ * addresses · ..." while only some of the range's addresses are loaded. */
+export const listHeader = (shown: number, total: number) =>
+  `${shown < total ? `${shown} of ${addresses(total)}` : addresses(total)} · newest first · pick one`
 
 /** A list entry's last seen: "21:59", "yesterday 03:18", "mon 7 sep 10:19". */
 export function lastSeenShort(at: string, now: string): string {
@@ -90,7 +121,10 @@ export function hitSpan(v: Visitor): string {
   if (s < 60) span = v.hits <= 1 ? 'once' : `${s} s`
   else if (s < 3600) span = `${Math.floor(s / 60)} min`
   else if (s < D) span = `${Math.floor(s / 3600)} h`
-  else return `${Math.round(s / D)} days`
+  else {
+    const d = Math.floor(s / D)
+    return d === 1 ? '1 day' : `${d} days`
+  }
   const days = calendarDaysBetween(v.first_at, v.last_at) + 1
   return days > 1 ? `${span} · ${days} distinct days` : span
 }

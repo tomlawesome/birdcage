@@ -331,8 +331,10 @@ func (s *Scheduler) mintHoneypotSelfTest(ctx context.Context, c store.SelfTestCa
 	// configured off, false when it is configured but not answering -- so
 	// "reported" means "currently configured": a lure that dies fails its
 	// self-test, while one that is turned off leaves the self-test.
+	// The snmp target probes the port the agent reported binding (#235),
+	// or 161 for an agent that reports none (one built before the field).
 	if c.SNMPUp != nil {
-		targets = append(targets, store.SelfTestTarget{Service: "snmp", DestPort: 161})
+		targets = append(targets, store.SelfTestTarget{Service: "snmp", DestPort: store.SNMPPortOrDefault(c.SNMPPort)})
 	}
 	if c.SMBLureUp != nil {
 		targets = append(targets, store.SelfTestTarget{Service: "smb", DestPort: 445})

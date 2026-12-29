@@ -1,0 +1,12 @@
+docker volume create --driver local \
+  --opt type=tmpfs --opt device=tmpfs --opt o=size=16m,mode=0755 \
+  smb-audit
+
+docker run -d --name holder --restart unless-stopped \
+  --read-only \
+  --cap-drop ALL \
+  --security-opt no-new-privileges \
+  --pids-limit 16 \
+  --memory 32m \
+  -v smb-audit:/audit:ro \
+  fixture-holder:1

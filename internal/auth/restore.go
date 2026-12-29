@@ -6,7 +6,6 @@ import (
 	"log/slog"
 
 	"github.com/tomlawesome/gauntlet"
-	"github.com/tomlawesome/gauntlet/persist"
 
 	"github.com/tomlawesome/birdcage/internal/db"
 )
@@ -17,19 +16,30 @@ import (
 
 // AccountCount opens the sealed accounts store read-only with key and
 // says how many accounts it holds. No code is announced and nothing is
-// written.
+// written. Accounts in the old sealed format are refused, as Open does.
 func AccountCount(ctx context.Context, database *db.DB, key []byte) (int, error) {
-	if len(key) < persist.MinKeyBytes {
-		return 0, fmt.Errorf("auth: the sign-in key is %d bytes; it must be at least %d (BIRDCAGE_AUTH_KEY_FILE)", len(key), persist.MinKeyBytes)
+	if err := checkKeyLength(key); err != nil {
+		return 0, err
 	}
-	keys, err := persist.NewKeyring(key)
-	if err != nil {
-		return 0, fmt.Errorf("auth: sign-in key: %w", err)
-	}
-	// Read only: no Reseal here (#313); only the server start rewrites.
-	backend, err := sealedStore(database, keys, storeAccounts)
+	users, err := openAccountsQuietly(database, key)
 	if err != nil {
 		return 0, err
+	}
+	return users.Count(), nil
+}
+
+// openAccountsQuietly opens the sealed accounts store for a command that
+// runs beside the server: no code is announced and nothing is logged.
+// Old-format accounts are refused here, not rewritten (#313); only
+// `birdcage auth reseal` rewrites them. Opening writes nothing.
+func openAccountsQuietly(database db.Conn, key []byte) (*gauntlet.Store, error) {
+	keys, err := flooredKeyring(key)
+	if err != nil {
+		return nil, err
+	}
+	backend, err := sealedStore(database, keys, storeAccounts)
+	if err != nil {
+		return nil, err
 	}
 	users, err := gauntlet.OpenStore(backend, gauntlet.Options{
 		Log:          slog.New(slog.DiscardHandler),
@@ -38,7 +48,29 @@ func AccountCount(ctx context.Context, database *db.DB, key []byte) (int, error)
 		OnUnlockCode: gauntlet.UnlockCodeFunc(func(string, string) {}),
 	})
 	if err != nil {
-		return 0, fmt.Errorf("auth: open accounts: %w", err)
+		return nil, fmt.Errorf("auth: open accounts: %w", explainSealError(storeAccounts, err))
 	}
-	return users.Count(), nil
+	return users, nil
+}
+
+// ForgetBrowsers makes the named account forget the browsers and countries
+// it has signed in from, with any held sign-in and any allowance of the
+// next one, so its next sign-in is not held (#189). It returns the
+// account's name as stored. Given a transaction, the change is part of it.
+func ForgetBrowsers(database db.Conn, key []byte, username string) (string, error) {
+	if err := checkKeyLength(key); err != nil {
+		return "", err
+	}
+	users, err := openAccountsQuietly(database, key)
+	if err != nil {
+		return "", err
+	}
+	user, ok := users.ByUsername(username)
+	if !ok {
+		return "", fmt.Errorf("no account named %q", username)
+	}
+	if err := users.ClearKnownBrowsers(user.ID); err != nil {
+		return "", fmt.Errorf("auth: forget remembered browsers: %w", err)
+	}
+	return user.Username, nil
 }

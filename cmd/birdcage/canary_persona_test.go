@@ -30,7 +30,7 @@ import (
 // TestCanaryEnrolScannerKindPrintsScannerCommand does.
 func personaEnrolEnv(t *testing.T) {
 	t.Helper()
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	t.Setenv(envAdvertiseHost, "192.0.2.5")
 	database, err := openCanaryDB()
 	if err != nil {
@@ -215,10 +215,10 @@ func TestCanaryEnrolNeverLeavesThePlaceholderConfInEffect(t *testing.T) {
 // then does what the agent's own enrol does (first contact, a CSR,
 // provisioning), returning the new canary's id. The canary reports an old
 // agent version so `agent upgrade-command` has something to upgrade.
-func enrolAndProvision(t *testing.T, name, hostname, address string) string {
+func enrolAndProvision(t *testing.T, name, hostname, address string, extra ...string) string {
 	t.Helper()
 	out, err := captureStdout(t, func() error {
-		return runCanaryEnrol([]string{"--name", "box-" + name, "--lane", "front-door", "--persona", name, "--hostname", hostname, "--address", address})
+		return runCanaryEnrol(append([]string{"--name", "box-" + name, "--lane", "front-door", "--persona", name, "--hostname", hostname, "--address", address}, extra...))
 	})
 	if err != nil {
 		t.Fatalf("runCanaryEnrol: %v", err)

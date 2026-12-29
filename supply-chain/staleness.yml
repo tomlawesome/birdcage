@@ -17,55 +17,48 @@ accepted:
   # OpenCanary 0.9.10 names each of these with an exact `==` in its own
   # Requires-Dist (checked in its wheel's METADATA, 2026-09-27), so the
   # lock cannot move them: only a newer OpenCanary release can. #140.
+  # Rechecked 2026-12-26: 0.9.10 is still the newest release, same exact pins.
   - pin: "pypi:bcrypt"
     held-at: "3.2.0"
     reason: "opencanary==0.9.10 pins bcrypt==3.2.0 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   - pin: "pypi:passlib"
     held-at: "1.7.1"
     reason: "opencanary==0.9.10 pins passlib==1.7.1 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   - pin: "pypi:redis"
     held-at: "7.4.0"
     reason: "opencanary==0.9.10 pins redis==7.4.0 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   - pin: "pypi:requests"
     held-at: "2.33.0"
     reason: "opencanary==0.9.10 pins requests==2.33.0 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   - pin: "pypi:service-identity"
     held-at: "21.1.0"
     reason: "opencanary==0.9.10 pins service-identity==21.1.0 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   - pin: "pypi:setuptools"
     held-at: "83.0.0"
     reason: "opencanary==0.9.10 pins setuptools==83.0.0 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   - pin: "pypi:simplejson"
     held-at: "3.16.0"
     reason: "opencanary==0.9.10 pins simplejson==3.16.0 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   - pin: "pypi:hpfeeds"
     held-at: "3.0.0"
     reason: "opencanary==0.9.10 pins hpfeeds==3.0.0 exactly; moves only with a new OpenCanary release"
-    review-by: "2026-12-27"
-  # #234/#181, 2026-11-21: the CI pip installs are hashed and binary-only,
-  # and PyYAML 6.0.3 has no CPython 3.15 musllinux wheel. Staying on 3.14
-  # costs nothing these jobs use. Move when PyYAML ships a cp315 musllinux wheel.
-  # held-at carries the digest, as the row is pinned tag@digest: bump both.
-  - pin: "image:python:3.14-alpine"
-    held-at: "3.14-alpine@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67"
-    reason: "PyYAML 6.0.3 has no cp315 musllinux wheel, and ci/requirements-ci.txt installs binary-only with hashes; move when one ships"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   # Owner decisions on #140, 2026-09-27.
   - pin: "image:python:3.13-slim-trixie"
     held-at: "3.13-slim-trixie"
     reason: "the OpenCanary image and its licence job stay on the Python OpenCanary 0.9.10 declares (up to 3.13)"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   - pin: "npm:typescript"
     held-at: "6.0.3"
-    reason: "svelte-check 4.7.6, the newest release, accepts TypeScript 5 or 6 only; lift when it supports 7"
-    review-by: "2026-12-27"
+    reason: "tried 7.1.2 on 2026-12-25: checking .svelte files needs the new package @sveltejs/ts-content-mapper, not approved, and types.contract.test.ts uses the compiler API that 7 no longer exports; staying misses 7.x fixes in a dev-only tool; move when the package is approved and that test has a parser that works on 7"
+    review-by: "2027-01-31"
   # opencanary 0.9.10 pins its dependencies exactly (#204 comment,
   # 2026-11-14). pyasn1, urllib3, twisted and zope-interface are overridden
   # past those pins in build/opencanary/overrides.txt (#236), so none is held.
@@ -74,7 +67,7 @@ accepted:
   - pin: "npm:pixelmatch"
     held-at: "7.2.0"
     reason: "8.0 measures colour difference in OKLab (HyAB), not YIQ, so every pixel-gate threshold reads differently (the dashboard gate read 6.7% against a 1.326% baseline); staying keeps a dev-only tool a major behind; move once the thresholds are re-measured under 8 as their own change (#211, inventory row 110)"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
   # #204: vite stays at 8.3.8. 8.4.0 adds napi-windows-process-start-time
   # (one maintainer, first published 2026-11-13), which the owner has not
   # approved; reviewed again by 2027-03-01 (owner, 2026-12-01, #204 note 78338).
@@ -85,17 +78,17 @@ accepted:
   # A digest bump changes held-at and ends these entries, as intended.
   - pin: "image:docker:29.6.2-cli"
     held-at: "29.6.2-cli@sha256:be132a9f282288de4afaf63379dff75711fda0147c6b72a9df44e51841402144"
-    reason: "docker 29.6.2 cli/dind held on purpose: 29.7.0 and later can fail pushes (moby/moby#53293, open on 2026-11-17); staying misses 29.7-29.10 fixes in CI-only images; move when that issue closes or a release names the fix (inventory row 197)"
-    review-by: "2026-12-27"
+    reason: "docker 29.6.2 cli/dind held on purpose: 29.7.0 and later can fail pushes (moby/moby#53293, still open on 2026-12-26; no release through 29.10.2 names it); staying misses 29.7.0 to 29.10.2 fixes in CI-only images; move when that issue closes or a release names the fix (inventory row 197)"
+    review-by: "2027-01-31"
   - pin: "image:docker:29.6.2-dind"
     held-at: "29.6.2-dind@sha256:bfec1f5159c63a81ca6fdedbd81404d2c0e16378ed0feec3bb3fbf3998847659"
-    reason: "docker 29.6.2 cli/dind held on purpose: 29.7.0 and later can fail pushes (moby/moby#53293, open on 2026-11-17); staying misses 29.7-29.10 fixes in CI-only images; move when that issue closes or a release names the fix (inventory row 197)"
-    review-by: "2026-12-27"
+    reason: "docker 29.6.2 cli/dind held on purpose: 29.7.0 and later can fail pushes (moby/moby#53293, still open on 2026-12-26; no release through 29.10.2 names it); staying misses 29.7.0 to 29.10.2 fixes in CI-only images; move when that issue closes or a release names the fix (inventory row 197)"
+    review-by: "2027-01-31"
   # #204 round 2, 2026-11-27: a major Postgres version is not a tag bump.
   - pin: "image:postgres:18-alpine"
     held-at: "18-alpine"
     reason: "postgres 19 is a major version with a data-directory format change; staying on 18 costs nothing CI uses (throwaway service containers) and 18 is still supported; move as its own change, with the test:go and coverage-floor runs against 19"
-    review-by: "2026-12-27"
+    review-by: "2027-01-31"
 
 # An `unchecked:` entry needs pin, reason and review-by, like a hold: one
 # without a date, or past it, excuses nothing (#215).

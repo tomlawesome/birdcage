@@ -3,6 +3,7 @@ import { buildEventRows, computeDroppedOutRow, computeEventRow, computeEventsHea
 import { plainText } from './types'
 import { canaryHref } from '../route'
 import type { Canary, Visitor, VisitorKind } from '../types'
+import { CANARY_BASE } from '../../test/canaryBase'
 
 // Hand-built canaries and visitors (like rules.test.ts's rule-3 and issue #45
 // blocks) so each test isolates one branch of eventRow's decision logic from
@@ -11,8 +12,8 @@ import type { Canary, Visitor, VisitorKind } from '../types'
 // edges below.
 
 const canaries: Canary[] = [
-  { id: 'canary-lan', name: 'canary-lan', lane: 'lan', ports: 'ssh 22 · http 80 · smb 445', status: 'ok', last_heartbeat_at: null, hits: 0 },
-  { id: 'canary-srv', name: 'canary-srv', lane: 'srv', ports: 'ssh 22 · mysql 3306 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  { id: 'canary-lan', name: 'canary-lan', ...CANARY_BASE, lane: 'lan', ports: 'ssh 22 · http 80 · smb 445', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  { id: 'canary-srv', name: 'canary-srv', ...CANARY_BASE, lane: 'srv', ports: 'ssh 22 · mysql 3306 · ftp 21', status: 'ok', last_heartbeat_at: null, hits: 0 },
 ]
 
 function visitor(overrides: Partial<Visitor> & { kind: VisitorKind }): Visitor {
@@ -327,6 +328,41 @@ describe('computeEventsHeading', () => {
   })
 })
 
+// #357: the heading sits on a list, so it says how many rows it lists of how
+// many there are: "100 of 250 visitors". computeEventsHeading takes a new
+// last argument, visitorTotal.
+describe('computeEventsHeading with a visitor total (#357)', () => {
+  const rows = (n: number): Visitor[] => Array.from({ length: n }, (_, i) => visitor({ kind: 'touch', source_ip: `198.51.100.${i + 1}` }))
+
+  it('100 rows, total 250: bold "100 of 250 visitors", then " · newest first"', () => {
+    const h = computeEventsHeading(canaries, rows(100), '14d', 250)
+    expect(plainText(h.segments)).toBe('events · 14 days · 100 of 250 visitors · newest first')
+    expect(h.segments.find((s) => s.bold)?.text).toBe('100 of 250 visitors')
+    expect(h.segments.at(-1)?.text).toBe(' · newest first')
+    expect(h.showQuietLine).toBe(false)
+  })
+
+  it.each([
+    ['100 (equal)', 100],
+    ['undefined', undefined],
+    ['50 (smaller)', 50],
+  ])('100 rows, total %s: "100 visitors", as today', (_name, total) => {
+    const h = computeEventsHeading(canaries, rows(100), '14d', total)
+    expect(plainText(h.segments)).toBe('events · 14 days · 100 visitors · newest first')
+    expect(h.segments.find((s) => s.bold)?.text).toBe('100 visitors')
+  })
+
+  it.each([
+    ['0', 0],
+    ['undefined', undefined],
+  ])('no rows, a silent canary, total %s: "no visitors" as today', (_name, total) => {
+    const withSilent: Canary[] = [{ ...canaries[0], status: 'silent' }, canaries[1]]
+    const h = computeEventsHeading(withSilent, [], '14d', total)
+    expect(plainText(h.segments)).toBe('events · 14 days · 1 · no visitors')
+    expect(h.showQuietLine).toBe(false)
+  })
+})
+
 describe('whoSentence: poisoner answered a name nobody should answer', () => {
   const poisoned = (mac: string) =>
     visitor({
@@ -388,5 +424,137 @@ describe('whoSentence: poisoner answered a name nobody should answer', () => {
     )
     expect(plainText(row.who)).toContain('browsed')
     expect(row.kind.label).toBe('FROM INSIDE')
+  })
+})
+
+// #245: one event row must not mix several services' details. A row names a
+// port only for one service on one canary; anything else is "mixed".
+describe('whoSentence: mixed rows (#245)', () => {
+  const NOW = '2026-09-12T22:04:00Z'
+  const fleet: Canary[] = ['fig', 'plum', 'kiwi', 'lime', 'pear'].map((name) => ({
+    id: name,
+    name,
+    ...CANARY_BASE,
+    lane: 'lan',
+    ports: 'ssh 22 · ftp 21 · http 80 · telnet 23',
+    status: 'ok',
+    last_heartbeat_at: null,
+    hits: 0,
+  }))
+  const on = (...ids: string[]) => ids.map((id) => ({ id, hits: 1 }))
+  const who = (v: Visitor, list: Canary[] = fleet) => computeEventRow(v, list, NOW).who
+  const text = (v: Visitor, list: Canary[] = fleet) => plainText(who(v, list))
+  const IP = '203.0.113.9'
+  const many = (n: number) => Array.from({ length: n }, (_, i) => (i === 0 ? 'ftp' : i === 1 ? 'http' : `svc${i}`))
+
+  // Repeat arithmetic as eventRow computes it: span 3 days 2 h = 4440 min over
+  // 371 hits -> round(4440 / 370) = 12; Sep 9 -> Sep 12 is 3 days apart, so 4 nights.
+  const rep = (o: Partial<Visitor>) =>
+    visitor({ kind: 'repeat', first_at: '2026-09-09T20:00:00Z', last_at: '2026-09-12T22:00:00Z', hits: 371, ...o })
+  const EVERY = 'every ~12 minutes through the night, four nights running.'
+
+  const inside = (o: Partial<Visitor>) => visitor({ kind: 'inside', tried: ['admin / not-a-password', '/index.html'], ...o })
+  const touch = (o: Partial<Visitor>) => visitor({ kind: 'touch', tried: ['root / root'], ...o })
+
+  const mixed: Record<string, Visitor> = {
+    insideTwo: inside({ services: ['ftp', 'http'], canaries: on('fig') }),
+    insideFourteen: inside({ services: many(14), canaries: on('fig') }),
+    insideThree: inside({ services: many(3), canaries: on('fig') }),
+    insideThreeCanaries: inside({ services: ['http'], canaries: on('fig', 'plum', 'kiwi') }),
+    insideAllCanaries: inside({ services: ['http'], canaries: on('fig', 'plum', 'kiwi', 'lime', 'pear') }),
+    insideNothingTried: inside({ services: ['ftp', 'http'], canaries: on('fig'), tried: [] }),
+    repeatThree: rep({ services: ['ssh', 'ftp', 'http'], canaries: on('fig') }),
+    repeatTwoCanaries: rep({ services: ['ssh'], canaries: on('fig', 'plum') }),
+    touchTwo: touch({ services: ['ssh', 'telnet'], canaries: on('fig') }),
+    touchTwoNoLogin: touch({ services: ['ssh', 'telnet'], canaries: on('fig'), tried: [] }),
+    touchTwoCanaries: touch({ services: ['ssh'], canaries: on('fig', 'plum') }),
+  }
+
+  it('from inside, ftp and http on one canary: the mixed form, no port', () => {
+    const t = text(mixed.insideTwo)
+    expect(t).toBe(`${IP} tried two services on fig — ftp, then http. Last tried /index.html.`)
+    expect(t).not.toContain(':21')
+    expect(t).not.toContain(':80')
+  })
+
+  it('from inside, many services: the count in words up to nine, digits from ten, and how many are left', () => {
+    expect(text(mixed.insideFourteen)).toBe(`${IP} tried 14 services on fig — ftp, then http, and 12 more. Last tried /index.html.`)
+    expect(text(mixed.insideThree)).toBe(`${IP} tried three services on fig — ftp, then http, and one more. Last tried /index.html.`)
+  })
+
+  it('from inside, one service on several canaries: the canary count, "all five" when it is all of them', () => {
+    expect(text(mixed.insideThreeCanaries)).toBe(`${IP} tried http on three canaries. Last tried /index.html.`)
+    expect(text(mixed.insideAllCanaries)).toBe(`${IP} tried http on all five canaries. Last tried /index.html.`)
+  })
+
+  it('from inside, mixed, nothing tried: no "Last tried" and nothing dangling', () => {
+    expect(text(mixed.insideNothingTried)).toBe(`${IP} tried two services on fig — ftp, then http.`)
+    expect(text(mixed.insideNothingTried)).not.toContain('Last tried')
+    const noNames = inside({ services: ['http'], canaries: on('fig', 'plum', 'kiwi'), tried: [] })
+    expect(text(noNames)).toBe(`${IP} tried http on three canaries.`)
+  })
+
+  it('repeat without a burst: three services on one canary, and one service on two canaries', () => {
+    expect(text(mixed.repeatThree)).toBe(`${IP} knocks on three services on fig ${EVERY}`)
+    expect(text(mixed.repeatTwoCanaries)).toBe(`${IP} knocks on ssh on two canaries ${EVERY}`)
+  })
+
+  it('one touch: two services on one canary, with and without a login name; one service on two canaries', () => {
+    expect(text(mixed.touchTwo)).toBe(`${IP} tried two services on fig — ssh, then telnet — as root, and left.`)
+    expect(text(mixed.touchTwoNoLogin)).toBe(`${IP} tried two services on fig — ssh, then telnet — and left.`)
+    expect(text(mixed.touchTwoCanaries)).toBe(`${IP} tried ssh on two canaries as root, and left.`)
+    for (const k of ['touchTwo', 'touchTwoNoLogin', 'touchTwoCanaries']) expect(text(mixed[k])).not.toContain('once')
+  })
+
+  it('one service on one canary reads exactly as it does today', () => {
+    expect(text(inside({ services: ['http'], canaries: on('fig') }))).toBe(`${IP} browsed fig :80 and tried /index.html.`)
+    expect(text(rep({ services: ['ssh'], canaries: on('fig') }))).toBe(`${IP} knocks on fig :22 ${EVERY}`)
+    expect(text(touch({ services: ['ssh'], canaries: on('fig') }))).toBe(`${IP} logged in to fig :22 as root, once, and left.`)
+  })
+
+  it.each(Object.keys(mixed))('mixed row %s never shows a port', (k) => {
+    expect(text(mixed[k])).not.toMatch(/:\d/)
+  })
+
+  it('a mixed row with a client still ends "Said it was <client>."', () => {
+    for (const k of ['insideTwo', 'repeatThree', 'touchTwo']) {
+      const v = { ...mixed[k], latest_client: 'nuclei' }
+      expect(text(v).endsWith(' Said it was nuclei.')).toBe(true)
+      expect(who(v).find((s) => s.cls === 'client')?.text).toBe('nuclei')
+    }
+  })
+
+  it('sweep, burst and poisoner rows with several services read as they do today', () => {
+    const sweep = visitor({
+      kind: 'sweep',
+      services: ['ssh', 'http', 'telnet'],
+      canaries: on('fig', 'plum'),
+      first_at: '2026-09-12T21:55:00Z',
+      last_at: '2026-09-12T22:04:00Z',
+      hits: 6,
+    })
+    expect(text(sweep)).toBe(`${IP} walked two canaries in nine minutes — ssh, then http, default passwords.`)
+    const burst = rep({
+      services: ['ssh', 'http'],
+      canaries: on('fig', 'plum'),
+      burst: { hits: 300, canary: 'fig', service: 'ssh', until: '2026-09-12T22:00:00Z' },
+    })
+    expect(text(burst)).toBe(`${IP} tried ssh on fig 300 times in one minute.`)
+    const poisoner = inside({
+      source_ip: '198.51.100.51',
+      services: ['poisoner', 'http'],
+      tried: ['llmnr'],
+      poisoner: { name: 'fs-lon-02', protocol: 'llmnr', mac: '52:54:00:8a:1c:3d' },
+    })
+    expect(text(poisoner)).toBe('198.51.100.51 answered for fs-lon-02, a name nobody should answer. llmnr · 52:54:00:8a:1c:3d')
+  })
+
+  it('bold: from inside only the last tried value; mixed repeat and one-touch rows have none', () => {
+    const bolds = who(mixed.insideTwo).filter((s) => s.bold)
+    expect(bolds.map((s) => s.text)).toEqual(['/index.html'])
+    expect(who(mixed.insideThreeCanaries).filter((s) => s.bold).map((s) => s.text)).toEqual(['/index.html'])
+    for (const k of ['repeatThree', 'repeatTwoCanaries', 'touchTwo', 'touchTwoNoLogin', 'touchTwoCanaries']) {
+      expect(who(mixed[k]).filter((s) => s.bold)).toEqual([])
+    }
   })
 })

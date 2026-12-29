@@ -36,8 +36,8 @@ const (
 )
 
 // AdminOnlyRead reports whether path is a dashboard read only an admin
-// session may make (GET /api/settings/keep). internal/auth refuses it to a
-// read API token and to any account below admin; the dashboard handler
+// session may make (GET /api/settings/keep, /api/settings/phone-alerts and
+// /api/settings/sign-in-holds). internal/auth refuses it to a read API token and to any account below admin; the dashboard handler
 // itself does no role check.
 func AdminOnlyRead(path string) bool {
 	return path == "/api/settings" || strings.HasPrefix(path, "/api/settings/")
@@ -76,7 +76,7 @@ func (h *handler) writeKeep(w http.ResponseWriter, r *http.Request) {
 	keep, err := store.ResolveKeep(r.Context(), h.db, h.storage.Retention)
 	if err != nil {
 		log.Printf("api: read the keep periods in force: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	writeJSON(w, http.StatusOK, h.keepBody(keep))
@@ -149,23 +149,23 @@ func (h *handler) handleAdminSettingsKeep(w http.ResponseWriter, r *http.Request
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxKeepBody))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid days")
+		WriteProblem(w, http.StatusBadRequest, "invalid days")
 		return
 	}
 	days, from, proof, valid := parseKeepPut(raw)
 	if !valid {
-		writeError(w, http.StatusBadRequest, "invalid days")
+		WriteProblem(w, http.StatusBadRequest, "invalid days")
 		return
 	}
 
 	keep, err := store.ResolveKeep(r.Context(), h.db, h.storage.Retention)
 	if err != nil {
 		log.Printf("api: read the keep periods in force: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	if keep.Period(kind.Kind).Source == store.KeepSourceHost {
-		writeError(w, http.StatusConflict, "set on the host")
+		WriteProblem(w, http.StatusConflict, "set on the host")
 		return
 	}
 	// K14: the save is made from what the screen showed. Every decision
@@ -173,7 +173,7 @@ func (h *handler) handleAdminSettingsKeep(w http.ResponseWriter, r *http.Request
 	// the period in force, so a step-up decided against from cannot be
 	// skipped by a save that lands meanwhile.
 	if keep.Period(kind.Kind).Days != from {
-		writeError(w, http.StatusConflict, "changed")
+		WriteProblem(w, http.StatusConflict, "changed")
 		return
 	}
 	if days == from {
@@ -198,40 +198,40 @@ func (h *handler) handleAdminSettingsKeep(w http.ResponseWriter, r *http.Request
 	})
 	if err != nil {
 		log.Printf("api: encode keep audit reason: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	now := h.now().UTC()
 	tx, err := h.db.Begin(r.Context())
 	if err != nil {
 		log.Printf("api: save keep period: begin: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
 	_, err = store.SaveKeepDays(r.Context(), tx, h.storage.Retention, kind, from, days, now)
 	switch {
 	case errors.Is(err, store.ErrKeepChanged):
-		writeError(w, http.StatusConflict, "changed")
+		WriteProblem(w, http.StatusConflict, "changed")
 		return
 	case errors.Is(err, store.ErrKeepSetOnHost):
-		writeError(w, http.StatusConflict, "set on the host")
+		WriteProblem(w, http.StatusConflict, "set on the host")
 		return
 	case err != nil:
 		log.Printf("api: save keep period %s: %v", kind.Key, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	if _, err := audit.Append(r.Context(), tx, audit.Entry{
 		Action: AuditSettingsKeepChanged, Target: kind.Kind, Reason: string(reason), TriggeredBy: actor, CreatedAt: now,
 	}); err != nil {
 		log.Printf("api: audit keep period %s: %v", kind.Key, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	if err := tx.Commit(); err != nil {
 		log.Printf("api: save keep period %s: commit: %v", kind.Key, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		WriteProblem(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	h.writeKeep(w, r)

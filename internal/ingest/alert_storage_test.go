@@ -79,6 +79,10 @@ func TestAlertStorageIngest_NewAlertsAndDuplicates(t *testing.T) {
 // A burst that folds: 15,000 events from one address in 150 batches. Five are
 // stored whole and the rest are counted into the last of them, so the totals
 // stand at five rows and do not move with the rest.
+//
+// The SQLite database from dbtest does not wait for the disk on each write
+// (synchronous=OFF), which 15,000 events in 150 batches would otherwise be
+// dominated by.
 func TestAlertStorageIngest_BurstThatFolds(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		f := newFoldHarness(t, database)

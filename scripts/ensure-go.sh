@@ -42,7 +42,7 @@ sha256_of() {
 # before the job fails.
 fetch() {
   local url="$1" dest="$2"
-  curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 "$url" -o "$dest"
+  curl -fsSL --connect-timeout 20 --max-time 900 --max-filesize 300000000 --retry 3 --retry-all-errors --retry-delay 2 "$url" -o "$dest"
 }
 
 # install_parent_dir='' | resolved from $1, else /usr/local -- extracts to

@@ -56,7 +56,9 @@ if isinstance(go, dict):
 line("global_var_names", ",".join(sorted((doc.get("variables") or {}).keys())))
 PY
 )"
-get() { printf '%s\n' "$report" | awk -F'\t' -v k="$1" '$1==k{sub(/^[^\t]*\t/,""); print; exit}'; }
+# A here-string, not a pipe: awk stops at the first match, and under pipefail
+# a writer still writing then dies of SIGPIPE and ends the suite with no word.
+get() { awk -F'\t' -v k="$1" '$1==k{sub(/^[^\t]*\t/,""); print; exit}' <<< "$report"; }
 
 # --- lint:static-scan exists and is shaped as specified
 if [ "$(get exists)" = 1 ]; then check "lint:static-scan job exists" 0 ""; else

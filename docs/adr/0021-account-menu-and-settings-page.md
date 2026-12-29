@@ -25,7 +25,7 @@ time.
    dialog's, centred over the dimmed dashboard. Everyone who is signed in
    has the menu.
 2. **Admins get `SETTINGS` at the end of the deck.** One page, one column,
-   three sections in this order: `keep for`, `people`, `keys`. Each thing
+   three sections in this order: `keep for`, `people`, `keys`. (Phone alerts became a fourth section in design round 32.) Each thing
    is a one-line row with its verbs on the right; a verb opens an inline
    row under its row, never a sheet. Someone who can only look has no
    `SETTINGS` entry and the page is refused to them.
@@ -52,6 +52,8 @@ time.
    them on. No dead item.
 9. **Not in this decision:** sessions, sign-in history, unlock and held
    sign-ins (#189).
+   *Note, 2026-12-27: unlock and held sign-ins are decided in #189; see
+   the amendment in ADR-0016.*
 
 The build ports from
 `docs/design/concepts/round-25/direction-ax-menu-and-sheets.html`.

@@ -2,8 +2,10 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,7 +40,7 @@ func TestSendScanStoresOKSnapshot(t *testing.T) {
 			t.Fatalf("SendScan: %v", err)
 		}
 
-		snapshots, err := store.ListScanSnapshots(ctx(), database)
+		snapshots, err := store.ListScanSnapshots(ctx(), database, 0)
 		if err != nil {
 			t.Fatalf("ListScanSnapshots: %v", err)
 		}
@@ -81,7 +83,7 @@ func TestSendScanStoresFailedSnapshotWithNoEngineData(t *testing.T) {
 			t.Fatalf("SendScan: %v", err)
 		}
 
-		snapshots, err := store.ListScanSnapshots(ctx(), database)
+		snapshots, err := store.ListScanSnapshots(ctx(), database, 0)
 		if err != nil {
 			t.Fatalf("ListScanSnapshots: %v", err)
 		}
@@ -117,7 +119,7 @@ func TestSendScanEmptyMaskedPathsSentAsEmptyArray(t *testing.T) {
 			t.Fatalf("SendScan: %v", err)
 		}
 
-		snapshots, err := store.ListScanSnapshots(ctx(), database)
+		snapshots, err := store.ListScanSnapshots(ctx(), database, 0)
 		if err != nil {
 			t.Fatalf("ListScanSnapshots: %v", err)
 		}
@@ -158,12 +160,13 @@ func TestSendScanRetryableOn429(t *testing.T) {
 	}
 }
 
-// TestSendScanRejectedBodyIsRetryable proves a body birdcage's own
-// handler rejects (here: an ok status with no engine metadata) is
-// reported to this package's caller as retryable rather than as
-// ErrUnauthorized or a silent success -- SendScan does no client-side
-// validation of its own, so the server's 400 is what the caller sees.
-func TestSendScanRejectedBodyIsRetryable(t *testing.T) {
+// TestSendScanRejectedBodyIsRejectedNotRetryable proves a body
+// birdcage's own handler refuses for good (here: an ok status with no
+// engine metadata, a 400) is reported as a *RejectedError carrying the
+// server's message -- not as a *RetryableError, which would make the
+// caller re-post the same refused body every cadence for ever (#235,
+// PF1-F1) -- and not as ErrUnauthorized.
+func TestSendScanRejectedBodyIsRejectedNotRetryable(t *testing.T) {
 	forEachEngine(t, func(t *testing.T, database *db.DB) {
 		enrollCanaryKind(t, database, "canary-a", agentkind.Scanner)
 		c, _ := newIngestServer(t, database, agentkind.Scanner)
@@ -173,10 +176,95 @@ func TestSendScanRejectedBodyIsRetryable(t *testing.T) {
 			TakenAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC),
 			Status:  "ok", // no Engine set: birdcage requires it for status ok
 		})
-		if !IsRetryable(err) {
-			t.Fatalf("err = %v, want a *RetryableError (birdcage's own 400)", err)
+		var rej *RejectedError
+		if !errors.As(err, &rej) {
+			t.Fatalf("err = %v, want a *RejectedError (birdcage's own 400)", err)
+		}
+		if rej.Message == "" {
+			t.Error("RejectedError.Message is empty, want the server's message")
+		}
+		if IsRetryable(err) {
+			t.Errorf("err = %v is retryable, want not", err)
+		}
+		if IsUnauthorized(err) {
+			t.Errorf("err = %v is ErrUnauthorized, want not", err)
 		}
 	})
+}
+
+// newErrorServer answers every POST with status and a JSON error body
+// carrying message, like internal/ingest's own error replies.
+func newErrorServer(t *testing.T, status int, message string) *Client {
+	t.Helper()
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+	}))
+	t.Cleanup(ts.Close)
+	return newTestClient(t, ts)
+}
+
+// TestSendScan400CarriesServerMessage proves a 400 gives a
+// *RejectedError whose Message is the server's message, and that it is
+// neither retryable nor unauthorized.
+func TestSendScan400CarriesServerMessage(t *testing.T) {
+	c := newErrorServer(t, http.StatusBadRequest, "too many findings")
+	err := c.SendScan(ctx(), "tok", Snapshot{TakenAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Status: "ok"})
+
+	var rej *RejectedError
+	if !errors.As(err, &rej) {
+		t.Fatalf("err = %v, want a *RejectedError", err)
+	}
+	if rej.Message != "too many findings" {
+		t.Errorf("Message = %q, want %q", rej.Message, "too many findings")
+	}
+	if rej.Error() == "" {
+		t.Error("Error() is empty")
+	}
+	if IsRetryable(err) || IsUnauthorized(err) {
+		t.Errorf("err = %v must be neither retryable nor ErrUnauthorized", err)
+	}
+}
+
+// TestSendScan400MessageIsCutTo512Bytes proves a server message over 512
+// bytes is cut to at most 512 bytes, keeping its start.
+func TestSendScan400MessageIsCutTo512Bytes(t *testing.T) {
+	long := strings.Repeat("x", 5000)
+	c := newErrorServer(t, http.StatusBadRequest, long)
+	err := c.SendScan(ctx(), "tok", Snapshot{TakenAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Status: "ok"})
+
+	var rej *RejectedError
+	if !errors.As(err, &rej) {
+		t.Fatalf("err = %v, want a *RejectedError", err)
+	}
+	if len(rej.Message) == 0 || len(rej.Message) > 512 {
+		t.Errorf("len(Message) = %d, want 1..512", len(rej.Message))
+	}
+	if !strings.HasPrefix(long, rej.Message) {
+		t.Errorf("Message is not a prefix of the server's message")
+	}
+}
+
+// TestSendScanOtherStatusesKeepTheirMapping proves 401 stays
+// ErrUnauthorized and 413, 429 and 500 stay retryable, none a
+// *RejectedError.
+func TestSendScanOtherStatusesKeepTheirMapping(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusRequestEntityTooLarge, http.StatusTooManyRequests, http.StatusInternalServerError} {
+		c := newErrorServer(t, status, "nope")
+		err := c.SendScan(ctx(), "tok", Snapshot{TakenAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Status: "ok"})
+		var rej *RejectedError
+		if errors.As(err, &rej) {
+			t.Errorf("status %d: err = %v is a *RejectedError, want not", status, err)
+		}
+		if status == http.StatusUnauthorized {
+			if !IsUnauthorized(err) {
+				t.Errorf("status 401: err = %v, want ErrUnauthorized", err)
+			}
+		} else if !IsRetryable(err) {
+			t.Errorf("status %d: err = %v, want a *RetryableError", status, err)
+		}
+	}
 }
 
 // TestSendScanWireCarriesRunIDAndDBRefresh proves the wire body

@@ -66,7 +66,7 @@ Reasoning: `docs/testing.md`; which check sits at which hop: `docs/ci-hops.md`.
 Owner, 2026-09-24: the mirror is public, so attack tooling is never built
 here: no Dockerfile, entrypoint or run recipe, not even under `build/e2e-*`.
 It lives in the private `ai/birdcage-fixtures` (#127); only the pin in
-`.gitlab-ci.yml` lives here.
+`scripts/testdata/responder-pin.txt` lives here.
 
 ## Worktrees
 

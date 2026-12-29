@@ -16,7 +16,7 @@ import (
 // not re-testing each function's own behavior (canary_test.go and
 // canary_add_test.go already do that).
 func TestRunSubcommandCanaryDispatch(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	cases := []struct {
 		name string
@@ -57,7 +57,7 @@ func TestRunSubcommandCanaryDispatch(t *testing.T) {
 // reaches the "settings" usage-error branch (no show/set argument at
 // all), leaving runAgentSettings' own dispatch undispatched.
 func TestRunSubcommandAgentSettingsDispatch(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -95,7 +95,7 @@ func TestRunSubcommandAgentSettingsDispatch(t *testing.T) {
 // cases plus a successful (exit 0) run, which TestRunSubcommand never
 // reaches -- its one settings subtest is the unknown-subcommand branch.
 func TestRunSubcommandSettingsDispatch(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 
 	t.Run("list succeeds", func(t *testing.T) {
 		handled, exitCode := runSubcommand([]string{"birdcage", "settings", "list"}, io.Discard)

@@ -192,7 +192,8 @@ floors:
 
   # --- inside or above the 70-85% band ---
   cmd/seed-story: 78         # 78.8% measured, 2026-11-28 (#263). Dev-data seeding CLI, not shipped.
-  cmd/birdcage: 73           # 74.8% measured with -race, 2026-09-23 (#74).
+  cmd/birdcage: 75           # 77.9% measured with -race, 2026-12-27 (#60),
+                             # raised from 73; 74.8% on 2026-09-23 (#74).
                              # Moved out of the below-70% section this pass:
                              # runSubcommand's canary/settings/approval
                              # dispatch switches, runCanaryAdd, serveAll's
@@ -340,7 +341,7 @@ floors:
                              # is reading a shifted line as a good one,
                              # and every branch that decides that is
                              # covered.
-  internal/agent/snmp: 81
+  internal/agent/snmp: 86    # 80.59% in pipeline 8552, then 87.1% with the node id, port and running tests, 2026-12-25.
   internal/agent/tailer: 74
   internal/agent/upgradetoken: 79 # New package (#54): the agent-side
                               # upgrade-token subcommand the printed upgrade
@@ -349,9 +350,11 @@ floors:
                               # in pipeline 1766, 2026-09-27.
   internal/api: 82
   internal/audit: 94
-  internal/auth: 78          # New package (#8, ADR-0016): the sign-in gate over
+  internal/auth: 80          # New package (#8, ADR-0016): the sign-in gate over
                              # gauntlet. 78.2% measured with -race and Postgres
                              # on golang:1.27.4, matching test:go, 2026-11-13.
+                             # Raised from 78: 83.0% with -race, no Postgres,
+                             # 2026-12-27 (#60).
   internal/authstore: 82     # New package (#8): gauntlet's document store on
                              # birdcage's database; passes gauntlet's persisttest.
                              # 82.9% measured the same way, 2026-11-13.
@@ -432,6 +435,14 @@ floors:
                               # loader and renderer); first floor. The
                               # persona-file tests drive the real personas,
                               # errors_test.go the Names/Load/Render refusals.
+  internal/phonealert: 96     # New package (#60): the phone alert sender. 96.9%
+                              # measured with -race on go1.27.5, 2026-12-27, not
+                              # in CI; its tests use SQLite only, so Postgres does
+                              # not move it. The rest is database error returns and
+                              # guards that cannot fire on a checked Config.
+  internal/problem: 95       # New package (#217). 8.8% in pipeline 8552's test:go,
+                             # 2026-12-25, before its own tests; they reach all
+                             # but the failed-write log line.
   internal/retentionsched: 75 # New package (#49 slice 1): the in-process
                               # retention scheduler. 75.6% measured by test:go
                               # (with -race and Postgres) in pipeline 5835, 2026-11-28.
@@ -486,4 +497,4 @@ floors:
   internal/term: 100
   internal/tlsconfig: 82
   internal/tlssniff: 98      # 100% measured 2026-11-19 on golang:1.27.4 after eba0dee (#231); 2 below to allow for the timing-dependent backoff branch.
-  web: 77
+  web: 91                    # 91.2% measured in pipeline 8552's test:go, 2026-12-25.

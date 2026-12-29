@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vitest'
 import { computeEventRow, type EventAction } from './eventRow'
 import { plainText } from './types'
 import type { Canary, Visitor, VisitorKind } from '../types'
+import { CANARY_BASE } from '../../test/canaryBase'
 
 const canaries: Canary[] = [
-  { id: 'canary-lan', name: 'canary-lan', lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 0 },
-  { id: 'canary-srv', name: 'canary-srv', lane: 'srv', ports: 'ssh 22', status: 'ok', last_heartbeat_at: null, hits: 0 },
-  { id: 'canary-iot', name: 'canary-iot', lane: 'iot', ports: 'ssh 22', status: 'ok', last_heartbeat_at: null, hits: 0 },
-  { id: 'canary-guest', name: 'canary-guest', lane: 'guest', ports: 'ssh 22', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  { id: 'canary-lan', name: 'canary-lan', ...CANARY_BASE, lane: 'lan', ports: 'ssh 22 · http 80', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  { id: 'canary-srv', name: 'canary-srv', ...CANARY_BASE, lane: 'srv', ports: 'ssh 22', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  { id: 'canary-iot', name: 'canary-iot', ...CANARY_BASE, lane: 'iot', ports: 'ssh 22', status: 'ok', last_heartbeat_at: null, hits: 0 },
+  { id: 'canary-guest', name: 'canary-guest', ...CANARY_BASE, lane: 'guest', ports: 'ssh 22', status: 'ok', last_heartbeat_at: null, hits: 0 },
 ]
 const NOW = '2026-09-12T22:04:31Z'
 

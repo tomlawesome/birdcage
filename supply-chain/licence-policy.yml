@@ -53,7 +53,7 @@ allow-licenses:
 # Replaces the unread allow-dependencies-licenses: [] key, a leftover of
 # the retired GitHub dependency-review licence check that nothing parsed.
 allow-go-module-licenses:
-  - github.com/tomlawesome/gauntlet@v0.4.10 Apache-2.0
+  - github.com/tomlawesome/gauntlet@v0.4.13 Apache-2.0
   # gauntlet itself.
   - github.com/coreos/go-oidc/v3/oidc@v3.21.0 Apache-2.0
   # gauntlet/oidc.
@@ -287,6 +287,6 @@ python-bundled-assets:
   # 2026-10-04: a known finding for Shrike to handle (#178).
   - twisted@26.10.0 twisted/python/_pydoctortemplates/ MIT
   # Twisted's own API-docs templates; no third-party notice.
-  - urllib3@2.8.0 urllib3/contrib/emscripten/ MIT
+  - urllib3@2.8.1 urllib3/contrib/emscripten/ MIT
   # urllib3's own browser fetch worker; no third-party notice.
 

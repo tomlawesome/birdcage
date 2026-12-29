@@ -38,10 +38,10 @@
 #   LIVE_CHECK_BASE_IMAGE    local base for the tool images (default
 #                            node:26-trixie; must already be on this host)
 #   LIVE_CHECK_PLAYWRIGHT    directory holding the playwright and
-#                            playwright-core npm packages (v1.65 matches the
+#                            playwright-core npm packages (v1.66 matches the
 #                            image); default: the birdcage frontend's
 #   LIVE_CHECK_PW_IMAGE      the Playwright image (default
-#                            mcr.microsoft.com/playwright:v1.65.2-noble, pinned by digest)
+#                            mcr.microsoft.com/playwright:v1.66.1-noble, pinned by digest)
 #   LIVE_CHECK_KEEP_IMAGES=1 leave pulled and built images in place
 set -euo pipefail
 
@@ -52,7 +52,7 @@ ATTACK_DIR="$HERE/live-check"
 export E2E_PREFIX="${E2E_PREFIX:-birdcage-live}"
 OUT="${LIVE_CHECK_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/live-check.XXXXXX")}"
 BASE_IMAGE="${LIVE_CHECK_BASE_IMAGE:-node:26-trixie}"
-PW_IMAGE="${LIVE_CHECK_PW_IMAGE:-mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5}"
+PW_IMAGE="${LIVE_CHECK_PW_IMAGE:-mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199}"
 PW_MODULES="${LIVE_CHECK_PLAYWRIGHT:-$REPO_ROOT/frontend/node_modules}"
 [ -d "$PW_MODULES/playwright" ] || { echo "live-check: playwright is not installed at $PW_MODULES (run npm ci in frontend/, or set LIVE_CHECK_PLAYWRIGHT)" >&2; exit 1; }
 
@@ -289,6 +289,9 @@ probe canary "$E2E_CANARY_ID" > "$OUT/health-harness-canary.json" || true
 mkdir -p "$OUT/shots"
 chmod 777 "$OUT/shots"
 log "screenshots"
+# The screenshot browser is new to the account, so birdcage would hold its
+# sign-in (#189); the name is the one first-admin.sh creates.
+docker exec "$E2E_BIRDCAGE" /birdcage auth forget-browsers e2e-admin >/dev/null || log "auth forget-browsers failed"
 docker run --rm --name "$SHOTS" --network "$E2E_NET" --user root \
   -v "$E2E_PREFIX-work:/work:ro" -v "$ATTACK_DIR:/shot:ro" \
   -v "$PW_MODULES/playwright:/pw/node_modules/playwright:ro" \
@@ -298,7 +301,7 @@ docker run --rm --name "$SHOTS" --network "$E2E_NET" --user root \
 
 # ---- 9. logs worth keeping, then the report -------------------------------
 docker logs "$SMB_LURE_CANARY" 2>&1 | tail -60 > "$OUT/agent.log" || true
-docker logs "$E2E_BIRDCAGE" 2>&1 | sed -E 's/with (setup|unlock) code [A-Za-z0-9-]+/with \1 code <redacted>/g' | tail -80 > "$OUT/birdcage.log" || true
+docker logs "$E2E_BIRDCAGE" 2>&1 | sed -E 's/with (setup|unlock|escape) code [A-Za-z0-9-]+/with \1 code <redacted>/g' | tail -80 > "$OUT/birdcage.log" || true
 python3 -I "$ATTACK_DIR/report.py" "$OUT"
 log "raw results are in $OUT"
 [ "$POIS_FAIL" = 0 ] || die "no poisoner alert whose source_ip is the answerer address"

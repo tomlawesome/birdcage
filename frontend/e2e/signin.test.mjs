@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { base32Decode, hide, redactCodes, redactSecrets, setupCodeFrom, totpCode, writeAuthKeyFile } from './signin.mjs'
+import { base32Decode, escapeCodeFrom, hide, redactCodes, redactSecrets, setupCodeFrom, totpCode, writeAuthKeyFile } from './signin.mjs'
 
 let fail = 0
 function check(actual, want, label) {
@@ -42,6 +42,13 @@ check(setupCodeFrom('starting\nserving'), null, 'no setup code before birdcage l
 
 const unlockLine =
   '12:05:00 WARN  auth     │ sign-in for the admin account "e2e-admin" is disabled after 10 failed attempts in a row, and no other admin can unlock it -- lift the disable with unlock code WXYZ-2345-abcd-6789 (valid until ...'
+const escapeLine =
+  '12:10:00 WARN  auth     │ sign-in for the admin account "e2e-admin" from 127.0.0.1 was stopped by the unusual-sign-in policy (refused, or held for a code or passkey), and no other admin can act -- let that attempt through with escape code QRST-1234-uvwx-5678 (valid 15 minutes, in the browser that was refused; it then signs in with the password and second factor it already proved)'
+check(escapeCodeFrom(`${line}\n${escapeLine}`), 'QRST-1234-uvwx-5678', 'the escape code is read from the log line')
+check(escapeCodeFrom(`${escapeLine.replace('QRST-1234-uvwx-5678', 'old1-old2')}\n${escapeLine}`), 'QRST-1234-uvwx-5678', 'the newest escape code is the one read')
+check(escapeCodeFrom(`${line}\n${unlockLine}`), null, 'no escape code unless birdcage logs one')
+check(redactCodes(escapeLine).includes('QRST-1234-uvwx-5678'), false, 'redaction blanks an escape code')
+check(redactCodes(escapeLine).includes('with escape code <redacted> (valid 15 minutes'), true, 'redaction says which kind of code it blanked (escape)')
 const redacted = redactCodes(`${line}\n${unlockLine}\n${line}`)
 check(/ab12-CD34-ef56-GH78|WXYZ-2345-abcd-6789/.test(redacted), false, 'redaction blanks every setup and unlock code')
 check(redacted.split('with setup code <redacted>').length - 1, 2, 'redaction says which kind of code it blanked (setup)')

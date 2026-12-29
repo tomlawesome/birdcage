@@ -11,7 +11,7 @@ import (
 )
 
 func TestAgentSettingsShowNoneYet(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -29,7 +29,7 @@ func TestAgentSettingsShowNoneYet(t *testing.T) {
 }
 
 func TestAgentSettingsShowUnknownAgent(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	if _, err := captureStdout(t, func() error { return runAgentSettingsShow([]string{"does-not-exist"}) }); err == nil {
 		t.Fatal("runAgentSettingsShow(unknown agent) returned no error")
 	}
@@ -40,7 +40,7 @@ func TestAgentSettingsShowUnknownAgent(t *testing.T) {
 // it back with version and confirmed=false (no agent has ever reported a
 // matching hash).
 func TestAgentSettingsSetThenShowRoundTrips(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -72,7 +72,7 @@ func TestAgentSettingsSetThenShowRoundTrips(t *testing.T) {
 // nothing at all -- store.SetCanarySettings' own atomicity, exercised
 // through the CLI.
 func TestAgentSettingsSetMultipleKeysAtomically(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -110,7 +110,7 @@ func TestAgentSettingsSetMultipleKeysAtomically(t *testing.T) {
 }
 
 func TestAgentSettingsSetRejectsMalformedPair(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -124,7 +124,7 @@ func TestAgentSettingsSetRejectsMalformedPair(t *testing.T) {
 }
 
 func TestAgentSettingsSetUnknownAgent(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	if err := runAgentSettingsSet([]string{"does-not-exist", "segment_profile=off"}); err == nil {
 		t.Fatal("runAgentSettingsSet(unknown agent) returned no error")
 	}
@@ -135,7 +135,7 @@ func TestAgentSettingsSetUnknownAgent(t *testing.T) {
 // path: one canary_settings.updated entry, triggered_by "cli", naming the
 // key but never the value.
 func TestAgentSettingsSetRecordsAuditEntry(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)
@@ -169,7 +169,7 @@ func TestAgentSettingsSetRecordsAuditEntry(t *testing.T) {
 // the honeypot has lures" rule cmd/birdcage/canary.go's own enrol command
 // applies to --lure.
 func TestAgentSettingsKindMismatchIsRefused(t *testing.T) {
-	t.Setenv(envDBPath, testDBPath(t))
+	t.Setenv(envDBPath, readyDBPath(t))
 	database, err := openCanaryDB()
 	if err != nil {
 		t.Fatalf("openCanaryDB: %v", err)

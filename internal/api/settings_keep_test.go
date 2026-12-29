@@ -28,8 +28,8 @@ import (
 //	    role check of its own: internal/auth guards it (admin only).
 //	NewAdminHandlerWithKeep(database, now, runner, stepUp StepUpFunc, retention store.RetentionPolicy) http.Handler
 //	    NewAdminHandlerWithStepUp plus PUT /api/admin/settings/keep/{kind}, in adminRouteSpecs.
-//	errors there are writeError bodies: {"error":"invalid days"}, {"error":"set on the host"},
-//	    {"error":"internal error"}; the step-up refusal is whatever stepUp wrote.
+//	errors there are problem+json bodies (#217) with detail "invalid days", "set on the host"
+//	    or "internal error"; the step-up refusal is whatever stepUp wrote.
 //	audit row: Action "settings.keep_changed", Target the kind, TriggeredBy the actor,
 //	    Reason one JSON object {"kind","old","new","variable"} with old and new the
 //	    decimal days as strings, "for good" for 0.
@@ -144,9 +144,9 @@ func wantError(t *testing.T, rec *httptest.ResponseRecorder, status int, msg str
 	if rec.Code != status {
 		t.Fatalf("status = %d, want %d; body=%s", rec.Code, status, rec.Body.String())
 	}
-	var body map[string]string
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body) != 1 || body["error"] != msg {
-		t.Errorf("body = %s (%v), want {\"error\":%q}", rec.Body.String(), err, msg)
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body) != 4 || body["detail"] != msg {
+		t.Errorf("body = %s (%v), want a problem with detail %q (#217)", rec.Body.String(), err, msg)
 	}
 }
 

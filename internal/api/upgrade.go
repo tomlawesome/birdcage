@@ -97,6 +97,13 @@ func UpgradeInputFor(ctx context.Context, database *db.DB, cfg UpgradeConfig, ca
 		SMBLure:         facts.SMBLure,
 		SMBWorkgroup:    facts.SMBWorkgroup,
 	}
+	// #334: the network recorded for this canary's holder, as stored. The
+	// check is runcmd's (Upgrade refuses a value that fails it), not made
+	// here, so `agent upgrade-command --network` can replace a bad one.
+	if facts.Kind == agentkind.Honeypot && facts.LureNetwork != "" {
+		in.HolderNetwork = facts.LureNetwork
+		in.HolderAddress = facts.LureAddress
+	}
 	// #141: the lure conf for this canary's own persona, hostname and
 	// address, so an upgrade does not fall back to the baked conf.
 	if facts.Kind == agentkind.Honeypot && facts.LureHostname != "" && facts.LureAddress != "" {

@@ -46,7 +46,7 @@ import (
 // handler may proceed.
 func (h *handler) limitBySource(w http.ResponseWriter, r *http.Request, route, action string) bool {
 	addr := sourceAddr(r)
-	if h.limiters.allow(addr) {
+	if h.limiters.allow(addr, h.now()) {
 		return true
 	}
 	if h.limiters.shouldAudit(addr, h.now().UTC()) {
@@ -99,8 +99,9 @@ func newSourceLimiters() *sourceLimiters {
 }
 
 // allow reports whether addr may make one more POST /enrol/hello request
-// right now.
-func (s *sourceLimiters) allow(addr string) bool {
+// at now. now is a parameter for the same reason as shouldAudit's: the
+// bucket refills by the handler's own clock.
+func (s *sourceLimiters) allow(addr string, now time.Time) bool {
 	s.mu.Lock()
 	lim, ok := s.byAddr[addr]
 	if !ok {
@@ -108,7 +109,7 @@ func (s *sourceLimiters) allow(addr string) bool {
 		s.byAddr[addr] = lim
 	}
 	s.mu.Unlock()
-	return lim.Allow()
+	return lim.AllowN(now, 1)
 }
 
 // shouldAudit reports whether a refusal for addr at now should write an

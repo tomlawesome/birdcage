@@ -3,8 +3,8 @@
 import { cleanup, fireEvent, within } from '@testing-library/svelte'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { onSignedOut } from './lib/api'
-import { problem, stubBrowser } from './door/testkit'
-import { ADMIN_PW, FakeEventSource, HIST, PROT, RAISE, REFUSED, TODAY_NOW, daysField, goodBox, keepBody, keepScreen, openRow, pillText, putPath, refusalIn, rowOf, sentenceOf, smallOf, typeDays } from './App.keep.kit'
+import { jsonReply, problem, session, stubBrowser } from './door/testkit'
+import { ADMIN_PW, FakeEventSource, giveProof, keepRoutes, HIST, PROT, RAISE, REFUSED, TODAY_NOW, daysField, goodBox, keepBody, keepScreen, openRow, pillText, putPath, refusalIn, rowOf, sentenceOf, smallOf, typeDays } from './App.keep.kit'
 
 beforeEach(() => {
   stubBrowser()
@@ -265,7 +265,7 @@ describe('TFK5 step-up: lowering asks for your password and second step', () => 
   })
 
   it('a wrong password or code keeps the row open with the number typed and says the server\'s line', async () => {
-    const { region } = await keepScreen(keepBody(), { routes: { ['PUT ' + putPath('alerts')]: problem('invalid-credentials', 403, 'incorrect password or code') } })
+    const { region } = await keepScreen(keepBody(), { routes: { ['PUT ' + putPath('alerts')]: problem('invalid-credentials', 401, 'incorrect password or code') } })
     await openRow(region, 'alerts')
     typeDays(rowOf(region, 'alerts'), '30')
     fireEvent.input(within(rowOf(region, 'alerts')).getByLabelText('Your password', { selector: 'input' }), { target: { value: 'wrong' } })
@@ -275,5 +275,87 @@ describe('TFK5 step-up: lowering asks for your password and second step', () => 
     expect(rowOf(region, 'alerts').classList.contains('arm')).toBe(true)
     expect(daysField(rowOf(region, 'alerts'))!.value).toBe('30')
   })
-})
 
+  const lower = async (put: Response | (() => Response), over: Record<string, unknown> = {}, k = keepRoutes(keepBody())) => {
+    const out = await keepScreen(k, { over, routes: { ['PUT ' + putPath('alerts')]: put } })
+    await openRow(out.region, 'alerts')
+    typeDays(rowOf(out.region, 'alerts'), '30')
+    fireEvent.input(within(rowOf(out.region, 'alerts')).getByLabelText('Your password', { selector: 'input' }), { target: { value: 'wrong' } })
+    fireEvent.input(within(rowOf(out.region, 'alerts')).getByLabelText('Authenticator code', { selector: 'input' }), { target: { value: '000000' } })
+    fireEvent.click(within(rowOf(out.region, 'alerts')).getByRole('button', { name: /^save/ }))
+    return out
+  }
+
+  // Spec point 3 (#235): the refusal is not an ended session.
+  it('a 401 invalid-credentials: dashboard stays, number stays, fields emptied, session not read again', async () => {
+    const { region, server } = await keepScreen(keepBody(), { routes: { ['PUT ' + putPath('alerts')]: () => problem('invalid-credentials', 401, 'incorrect password or code') } })
+    await openRow(region, 'alerts')
+    typeDays(rowOf(region, 'alerts'), '30')
+    fireEvent.input(within(rowOf(region, 'alerts')).getByLabelText('Your password', { selector: 'input' }), { target: { value: 'wrong' } })
+    fireEvent.input(within(rowOf(region, 'alerts')).getByLabelText('Authenticator code', { selector: 'input' }), { target: { value: '000000' } })
+    const sessionReads = server.to('GET', '/api/auth/session').length
+    fireEvent.click(within(rowOf(region, 'alerts')).getByRole('button', { name: /^save/ }))
+    await vi.waitFor(() => expect(server.to('PUT', putPath('alerts'))).toHaveLength(1))
+    await vi.waitFor(() => expect(refusalIn(rowOf(region, 'alerts'))).toBe('Incorrect password or code.'))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(region.isConnected).toBe(true)
+    expect(rowOf(region, 'alerts').classList.contains('arm')).toBe(true)
+    expect(daysField(rowOf(region, 'alerts'))!.value).toBe('30')
+    expect((within(rowOf(region, 'alerts')).getByLabelText('Your password', { selector: 'input' }) as HTMLInputElement).value).toBe('')
+    expect((within(rowOf(region, 'alerts')).getByLabelText('Authenticator code', { selector: 'input' }) as HTMLInputElement).value).toBe('')
+    expect(server.to('GET', '/api/auth/session')).toHaveLength(sessionReads)
+  })
+
+  // Spec points 4 and 7: a 403 with a detail is still shown as that detail; sign-in-required still signs out.
+  it('a 403 with a detail is shown as that detail, row open', async () => {
+    const { region } = await lower(problem('invalid-credentials', 403, 'incorrect password or code'))
+    await vi.waitFor(() => expect(refusalIn(rowOf(region, 'alerts'))).toBe('Incorrect password or code.'))
+    expect(rowOf(region, 'alerts').classList.contains('arm')).toBe(true)
+    expect(daysField(rowOf(region, 'alerts'))!.value).toBe('30')
+  })
+
+  it('a 401 sign-in-required signs out: the session is read again and the keep section goes', async () => {
+    let reads = 0
+    const { region, server } = await keepScreen(keepBody(), {
+      routes: {
+        ['PUT ' + putPath('alerts')]: () => problem('sign-in-required', 401, 'sign in first'),
+        'GET /api/auth/session': () => jsonReply(reads++ === 0 ? session({ authenticated: true, username: 'avery', role: 'admin', hasTOTP: true }) : session({ authenticated: false })),
+      },
+    })
+    await openRow(region, 'alerts')
+    typeDays(rowOf(region, 'alerts'), '30')
+    giveProof(rowOf(region, 'alerts'))
+    fireEvent.click(within(rowOf(region, 'alerts')).getByRole('button', { name: /^save/ }))
+    await vi.waitFor(() => expect(server.to('GET', '/api/auth/session').length).toBeGreaterThan(1))
+    await vi.waitFor(() => expect(region.isConnected).toBe(false))
+  })
+
+  // Spec points 5 and 6: 409 for an SSO-only admin.
+  const SSO = 'a local password must be set first'
+  it('a 409 conflict whose re-read shows the same number, not from the host: the server\'s detail as a sentence, row open', async () => {
+    const { region } = await lower(problem('conflict', 409, SSO))
+    await vi.waitFor(() => expect(refusalIn(rowOf(region, 'alerts'))).toBe('A local password must be set first.'))
+    expect(rowOf(region, 'alerts').classList.contains('arm')).toBe(true)
+    expect(daysField(rowOf(region, 'alerts'))!.value).toBe('30')
+  })
+
+  it('a 409 whose re-read shows another number keeps today\'s line', async () => {
+    const k = keepRoutes(keepBody())
+    const { region } = await lower(() => {
+      k.cur.body = keepBody({ alerts: { days: 90, source: 'saved' } })
+      return problem('conflict', 409, SSO)
+    }, {}, k)
+    await vi.waitFor(() => expect(refusalIn(rowOf(region, 'alerts'))).toBe('Not saved: this was changed meanwhile. It now reads 90 days.'))
+    expect(rowOf(region, 'alerts').classList.contains('arm')).toBe(true)
+  })
+
+  it('a 409 whose re-read shows the host as source keeps today\'s state', async () => {
+    const k = keepRoutes(keepBody())
+    const { region } = await lower(() => {
+      k.cur.body = keepBody({ alerts: { days: 180, source: 'host' } })
+      return problem('conflict', 409, SSO)
+    }, {}, k)
+    await vi.waitFor(() => expect(rowOf(region, 'alerts').classList.contains('arm')).toBe(false))
+    expect((rowOf(region, 'alerts').textContent ?? '').replace(/\s+/g, ' ')).toContain('Not saved: this is now set on the host.')
+  })
+})

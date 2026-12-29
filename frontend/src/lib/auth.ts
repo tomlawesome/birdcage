@@ -4,7 +4,7 @@
 // module); docs/design/sign-in-screens.md is the specification.
 import { fixturePasskeys, fixtureTotpOff, getJSON, inFixtureMode } from './api'
 
-type PasskeyStatus = 'ready' | 'unset' | 'ip' | 'insecure'
+type PasskeyStatus = 'ready' | 'unset' | 'ip' | 'insecure' | 'host-refused'
 
 export interface SessionState {
   setupRequired: boolean
@@ -64,8 +64,9 @@ export async function readSession(): Promise<SessionState> {
 }
 
 /** A login or second-factor reply: an account, a second factor to ask
- * for, a passkey owed (`prove`), or a confirmation code sent (#189, not
- * built). */
+ * for, a passkey owed (`prove`), or a confirmation code sent (not
+ * built). A held sign-in is not a reply but a 403: door/messages.ts,
+ * isHeld. */
 export type LoginReply =
   | { kind: 'account'; username: string; role: string }
   | { kind: 'secondFactor'; methods: string[] }

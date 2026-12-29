@@ -17,7 +17,7 @@ func recordScanSnapshot(t *testing.T, database *db.DB, s ScanSnapshot) {
 
 func listScanSnapshots(t *testing.T, database *db.DB) []ScanSnapshot {
 	t.Helper()
-	snapshots, err := ListScanSnapshots(context.Background(), database)
+	snapshots, err := ListScanSnapshots(context.Background(), database, 0)
 	if err != nil {
 		t.Fatalf("ListScanSnapshots: %v", err)
 	}
